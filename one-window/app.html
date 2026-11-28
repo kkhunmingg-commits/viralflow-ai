@@ -48,6 +48,11 @@ label{font-size:12px;color:var(--mut);display:block;margin:8px 0 3px}.ck{display
    <button class="go" onclick="act('/api/start')">▶ เริ่มแพรว</button>
    <button class="st" onclick="act('/api/stop')">■ หยุด</button>
   </div>
+  <div class="box" id="audBox"><div class="row" style="gap:10px;align-items:center">
+   <b style="white-space:nowrap">เสียงออกไลฟ์</b>
+   <div style="flex:1;height:14px;background:#2a2a2a;border-radius:7px;overflow:hidden"><div id="audBar" style="height:100%;width:0;background:#2ecc71;transition:width .15s"></div></div>
+   <span id="audTxt" style="font-size:13px;white-space:nowrap">-</span></div>
+   <div id="audAlarm" style="display:none;margin-top:8px;padding:8px 10px;border-radius:8px;background:#d0021b;color:#fff;font-weight:800"></div></div>
   <div class="box"><div id="stats"></div></div>
   <div class="tab on" id="tLive">
    <div class="box" id="feedBox"><h3>คอมเมนต์ TikTok</h3><div id="feed"></div>
@@ -239,8 +244,9 @@ function frame(){const t=now(),s=S&&S.settings;if(!s)return;
   if(t-ovT>0.08||!ovT){const OX=X;X=OVX;X.setTransform(1,0,0,1,0,0);X.clearRect(0,0,720,1280);X.setTransform(2/3,0,0,2/3,0,0);X.globalAlpha=1;X.textAlign='center';X.textBaseline='middle';
    let g=X.createLinearGradient(0,0,0,CH);g.addColorStop(0,'rgba(0,0,0,.55)');g.addColorStop(.22,'rgba(0,0,0,.08)');g.addColorStop(.62,'rgba(0,0,0,0)');g.addColorStop(1,'rgba(0,0,0,.45)');
    X.fillStyle=g;X.fillRect(0,0,CW,CH);
-   if(p)drawProducts(t,p,P,pin,true);
-   overlayRest(t,s,p,P,pin);X=OX;ovT=t;pushOV()}
+   const clean=(s.layout||'clean')!=='rich';   // 2026-11-28 TikTok warning: no promo cards over the host (see overlayClean)
+   if(p&&!clean)drawProducts(t,p,P,pin,true);
+   (clean?overlayClean:overlayRest)(t,s,p,P,pin);X=OX;ovT=t;pushOV()}
   X.setTransform(1,0,0,1,0,0);X.drawImage(OV,0,0);return
  }else{
  // green-screen avatar (only if someone switches back to avatar3b_bg_green): scene + desk, still no warping
@@ -260,6 +266,35 @@ function frame(){const t=now(),s=S&&S.settings;if(!s)return;
  }
  overlayRest(t,s,p,P,pin);
 }
+// 2026-11-28: TikTok warned the 27/11 live ("host shown with ZENTIA / MAPLE'S promo cards overlapping the screen"). Clean layout:
+// Praew is the main subject; graphics are small labels at the edges, one small photo of the product she talks about, nothing over
+// the middle of the picture. ('rich' = the old busy layout, settings.layout)
+function overlayClean(t,s,p,P,pin){
+ X.textAlign='center';X.textBaseline='middle';X.lineJoin='round';
+ // LIVE badge, top-left
+ {font(30,900);const lt='LIVE',lw=X.measureText(lt).width+66,pu=0.5+0.5*Math.sin(t*4);rr(36,40,lw,50,25);X.fillStyle='#e4003a';X.fill();
+  X.beginPath();X.arc(36+25,65,8,0,7);X.fillStyle=`rgba(255,255,255,${0.5+0.5*pu})`;X.fill();X.fillStyle='#fff';X.fillText(lt,36+lw/2+11,67)}
+ // AI disclosure, top-right (sales.json ai_label, default "AI")
+ {const al=S.ai_label||'ไลฟ์โดยผู้ช่วย AI';font(26,700);const w=X.measureText(al).width+34;rr(CW-36-w,42,w,46,23);X.fillStyle='rgba(0,0,0,.5)';X.fill();X.fillStyle='#fff';X.fillText(al,CW-36-w/2,66)}
+ // product name: one line under the badges, white with a dark outline (no big banner)
+ if(p){const nm=p.short||p.name;const fs=fitFont(nm,CW-160,56,30,900);X.globalAlpha=pin;X.lineWidth=fs*0.2;X.strokeStyle='rgba(0,0,0,.7)';X.strokeText(nm,CW/2,150);X.fillStyle='#fff';X.fillText(nm,CW/2,150);
+  const sub=s.headline||'';if(sub){const ss=fitFont(sub,CW-300,34,24,800);const sw=X.measureText(sub).width+44;rr(CW/2-sw/2,150+fs*0.6+8,sw,ss*1.5,ss*0.75);X.fillStyle=TH.a;X.fill();X.fillStyle='#fff';X.fillText(sub,CW/2,150+fs*0.6+8+ss*0.78)}
+  X.globalAlpha=1}
+ // the comment Praew is answering: small bubble, top-left under the badges (TikTok shows its own chat bottom-left)
+ const ba=bub.on?Math.min(1,(t-bub.t)/.4):Math.max(0,1-(t-bub.t)/.4);
+ if(ba>0&&bub.user){font(28,700);const lines=wrap(bub.user+'  '+bub.text,400,2),bw=Math.min(440,Math.max(...lines.map(l=>X.measureText(l).width))+44),bh=lines.length*36+26,bx=36,by=290;
+  X.globalAlpha=ba*0.95;rr(bx,by,bw,bh,22);X.fillStyle='rgba(255,255,255,.92)';X.fill();X.textAlign='left';
+  lines.forEach((l,k)=>{const yy=by+31+k*36;if(k===0&&l.startsWith(bub.user)){X.fillStyle=TH.a;font(28,900);X.fillText(bub.user,bx+22,yy);const uw=X.measureText(bub.user+'  ').width;font(28,700);X.fillStyle='#222';X.fillText(l.slice(bub.user.length).trim(),bx+22+uw,yy)}
+   else{font(28,700);X.fillStyle='#222';X.fillText(l,bx+22,yy)}});X.globalAlpha=1;X.textAlign='center'}
+ if(!p)return;
+ // one small photo of the product she is talking about, bottom-right corner, with a small cart label under it
+ X.globalAlpha=pin;const sz=210,px=CW-36-sz,py=1560;
+ rr(px-6,py-6,sz+12,sz+12,22);X.fillStyle='#fff';X.fill();X.save();rr(px,py,sz,sz,16);X.clip();X.fillStyle='#f3f3f3';X.fillRect(px,py,sz,sz);const pi=pimg(p.img);if(ok(pi))cover(pi,px,py,sz,sz);X.restore();
+ if(p.n>1){font(24,900);const lb='เบอร์ '+(p.i+1),lw=X.measureText(lb).width+26;rr(px-6,py-22,lw,38,19);X.fillStyle=TH.a;X.fill();X.fillStyle='#fff';X.fillText(lb,px-6+lw/2,py-2)}
+ {const cta='กด'+(S.cart||'ตะกร้า')+'ได้เลย';font(28,900);const cw2=X.measureText(cta).width+76;const cx2=CW-36-cw2/2,cy2=py+sz+44;rr(cx2-cw2/2,cy2-26,cw2,52,26);X.fillStyle=TH.a;X.fill();
+  const ci=icon('cart','#ffffff');if(ok(ci))X.drawImage(ci,cx2-cw2/2+16,cy2-16,32,32);X.fillStyle='#fff';X.fillText(cta,cx2+16,cy2+2)}
+ if(p.promo){font(26,900);const tw=Math.min(520,X.measureText(p.promo).width+34);rr(CW-36-tw,py-70,tw,44,22);X.fillStyle='#e4003a';X.fill();X.fillStyle='#fff';X.fillText(p.promo,CW-36-tw/2,py-47,490)}
+ X.globalAlpha=1}
 function overlayRest(t,s,p,P,pin){
  // 3) decorations
  TH.deco.length&&DECO.forEach((d,i)=>{font(d.s,400);X.globalAlpha=.95;X.fillText(TH.deco[i%TH.deco.length],d.x+8*Math.sin(t*.7+d.p),d.y+10*Math.sin(t*.9+d.p))});X.globalAlpha=1;
@@ -343,6 +378,10 @@ function render(){const st=S.status,eng=st.engine||{},parts=st.parts||{};
  $('stxt').textContent=(st.tiktok_username?'บัญชี '+st.tiktok_username:'')+(eng.speaking?' · แพรวพูด: '+(eng.speaking.line||'').slice(0,46):'');
  $('parts').innerHTML=Object.entries(parts).map(([k,v])=>`${PART_TH[k]||k}: <b>${STATE_TH[v]||v}</b>`).join(' · ')+(st.disk?`<br>C: ว่าง ${st.disk.C} GB · D: ว่าง ${st.disk.D} GB`:'')+(S.mem_free_gb!=null?`<br>หน่วยความจำเหลือ <b style='color:${S.mem_free_gb<3?'#ff5a5a':'inherit'}'>${S.mem_free_gb} GB</b>${S.mem_free_gb<3?' (น้อย! ปิดโปรแกรมอื่นก่อน)':''}`:'');
  $('outst').textContent=S.vcam||'-';
+ {const A=S.audio||{},on=st.parts&&st.parts.engine==='running',lv=Math.min(1,Math.sqrt((A.level||0)/0.12));   // 2026-11-28: TikTok "no audio" warning
+  $('audBar').style.width=(on?lv*100:0)+'%';$('audBar').style.background=A.alarm?'#ff3b30':'#2ecc71';
+  $('audTxt').textContent=on?((A.voice_age_s!=null&&A.voice_age_s<3?'แพรวกำลังพูด':'พูดล่าสุด '+(A.voice_age_s!=null?Math.round(A.voice_age_s)+' วิที่แล้ว':'-'))+(A.music?' · มีเพลงคลอ':'')+(A.device?' · '+A.device:'')):'ปิดอยู่';
+  const al=$('audAlarm');if(on&&A.alarm){al.style.display='block';al.textContent='⚠ '+A.alarm+' — TikTok อาจเตือน "ไม่ตรวจพบเสียง" (เช็กว่า LIVE Studio เปิดเสียงคอม/Desktop audio ไว้)';al.style.opacity=(Date.now()/500|0)%2?1:.55}else al.style.display='none'}
  const x=S.stats;$('stats').innerHTML=[['ผู้ชมตอนนี้',x.viewers],['คอมเมนต์',x.comments],['ถูกใจ',x.likes],['พิมพ์ 1/สนใจ',x.hands],['ติดตามใหม่',x.follows],['ของขวัญ',x.gifts]]
   .map(([l,n])=>`<div class="sv"><div class="n">${(n||0).toLocaleString()}</div><div class="l">${l}</div></div>`).join('');
  if(S.feed.length){FEED=FEED.concat(S.feed).slice(-200);lastFeed=S.feed[S.feed.length-1].id;const f=$('feed'),atB=f.scrollTop+f.clientHeight>=f.scrollHeight-30;

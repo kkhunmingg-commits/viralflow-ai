@@ -254,6 +254,35 @@ def refresher():   # slow local calls (refused ports take ~1-2 s on Windows) nev
             except Exception: pass
         else: CACHE["engine_spot"] = None
         time.sleep(1)
+# 2026-11-28: TikTok warned the 27/11 live for "no audio detected" (she was silent for long stretches: quiet_after_s was 20 s and
+# the comment feed never connected). Guard: keep her unmuted and chatting, say a stock line if she has been silent > 10 s, and show
+# the level + a red alarm in the app when nothing is going out.
+AUDIO = {"level": 0.0, "voice_age_s": None, "sound_age_s": None, "alarm": "", "music": False, "device": "", "kicks": 0}
+STOCK = ["ใครเพิ่งเข้ามา สวัสดีค่ะ ยินดีต้อนรับเข้าไลฟ์แพรวนะคะ", "อยากรู้อะไรเกี่ยวกับสินค้า พิมพ์ถามแพรวได้เลยนะคะ แพรวตอบให้ค่ะ",
+         "ใครสนใจตัวไหน กดตะกร้าสีส้มดูรายละเอียดได้เลยค่ะ", "กดติดตามแพรวไว้ จะได้ไม่พลาดโปรดีๆ นะคะ",
+         "พิมพ์บอกแพรวหน่อยค่ะ ว่าอยากให้แนะนำตัวไหนก่อน", "ใครกดหัวใจให้แพรว ขอบคุณมากๆ เลยนะคะ"]
+def audio_guard():
+    last_kick = 0.0; k = 0
+    while True:
+        time.sleep(1)
+        try:
+            st = CACHE.get("status") or {}; eng = st.get("engine") or {}; ao = eng.get("audio_out") or {}
+            running = st.get("parts", {}).get("engine") == "running"
+            AUDIO.update(level=ao.get("level", 0.0), voice_age_s=ao.get("voice_age_s"), sound_age_s=ao.get("sound_age_s"), music=bool(ao.get("music")),
+                         device=eng.get("audio_device", ""))
+            if not running: AUDIO["alarm"] = ""; continue
+            if eng.get("muted"): http(SUP + "/api/control", {"action": "unmute"}, timeout=3); log("audio guard: engine was muted - unmuted")
+            if eng.get("chatter") is False: http(SUP + "/api/control", {"action": "chatter_on"}, timeout=3); log("audio guard: chatter was off - on")
+            sa, va = ao.get("sound_age_s"), ao.get("voice_age_s")
+            if ao.get("no_device"): AUDIO["alarm"] = "ไม่มีอุปกรณ์เสียง: เสียงแพรวไม่ออก"
+            elif sa is None or sa > 10: AUDIO["alarm"] = "ไม่มีเสียงออกเกิน 10 วินาที"
+            elif va is not None and va > 30: AUDIO["alarm"] = "แพรวไม่ได้พูดเกิน 30 วินาที (มีแต่เพลง)"
+            else: AUDIO["alarm"] = ""
+            if (va is None or va > 10) and not eng.get("busy") and not eng.get("answers_pending") and time.time() - last_kick > 12:
+                last_kick = time.time(); k += 1; AUDIO["kicks"] += 1
+                http(SUP + "/api/control", {"action": "say", "text": STOCK[k % len(STOCK)]}, timeout=3); log("audio guard: silent", va, "s - stock line")
+        except Exception as e:
+            AUDIO["alarm"] = AUDIO["alarm"] or ""
 def pin_product(i):
     ps = sales.products()
     if i is None or i < 0:
@@ -367,7 +396,7 @@ class H(BaseHTTPRequestHandler):
                 hb["last"] = time.time(); hb["seen"] = True
                 after = int((self.path.split("after=")[1:] or ["0"])[0].split("&")[0] or 0)
                 with feed_lock: f = [e for e in feed if e["id"] > after]
-                return self._json({"status": CACHE["status"], "feed": f, "stats": stats, "settings": settings(), **products_state(), "ver": int(os.path.getmtime(os.path.join(HERE, "app.html"))), "vcam": vcam_state(), "mem_free_gb": MEM["free_gb"], "out_n": out_frame["n"], "themes": sorted(x[:-4] for x in os.listdir(BG_DIR) if x.endswith(".png"))})
+                return self._json({"status": CACHE["status"], "feed": f, "stats": stats, "settings": settings(), **products_state(), "ver": int(os.path.getmtime(os.path.join(HERE, "app.html"))), "vcam": vcam_state(), "mem_free_gb": MEM["free_gb"], "audio": AUDIO, "out_n": out_frame["n"], "themes": sorted(x[:-4] for x in os.listdir(BG_DIR) if x.endswith(".png"))})
             if p.startswith("/bg/"):
                 n = os.path.basename(p)[:-4] if p.endswith(".png") else ""
                 f = os.path.join(BG_DIR, n + ".png")
@@ -495,5 +524,5 @@ if __name__ == "__main__":
     log("praew one-window app on http://127.0.0.1:%d/" % PORT)
     threading.Thread(target=start_supervisor, daemon=True).start()
     if "--no_web_bridge" not in sys.argv: threading.Thread(target=start_web_bridge, daemon=True).start()
-    for fn in (hb_watch, pin_refresher, vcam_watch, refresher, boost_window, frame_watch, praew_reader, composer): threading.Thread(target=fn, daemon=True).start()
+    for fn in (hb_watch, pin_refresher, vcam_watch, refresher, boost_window, frame_watch, praew_reader, composer, audio_guard): threading.Thread(target=fn, daemon=True).start()
     srv.serve_forever()
