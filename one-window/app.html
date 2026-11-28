@@ -118,9 +118,11 @@ const PWIN=Math.random().toString(36).slice(2);let lastDraw=0;
 function drawNow(){try{if(!DBG.has('noframe'))frame();if(!composeOn())push();lastDraw=now()}catch(e){console.error(e)}}
 // 2026-11-28 (stutter, step 2): in full-frame mode the SERVER lays each engine frame under the graphics layer and feeds the camera;
 // the page only uploads the graphics layer (transparent image, at most ~10 a second). Browser hiccups no longer touch Praew's motion.
-let ovSending=false,ovOK=0,ovFmt='image/webp';
+// 2026-11-28 night: WebP encoding took ~100 ms on the page thread (every graphics redraw) and made the app's own preview stutter
+// badly; PNG takes ~11 ms. Upload at most ~5 times a second.
+let ovSending=false,ovOK=0,ovFmt='image/png',ovLast=0;
 function composeOn(){return !DBG.has('nocompose')&&cardMode&&live&&mjOk&&now()-ovOK<1.5}
-function pushOV(){if(DBG.has('nocompose')||!(cardMode&&live&&mjOk)||ovSending)return;ovSending=true;
+function pushOV(){if(DBG.has('nocompose')||!(cardMode&&live&&mjOk)||ovSending||now()-ovLast<0.2)return;ovSending=true;ovLast=now();
  const d=OV.toDataURL(ovFmt,0.9);const x=new XMLHttpRequest();x.open('POST','/api/overlay');x.setRequestHeader('X-Win',WINID);x.setRequestHeader('Content-Type','text/plain');
  x.onloadend=()=>{ovSending=false;try{const r=JSON.parse(x.responseText);if(r.ok)ovOK=now();else if(ovFmt==='image/webp')ovFmt='image/png'}catch(e){}};x.send(d)}
 function pullPraew(){if(DBG.has('nopraew'))return;const next=()=>{if(!live){mjOk=false;bmp=null;setTimeout(next,500);return}
