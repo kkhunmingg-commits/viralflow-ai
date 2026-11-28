@@ -15,7 +15,7 @@ PORT = 8790
 SUP = "http://127.0.0.1:8760"; ENGINE = "http://127.0.0.1:8775"; MJPEG = ("127.0.0.1", 8776)
 PY_TT = os.path.join(LIVE, "venv-tiktok", "Scripts", "python.exe")
 PY_GPU = os.path.join(LAB, "venv-gpu", "Scripts", "python.exe")
-ENGINE_ARGS = ("--headless --avatar avatar5 --mouth_detail 1.8 --mouth_colour 0.9 --mouth_smooth 0.12 --deflicker 1 " + os.environ.get("PRAEW_ENGINE_EXTRA", "")).strip()   # extra: tests only (e.g. --audio_device none)
+ENGINE_ARGS = ("--headless --avatar avatar6 --mouth_detail 2.4 --mouth_colour 0.9 --audio_smooth 0.45 --deflicker 1 " + os.environ.get("PRAEW_ENGINE_EXTRA", "")).strip()   # extra: tests only (e.g. --audio_device none)
 SET_P = os.path.join(HERE, "app_settings.json"); PIN_P = os.path.join(LIVE, "pinned.json")
 BG_DIR = os.path.join(LAB, "praew", "bg_lib")
 LOG_P = os.path.join(HERE, "logs", "app.log"); os.makedirs(os.path.dirname(LOG_P), exist_ok=True)
@@ -166,6 +166,20 @@ def vcam_watch():   # the feeder can die (e.g. MemoryError while the engine load
             if p is not None: log("vcam feeder exited with", p.returncode, "- restarting"); procs.pop("vcam", None)
             start_vcam()
         time.sleep(10)
+# 2026-11-28: comments from the TikTok LIVE Studio window (on-screen text, read-only). The TikTokLive sign server now refuses
+# without a key and Lucky wants no extra steps; the reader idles until LIVE Studio is open. Off with --no_ocr.
+OCR = os.path.join(LIVE, "ocr_reader.py"); PY_OCR = os.path.join(LIVE, "venv-ocr", "Scripts", "python.exe")
+def ocr_watch():
+    if "--no_ocr" in sys.argv or not (os.path.isfile(OCR) and os.path.isfile(PY_OCR)): return
+    while True:
+        p = procs.get("ocr")
+        if p is None or p.poll() is not None:
+            if p is not None: log("comment reader exited with", p.returncode, "- restarting")
+            out = open(os.path.join(HERE, "logs", "ocr.log"), "a", encoding="utf-8")
+            procs["ocr"] = subprocess.Popen([PY_OCR, OCR], cwd=LIVE, env=dict(ENV, OMP_THREAD_LIMIT="1"), stdout=out, stderr=subprocess.STDOUT,
+                                            creationflags=0x08000000 | 0x00004000)   # no window, below-normal priority
+            log("started comment reader (LIVE Studio screen) pid", procs["ocr"].pid)
+        time.sleep(15)
 def vcam_state():
     p = procs.get("vcam")
     if p is None: return ("ส่งภาพอยู่" if time.time() - out_frame["t"] < 3 else "รอภาพจากหน้าต่าง") if VC["ext"] else "ไม่ได้เปิด"
@@ -315,7 +329,7 @@ def shutdown_all(why):
     try:
         r = subprocess.run(["wmic", "process", "where", "name='python.exe'", "get", "ProcessId,CommandLine", "/format:csv"], capture_output=True, text=True, timeout=10)
         for l in (r.stdout or "").splitlines():
-            if any(k in l for k in ("voxcpm_server.py", "live_engine.py", "longlive.py", "tiktok_bridge.py", "vcam_feeder.py", "vachana_server.py")) and "presenter-lab" in l:
+            if any(k in l for k in ("voxcpm_server.py", "live_engine.py", "longlive.py", "tiktok_bridge.py", "vcam_feeder.py", "vachana_server.py", "ocr_reader.py")) and "presenter-lab" in l:
                 pid = l.rsplit(",", 1)[1].strip()
                 if pid.isdigit(): subprocess.run(["taskkill", "/PID", pid, "/F"], capture_output=True); log("stopped leftover", pid, l[:120])
     except Exception as e: log("leftover cleanup failed", e)
@@ -524,5 +538,5 @@ if __name__ == "__main__":
     log("praew one-window app on http://127.0.0.1:%d/" % PORT)
     threading.Thread(target=start_supervisor, daemon=True).start()
     if "--no_web_bridge" not in sys.argv: threading.Thread(target=start_web_bridge, daemon=True).start()
-    for fn in (hb_watch, pin_refresher, vcam_watch, refresher, boost_window, frame_watch, praew_reader, composer, audio_guard): threading.Thread(target=fn, daemon=True).start()
+    for fn in (hb_watch, pin_refresher, vcam_watch, refresher, boost_window, frame_watch, praew_reader, composer, audio_guard, ocr_watch): threading.Thread(target=fn, daemon=True).start()
     srv.serve_forever()
