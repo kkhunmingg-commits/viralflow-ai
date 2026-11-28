@@ -15,7 +15,7 @@ PORT = 8790
 SUP = "http://127.0.0.1:8760"; ENGINE = "http://127.0.0.1:8775"; MJPEG = ("127.0.0.1", 8776)
 PY_TT = os.path.join(LIVE, "venv-tiktok", "Scripts", "python.exe")
 PY_GPU = os.path.join(LAB, "venv-gpu", "Scripts", "python.exe")
-ENGINE_ARGS = ("--headless --avatar avatar6 --mouth_detail 2.4 --mouth_colour 0.9 --audio_smooth 0.45 --deflicker 1 " + os.environ.get("PRAEW_ENGINE_EXTRA", "")).strip()   # extra: tests only (e.g. --audio_device none)
+ENGINE_ARGS = ("--headless --avatar avatar6 --mouth_detail 2.4 --mouth_colour 0.9 --audio_smooth 0.45 --deflicker 1 --blend_in 5 --blend_out 8 " + os.environ.get("PRAEW_ENGINE_EXTRA", "")).strip()   # extra: tests only (e.g. --audio_device none)
 SET_P = os.path.join(HERE, "app_settings.json"); PIN_P = os.path.join(LIVE, "pinned.json")
 BG_DIR = os.path.join(LAB, "praew", "bg_lib")
 LOG_P = os.path.join(HERE, "logs", "app.log"); os.makedirs(os.path.dirname(LOG_P), exist_ok=True)
@@ -129,7 +129,9 @@ def composer():
             if n == last or jpg is None: continue
             last = n
             with ovl_lock: pm, inv, ot, win = OVL["pm"], OVL["inv"], OVL["t"], OVL["win"]
-            if pm is None or time.time() - ot > 2.0: continue          # page not in full-frame mode / closed: page frames are used
+            # 2026-11-29: keep composing with the last graphics layer while the app window is alive (after an engine restart the page
+            # took up to a minute to send a fresh layer and the camera fell back to the slower page frames = stutter)
+            if pm is None or (time.time() - ot > 2.0 and not (time.time() - hb["last"] < 10 and time.time() - ot < 300)): continue
             f = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
             if f is None: continue
             if f.shape[:2] != (1280, 720): f = cv2.resize(f, (720, 1280), interpolation=cv2.INTER_AREA)
