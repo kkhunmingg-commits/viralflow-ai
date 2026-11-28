@@ -101,6 +101,47 @@ def praew_reader():   # keep the engine's latest frame here; the page fetches si
         time.sleep(2)
 out_frame = {"jpg": None, "n": 0, "t": 0.0}; out_cv = threading.Condition()
 
+# 2026-11-28 (stutter, step 2): compose the camera picture HERE instead of in the page. The page only sends its graphics layer
+# (transparent PNG/WebP, ~10x a second); every engine frame is laid under the latest graphics and goes to the camera at the
+# engine's own steady 25 fps. Hiccups of the browser (encode, garbage collection, UI) can no longer delay or skip Praew's frames.
+try:
+    import numpy as np, cv2
+    cv2.setNumThreads(2)
+except Exception:
+    np = cv2 = None
+OVL = {"pm": None, "inv": None, "t": 0.0, "win": None}; ovl_lock = threading.Lock()
+def set_overlay(raw, win):
+    if cv2 is None: return False
+    a = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_UNCHANGED)
+    if a is None or a.ndim != 3 or a.shape[2] != 4: return False
+    if a.shape[:2] != (1280, 720): a = cv2.resize(a, (720, 1280), interpolation=cv2.INTER_AREA)
+    al = cv2.merge([a[:, :, 3]] * 3)
+    pm = cv2.multiply(a[:, :, :3], al, scale=1 / 255.0)          # exported canvas images carry straight alpha
+    with ovl_lock: OVL.update(pm=pm, inv=255 - al, t=time.time(), win=win)
+    return True
+def composer():
+    last = -1
+    while True:
+        try:
+            with praew_cv:
+                praew_cv.wait_for(lambda: praew_frame["n"] != last, timeout=0.5)
+                jpg, n = praew_frame["jpg"], praew_frame["n"]
+            if n == last or jpg is None: continue
+            last = n
+            with ovl_lock: pm, inv, ot, win = OVL["pm"], OVL["inv"], OVL["t"], OVL["win"]
+            if pm is None or time.time() - ot > 2.0: continue          # page not in full-frame mode / closed: page frames are used
+            f = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
+            if f is None: continue
+            if f.shape[:2] != (1280, 720): f = cv2.resize(f, (720, 1280), interpolation=cv2.INTER_AREA)
+            ok, enc = cv2.imencode(".jpg", cv2.add(cv2.multiply(f, inv, scale=1 / 255.0), pm), [cv2.IMWRITE_JPEG_QUALITY, 85])
+            if not ok: continue
+            with out_cv:
+                out_frame["win"] = "compose:" + str(win); out_frame["jpg"] = enc.tobytes(); out_frame["n"] += 1; out_frame["t"] = time.time(); out_cv.notify_all()
+            FSTAT["out"].append((time.time(), n))
+        except Exception as e:
+            log("composer: %s" % e); time.sleep(1)
+def composing(): return str(out_frame.get("win") or "").startswith("compose:") and time.time() - out_frame["t"] < 0.5
+
 # ---------------------------------------------------------------- processes (all hidden)
 procs = {}
 VCAM = os.path.join(LIVE, "vcam_feeder.py")
@@ -402,8 +443,18 @@ class H(BaseHTTPRequestHandler):
         p = self.path
         if p == "/api/frame" and raw[:23] == b"data:image/jpeg;base64,":
             import base64; raw = base64.b64decode(raw[23:])
+        if p == "/api/overlay":   # graphics layer for the server-side composer (see composer())
+            win = self.headers.get("X-Win") or ""
+            if OVL["win"] not in (None, win) and time.time() - OVL["t"] < 0.5: return self._json({"ok": False, "error": "another window feeds the camera"})
+            i = raw.find(b";base64,")
+            if raw[:11] == b"data:image/" and i > 0:
+                import base64; raw = base64.b64decode(raw[i + 8:])
+            try: ok = set_overlay(raw, win)
+            except Exception as e: ok = False; log("overlay: %s" % e)
+            return self._json({"ok": ok, "composing": composing()})
         if p == "/api/frame":
             win = self.headers.get("X-Win") or ""   # two open copies of the page: only one feeds the camera
+            if composing(): return self._json({"ok": True, "composing": True})
             if out_frame.get("win") not in (None, win) and time.time() - out_frame["t"] < 0.3: return self._json({"ok": False, "error": "another window feeds the camera"})
             if raw[:2] == b"\xff\xd8":
                 with out_cv:
@@ -444,5 +495,5 @@ if __name__ == "__main__":
     log("praew one-window app on http://127.0.0.1:%d/" % PORT)
     threading.Thread(target=start_supervisor, daemon=True).start()
     if "--no_web_bridge" not in sys.argv: threading.Thread(target=start_web_bridge, daemon=True).start()
-    for fn in (hb_watch, pin_refresher, vcam_watch, refresher, boost_window, frame_watch, praew_reader): threading.Thread(target=fn, daemon=True).start()
+    for fn in (hb_watch, pin_refresher, vcam_watch, refresher, boost_window, frame_watch, praew_reader, composer): threading.Thread(target=fn, daemon=True).start()
     srv.serve_forever()
