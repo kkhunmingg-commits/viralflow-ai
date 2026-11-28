@@ -1,0 +1,448 @@
+# Praew LIVE - one-window app server (2026-11-27). Pure standard library (runs with live\venv-tiktok python).
+#   http://127.0.0.1:8790/   the one window (opened by เปิดแพรวไลฟ์.cmd as a Chrome app window)
+# Left = the 9:16 broadcast canvas (Praew keyed out of the green avatar + promo banner, price, feature icons, product images,
+# comment bubble). Right = comments, stats, product picker, start/stop. No other window: the engine runs --headless and its
+# picture comes in through /stream.mjpg (same-origin proxy of the engine's MJPEG so the page can key it with WebGL).
+# The supervisor (live\supervisor.py) still runs every part; this server starts it hidden if it is not running.
+# All files stay on D:. Closing the window stops everything after 40 s without a heartbeat (re-open within 40 s = nothing stops).
+import os, sys, json, time, threading, subprocess, urllib.request, collections, re, mimetypes, socket
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+HERE = os.path.dirname(os.path.abspath(__file__))
+LIVE = r"D:\ViralFlowAI\workspace\presenter-lab\live"; LAB = os.path.dirname(LIVE)
+sys.path.insert(0, LIVE)
+import sales   # product list (read only here)
+PORT = 8790
+SUP = "http://127.0.0.1:8760"; ENGINE = "http://127.0.0.1:8775"; MJPEG = ("127.0.0.1", 8776)
+PY_TT = os.path.join(LIVE, "venv-tiktok", "Scripts", "python.exe")
+PY_GPU = os.path.join(LAB, "venv-gpu", "Scripts", "python.exe")
+ENGINE_ARGS = ("--headless --avatar avatar5 --mouth_detail 1.8 --mouth_colour 0.9 --mouth_smooth 0.12 --deflicker 1 " + os.environ.get("PRAEW_ENGINE_EXTRA", "")).strip()   # extra: tests only (e.g. --audio_device none)
+SET_P = os.path.join(HERE, "app_settings.json"); PIN_P = os.path.join(LIVE, "pinned.json")
+BG_DIR = os.path.join(LAB, "praew", "bg_lib")
+LOG_P = os.path.join(HERE, "logs", "app.log"); os.makedirs(os.path.dirname(LOG_P), exist_ok=True)
+ENV = dict(os.environ, TEMP=r"D:\ViralFlowAI\tmp", TMP=r"D:\ViralFlowAI\tmp", PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1")
+
+def log(*a):
+    s = time.strftime("%Y-%m-%d %H:%M:%S ") + " ".join(str(x) for x in a)
+    print(s, flush=True)
+    with open(LOG_P, "a", encoding="utf-8") as f: f.write(s + "\n")
+
+def http(url, body=None, timeout=3):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data, {"Content-Type": "application/json"} if data is not None else {})
+    return json.loads(urllib.request.urlopen(req, timeout=timeout).read() or b"{}")
+
+DEFAULT_SET = {"headline": "ลดพิเศษเฉพาะในไลฟ์", "subline": "", "theme": "shop", "deco": "sale", "badge_ship": False, "badge_cod": False, "praew_size": 0.56,
+               "rotate_s": 6, "show_price": False, "bg_rotate": False, "accent": "#ff2d55"}
+def settings():
+    try: return {**DEFAULT_SET, **json.load(open(SET_P, encoding="utf-8"))}
+    except Exception: return dict(DEFAULT_SET)
+def save_settings(d):
+    s = settings()
+    for k, v in d.items():
+        if k in ("headline", "subline") and isinstance(v, str): s[k] = v.strip()[:60]
+        elif k == "theme" and isinstance(v, str) and re.fullmatch(r"[a-z]{2,20}", v) and os.path.exists(os.path.join(BG_DIR, v + ".png")): s[k] = v
+        elif k == "praew_size": s[k] = max(0.4, min(0.75, float(v)))
+        elif k == "rotate_s": s[k] = max(3, min(20, int(v)))
+        elif k in ("show_price", "bg_rotate", "badge_ship", "badge_cod"): s[k] = bool(v)
+        elif k == "deco" and v in ("sale", "halloween", "xmas", "newyear", "none"): s[k] = v
+        elif k == "accent" and isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v): s[k] = v
+    json.dump(s, open(SET_P, "w", encoding="utf-8"), ensure_ascii=False, indent=1); return s
+
+# ---------------------------------------------------------------- comment feed + stats (tapped from tiktok_bridge.py)
+feed = collections.deque(maxlen=80); feed_lock = threading.Lock(); seq = [0]
+stats = {"viewers": 0, "likes": 0, "comments": 0, "hands": 0, "follows": 0, "gifts": 0, "shares": 0, "since": time.time()}
+def add_feed(ev):
+    t = ev.get("type")
+    if t == "viewers": stats["viewers"] = int(ev.get("count") or 0); return
+    if t == "likes_total": stats["likes"] = max(stats["likes"], int(ev.get("count") or 0)); return
+    if t == "comment":
+        stats["comments"] += 1
+        if sales.HANDS.match(ev.get("text", "") or ""): stats["hands"] += 1
+    elif t == "follow": stats["follows"] += 1
+    elif t == "gift": stats["gifts"] += int(ev.get("count") or 1)
+    elif t == "share": stats["shares"] += 1
+    elif t == "like" and not stats.get("_likes_from_total"): stats["likes"] += int(ev.get("count") or 0)
+    if t not in ("comment", "follow", "gift", "share", "join", "test"): return
+    with feed_lock:
+        seq[0] += 1
+        feed.append({"id": seq[0], "t": time.strftime("%H:%M:%S"), "type": t, "user": str(ev.get("user") or "")[:24], "text": str(ev.get("text") or "")[:200]})
+
+IMG_CACHE = {}
+praew_frame = {"jpg": None, "n": 0, "t": 0.0}; praew_cv = threading.Condition(); praew_served = {}
+# frame timing (2026-11-28 stutter work): engine frame arrivals, camera frame arrivals + which engine frame each one showed
+FSTAT = {"eng": collections.deque(maxlen=6000), "out": collections.deque(maxlen=6000)}
+def frame_stats(window=120.0):
+    now = time.time()
+    def iv(ts): ts = [t for t in ts if now - t <= window]; return [round((b - a) * 1000) for a, b in zip(ts, ts[1:])]
+    eng = iv(FSTAT["eng"]); outs = [(t, n) for t, n in FSTAT["out"] if now - t <= window]
+    out_iv = [round((b[0] - a[0]) * 1000) for a, b in zip(outs, outs[1:])]
+    steps = [b[1] - a[1] for a, b in zip(outs, outs[1:])]
+    def summ(v):
+        if not v: return {}
+        s = sorted(v); return {"n": len(v), "median_ms": s[len(s) // 2], "p99_ms": s[int(len(s) * 0.99) - 1], "max_ms": s[-1], "over60": sum(x > 60 for x in v), "over100": sum(x > 100 for x in v)}
+    return {"window_s": window, "engine": summ(eng), "camera": summ(out_iv), "praew_repeat": sum(x == 0 for x in steps), "praew_skip": sum(x > 1 for x in steps), "praew_steps": len(steps)}
+def praew_reader():   # keep the engine's latest frame here; the page fetches single JPEGs (an MJPEG <img> grew the page memory until it crashed)
+    while True:
+        try:
+            s = socket.create_connection(MJPEG, timeout=3); s.sendall(b"GET /stream.mjpg HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n"); s.settimeout(10)
+            buf = b""
+            while True:
+                d = s.recv(262144)
+                if not d: break
+                buf += d
+                a = buf.find(b"\xff\xd8"); b = buf.find(b"\xff\xd9", a + 2) if a >= 0 else -1
+                while a >= 0 and b >= 0:
+                    with praew_cv:
+                        praew_frame["jpg"] = buf[a:b + 2]; praew_frame["n"] += 1; praew_frame["t"] = time.time(); praew_cv.notify_all()
+                    FSTAT["eng"].append(time.time())
+                    buf = buf[b + 2:]; a = buf.find(b"\xff\xd8"); b = buf.find(b"\xff\xd9", a + 2) if a >= 0 else -1
+                if len(buf) > 4_000_000: buf = b""
+        except Exception: pass
+        time.sleep(2)
+out_frame = {"jpg": None, "n": 0, "t": 0.0}; out_cv = threading.Condition()
+
+# ---------------------------------------------------------------- processes (all hidden)
+procs = {}
+VCAM = os.path.join(LIVE, "vcam_feeder.py")
+def start_vcam():   # composed picture -> "OBS Virtual Camera" (no OBS, no window). LIVE Studio picks that camera.
+    if not os.path.isfile(VCAM) or "--no_vcam" in sys.argv: return
+    try:
+        r = subprocess.run(["wmic", "process", "where", "name='python.exe'", "get", "CommandLine"], capture_output=True, text=True, timeout=8)
+        for l in (r.stdout or "").splitlines():
+            if "vcam_feeder.py" in l and "8790/out.mjpg" not in l: log("another vcam_feeder is running (not ours):", l.strip()[:160])
+            if "8790/out.mjpg" in l: VC["ext"] = True; return
+    except Exception: pass
+    VC["ext"] = False
+    out = open(os.path.join(HERE, "logs", "vcam.log"), "a", encoding="utf-8")
+    procs["vcam"] = subprocess.Popen([PY_GPU, VCAM, "--src", "http://127.0.0.1:%d/out.mjpg" % PORT, "--fps", "25"], cwd=LIVE, env=ENV,
+                                     stdout=out, stderr=subprocess.STDOUT, creationflags=0x08000000)
+    log("started vcam feeder pid", procs["vcam"].pid)
+VC = {"ext": False}
+def vcam_watch():   # the feeder can die (e.g. MemoryError while the engine loads and RAM is short): start it again
+    while True:
+        p = procs.get("vcam")
+        if p is None or p.poll() is not None:
+            if p is not None: log("vcam feeder exited with", p.returncode, "- restarting"); procs.pop("vcam", None)
+            start_vcam()
+        time.sleep(10)
+def vcam_state():
+    p = procs.get("vcam")
+    if p is None: return ("ส่งภาพอยู่" if time.time() - out_frame["t"] < 3 else "รอภาพจากหน้าต่าง") if VC["ext"] else "ไม่ได้เปิด"
+    if p.poll() is not None: return "หยุด (ดู logs\\vcam.log)"
+    return "ส่งภาพอยู่" if time.time() - out_frame["t"] < 3 else "รอภาพจากหน้าต่าง"
+def up(url):
+    try: http(url, timeout=1.5); return True
+    except Exception: return False
+def start_supervisor():
+    if up(SUP + "/api/status"): return
+    out = open(os.path.join(LIVE, "logs", "supervisor_stdout.log"), "a", encoding="utf-8")
+    procs["supervisor"] = subprocess.Popen([PY_TT, os.path.join(LIVE, "supervisor.py"), f"--engine_args={ENGINE_ARGS}"], cwd=LIVE, env=ENV,
+                                           stdout=out, stderr=subprocess.STDOUT, creationflags=0x08000000)
+    log("started supervisor pid", procs["supervisor"].pid, "engine args:", ENGINE_ARGS)
+    for _ in range(40):
+        if up(SUP + "/api/status"): return
+        time.sleep(0.5)
+def bridge_running():
+    try:
+        r = subprocess.run(["wmic", "process", "where", "name='python.exe'", "get", "CommandLine"], capture_output=True, text=True, timeout=8)
+        return "praew_bridge.py" in (r.stdout or "")
+    except Exception: return False
+def start_web_bridge():   # the ViralFlow website / Chrome-extension bridge (was the "Praew Live Bridge" scheduled task)
+    if bridge_running(): return
+    out = open(os.path.join(LIVE, "logs", "bridge_stdout.log"), "a", encoding="utf-8")
+    procs["web_bridge"] = subprocess.Popen([PY_GPU, os.path.join(LIVE, "bridge", "praew_bridge.py")], cwd=os.path.join(LIVE, "bridge"), env=ENV,
+                                           stdout=out, stderr=subprocess.STDOUT, creationflags=0x08000000)
+    log("started web bridge pid", procs["web_bridge"].pid)
+
+def status():
+    st = {"supervisor": False, "parts": {}, "engine": {}}
+    try:
+        s = http(SUP + "/api/status", timeout=2); st.update(supervisor=True, parts={k: v.get("state") for k, v in s.get("parts", {}).items()},
+                                                      engine=s.get("engine") or {}, tiktok_username=s.get("tiktok_username", ""),
+                                                      engine_choice=s.get("engine_choice"), disk=s.get("disk_free_gb"), guard=(s.get("guard") or {}))
+    except Exception: pass
+    return st
+
+# ---------------------------------------------------------------- products for the canvas
+def raw_prices():   # sales.py blanks prices while say_price is off; the screen may still show the list price if Lucky turns it on
+    out = {}
+    for f in (sales.P_WEB, sales.P_LOCAL):
+        try:
+            d = json.load(open(f, encoding="utf-8")); items = d.get("products", []) if isinstance(d, dict) else d
+            for q in items: out[str(q.get("name", "")).strip()[:120]] = re.sub(r"\s*\([^)]*\)", "", str(q.get("price") or "")).strip()
+        except Exception: pass
+    return out
+def product_view(p, i, n, rp=None):
+    img = f"/pimg?i={i}&k={abs(hash(p.get('image_url') or p.get('image') or ''))%10**8}" if (p.get("image_url") or (p.get("image") and os.path.isfile(p["image"]))) else ""
+    return {"i": i, "n": n, "name": p["name"], "short": p.get("short", ""), "price": sales.price_plain(p) or (rp or {}).get(p["name"], ""), "promo": p.get("promo") if sales.promo_active(p) else "",
+            "promo_end": sales.promo_end_ts(p), "facts": p.get("facts", [])[:5], "shipping": p.get("shipping") or sales.cfg().get("shipping", ""),
+            "cod": p.get("cod") or sales.cfg().get("cod", ""), "where": p.get("where", ""), "img": img}
+def products_state():
+    ps = sales.products(); rp = raw_prices(); out = [product_view(p, i, len(ps), rp) for i, p in enumerate(ps)]
+    spot = None
+    s = CACHE.get("engine_spot")   # the engine's own spotlight (what Praew is talking about), refreshed in the background
+    if s: spot = next((o["i"] for o in out if o["name"] == s), None)
+    pin = None
+    try: pin = json.load(open(PIN_P, encoding="utf-8")).get("name") if os.path.exists(PIN_P) else None
+    except Exception: pass
+    if pin is not None:
+        spot = next((o["i"] for o in out if o["name"] == pin), spot)
+    return {"products": out, "spot": spot if spot is not None else (0 if out else None), "pinned": pin,
+            "ai_label": sales.cfg().get("ai_label", ""), "cart": sales.cfg().get("cart", "")}
+CACHE = {"status": {"supervisor": False, "parts": {}, "engine": {}}, "engine_spot": None}
+def commit_free_gb():   # free commit memory (RAM + pagefile) — when it runs out Windows freezes (2026-11-28)
+    import ctypes
+    class M(ctypes.Structure):
+        _fields_ = [("l", ctypes.c_ulong), ("load", ctypes.c_ulong), ("tp", ctypes.c_ulonglong), ("ap", ctypes.c_ulonglong), ("tf", ctypes.c_ulonglong),
+                    ("af", ctypes.c_ulonglong), ("tv", ctypes.c_ulonglong), ("av", ctypes.c_ulonglong), ("ae", ctypes.c_ulonglong)]
+    m = M(); m.l = ctypes.sizeof(M); ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)); return round(m.af / 2**30, 1)
+MEM = {"free_gb": None, "warned": 0.0}
+def refresher():   # slow local calls (refused ports take ~1-2 s on Windows) never block the page or the launcher
+    while True:
+        st = status(); CACHE["status"] = st
+        try:
+            MEM["free_gb"] = commit_free_gb()
+            if MEM["free_gb"] < 3 and time.time() - MEM["warned"] > 60:
+                MEM["warned"] = time.time(); log("WARNING free commit memory only", MEM["free_gb"], "GB - close other programs (Chrome tabs, ChatGPT, LINE) or the PC may freeze")
+        except Exception: pass
+        if st.get("parts", {}).get("engine") == "running" and (st.get("engine") or {}).get("overlay"):
+            try: http(SUP + "/api/control", {"action": "overlay_off"}, timeout=3); log("engine comment overlay switched off (the app draws its own)")
+            except Exception: pass
+        if st.get("parts", {}).get("engine") == "running":
+            try: CACHE["engine_spot"] = (http("http://127.0.0.1:%d/state" % int(sales.cfg().get("overlay_port", 8781)), timeout=2).get("product") or {}).get("name")
+            except Exception: pass
+        else: CACHE["engine_spot"] = None
+        time.sleep(1)
+def pin_product(i):
+    ps = sales.products()
+    if i is None or i < 0:
+        if os.path.exists(PIN_P): os.replace(PIN_P, PIN_P + ".off")
+        return None
+    p = ps[i]; tmp = PIN_P + ".tmp"
+    json.dump({"name": p["name"], "price": "", "image": p.get("image_url", ""), "at": time.time(), "by": "one-window app"}, open(tmp, "w", encoding="utf-8"), ensure_ascii=False)
+    os.replace(tmp, PIN_P); return p["name"]
+def pin_refresher():   # sales.py drops a pin older than 45 min: keep the app's choice fresh
+    while True:
+        time.sleep(600)
+        try:
+            d = json.load(open(PIN_P, encoding="utf-8"))
+            if d.get("by") == "one-window app": d["at"] = time.time(); json.dump(d, open(PIN_P, "w", encoding="utf-8"), ensure_ascii=False)
+        except Exception: pass
+
+# ---------------------------------------------------------------- window heartbeat: close the window -> stop everything
+hb = {"last": 0.0, "seen": False}
+def shutdown_all(why):
+    log("shutdown:", why)
+    try: http(SUP + "/api/shutdown", {}, timeout=30)
+    except Exception: pass
+    for _ in range(90):   # the supervisor stops its parts itself; give it time (the engine may mux a recording)
+        if not up(SUP + "/api/status"): break
+        time.sleep(1)
+    for n, p in procs.items():
+        if p.poll() is None: p.kill(); log("killed", n)
+    subprocess.run(["taskkill", "/IM", "llama-server.exe", "/F"], capture_output=True)
+    # 2026-11-27: a voice-6 server left behind kept ~6 GB of VRAM and made the next Wan job 30x slower: stop any Praew part still running
+    try:
+        r = subprocess.run(["wmic", "process", "where", "name='python.exe'", "get", "ProcessId,CommandLine", "/format:csv"], capture_output=True, text=True, timeout=10)
+        for l in (r.stdout or "").splitlines():
+            if any(k in l for k in ("voxcpm_server.py", "live_engine.py", "longlive.py", "tiktok_bridge.py", "vcam_feeder.py", "vachana_server.py")) and "presenter-lab" in l:
+                pid = l.rsplit(",", 1)[1].strip()
+                if pid.isdigit(): subprocess.run(["taskkill", "/PID", pid, "/F"], capture_output=True); log("stopped leftover", pid, l[:120])
+    except Exception as e: log("leftover cleanup failed", e)
+    os._exit(0)
+def app_window_open():   # the Chrome app window (own profile on D:) is still running
+    try:
+        r = subprocess.run(["wmic", "process", "where", "name='chrome.exe'", "get", "CommandLine"], capture_output=True, text=True, timeout=8)
+        return "one-window\\chrome-profile" in (r.stdout or "")
+    except Exception: return True
+LOWER_LLAMA = "--lower_llama" in sys.argv
+def boost_window():   # the app window renders the camera picture: keep it ahead of llama-server (CPU-heavy with llama_ngl 12)
+    import ctypes
+    k = ctypes.windll.kernel32
+    while True:
+        try:
+            r = subprocess.run(["wmic", "process", "where", "name='chrome.exe'", "get", "ProcessId,CommandLine", "/format:csv"], capture_output=True, text=True, timeout=10)
+            for l in (r.stdout or "").splitlines():
+                if "one-window\\chrome-profile" in l:
+                    pid = int(l.rsplit(",", 1)[1]); h = k.OpenProcess(0x0200 | 0x0400, False, pid)   # SET_INFORMATION | QUERY_INFORMATION
+                    if h: k.SetPriorityClass(h, 0x8000); k.CloseHandle(h)                          # ABOVE_NORMAL_PRIORITY_CLASS
+            # the Praew engine (picture + lip-sync) and the camera feeder also go above llama so the picture never waits (2026-11-28 stutter)
+            r = subprocess.run(["wmic", "process", "where", "name='python.exe'", "get", "ProcessId,CommandLine", "/format:csv"], capture_output=True, text=True, timeout=10)
+            for l in (r.stdout or "").splitlines():
+                if ("live_engine.py" in l or "vcam_feeder.py" in l) and l.rsplit(",", 1)[-1].strip().isdigit():
+                    h = k.OpenProcess(0x0200 | 0x0400, False, int(l.rsplit(",", 1)[1]))
+                    if h: k.SetPriorityClass(h, 0x8000); k.CloseHandle(h)
+            r = subprocess.run(["wmic", "process", "where", "name='llama-server.exe'", "get", "ProcessId", "/format:csv"], capture_output=True, text=True, timeout=10)
+            for l in (r.stdout or "").splitlines()[1:]:
+                if l.strip() and l.rsplit(",", 1)[1].strip().isdigit():
+                    h = k.OpenProcess(0x0200 | 0x0400, False, int(l.rsplit(",", 1)[1]));
+                    if h: k.SetPriorityClass(h, 0x4000 if LOWER_LLAMA else 0x20); k.CloseHandle(h)   # BELOW_NORMAL only if asked: it made replies ~2x slower in the test
+        except Exception: pass
+        time.sleep(30)
+CHROME = next((p for p in (r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe") if os.path.isfile(p)), None)
+PROFILE = os.path.join(HERE, "chrome-profile")
+def open_window():
+    if not CHROME: return
+    subprocess.Popen([CHROME, "--app=http://127.0.0.1:%d/" % PORT, f"--user-data-dir={PROFILE}", f"--disk-cache-dir={PROFILE}\\cache", "--window-position=0,0",
+                      "--window-size=1560,1040", "--no-first-run", "--no-default-browser-check", "--disable-background-timer-throttling",
+                      "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-features=CalculateNativeWinOcclusion,Translate"])
+def frame_watch():
+    if os.environ.get("PRAEW_NO_FRAME_WATCH"): return   # tests only
+    # 2026-11-28: the page died once with "Aw, Snap! Out of Memory" (RAM was nearly full) and the camera froze: reopen it
+    while True:
+        time.sleep(5)
+        if out_frame["n"] > 50 and time.time() - out_frame["t"] > 12 and app_window_open():
+            log("no camera frames for 12 s although the window is open (page crashed?): reopening the window")
+            try:
+                r = subprocess.run(["wmic", "process", "where", "name='chrome.exe'", "get", "ProcessId,CommandLine", "/format:csv"], capture_output=True, text=True, timeout=10)
+                for l in (r.stdout or "").splitlines():
+                    if "one-window\\chrome-profile" in l and "--type=" not in l:
+                        subprocess.run(["taskkill", "/PID", l.rsplit(",", 1)[1].strip(), "/T", "/F"], capture_output=True)
+                time.sleep(3)
+                for f in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
+                    try: os.remove(os.path.join(PROFILE, f))
+                    except OSError: pass
+                hb["last"] = time.time(); open_window(); out_frame["t"] = time.time()   # give it time to load
+            except Exception as e: log("window reopen failed", e)
+            time.sleep(20)
+def hb_watch():
+    while True:
+        time.sleep(5)
+        if hb["seen"] and time.time() - hb["last"] > 60 and not app_window_open(): shutdown_all("window closed (no heartbeat 60 s, no app window)")
+
+# ---------------------------------------------------------------- HTTP
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.0"
+    def _send(self, code, ctype, b, cache="no-store"):
+        self.send_response(code); self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(b))); self.send_header("Cache-Control", cache)
+        self.end_headers(); self.wfile.write(b)
+    def _json(self, o, code=200): self._send(code, "application/json; charset=utf-8", json.dumps(o, ensure_ascii=False).encode())
+    def do_GET(self):
+        p = self.path.split("?")[0]
+        try:
+            if p in ("/", "/index.html"): return self._send(200, "text/html; charset=utf-8", open(os.path.join(HERE, "app.html"), "rb").read())
+            if p == "/canvas": return self._send(200, "text/html; charset=utf-8", open(os.path.join(HERE, "app.html"), "rb").read())
+            if p == "/api/state":
+                hb["last"] = time.time(); hb["seen"] = True
+                after = int((self.path.split("after=")[1:] or ["0"])[0].split("&")[0] or 0)
+                with feed_lock: f = [e for e in feed if e["id"] > after]
+                return self._json({"status": CACHE["status"], "feed": f, "stats": stats, "settings": settings(), **products_state(), "ver": int(os.path.getmtime(os.path.join(HERE, "app.html"))), "vcam": vcam_state(), "mem_free_gb": MEM["free_gb"], "out_n": out_frame["n"], "themes": sorted(x[:-4] for x in os.listdir(BG_DIR) if x.endswith(".png"))})
+            if p.startswith("/bg/"):
+                n = os.path.basename(p)[:-4] if p.endswith(".png") else ""
+                f = os.path.join(BG_DIR, n + ".png")
+                if re.fullmatch(r"[a-z]{2,20}", n) and os.path.isfile(f): return self._send(200, "image/png", open(f, "rb").read(), "max-age=3600")
+                return self._send(404, "text/plain", b"no")
+            if p == "/pimg":
+                i = int(self.path.split("i=")[1].split("&")[0]); pr = sales.products()[i]
+                if pr.get("image") and os.path.isfile(pr["image"]):
+                    return self._send(200, mimetypes.guess_type(pr["image"])[0] or "image/jpeg", open(pr["image"], "rb").read(), "max-age=600")
+                u = pr.get("image_url") or ""
+                if u.startswith("https://"):   # TikTok CDN image, fetched here so the page canvas stays same-origin (camera output)
+                    if u not in IMG_CACHE:
+                        req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
+                        with urllib.request.urlopen(req, timeout=10) as r: IMG_CACHE[u] = (r.headers.get("Content-Type") or "image/jpeg", r.read(8_000_000))
+                    ct, b = IMG_CACHE[u]; return self._send(200, ct, b, "max-age=600")
+                return self._send(404, "text/plain", b"no")
+            if p == "/stream.mjpg": return self._mjpeg()
+            if p == "/out.mjpg": return self._out()
+            if p == "/api/framestats": return self._json(frame_stats())
+            if p == "/praew.jpg":   # ?win=<id>: wait (max 120 ms) for the next engine frame this window has not drawn yet: each frame once, in order
+                q = dict(x.split("=", 1) for x in (self.path.split("?", 1) + [""])[1].split("&") if "=" in x); win = q.get("win", "")
+                with praew_cv:
+                    praew_cv.wait_for(lambda: praew_frame["n"] > praew_served.get(win, -1), timeout=0.12)
+                    b = praew_frame["jpg"] if time.time() - praew_frame["t"] < 3 else None; praew_served[win] = praew_frame["n"]
+                return self._send(200, "image/jpeg", b) if b else self._send(204, "text/plain", b"")
+            if p == "/out.jpg":
+                with out_cv: b = out_frame["jpg"]
+                return self._send(200, "image/jpeg", b) if b else self._send(503, "text/plain", b"no frame yet")
+            if p == "/praew_still.jpg":   # what the canvas shows while the engine is off (first green frame)
+                for f in (os.path.join(LAB, "praew", "avatar3b", "src", "00000.png"), os.path.join(LAB, "praew", "avatar3b_bg_green", "src", "00000.jpg")):
+                    if os.path.isfile(f): return self._send(200, mimetypes.guess_type(f)[0] or "image/jpeg", open(f, "rb").read(), "max-age=60")
+                return self._send(404, "text/plain", b"no")
+            return self._send(404, "text/plain", b"not found")
+        except (BrokenPipeError, ConnectionResetError): pass
+        except Exception as e:
+            try: self._send(500, "text/plain", repr(e).encode())
+            except Exception: pass
+    def _mjpeg(self):   # relay the engine's MJPEG byte for byte (same origin, so WebGL may read it)
+        try: s = socket.create_connection(MJPEG, timeout=3)
+        except OSError: return self._send(503, "text/plain", b"engine picture not running")
+        s.sendall(b"GET /stream.mjpg HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n"); s.settimeout(10)
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            d = s.recv(4096)
+            if not d: return self._send(502, "text/plain", b"no stream")
+            buf += d
+        head, rest = buf.split(b"\r\n\r\n", 1)
+        ctype = next((l.split(b":", 1)[1].strip().decode() for l in head.split(b"\r\n") if l.lower().startswith(b"content-type")), "multipart/x-mixed-replace; boundary=frame")
+        self.send_response(200); self.send_header("Content-Type", ctype); self.send_header("Cache-Control", "no-store"); self.end_headers()
+        try:
+            if rest: self.wfile.write(rest)
+            while True:
+                d = s.recv(65536)
+                if not d: break
+                self.wfile.write(d)
+        except Exception: pass
+        finally: s.close()
+    def _out(self):   # the composed 9:16 picture (what the window shows) for the virtual camera feeder
+        self.send_response(200); self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame"); self.send_header("Cache-Control", "no-store"); self.end_headers()
+        last = -1
+        try:
+            while True:
+                with out_cv:
+                    out_cv.wait_for(lambda: out_frame["n"] != last, timeout=2.0)
+                    jpg, last = out_frame["jpg"], out_frame["n"]
+                if jpg is None: continue
+                self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")
+        except Exception: pass
+    def do_POST(self):
+        og = self.headers.get("Origin") or ""
+        if og and not re.match(r"^http://(127\.0\.0\.1|localhost):%d$" % PORT, og): return self._json({"ok": False, "error": "origin"}, 403)
+        raw = self.rfile.read(min(int(self.headers.get("Content-Length", 0) or 0), 6_000_000))
+        p = self.path
+        if p == "/api/frame" and raw[:23] == b"data:image/jpeg;base64,":
+            import base64; raw = base64.b64decode(raw[23:])
+        if p == "/api/frame":
+            win = self.headers.get("X-Win") or ""   # two open copies of the page: only one feeds the camera
+            if out_frame.get("win") not in (None, win) and time.time() - out_frame["t"] < 0.3: return self._json({"ok": False, "error": "another window feeds the camera"})
+            if raw[:2] == b"\xff\xd8":
+                with out_cv:
+                    out_frame["win"] = win; out_frame["jpg"] = raw; out_frame["n"] += 1; out_frame["t"] = time.time(); out_cv.notify_all()
+                FSTAT["out"].append((time.time(), max(praew_served.values(), default=0)))
+            return self._json({"ok": True})
+        try: body = json.loads(raw or b"{}")
+        except Exception: body = {}
+        try:
+            if p == "/api/feed": add_feed(body); return self._json({"ok": True})
+            if p == "/api/start":
+                def go():
+                    start_supervisor(); http(SUP + "/api/start", {}, timeout=5)
+                threading.Thread(target=go, daemon=True).start(); return self._json({"ok": True})
+            if p == "/api/stop": return self._json(http(SUP + "/api/stop", {}, timeout=5))
+            if p == "/api/shutdown": threading.Thread(target=shutdown_all, args=("button",), daemon=True).start(); return self._json({"ok": True})
+            if p == "/api/comment":
+                text = str(body.get("text", "")).strip()[:200]
+                if not text: return self._json({"ok": False, "error": "empty"}, 400)
+                add_feed({"type": "test", "user": "บอส", "text": text})
+                return self._json(http(SUP + "/api/comment", {"user": "บอส", "text": text}, timeout=5))
+            if p == "/api/control": return self._json(http(SUP + "/api/control", body, timeout=5))
+            if p == "/api/product": return self._json({"ok": True, "pinned": pin_product(body.get("i"))})
+            if p == "/api/settings": return self._json({"ok": True, "settings": save_settings(body)})
+            if p == "/api/reset_stats":
+                for k in ("likes", "comments", "hands", "follows", "gifts", "shares"): stats[k] = 0
+                stats["since"] = time.time(); return self._json({"ok": True})
+            return self._json({"ok": False}, 404)
+        except Exception as e:
+            return self._json({"ok": False, "error": str(e)[:200]}, 503)
+    def log_message(self, *a): pass
+
+if __name__ == "__main__":
+    try:
+        if up("http://127.0.0.1:%d/api/state" % PORT): print("already running"); sys.exit(0)
+    except Exception: pass
+    srv = ThreadingHTTPServer(("127.0.0.1", PORT), H); srv.daemon_threads = True
+    log("praew one-window app on http://127.0.0.1:%d/" % PORT)
+    threading.Thread(target=start_supervisor, daemon=True).start()
+    if "--no_web_bridge" not in sys.argv: threading.Thread(target=start_web_bridge, daemon=True).start()
+    for fn in (hb_watch, pin_refresher, vcam_watch, refresher, boost_window, frame_watch, praew_reader): threading.Thread(target=fn, daemon=True).start()
+    srv.serve_forever()

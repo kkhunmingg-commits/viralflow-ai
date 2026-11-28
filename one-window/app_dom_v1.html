@@ -1,0 +1,229 @@
+<!doctype html><html lang="th"><head><meta charset="utf-8"><title>แพรวไลฟ์</title>
+<style>
+:root{--acc:#ff2d55;--bg:#0f1115;--card:#181b22;--line:#262a33;--txt:#e9ecf1;--mut:#8b93a1}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family:'Leelawadee UI',Tahoma,sans-serif;overflow:hidden}
+#app{display:flex;height:100vh}
+/* ---------------- left: the 9:16 broadcast canvas (this is what LIVE Studio captures) */
+#stage{height:100vh;aspect-ratio:9/16;position:relative;flex:none;background:#000;overflow:hidden}
+#cv{position:absolute;left:0;top:0;width:1080px;height:1920px;transform-origin:0 0;overflow:hidden;background:#222}
+.bgl{position:absolute;inset:0;background-size:cover;background-position:center;transition:opacity 2.5s}
+#shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.55) 0%,rgba(0,0,0,.05) 30%,rgba(0,0,0,0) 55%,rgba(0,0,0,.55) 100%)}
+#praewBox{position:absolute;left:50%;bottom:470px;transform-origin:50% 100%;transition:transform 5s cubic-bezier(.45,0,.25,1)}
+#praew{display:block;width:100%;height:100%;-webkit-mask-image:linear-gradient(180deg,#000 82%,transparent 99%)}
+#praewBox.card #praew{border-radius:36px;box-shadow:0 20px 60px rgba(0,0,0,.6);border:6px solid rgba(255,255,255,.85)}
+#banner{position:absolute;left:40px;right:40px;top:190px;text-align:center}
+#hl{display:inline-block;max-width:100%;font-size:76px;font-weight:900;line-height:1.12;color:#fff;padding:18px 44px;border-radius:30px;
+ background:linear-gradient(90deg,var(--acc),#ff8a00);box-shadow:0 12px 34px rgba(0,0,0,.45);text-shadow:0 3px 0 rgba(0,0,0,.25);animation:pulse 3.2s ease-in-out infinite}
+#sl{margin-top:16px;font-size:44px;font-weight:800;color:#fff;text-shadow:0 3px 10px rgba(0,0,0,.8)}
+@keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.035)}}
+#ai{position:absolute;left:40px;top:120px;background:rgba(0,0,0,.55);color:#fff;font-size:30px;font-weight:700;padding:6px 18px;border-radius:20px}
+#icons{position:absolute;left:34px;top:520px;display:flex;flex-direction:column;gap:26px;width:220px}
+.ic{display:flex;flex-direction:column;align-items:center;text-align:center;animation:fl 4s ease-in-out infinite}
+.ic:nth-child(2){animation-delay:.6s}.ic:nth-child(3){animation-delay:1.2s}.ic:nth-child(4){animation-delay:1.8s}.ic:nth-child(5){animation-delay:2.4s}
+.ic .o{width:132px;height:132px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 8px 22px rgba(0,0,0,.4);border:7px solid var(--acc)}
+.ic svg{width:70px;height:70px;fill:none;stroke:var(--acc);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.ic .t{margin-top:8px;font-size:30px;font-weight:800;color:#fff;text-shadow:0 2px 8px rgba(0,0,0,.9);line-height:1.15;max-width:220px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+@keyframes fl{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+#pcard{position:absolute;right:30px;top:760px;width:390px;background:#fff;border-radius:34px;overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.55);transition:opacity .6s,transform .6s}
+#pcard.off{opacity:0;transform:translateX(80px)}
+#pimgw{width:390px;height:390px;position:relative;overflow:hidden;background:#f2f2f2}
+#pimgw img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:opacity 1.2s,transform 6s ease-out}
+#pno{position:absolute;top:16px;left:16px;background:var(--acc);color:#fff;font-weight:900;font-size:34px;border-radius:20px;padding:4px 18px;z-index:2}
+#pb{padding:18px 22px 22px}#pn{font-size:32px;font-weight:800;color:#222;line-height:1.2;max-height:78px;overflow:hidden}
+#pp{display:flex;align-items:baseline;gap:10px;margin-top:8px}#pp .v{font-size:74px;font-weight:900;color:#e4003a;line-height:1}
+#pp .u{font-size:34px;font-weight:900;color:#e4003a}
+#pp .ask{font-size:30px;font-weight:900;color:#fff;background:linear-gradient(90deg,#e4003a,#ff7a00);border-radius:14px;padding:6px 14px}
+#pfine{font-size:22px;color:#666;margin-top:6px}
+#ppromo{display:inline-block;margin-top:10px;background:var(--acc);color:#fff;font-size:30px;font-weight:800;border-radius:16px;padding:6px 16px}
+#pcd{font-size:32px;font-weight:900;color:#e4003a;margin-top:6px}
+#thumbs{position:absolute;right:30px;top:640px;display:flex;gap:14px}
+#thumbs .th{width:96px;height:96px;border-radius:20px;overflow:hidden;border:5px solid rgba(255,255,255,.6);background:#fff;opacity:.75;transition:all .5s}
+#thumbs .th.on{border-color:var(--acc);opacity:1;transform:scale(1.12)}#thumbs img{width:100%;height:100%;object-fit:cover}
+#bubble{position:absolute;left:40px;top:1290px;max-width:600px;background:rgba(255,255,255,.96);color:#222;border-radius:30px 30px 30px 8px;padding:18px 26px;
+ font-size:34px;font-weight:700;box-shadow:0 10px 30px rgba(0,0,0,.45);transition:opacity .4s,transform .4s;opacity:0;transform:translateY(20px)}
+#bubble.on{opacity:1;transform:none}#bubble b{color:var(--acc)}
+#cta{position:absolute;left:0;right:0;top:1405px;text-align:center}
+#cta span{display:inline-block;background:rgba(0,0,0,.6);color:#fff;font-size:40px;font-weight:900;padding:12px 34px;border-radius:40px;border:4px solid #ff7a00;animation:pulse 2.4s ease-in-out infinite}
+/* ---------------- right: control panel */
+#side{flex:1;display:flex;flex-direction:column;min-width:0;padding:12px 14px;gap:10px}
+.row{display:flex;gap:10px;align-items:center}.grow{flex:1;min-width:0}
+.box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
+h3{margin:0 0 8px;font-size:15px;color:var(--mut);font-weight:700}
+button{font:inherit;border:0;border-radius:10px;padding:10px 16px;cursor:pointer;background:#2a2f3a;color:var(--txt);font-weight:700}
+button:hover{filter:brightness(1.15)}.go{background:#1db954;color:#fff;font-size:18px;padding:12px 22px}.st{background:#e5484d;color:#fff}
+#chip{padding:6px 12px;border-radius:20px;font-weight:800;font-size:14px;background:#333}
+#chip.on{background:#1db954}#chip.wait{background:#f5a524;color:#111}
+#stats{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}.sv{background:#11141a;border-radius:10px;padding:8px;text-align:center}
+.sv .n{font-size:24px;font-weight:900}.sv .l{font-size:12px;color:var(--mut)}
+#mid{flex:1;display:flex;gap:10px;min-height:0}
+#feedBox{flex:1.2;display:flex;flex-direction:column;min-height:0}#feed{flex:1;overflow:auto;font-size:15px}
+.cm{padding:6px 8px;border-bottom:1px solid var(--line)}.cm .u{color:#7cc4ff;font-weight:700}.cm.test .u{color:#f5a524}.cm.follow .u,.cm.gift .u,.cm.share .u{color:#ff7ab6}
+.cm .tm{color:var(--mut);font-size:12px;margin-right:6px}
+#rightCol{flex:1;display:flex;flex-direction:column;gap:10px;min-height:0;overflow:auto}
+#plist .pi{display:flex;gap:8px;align-items:center;padding:6px;border-radius:10px;cursor:pointer;border:2px solid transparent}
+#plist .pi:hover{background:#222733}#plist .pi.sel{border-color:var(--acc)}#plist img{width:44px;height:44px;border-radius:8px;object-fit:cover;background:#fff}
+#plist .nm{font-size:13px;line-height:1.25;max-height:34px;overflow:hidden}.pr{color:#ff8fa3;font-size:12px}
+input,select{font:inherit;background:#11141a;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:8px;width:100%}
+label{font-size:12px;color:var(--mut);display:block;margin:6px 0 3px}
+#parts{font-size:12px;color:var(--mut)}#parts b{color:var(--txt)}
+.hint{font-size:12px;color:var(--mut)}
+body.clean #side{display:none}
+</style></head><body>
+<div id="app">
+ <div id="stage"><div id="cv">
+  <div class="bgl" id="bg0"></div><div class="bgl" id="bg1" style="opacity:0"></div><div id="shade"></div>
+  <div id="praewBox"><canvas id="praew" width="720" height="1280"></canvas></div>
+  <div id="ai"></div>
+  <div id="banner"><div id="hl"></div><div id="sl"></div></div>
+  <div id="icons"></div>
+  <div id="pcard" class="off"><div id="pimgw"><div id="pno"></div><img id="pi0"><img id="pi1" style="opacity:0"></div>
+   <div id="pb"><div id="pn"></div><div id="pp"></div><div id="pfine">ราคาสุดท้ายดูที่ตะกร้า</div><div id="ppromo" style="display:none"></div><div id="pcd"></div></div></div>
+  <div id="thumbs"></div>
+  <div id="bubble"></div>
+  <div id="cta"><span id="ctat">กดตะกร้าสีส้มด้านล่างได้เลย</span></div>
+ </div></div>
+ <div id="side">
+  <div class="row box">
+   <span id="chip">ปิดอยู่</span><div class="grow" id="stxt" style="font-size:14px"></div>
+   <button class="go" id="bStart" onclick="act('/api/start')">▶ เริ่มแพรว</button>
+   <button class="st" onclick="act('/api/stop')">■ หยุด</button>
+   <button onclick="document.body.classList.toggle('clean')" title="ซ่อนแผงนี้ชั่วคราว (กด Esc เพื่อเอากลับ)">จอสะอาด</button>
+  </div>
+  <div class="box"><div id="stats"></div></div>
+  <div id="mid">
+   <div class="box" id="feedBox"><h3>คอมเมนต์ TikTok</h3><div id="feed"></div>
+    <div class="row" style="margin-top:8px"><input id="tc" placeholder="พิมพ์คอมเมนต์ทดสอบ ให้แพรวตอบ (ไม่ขึ้น TikTok)" onkeydown="if(event.key==='Enter')testc()"><button onclick="testc()">ส่ง</button></div>
+    <div class="row" style="margin-top:6px"><input id="say" placeholder="ให้แพรวพูดประโยคนี้" onkeydown="if(event.key==='Enter')say()"><button onclick="say()">พูด</button><button onclick="ctl('skip')">ข้าม</button></div>
+   </div>
+   <div id="rightCol">
+    <div class="box"><h3>สินค้าที่โชว์ / แพรวพูดถึง</h3><div id="plist"></div></div>
+    <div class="box"><h3>หน้าจอขายของ</h3>
+     <label>หัวข้อใหญ่ด้านบน</label><input id="sHl" onchange="sset({headline:this.value})">
+     <label>บรรทัดรอง</label><input id="sSl" onchange="sset({subline:this.value})">
+     <div class="row"><div class="grow"><label>ฉากหลัง</label><select id="sTh" onchange="sset({theme:this.value})"></select></div>
+      <div class="grow"><label>ขนาดแพรว</label><select id="sSz" onchange="sset({praew_size:+this.value})"><option value="0.46">เล็ก</option><option value="0.56">กลาง</option><option value="0.64">ใหญ่</option></select></div></div>
+     <div class="row"><div class="grow"><label>ราคาบนจอ (เช็กให้ตรงตะกร้าก่อน)</label><select id="sPr" onchange="sset({show_price:this.value==='1'})"><option value="0">ไม่โชว์ (ให้ดูในตะกร้า)</option><option value="1">โชว์ราคาจากรายการ</option></select></div>
+      <div class="grow"><label>สลับฉากเอง</label><select id="sBr" onchange="sset({bg_rotate:this.value==='1'})"><option value="0">ไม่สลับ</option><option value="1">ทุก 3 นาที</option></select></div></div>
+    </div>
+    <div class="box"><h3>สถานะเครื่อง</h3><div id="parts"></div>
+     <div class="hint" style="margin-top:6px">LIVE Studio: จับภาพหน้าต่าง “แพรวไลฟ์” แล้วลากให้กรอบซ้าย (จอขายของ) เต็มจอแนวตั้ง ห้ามย่อหน้าต่างนี้ลง (ย่อแล้วภาพจะหยุด)</div>
+     <div class="row" style="margin-top:8px"><button onclick="if(confirm('ปิดแพรวทั้งหมด?'))act('/api/shutdown')">ปิดทั้งหมด</button><button onclick="act('/api/reset_stats')">ล้างตัวเลข</button></div>
+    </div>
+   </div>
+  </div>
+ </div>
+</div>
+<img id="mj" style="position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none" crossorigin="anonymous">
+<img id="still" src="/praew_still.jpg?v=green"style="display:none">
+<script>
+const $=id=>document.getElementById(id);
+let S=null,lastFeed=0,FEED=[],spot=null,pinned=null,setLoaded=false;
+// ---------------------------------------------------------------- scale the 1080x1920 canvas into the stage
+function fit(){const st=$('stage');$('cv').style.transform=`scale(${st.clientHeight/1920})`}
+addEventListener('resize',fit);fit();
+addEventListener('keydown',e=>{if(e.key==='Escape')document.body.classList.remove('clean');setTimeout(fit,50)});
+// ---------------------------------------------------------------- Praew: key the green avatar with WebGL
+const cvs=$('praew'),gl=cvs.getContext('webgl',{premultipliedAlpha:false,alpha:true,preserveDrawingBuffer:true});
+const vs=`attribute vec2 p;varying vec2 uv;void main(){uv=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0,1);}`;
+const fs=`precision mediump float;varying vec2 uv;uniform sampler2D t;uniform float key;
+void main(){vec4 c=texture2D(t,uv);float m=max(c.r,c.b);float g=c.g-m;
+ float a=key>0.5?1.0-smoothstep(0.10,0.32,g):1.0;
+ vec3 o=c.rgb;if(key>0.5&&g>0.0){o.g=min(c.g,m+0.02);}
+ gl_FragColor=vec4(o*a,a);}`;
+function sh(t,s){const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);return x}
+const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,vs));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(pr);gl.useProgram(pr);
+const bf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,bf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+const lp=gl.getAttribLocation(pr,'p');gl.enableVertexAttribArray(lp);gl.vertexAttribPointer(lp,2,gl.FLOAT,false,0,0);
+const tx=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tx);
+[gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T].forEach(k=>gl.texParameteri(gl.TEXTURE_2D,k,gl.CLAMP_TO_EDGE));
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+const uKey=gl.getUniformLocation(pr,'key');let keyOn=1,live=false,mjOk=false,lastCheck=0;
+const mj=$('mj');mj.onload=()=>{mjOk=true};mj.onerror=()=>{mjOk=false;setTimeout(()=>{if(live)mj.src='/stream.mjpg?'+Date.now()},3000)};
+function draw(){const src=(live&&mjOk&&mj.naturalWidth)?mj:$('still');
+ if(src.naturalWidth){try{gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src);
+  gl.viewport(0,0,720,1280);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.uniform1f(uKey,keyOn);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  if(performance.now()-lastCheck>3000){lastCheck=performance.now();   // not a green-screen picture (e.g. Lite engine): show it as a framed card
+   const px=new Uint8Array(4);gl.uniform1f(uKey,0);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);gl.readPixels(8,1270,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);
+   const green=px[1]>180&&px[0]<90&&px[2]<90;keyOn=green?1:0;$('praewBox').classList.toggle('card',!green);
+   gl.clear(gl.COLOR_BUFFER_BIT);gl.uniform1f(uKey,keyOn);gl.drawArrays(gl.TRIANGLE_STRIP,0,4)}
+ }catch(e){}}
+ requestAnimationFrame(draw)}
+requestAnimationFrame(draw);
+// framing: Praew moves between a few positions / zooms so the picture is not one fixed loop
+const FR=[{x:-70,s:1},{x:-130,s:.96},{x:-40,s:1.04},{x:-100,s:1.09},{x:-20,s:.98}];let fri=0;
+function placePraew(){const sz=(S&&S.settings.praew_size)||.56,h=1920*sz,w=h*9/16,b=$('praewBox');b.style.width=w+'px';b.style.height=h+'px';b.style.marginLeft=(-w/2)+'px';
+ const f=FR[fri];b.style.transform=`translateX(${f.x}px) scale(${f.s})`}
+setInterval(()=>{fri=(fri+1+Math.floor(Math.random()*(FR.length-1)))%FR.length;placePraew()},28000);
+// ---------------------------------------------------------------- backgrounds
+let bgCur='',bgFront=0,lastBgSwap=Date.now();
+function setBg(n){if(n===bgCur)return;bgCur=n;const nx=$('bg'+(1-bgFront)),cu=$('bg'+bgFront);nx.style.backgroundImage=`url(/bg/${n}.png)`;nx.style.opacity=1;cu.style.opacity=0;bgFront=1-bgFront}
+setInterval(()=>{if(!S||!S.settings.bg_rotate)return;const th=S.themes.filter(t=>t!==bgCur);if(th.length){S.settings._rot=th[Math.floor(Math.random()*th.length)];setBg(S.settings._rot)}},180000);
+// ---------------------------------------------------------------- product card + rotating images
+const ICON={ship:'<svg viewBox="0 0 24 24"><path d="M1 6h13v10H1zM14 10h4l3 3v3h-7z"/><circle cx="5.5" cy="17.5" r="1.8"/><circle cx="17.5" cy="17.5" r="1.8"/></svg>',
+ cod:'<svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9v.01M18 15v.01"/></svg>',
+ shield:'<svg viewBox="0 0 24 24"><path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>',
+ star:'<svg viewBox="0 0 24 24"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4 6.1 20.5l1.2-6.5L2.5 9.4l6.6-.9z"/></svg>',
+ check:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M7.5 12.5l3 3 6-6.5"/></svg>',
+ cart:'<svg viewBox="0 0 24 24"><path d="M2 3h3l2.5 12h11L21 7H6.2"/><circle cx="9" cy="19.5" r="1.6"/><circle cx="17" cy="19.5" r="1.6"/></svg>',
+ gift:'<svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="13" rx="1"/><path d="M12 8v13M3 12h18M12 8c-2-4-6-4-6-1.5S10 8 12 8c2 0 6 1 6-1.5S14 4 12 8z"/></svg>'};
+function iconFor(t){if(/ตะกร้า/.test(t))return'cart';if(/ส่ง|ขนส่ง|delivery/i.test(t))return'ship';if(/ปลายทาง|cod|เก็บเงิน/i.test(t))return'cod';if(/ประกัน|รับคืน|คืนเงิน|เปลี่ยน/i.test(t))return'shield';
+ if(/แถม|ของแถม|ฟรี/i.test(t))return'gift';return'check'}
+let pKey='',imgStep=0,imgFront=0;
+const VIEWS=['scale(1)','scale(1.35) translate(8%,8%)','scale(1.3) translate(-8%,-6%)','scale(1.15)'];
+function showProduct(){const P=S.products||[];const p=(spot!=null&&P[spot])?P[spot]:null;const c=$('pcard');
+ if(!p){c.classList.add('off');$('icons').innerHTML='';$('thumbs').innerHTML='';return}
+ c.classList.remove('off');
+ const k=p.name+p.img;if(k!==pKey){pKey=k;imgStep=0;$('pi0').src=p.img||'';$('pi1').src=p.img||'';
+  $('pn').textContent=p.name;$('pno').textContent=p.n>1?'เบอร์ '+(p.i+1):'';$('pno').style.display=p.n>1?'block':'none';
+  const fx=[];if(p.shipping)fx.push(p.shipping);if(p.cod)fx.push(p.cod);(p.facts||[]).forEach(f=>fx.push(f));if(fx.length<3)fx.push('สั่งได้ใน'+(S.cart||'ตะกร้า'));
+  $('icons').innerHTML=fx.slice(0,5).map(f=>`<div class="ic"><div class="o">${ICON[iconFor(f)]}</div><div class="t">${esc(f)}</div></div>`).join('')}
+ const pm=(p.price||'').match(/[\d,]+(\.\d+)?/);const show=S.settings.show_price&&pm;
+ $('pp').innerHTML=show?`<span class="u">฿</span><span class="v">${pm[0]}</span>`:`<span class="ask">ราคาพิเศษ ดูใน${esc(S.cart||'ตะกร้า')}</span>`;$('pfine').style.display=show?'block':'none';
+ $('ppromo').textContent=p.promo||'';$('ppromo').style.display=p.promo?'inline-block':'none';
+ $('thumbs').innerHTML=P.length>1?P.slice(0,6).map(q=>`<div class="th${q.i===p.i?' on':''}">${q.img?`<img src="${q.img}">`:''}</div>`).join(''):'';
+ tickCd(p)}
+setInterval(()=>{if(!pKey)return;imgStep++;const a=$('pi'+imgFront),b=$('pi'+(1-imgFront));b.style.transform=VIEWS[imgStep%VIEWS.length];b.style.opacity=1;a.style.opacity=0;imgFront=1-imgFront},6000);
+function tickCd(p){const el=$('pcd');if(!p||!p.promo_end){el.textContent='';return}const s=Math.max(0,Math.round(p.promo_end-Date.now()/1000));
+ if(!s){el.textContent='';return}const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;el.textContent='โปรหมดใน '+(h?h+':':'')+String(m).padStart(2,'0')+':'+String(x).padStart(2,'0')}
+setInterval(()=>{if(S&&spot!=null)tickCd((S.products||[])[spot])},1000);
+// ---------------------------------------------------------------- comment bubble (the comment Praew is answering)
+let bubKey='';
+function bubble(){const sp=S.status.engine&&S.status.engine.speaking;const b=$('bubble');
+ if(!sp||!sp.user||!/comment|price|hands|question|buy/i.test(sp.kind||'comment')){if(bubKey){b.classList.remove('on');bubKey=''}return}
+ const c=[...FEED].reverse().find(e=>e.user===sp.user&&e.type!=='join');const txt=c?c.text:'';const k=sp.user+txt;
+ if(k!==bubKey){bubKey=k;b.innerHTML=`<b>${esc(sp.user)}</b> ${esc(txt||'')}`;b.classList.add('on')}}
+// ---------------------------------------------------------------- panel
+function esc(s){return String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+const PART_TH={'llama-server':'สมอง','engine':'ตัวแพรว','bridge':'อ่านคอมเมนต์','vox':'เสียง 6','voice':'เสียงสำรอง','guard':'ตัวเฝ้าไลฟ์'};
+const STATE_TH={running:'ทำงาน',starting:'กำลังเปิด',stopped:'ปิด',disabled:'ไม่ใช้',failed:'ล่ม'};
+function render(){const st=S.status,eng=st.engine||{},parts=st.parts||{};
+ live=parts.engine==='running'&&eng.alive;if(live&&!mjOk&&!mj.src.includes('stream'))mj.src='/stream.mjpg?'+Date.now();if(!live&&mj.src){mj.removeAttribute('src');mjOk=false}
+ const starting=Object.values(parts).some(v=>v==='starting');const chip=$('chip');
+ chip.className=live?'on':(starting?'wait':'');chip.textContent=live?'แพรวออนแล้ว':(starting?'กำลังเปิด… (2-3 นาที)':(st.supervisor?'พร้อม (ยังไม่เริ่ม)':'กำลังเตรียมระบบ'));
+ $('stxt').textContent=(st.tiktok_username?'บัญชี '+st.tiktok_username:'')+(eng.speaking?' · แพรวกำลังพูด: '+(eng.speaking.line||'').slice(0,40):'');
+ $('parts').innerHTML=Object.entries(parts).map(([k,v])=>`${PART_TH[k]||k}: <b>${STATE_TH[v]||v}</b>`).join(' · ')+(st.disk?` · C: ว่าง ${st.disk.C} GB`:'');
+ const x=S.stats;$('stats').innerHTML=[['ผู้ชมตอนนี้',x.viewers],['คอมเมนต์',x.comments],['ถูกใจ',x.likes],['พิมพ์ 1/สนใจ',x.hands],['ติดตามใหม่',x.follows],['ของขวัญ',x.gifts]]
+  .map(([l,n])=>`<div class="sv"><div class="n">${(n||0).toLocaleString()}</div><div class="l">${l}</div></div>`).join('');
+ if(S.feed.length){FEED=FEED.concat(S.feed).slice(-200);lastFeed=S.feed[S.feed.length-1].id;const f=$('feed'),atB=f.scrollTop+f.clientHeight>=f.scrollHeight-30;
+  f.innerHTML=FEED.slice(-120).map(e=>`<div class="cm ${e.type}"><span class="tm">${e.t}</span><span class="u">${esc(e.user)}</span> ${e.type==='follow'?'กดติดตาม':e.type==='share'?'แชร์ไลฟ์':e.type==='gift'?'ส่งของขวัญ '+esc(e.text):esc(e.text)}</div>`).join('');if(atB)f.scrollTop=f.scrollHeight}
+ spot=S.spot;pinned=S.pinned;const P=S.products||[];
+ $('plist').innerHTML=`<div class="pi${pinned?'':' sel'}" onclick="pick(-1)"><div class="nm">อัตโนมัติ (แพรวสลับสินค้าเอง${!pinned&&spot!=null?' · ตอนนี้: เบอร์ '+(spot+1):''})</div></div>`+
+  P.map(p=>`<div class="pi${pinned===p.name?' sel':''}" onclick="pick(${p.i})">${p.img?`<img src="${p.img}">`:'<img>'}<div class="grow"><div class="nm">เบอร์ ${p.i+1} ${esc(p.name)}</div><div class="pr">${esc(p.price)}</div></div></div>`).join('')||'<div class="hint">ยังไม่มีสินค้า (เพิ่มที่หน้า AI LIVE ในเว็บ)</div>';
+ const s=S.settings;document.documentElement.style.setProperty('--acc',s.accent||'#ff2d55');
+ $('hl').textContent=s.headline;$('sl').textContent=s.subline;$('ctat').textContent='🛒 กด'+(S.cart||'ตะกร้า')+'ด้านล่างได้เลย';
+ $('ai').textContent=S.ai_label||'';$('ai').style.display=S.ai_label?'block':'none';
+ if(!s.bg_rotate||!bgCur)setBg(s.theme);
+ if(!setLoaded){setLoaded=true;$('sHl').value=s.headline;$('sSl').value=s.subline;$('sTh').innerHTML=S.themes.map(t=>`<option${t===s.theme?' selected':''}>${t}</option>`).join('');
+  $('sSz').value=String(s.praew_size);$('sPr').value=s.show_price?'1':'0';$('sBr').value=s.bg_rotate?'1':'0'}
+ placePraew();showProduct();bubble()}
+async function poll(){try{S=await (await fetch('/api/state?after='+lastFeed,{cache:'no-store'})).json();render()}catch(e){$('chip').textContent='แอปไม่ตอบ'}}
+async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});return r.json()}
+async function act(u){await post(u);poll()}
+async function ctl(a,x){await post('/api/control',Object.assign({action:a},x||{}))}
+async function testc(){const v=$('tc').value.trim();if(!v)return;$('tc').value='';await post('/api/comment',{text:v});poll()}
+async function say(){const v=$('say').value.trim();if(!v)return;$('say').value='';await ctl('say',{text:v})}
+async function pick(i){await post('/api/product',{i});poll()}
+async function sset(o){const r=await post('/api/settings',o);if(r.ok&&S){S.settings=r.settings;render()}}
+poll();setInterval(poll,1000);
+</script></body></html>

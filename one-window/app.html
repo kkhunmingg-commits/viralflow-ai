@@ -1,0 +1,363 @@
+<!doctype html><html lang="th"><head><meta charset="utf-8"><title>แพรวไลฟ์</title>
+<style>
+:root{--acc:#ff2d55;--bg:#0d0f14;--card:#171a21;--line:#262a33;--txt:#e9ecf1;--mut:#8b93a1}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family:'Leelawadee UI',Tahoma,sans-serif;overflow:hidden}
+#app{display:flex;height:100vh}
+#nav{width:76px;flex:none;background:#090b0f;border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:10px 0;gap:6px}
+#nav .logo{width:52px;height:52px;border-radius:16px;background:linear-gradient(135deg,#ff2d55,#ff8a00);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:20px;margin-bottom:10px}
+#nav button{width:64px;padding:10px 0;border-radius:12px;background:transparent;color:var(--mut);font-size:12px;display:flex;flex-direction:column;align-items:center;gap:4px}
+#nav button svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#nav button.on{background:#1d212b;color:#fff}
+#stage{height:100vh;aspect-ratio:9/16;position:relative;flex:none;background:#000}
+#out{width:100%;height:100%;display:block}
+#side{flex:1;display:flex;flex-direction:column;min-width:0;padding:12px 14px;gap:10px}
+.row{display:flex;gap:10px;align-items:center}.grow{flex:1;min-width:0}
+.box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
+h3{margin:0 0 8px;font-size:15px;color:var(--mut);font-weight:700}
+button{font:inherit;border:0;border-radius:10px;padding:10px 16px;cursor:pointer;background:#2a2f3a;color:var(--txt);font-weight:700}
+button:hover{filter:brightness(1.15)}.go{background:#1db954;color:#fff;font-size:18px;padding:12px 22px}.st{background:#e5484d;color:#fff}
+#chip{padding:6px 12px;border-radius:20px;font-weight:800;font-size:14px;background:#333;white-space:nowrap}
+#chip.on{background:#1db954}#chip.wait{background:#f5a524;color:#111}
+#stats{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}.sv{background:#11141a;border-radius:10px;padding:8px;text-align:center}
+.sv .n{font-size:24px;font-weight:900}.sv .l{font-size:12px;color:var(--mut)}
+.tab{display:none;flex:1;min-height:0;gap:10px}.tab.on{display:flex}
+#feedBox{flex:1;display:flex;flex-direction:column;min-height:0}#feed{flex:1;overflow:auto;font-size:15px}
+.cm{padding:6px 8px;border-bottom:1px solid var(--line)}.cm .u{color:#7cc4ff;font-weight:700}.cm.test .u{color:#f5a524}.cm.follow .u,.cm.gift .u,.cm.share .u{color:#ff7ab6}
+.cm .tm{color:var(--mut);font-size:12px;margin-right:6px}
+.col{flex:1;display:flex;flex-direction:column;gap:10px;min-height:0;overflow:auto}
+#plist .pi{display:flex;gap:10px;align-items:center;padding:8px;border-radius:10px;cursor:pointer;border:2px solid transparent}
+#plist .pi:hover{background:#222733}#plist .pi.sel{border-color:var(--acc)}#plist img{width:54px;height:54px;border-radius:8px;object-fit:cover;background:#fff}
+#plist .nm{font-size:14px;line-height:1.3;max-height:38px;overflow:hidden}.pr{color:#ff8fa3;font-size:12px}
+input,select{font:inherit;background:#11141a;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:8px;width:100%}
+input[type=checkbox]{width:auto}
+label{font-size:12px;color:var(--mut);display:block;margin:8px 0 3px}.ck{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--txt);margin:6px 0}
+#parts{font-size:13px;color:var(--mut);line-height:1.8}#parts b{color:var(--txt)}
+.hint{font-size:12px;color:var(--mut);line-height:1.6}
+</style></head><body>
+<div id="app">
+ <div id="nav"><div class="logo">AI</div>
+  <button class="on" data-t="tLive"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M6.3 6.3a8 8 0 0 0 0 11.4M17.7 6.3a8 8 0 0 1 0 11.4"/></svg>ไลฟ์</button>
+  <button data-t="tProd"><svg viewBox="0 0 24 24"><path d="M2 3h3l2.5 12h11L21 7H6.2"/><circle cx="9" cy="19.5" r="1.6"/><circle cx="17" cy="19.5" r="1.6"/></svg>สินค้า</button>
+  <button data-t="tLook"><svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M9 7h6M9 11h6"/></svg>หน้าจอ</button>
+  <button data-t="tSys"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>ระบบ</button>
+ </div>
+ <div id="stage"><canvas id="out" width="720" height="1280"></canvas></div>
+ <div id="side">
+  <div class="row box">
+   <span id="chip">ปิดอยู่</span><div class="grow" id="stxt" style="font-size:14px"></div>
+   <button class="go" onclick="act('/api/start')">▶ เริ่มแพรว</button>
+   <button class="st" onclick="act('/api/stop')">■ หยุด</button>
+  </div>
+  <div class="box"><div id="stats"></div></div>
+  <div class="tab on" id="tLive">
+   <div class="box" id="feedBox"><h3>คอมเมนต์ TikTok</h3><div id="feed"></div>
+    <div class="row" style="margin-top:8px"><input id="tc" placeholder="พิมพ์คอมเมนต์ทดสอบ ให้แพรวตอบ (ไม่ขึ้น TikTok)" onkeydown="if(event.key==='Enter')testc()"><button onclick="testc()">ส่ง</button></div>
+    <div class="row" style="margin-top:6px"><input id="say" placeholder="ให้แพรวพูดประโยคนี้" onkeydown="if(event.key==='Enter')say()"><button onclick="say()">พูด</button><button onclick="ctl('skip')">ข้าม</button></div>
+   </div>
+  </div>
+  <div class="tab" id="tProd"><div class="col"><div class="box"><h3>สินค้าที่โชว์บนจอ / แพรวพูดถึง</h3><div id="plist"></div>
+   <div class="hint" style="margin-top:8px">รายการสินค้ามาจากหน้า AI LIVE ในเว็บ ViralFlow (และ products_local.json) แก้ชื่อ รูป จุดเด่น ได้ที่ http://127.0.0.1:8781/edit ตอนแพรวเปิดอยู่</div></div></div></div>
+  <div class="tab" id="tLook"><div class="col"><div class="box"><h3>หน้าจอขายของ</h3>
+     <label>ข้อความใต้ชื่อสินค้า (บรรทัดรอง)</label><input id="sHl" onchange="sset({headline:this.value})">
+     <div class="row"><div class="grow"><label>ธีม / ของตกแต่ง</label><select id="sDeco" onchange="sset({deco:this.value})"><option value="sale">ลดราคา (แดง-ส้ม)</option><option value="halloween">ฮาโลวีน (ม่วง)</option><option value="xmas">คริสต์มาส (แดง-เขียว)</option><option value="newyear">ปีใหม่ (ทอง)</option><option value="none">เรียบ</option></select></div>
+      <div class="grow"><label>ฉากหลัง</label><select id="sTh" onchange="sset({theme:this.value})"></select></div></div>
+     <div class="row"><div class="grow"><label>ขนาดแพรว</label><select id="sSz" onchange="sset({praew_size:+this.value})"><option value="0.46">เล็ก</option><option value="0.56">กลาง</option><option value="0.64">ใหญ่</option></select></div>
+      <div class="grow"><label>สลับฉากเอง</label><select id="sBr" onchange="sset({bg_rotate:this.value==='1'})"><option value="0">ไม่สลับ</option><option value="1">ทุก 3 นาที</option></select></div></div>
+     <label>ราคาในป้ายดาว (เช็กให้ตรงตะกร้าก่อน)</label><select id="sPr" onchange="sset({show_price:this.value==='1'})"><option value="0">ไม่โชว์ตัวเลข (ขึ้น "ดูราคาในตะกร้า")</option><option value="1">โชว์ราคาจากรายการสินค้า</option></select>
+     <label>ป้ายซ้ายมือ (ติ๊กเฉพาะที่เป็นจริงกับทุกสินค้า)</label>
+     <div class="ck"><input type="checkbox" id="bShip" onchange="sset({badge_ship:this.checked})"> ส่งฟรี</div>
+     <div class="ck"><input type="checkbox" id="bCod" onchange="sset({badge_cod:this.checked})"> เก็บเงินปลายทาง</div>
+    </div></div></div>
+  <div class="tab" id="tSys"><div class="col">
+    <div class="box"><h3>ส่งภาพไป LIVE Studio</h3><div class="hint">ใน LIVE Studio: เพิ่มแหล่งที่มา → กล้อง → <b>OBS Virtual Camera</b> ภาพซ้ายมือคือภาพที่ออกอากาศ<br>สถานะกล้อง: <b id="outst">-</b><br>ห้ามย่อ (minimize) หน้าต่างนี้ระหว่างไลฟ์</div></div>
+    <div class="box"><h3>สถานะเครื่อง</h3><div id="parts"></div>
+     <div class="row" style="margin-top:8px"><button onclick="if(confirm('ปิดแพรวและโปรแกรมทั้งหมด?'))act('/api/shutdown')">ปิดทั้งหมด</button><button onclick="act('/api/reset_stats')">ล้างตัวเลข</button></div></div>
+  </div></div>
+ </div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#nav button').forEach(x=>x.classList.toggle('on',x===b));
+ document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.id===b.dataset.t))});
+let S=null,lastFeed=0,FEED=[],spot=null,pinned=null,setLoaded=false;
+const OUT=$('out'),CW=1080,CH=1920;let X=OUT.getContext('2d');const OV=document.createElement('canvas');OV.width=720;OV.height=1280;const OVX=OV.getContext('2d');let ovT=0;
+const now=()=>performance.now()/1000;
+function img(src){const i=new Image();i.src=src;return i}
+const ok=i=>i&&i.complete&&i.naturalWidth>0;
+// ---------------------------------------------------------------- Praew: key the green avatar with WebGL (offscreen canvas)
+const PG=document.createElement('canvas');PG.width=720;PG.height=1280;
+const gl=PG.getContext('webgl',{premultipliedAlpha:true,alpha:true,preserveDrawingBuffer:true});
+const vs=`attribute vec2 p;varying vec2 uv;void main(){uv=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0,1);}`;
+const fs=`precision mediump float;varying vec2 uv;uniform sampler2D t;uniform float key;
+void main(){vec4 c=texture2D(t,uv);float m=max(c.r,c.b);float g=c.g-m;
+ float a=key>0.5?1.0-smoothstep(0.05,0.22,g):1.0;
+ vec3 o=c.rgb;if(key>0.5&&g>-0.02){o.g=min(c.g,m);}
+ if(key>0.5)a*=1.0-smoothstep(0.84,0.99,uv.y);
+ gl_FragColor=vec4(o*a,a);}`;
+function sh(t,s){const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);return x}
+const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,vs));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(pr);gl.useProgram(pr);
+const bf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,bf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+const lp=gl.getAttribLocation(pr,'p');gl.enableVertexAttribArray(lp);gl.vertexAttribPointer(lp,2,gl.FLOAT,false,0,0);
+const tx=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tx);
+[gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T].forEach(k=>gl.texParameteri(gl.TEXTURE_2D,k,gl.CLAMP_TO_EDGE));
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+const uKey=gl.getUniformLocation(pr,'key');let keyOn=1,live=false,mjOk=false,lastCheck=0,cardMode=false;
+const still=img('/praew_still.jpg?v=full');let bmp=null,bmpT=0;
+// Praew's picture: one JPEG at a time -> ImageBitmap (closed when replaced). A long-running MJPEG <img> grew the page memory until Chrome killed it.
+// two reused <img> elements (no Blob, no ImageBitmap per frame: both piled up in Chrome's memory, 2026-11-28)
+const DBG=new URLSearchParams(location.search);const PI=[new Image(),new Image()];let piFront=0,piBusy=false;
+// 2026-11-28 (stutter): ask for the NEXT engine frame (the server waits for it, so every frame comes once and in order), draw and send it
+// to the camera as soon as it arrives; the 40 ms timer only draws when no new frame came (Praew off / loading).
+const PWIN=Math.random().toString(36).slice(2);let lastDraw=0;
+function drawNow(){try{if(!DBG.has('noframe'))frame();push();lastDraw=now()}catch(e){console.error(e)}}
+function pullPraew(){if(DBG.has('nopraew'))return;const next=()=>{if(!live){mjOk=false;bmp=null;setTimeout(next,500);return}
+ const n=PI[1-piFront];n.onload=()=>{piFront=1-piFront;bmp=n;bmpT=now();mjOk=true;next();drawNow()};/* ask for the next frame first: load and draw overlap */n.onerror=()=>{mjOk=false;setTimeout(next,200)};n.src='/praew.jpg?win='+PWIN+'&t='+Date.now()};next()}
+pullPraew();
+function praewGL(){const src=(live&&mjOk&&bmp&&now()-bmpT<3)?bmp:still;if(!ok(src))return false;
+ try{gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src)}catch(e){return false}
+ gl.viewport(0,0,720,1280);
+ if(now()-lastCheck>3){lastCheck=now();const px=new Uint8Array(4);gl.uniform1f(uKey,0);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);gl.readPixels(8,1270,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);   // corner pixel green? (Lite engine = not green -> framed card)
+  const green=px[1]>170&&px[0]<100&&px[2]<100;keyOn=green?1:0;cardMode=!green}
+ gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.uniform1f(uKey,keyOn);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);return true}
+// ---------------------------------------------------------------- helpers
+function rr(x,y,w,h,r){X.beginPath();X.moveTo(x+r,y);X.arcTo(x+w,y,x+w,y+h,r);X.arcTo(x+w,y+h,x,y+h,r);X.arcTo(x,y+h,x,y,r);X.arcTo(x,y,x+w,y,r);X.closePath()}
+function cover(im,x,y,w,h,zoom=1,ox=0,oy=0){const iw=im.naturalWidth||im.width,ih=im.naturalHeight||im.height,s=Math.max(w/iw,h/ih)*zoom,dw=iw*s,dh=ih*s;
+ X.drawImage(im,x+(w-dw)/2+ox*w,y+(h-dh)/2+oy*h,dw,dh)}
+const SEG=(window.Intl&&Intl.Segmenter)?new Intl.Segmenter('th',{granularity:'word'}):null;
+function wrap(t,maxW,maxLines){   // Thai has no spaces between words: break at word boundaries (Intl.Segmenter), never inside a syllable
+ const words=SEG?[...SEG.segment(t||'')].map(s=>s.segment):(t||'').split(/(\s+)/);const out=[];let line='',cut=false;
+ for(const w of words){const test=line+w;
+  if(X.measureText(test).width>maxW&&line.trim()){out.push(line.trim());line=w.trimStart();if(out.length>=maxLines){cut=true;break}}else line=test}
+ if(!cut&&line.trim())out.push(line.trim());
+ if(cut){let l=out[maxLines-1];while(l.length>1&&X.measureText(l+'…').width>maxW)l=l.slice(0,-1);out[maxLines-1]=l+'…'}
+ return out.slice(0,maxLines)}
+function font(s,w){X.font=`${w||800} ${s}px "Leelawadee UI",Tahoma,sans-serif`}
+function fitFont(t,maxW,size,min,weight){do{font(size,weight||900);if(X.measureText(t).width<=maxW)break;size-=2}while(size>min);return size}
+function shadowOn(b,c){if(DBG.has('noshadow'))return;X.shadowColor=c||'rgba(0,0,0,.55)';X.shadowBlur=b;X.shadowOffsetY=b/3}
+function shadowOff(){X.shadowColor='transparent';X.shadowBlur=0;X.shadowOffsetY=0}
+const ease=t=>t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;
+// ---------------------------------------------------------------- themes (colours + decorations)
+const THEMES={sale:{a:'#ff2d55',b:'#ff8a00',ink:'#5a0010',glow:'#ffd400',tint:'rgba(120,0,20,.18)',deco:['🔥','⭐','💥','🛒']},
+ halloween:{a:'#8a2be2',b:'#ff7a00',ink:'#1a0030',glow:'#ffb000',tint:'rgba(50,0,90,.38)',deco:['🎃','🦇','👻','🕸️']},
+ xmas:{a:'#d6002f',b:'#11a44a',ink:'#2a0008',glow:'#fff1a8',tint:'rgba(0,40,10,.22)',deco:['🎄','🎁','❄️','⭐']},
+ newyear:{a:'#d4a017',b:'#ff4d6d',ink:'#3a2600',glow:'#fff3b0',tint:'rgba(40,20,0,.25)',deco:['🎆','🎉','✨','🧧']},
+ none:{a:'#ff2d55',b:'#ff8a00',ink:'#3a0010',glow:'#ffffff',tint:'rgba(0,0,0,0)',deco:[]}};
+let TH=THEMES.sale;
+const ICON={ship:'<path d="M1 6h13v10H1zM14 10h4l3 3v3h-7z"/><circle cx="5.5" cy="17.5" r="1.8"/><circle cx="17.5" cy="17.5" r="1.8"/>',
+ cod:'<circle cx="9" cy="9" r="6"/><path d="M15.5 9.5a6 6 0 1 1-6 6"/><path d="M9 6.5v5M7.5 8h3"/>',
+ shield:'<path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
+ check:'<circle cx="12" cy="12" r="10"/><path d="M7.5 12.5l3 3 6-6.5"/>',
+ cart:'<path d="M2 3h3l2.5 12h11L21 7H6.2"/><circle cx="9" cy="19.5" r="1.6"/><circle cx="17" cy="19.5" r="1.6"/>',
+ star:'<path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4 6.1 20.5l1.2-6.5L2.5 9.4l6.6-.9z"/>',
+ size:'<path d="M3 21L21 3M14 3h7v7M10 21H3v-7"/>',
+ layers:'<path d="M12 2l10 5-10 5L2 7z"/><path d="M2 12l10 5 10-5M2 17l10 5 10-5"/>',
+ leaf:'<path d="M5 19c8 0 14-6 14-15C10 4 5 9 5 15v4z"/><path d="M5 19l7-7"/>',
+ gift:'<rect x="3" y="8" width="18" height="13" rx="1"/><path d="M12 8v13M3 12h18M12 8c-2-4-6-4-6-1.5S10 8 12 8c2 0 6 1 6-1.5S14 4 12 8z"/>'};
+const iconImg={};function icon(k,c){const key=k+c;if(!iconImg[key])iconImg[key]=img('data:image/svg+xml;charset=utf-8,'+encodeURIComponent(
+ `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="96" height="96" fill="none" stroke="${c}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`));return iconImg[key]}
+function iconFor(t){if(/ตะกร้า/.test(t))return'cart';if(/ส่ง|ขนส่ง|delivery/i.test(t))return'ship';if(/ปลายทาง|cod|เก็บเงิน/i.test(t))return'cod';
+ if(/ประกัน|รับคืน|คืนเงิน|เปลี่ยน|ปลอดภัย/i.test(t))return'shield';if(/แถม|ของแถม/i.test(t))return'gift';if(/\d+\s*(ชิ้น|เส้น|ฟุต|ซม|cm|นิ้ว|ml|g)|ขนาด|ไซส์/i.test(t))return'size';
+ if(/ผ้า|ซาติน|satin|silk|ไหม|นุ่ม|ชั้น/i.test(t))return'layers';if(/ธรรมชาติ|พืช|ออร์แกนิก|วีแกน|vegan|โปรตีน/i.test(t))return'leaf';return'star'}
+// ---------------------------------------------------------------- scene state
+const bgImgs={};function bgImg(n){return bgImgs[n]||(bgImgs[n]=img('/bg/'+n+'.png'))}
+let bgCur=null,bgPrev=null,bgT=0;function setBg(n){if(n===bgCur)return;bgPrev=bgCur;bgCur=n;bgT=now()}
+setInterval(()=>{if(!S||!S.settings.bg_rotate)return;const th=S.themes.filter(t=>t!==bgCur);if(th.length)setBg(th[Math.floor(Math.random()*th.length)])},180000);
+const FR=[{x:0,s:1},{x:-40,s:.97},{x:35,s:1.03},{x:-15,s:1.07},{x:20,s:.99}];let frA=FR[0],frB=FR[0],frT=0;
+setInterval(()=>{frA=curFrame();let n;do{n=FR[Math.floor(Math.random()*FR.length)]}while(n===frB);frB=n;frT=now()},26000);
+function curFrame(){const k=Math.min(1,(now()-frT)/5),e=ease(k);return{x:frA.x+(frB.x-frA.x)*e,s:frA.s+(frB.s-frA.s)*e}}
+const pimgs={};function pimg(u){return u?(pimgs[u]||(pimgs[u]=img(u))):null}
+const VIEWS=[{z:1,x:0,y:0},{z:1.3,x:.07,y:.07},{z:1.25,x:-.07,y:-.05},{z:1.12,x:0,y:0}];let viewI=0,viewT=0;
+setInterval(()=>{viewI++;viewT=now()},6000);
+let lastPName='',pT=0,bub={k:'',user:'',text:'',t:0,on:false};
+// decorations: a few floating theme emoji (fixed seeds so they drift smoothly)
+const DECO=[...Array(9)].map((_,i)=>({x:[70,980,160,900,520,60,1010,300,780][i],y:[90,110,470,450,70,330,300,40,40][i],s:[64,58,46,52,40,40,44,36,38][i],p:i*1.7}));
+function starburst(cx,cy,r1,r2,n,rot){X.beginPath();for(let i=0;i<n*2;i++){const r=i%2?r2:r1,a=rot+i*Math.PI/n;X.lineTo(cx+r*Math.cos(a),cy+r*Math.sin(a))}X.closePath()}
+// ---------------------------------------------------------------- grounding: Praew tint canvas, scene colour, desk, products standing on the desk
+const PT=document.createElement('canvas');PT.width=720;PT.height=1280;const PX=PT.getContext('2d');
+const sceneCols={};function sceneCol(n){if(sceneCols[n])return sceneCols[n];const im=bgImg(n);if(!ok(im))return'rgba(0,0,0,0)';
+ const c=document.createElement('canvas');c.width=c.height=1;const cx=c.getContext('2d');cx.drawImage(im,0,0,1,1);const d=cx.getImageData(0,0,1,1).data;return sceneCols[n]=`rgb(${d[0]},${d[1]},${d[2]})`}
+const bgBlur={};function bgSoft(n){   // the room slightly out of focus (camera depth of field), made once per scene
+ if(bgBlur[n])return bgBlur[n];const im=bgImg(n);if(!ok(im))return null;const c=document.createElement('canvas');c.width=CW;c.height=CH;const cx=c.getContext('2d');
+ const iw=im.naturalWidth,ih=im.naturalHeight,s2=Math.max(CW/iw,CH/ih)*1.04;cx.filter='blur(3px)';cx.drawImage(im,(CW-iw*s2)/2,(CH-ih*s2)/2,iw*s2,ih*s2);return bgBlur[n]=c}
+const DESK_Y=1500,DESK_F=1580;
+const mo={amp:.5,nodT:-9,nextNod:0,p1:Math.random()*6,p2:Math.random()*6,p3:Math.random()*6};   // back edge / front edge of the desk top
+function drawDesk(t){
+ // contact darkening on her body just above the desk (ambient occlusion)
+ let g=X.createLinearGradient(0,DESK_Y-70,0,DESK_Y);g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(1,'rgba(0,0,0,.35)');X.fillStyle=g;X.fillRect(150,DESK_Y-70,CW-300,70);
+ // desk top (light wood, perspective: back edge narrower)
+ X.beginPath();X.moveTo(70,DESK_Y);X.lineTo(CW-70,DESK_Y);X.lineTo(CW,DESK_F);X.lineTo(0,DESK_F);X.closePath();
+ g=X.createLinearGradient(0,DESK_Y,0,DESK_F);g.addColorStop(0,'#b88d63');g.addColorStop(1,'#e2c39d');X.fillStyle=g;X.fill();
+ X.save();X.clip();X.globalAlpha=.10;X.strokeStyle='#6b4a2b';X.lineWidth=2;for(let i=0;i<9;i++){X.beginPath();X.moveTo(0,DESK_Y+8+i*9);X.bezierCurveTo(300,DESK_Y+4+i*9,700,DESK_Y+14+i*9,CW,DESK_Y+6+i*9);X.stroke()}X.restore();
+ // front edge highlight + front panel (white laminate with a theme stripe)
+ X.fillStyle='#fff7ea';X.fillRect(0,DESK_F,CW,7);
+ g=X.createLinearGradient(0,DESK_F+7,0,CH);g.addColorStop(0,'#a8794f');g.addColorStop(1,'#6f4a2c');X.fillStyle=g;X.fillRect(0,DESK_F+7,CW,CH-DESK_F-7);
+ X.save();X.globalAlpha=.18;X.strokeStyle='#3d2614';X.lineWidth=3;for(let i=1;i<9;i++){X.beginPath();X.moveTo(i*CW/9,DESK_F+23);X.lineTo(i*CW/9,CH);X.stroke()}X.globalAlpha=.08;X.lineWidth=2;for(let i=0;i<40;i++){const xx=(i*97)%CW,yy=DESK_F+40+(i*53)%(CH-DESK_F-40);X.beginPath();X.moveTo(xx,yy);X.quadraticCurveTo(xx+20,yy+40,xx+5,yy+90);X.stroke()}X.restore();
+ g=X.createLinearGradient(0,0,CW,0);g.addColorStop(0,TH.a);g.addColorStop(1,TH.b);X.fillStyle=g;X.fillRect(0,DESK_F+7,CW,16);
+ X.save();X.beginPath();X.rect(0,DESK_F+23,CW,CH);X.clip();X.globalAlpha=.07;X.fillStyle='#fff';for(let i=-2;i<8;i++){X.beginPath();X.moveTo(i*180+((t*12)%180),DESK_F+23);X.lineTo(i*180+90+((t*12)%180),DESK_F+23);X.lineTo(i*180-310+((t*12)%180),CH);X.lineTo(i*180-400+((t*12)%180),CH);X.closePath();X.fill()}X.restore();
+ g=X.createLinearGradient(0,DESK_F+23,0,DESK_F+70);g.addColorStop(0,'rgba(0,0,0,.22)');g.addColorStop(1,'rgba(0,0,0,0)');X.fillStyle=g;X.fillRect(0,DESK_F+23,CW,47);
+ // light falloff toward the sides
+ g=X.createLinearGradient(0,0,CW,0);g.addColorStop(0,'rgba(0,0,0,.25)');g.addColorStop(.25,'rgba(0,0,0,0)');g.addColorStop(.75,'rgba(0,0,0,0)');g.addColorStop(1,'rgba(0,0,0,.25)');X.fillStyle=g;X.fillRect(0,DESK_Y,CW,CH-DESK_Y)}
+function standOnDesk(im,cx,base,w,label,hi,zoom){   // a product board standing on the desk: contact shadow, the board, a faint reflection
+ const h=w,x=cx-w/2,y=base-h;
+ X.save();X.filter='blur(10px)';X.fillStyle='rgba(0,0,0,.5)';X.beginPath();X.ellipse(cx+8,base+4,w*.48,16,0,0,7);X.fill();X.restore();
+ X.save();X.filter='blur(30px)';X.fillStyle='rgba(0,0,0,.28)';X.fillRect(x+30,y+40,w-20,h-40);X.restore();
+ rr(x,y,w,h,22);X.fillStyle='#fff';X.fill();
+ X.save();rr(x+8,y+8,w-16,h-16,16);X.clip();X.fillStyle='#f3f3f3';X.fillRect(x,y,w,h);if(ok(im)){const z=zoom||{z:1,x:0,y:0};cover(im,x+8,y+8,w-16,h-16,z.z,z.x,z.y)}X.restore();
+ if(hi){X.lineWidth=7;X.strokeStyle=TH.a;rr(x,y,w,h,22);X.stroke()}
+ // reflection on the desk top
+ X.save();X.beginPath();X.rect(x-10,base,w+20,DESK_F-base);X.clip();X.globalAlpha=.13;X.translate(0,2*base);X.scale(1,-1);rr(x,y,w,h,22);X.fillStyle='#fff';X.fill();if(ok(im))cover(im,x+8,y+8,w-16,h-16);X.restore();
+ if(label){font(28,900);const lw=X.measureText(label).width+30;rr(x-10,y-18,lw,46,20);X.fillStyle=hi?TH.a:TH.b;X.fill();X.lineWidth=3;X.strokeStyle='#fff';X.stroke();X.fillStyle='#fff';X.fillText(label,x-10+lw/2,y+6)}}
+function drawProducts(t,p,P,pin,full){const B=full?1745:DESK_Y;
+ const others=P.filter(q=>q.i!==p.i).slice(0,2);
+ if(others[0])standOnDesk(pimg(others[0].img),170,B+48,230,'เบอร์ '+(others[0].i+1),false);
+ if(others[1])standOnDesk(pimg(others[1].img),CW/2-140,B+56,240,'เบอร์ '+(others[1].i+1),false);
+ const k=Math.min(1,(t-viewT)/1.2),a=VIEWS[(viewI+VIEWS.length-1)%VIEWS.length],b=VIEWS[viewI%VIEWS.length],e=ease(k),dz=(t-viewT)*0.008;
+ X.save();X.globalAlpha=pin;X.translate(0,(1-pin)*40);
+ standOnDesk(pimg(p.img),CW/2+235,B+64,320,p.n>1?'เบอร์ '+(p.i+1):'',true,{z:a.z+(b.z-a.z)*e+dz,x:a.x+(b.x-a.x)*e,y:a.y+(b.y-a.y)*e});X.restore()}
+// ---------------------------------------------------------------- draw one frame
+function frame(){const t=now(),s=S&&S.settings;if(!s)return;
+ X.setTransform(2/3,0,0,2/3,0,0);X.globalAlpha=1;/* layout in 1080x1920 units, drawn at the camera size 720x1280 */X.textAlign='center';X.textBaseline='middle';X.fillStyle='#1a1a1a';X.fillRect(0,0,CW,CH);
+ const P=(S.products||[]),p=(spot!=null&&P[spot])?P[spot]:null;
+ if(p&&p.name!==lastPName){lastPName=p.name;viewI=0;viewT=t;pT=t}
+ const pin=Math.min(1,(t-pT)/0.6);   // product change: slide/fade in
+ const hasP=DBG.has('nogl')?false:praewGL();
+ if(hasP&&cardMode){
+  // FULL-FRAME (default, 2026-11-27 Lucky): Praew's own video with her real room, arms and hands; nothing is cut out or warped.
+  // Motion comes only from the real clips in her avatar (motion graph: breathe / nod / look down / glance / tilt). Graphics go on top.
+  // 2026-11-28 (stutter): Praew is drawn for every frame; the graphics layer is cached and redrawn at most every 80 ms (it was most
+  // of the per-frame cost, so frames came late and were skipped).
+  X.drawImage(PG,0,0,CW,CH);
+  if(t-ovT>0.08||!ovT){const OX=X;X=OVX;X.setTransform(1,0,0,1,0,0);X.clearRect(0,0,720,1280);X.setTransform(2/3,0,0,2/3,0,0);X.globalAlpha=1;X.textAlign='center';X.textBaseline='middle';
+   let g=X.createLinearGradient(0,0,0,CH);g.addColorStop(0,'rgba(0,0,0,.55)');g.addColorStop(.22,'rgba(0,0,0,.08)');g.addColorStop(.62,'rgba(0,0,0,0)');g.addColorStop(1,'rgba(0,0,0,.45)');
+   X.fillStyle=g;X.fillRect(0,0,CW,CH);
+   if(p)drawProducts(t,p,P,pin,true);
+   overlayRest(t,s,p,P,pin);X=OX;ovT=t}
+  X.setTransform(1,0,0,1,0,0);X.drawImage(OV,0,0);return
+ }else{
+ // green-screen avatar (only if someone switches back to avatar3b_bg_green): scene + desk, still no warping
+ const fa=bgPrev?Math.min(1,(t-bgT)/2.5):1;
+ const bp=bgPrev&&bgSoft(bgPrev),bc=bgSoft(bgCur);
+ if(bp&&fa<1)cover(bp,0,0,CW,CH,1.02);
+ if(bc){X.globalAlpha=fa;cover(bc,0,0,CW,CH,1.02);X.globalAlpha=1}
+ X.fillStyle=TH.tint;X.fillRect(0,0,CW,CH);
+ let g=X.createLinearGradient(0,0,0,CH);g.addColorStop(0,'rgba(0,0,0,.6)');g.addColorStop(.28,'rgba(0,0,0,.15)');g.addColorStop(.6,'rgba(0,0,0,0)');g.addColorStop(1,'rgba(0,0,0,.55)');
+ X.fillStyle=g;X.fillRect(0,0,CW,CH);
+ if(hasP){const sz=(s.praew_size||.56)/.56,W2=980*sz,H2=W2*16/9,x=CW/2-W2/2,y=DESK_Y-0.82*H2;
+  X.save();X.filter='blur(26px) brightness(0)';X.globalAlpha=.42;X.drawImage(PG,x+26,y+18,W2,H2);X.restore();
+  PX.clearRect(0,0,720,1280);PX.globalCompositeOperation='source-over';PX.drawImage(PG,0,0);PX.globalCompositeOperation='source-atop';
+  PX.globalAlpha=.16;PX.fillStyle=sceneCol(bgCur);PX.fillRect(0,0,720,1280);PX.globalAlpha=1;PX.globalCompositeOperation='source-over';X.drawImage(PT,x,y,W2,H2)}
+ drawDesk(t);
+ if(p)drawProducts(t,p,P,pin,false);
+ }
+ overlayRest(t,s,p,P,pin);
+}
+function overlayRest(t,s,p,P,pin){
+ // 3) decorations
+ TH.deco.length&&DECO.forEach((d,i)=>{font(d.s,400);X.globalAlpha=.95;X.fillText(TH.deco[i%TH.deco.length],d.x+8*Math.sin(t*.7+d.p),d.y+10*Math.sin(t*.9+d.p))});X.globalAlpha=1;
+ // LIVE badge above the headline (like TH Live Ai's banner)
+ {font(40,900);const lt='LIVE',lw=X.measureText(lt).width+92,lx=CW/2-lw/2,ly=92,pu=0.5+0.5*Math.sin(t*4);
+  shadowOn(14);rr(lx,ly,lw,58,29);X.fillStyle='#e4003a';X.fill();shadowOff();X.lineWidth=4;X.strokeStyle='#fff';X.stroke();
+  X.beginPath();X.arc(lx+34,ly+29,11,0,7);X.fillStyle=`rgba(255,255,255,${0.5+0.5*pu})`;X.fill();X.fillStyle='#fff';X.fillText(lt,lx+lw/2+16,ly+31)}
+ // 4) headline: product short name, huge, outlined + glow; subline under it
+ const big=p?(p.short||p.name):'แพรวไลฟ์';const fsz=fitFont(big,CW-120,150,64,900);const sc=1+0.025*Math.sin(t*2.2);
+ X.save();X.translate(CW/2,250);X.scale(sc,sc);X.rotate(-0.03);X.lineJoin='round';
+ X.shadowColor=TH.glow;X.shadowBlur=36;X.lineWidth=fsz*0.2;X.strokeStyle=TH.ink;X.strokeText(big,0,0);X.shadowBlur=0;
+ X.lineWidth=fsz*0.09;X.strokeStyle='#fff';X.strokeText(big,0,0);
+ const hg=X.createLinearGradient(0,-fsz/2,0,fsz/2);hg.addColorStop(0,'#fff6a0');hg.addColorStop(.5,TH.glow);hg.addColorStop(1,TH.b);X.fillStyle=hg;X.fillText(big,0,0);X.restore();
+ const sub=s.headline||'';if(sub){const ss=fitFont(sub,CW-220,64,34,900);const sw=X.measureText(sub).width+80;X.save();X.translate(CW/2,250+fsz*0.5+60);X.rotate(-0.02);
+  shadowOn(20);rr(-sw/2,-ss*0.8,sw,ss*1.6,ss*0.8);const sg=X.createLinearGradient(-sw/2,0,sw/2,0);sg.addColorStop(0,TH.a);sg.addColorStop(1,TH.b);X.fillStyle=sg;X.fill();shadowOff();
+  X.fillStyle='#fff';X.fillText(sub,0,3);X.restore()}
+ // AI label (only if set in sales.json ai_label)
+ if(S.ai_label){font(28,700);const w=X.measureText(S.ai_label).width+36;rr(CW-40-w,30,w,44,22);X.fillStyle='rgba(0,0,0,.55)';X.fill();X.fillStyle='#fff';X.fillText(S.ai_label,CW-40-w/2,52)}
+ if(p){X.globalAlpha=pin;
+  // 5) left column: pills (only what is true) + starburst price
+  const pills=[];if(s.badge_ship||p.shipping)pills.push(['ship',p.shipping&&p.shipping.length<14?p.shipping:'ส่งฟรี']);if(s.badge_cod||p.cod)pills.push(['cod','เก็บเงินปลายทาง']);
+  pills.push(['cart','สั่งใน'+(S.cart||'ตะกร้า')]);
+  pills.slice(0,3).forEach((q,i)=>{const y=540+i*120,bob=6*Math.sin(t*1.8+i);font(36,900);const w=Math.min(360,X.measureText(q[1]).width+120);
+   X.save();X.translate(0,bob);shadowOn(18);rr(28,y,w,92,46);const pg=X.createLinearGradient(28,0,28+w,0);pg.addColorStop(0,i%2?TH.b:TH.a);pg.addColorStop(1,i%2?TH.a:TH.b);X.fillStyle=pg;X.fill();shadowOff();
+   X.lineWidth=5;X.strokeStyle='#fff';X.stroke();X.beginPath();X.arc(28+46,y+46,36,0,7);X.fillStyle='#fff';X.fill();const ic=icon(q[0],TH.a);if(ok(ic))X.drawImage(ic,28+46-26,y+46-26,52,52);
+   X.textAlign='left';X.fillStyle='#fff';X.fillText(q[1],28+96,y+48,w-110);X.textAlign='center';X.restore()});
+  const by=540+Math.min(3,pills.length)*120+130,bx=165,rot=t*0.15,bs=1+0.05*Math.sin(t*3);
+  X.save();X.translate(bx,by);X.scale(bs,bs);shadowOn(24);starburst(0,0,140,112,18,rot);X.fillStyle='#ffe100';X.fill();shadowOff();X.lineWidth=8;X.strokeStyle=TH.a;X.stroke();
+  X.rotate(-0.12);const prm=(p.price||'').match(/[\d,]+(\.\d+)?/);
+  if(s.show_price&&prm){const v='฿'+prm[0].replace(/\.\d+$/,m=>m==='.00'?'':m);fitFont(v,250,92,40,900);X.fillStyle='#e4003a';X.lineWidth=6;X.strokeStyle='#fff';X.strokeText(v,0,-18);X.fillText(v,0,-18);
+   font(40,900);X.fillStyle='#5a0010';X.fillText('เท่านั้น!',0,52)}
+  else{font(38,900);X.fillStyle='#e4003a';X.fillText('ราคาพิเศษ',0,-24);font(33,900);X.fillStyle='#5a0010';X.fillText('ดูในตะกร้า!',0,24)}
+  X.restore();
+  // 6) right column: 4-5 round icon badges from the product's real facts
+  const fx=(p.facts||[]).slice(0,5);
+  fx.slice(0,4).forEach((f,i)=>{const cx=CW-108,cy=590+i*150+6*Math.sin(t*1.5+i*.9);shadowOn(18);X.beginPath();X.arc(cx,cy,52,0,7);X.fillStyle='#fff';X.fill();shadowOff();
+   X.lineWidth=6;X.strokeStyle=TH.a;X.stroke();const ic=icon(iconFor(f),TH.a);if(ok(ic))X.drawImage(ic,cx-30,cy-30,60,60);
+   font(26,900);X.lineWidth=7;X.strokeStyle='rgba(0,0,0,.85)';X.fillStyle='#fff';wrap(f,190,1).forEach((l,k)=>{X.strokeText(l,cx,cy+72+k*29);X.fillText(l,cx,cy+72+k*29)})});
+  if(p.promo){font(36,900);const tw=Math.min(700,X.measureText(p.promo).width+44);rr(CW/2+40-tw/2,1772,tw,60,22);X.fillStyle='#e4003a';X.fill();X.fillStyle='#fff';X.fillText(p.promo,CW/2+40,1803,660)}
+  if(p.promo_end){const sec=Math.max(0,Math.round(p.promo_end-Date.now()/1000));if(sec){const h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),q=sec%60;
+   font(40,900);X.lineWidth=8;X.strokeStyle='#000';const tt='โปรหมดใน '+(h?h+':':'')+String(m).padStart(2,'0')+':'+String(q).padStart(2,'0');X.strokeText(tt,CW/2+40,1862);X.fillStyle='#ffe100';X.fillText(tt,CW/2+40,1862)}}
+  X.globalAlpha=1}
+ // 8) comment bubble (the viewer comment Praew is answering) - left side above the TikTok comment zone
+ const ba=bub.on?Math.min(1,(t-bub.t)/.4):Math.max(0,1-(t-bub.t)/.4);
+ if(ba>0&&bub.user){font(32,700);const lines=wrap(bub.user+'  '+bub.text,440,2),bw=Math.min(480,Math.max(...lines.map(l=>X.measureText(l).width))+50),bh=lines.length*42+30,bx=24,by=1090+(1-ba)*20;
+  X.globalAlpha=ba;shadowOn(26);rr(bx,by,bw,bh,28);X.fillStyle='rgba(255,255,255,.96)';X.fill();shadowOff();X.textAlign='left';
+  lines.forEach((l,k)=>{const yy=by+36+k*42;if(k===0&&l.startsWith(bub.user)){X.fillStyle=TH.a;font(32,900);X.fillText(bub.user,bx+25,yy);const uw=X.measureText(bub.user+'  ').width;font(32,700);X.fillStyle='#222';X.fillText(l.slice(bub.user.length).trim(),bx+25+uw,yy)}
+   else{font(32,700);X.fillStyle='#222';X.fillText(l,bx+25,yy)}});X.globalAlpha=1;X.textAlign='center'}
+ // 9) call to action under the product (centre/right; bottom-left stays free for TikTok comments)
+ const cta='กด'+(S.cart||'ตะกร้า')+'ได้เลย';font(40,900);const cw2=X.measureText(cta).width+110,sc2=1+0.035*Math.sin(t*2.6);
+ X.save();X.translate(CW/2+40,cardMode?1868:1705);X.scale(sc2,sc2);rr(-cw2/2,-38,cw2,76,38);const cg=X.createLinearGradient(-cw2/2,0,cw2/2,0);cg.addColorStop(0,TH.a);cg.addColorStop(1,TH.b);X.fillStyle=cg;X.fill();
+ X.lineWidth=5;X.strokeStyle='#fff';X.stroke();const ci=icon('cart','#ffffff');if(ok(ci))X.drawImage(ci,-cw2/2+24,-24,48,48);X.fillStyle='#fff';X.fillText(cta,24,2);X.restore();
+}
+// ---------------------------------------------------------------- render loop + push frames to the virtual camera (720x1280 JPEG)
+const SM=document.createElement('canvas');SM.width=720;SM.height=1280;const SX=SM.getContext('2d');
+let sending=0,sent=0;const WINID=Math.random().toString(36).slice(2);
+const ENC=new Worker(URL.createObjectURL(new Blob([`const oc=new OffscreenCanvas(720,1280),cx=oc.getContext('2d');
+onmessage=async e=>{const d=e.data;try{cx.drawImage(d.bmp,0,0);d.bmp.close();const b=await oc.convertToBlob({type:'image/jpeg',quality:0.8});const ab=await b.arrayBuffer();
+ const x=new XMLHttpRequest();x.open('POST',d.url);x.setRequestHeader('X-Win',d.win);x.onloadend=()=>postMessage(1);x.send(ab)}catch(err){postMessage(0)}}`],{type:'text/javascript'})));
+ENC.onmessage=e=>{if(e.data)sent++;sending--};
+function push(){if(DBG.has('nopush')||sending>=(+DBG.get('inflight')||2))return;sending++;   // up to 2 frames in flight keeps ~25 fps
+ // 2026-11-28: toBlob+fetch and dataURL+fetch both piled up in Chrome (~5-12 MB/s) until Windows ran out of memory every ~4 min.
+ // dataURL + XMLHttpRequest measured flat (500 MB steady over minutes): use that.
+ const mode=DBG.get('up')||'xhr';
+ if(mode==='worker'){   // 2026-11-28: JPEG encode + upload in a worker (OffscreenCanvas): the page thread only copies the frame
+  createImageBitmap(OUT).then(b=>ENC.postMessage({bmp:b,win:WINID,url:location.origin+'/api/frame'},[b])).catch(()=>{sending--});return}
+ if(mode==='xhr'){const d=OUT.toDataURL('image/jpeg',0.8);const x=new XMLHttpRequest();x.open('POST','/api/frame');x.setRequestHeader('X-Win',WINID);x.setRequestHeader('Content-Type','text/plain');
+  x.onloadend=()=>{sent++;sending--};x.send(d);return}
+ const d=OUT.toDataURL('image/jpeg',0.8);fetch('/api/frame',{method:'POST',body:d,headers:{'X-Win':WINID,'Content-Type':'text/plain'}}).then(()=>{sent++}).catch(()=>{}).finally(()=>{sending--})}
+// a worker timer keeps 25 fps even when the window is covered (rAF would pause)
+const tw=new Worker(URL.createObjectURL(new Blob([`setInterval(()=>postMessage(0),40)`],{type:'text/javascript'})));
+tw.onmessage=()=>{if(now()-lastDraw>0.045)drawNow()};
+// ---------------------------------------------------------------- panel
+function esc(s){return String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+const PART_TH={'llama-server':'สมอง','engine':'ตัวแพรว','bridge':'อ่านคอมเมนต์','vox':'เสียง 6','voice':'เสียงสำรอง','guard':'ตัวเฝ้าไลฟ์'};
+const STATE_TH={running:'ทำงาน',starting:'กำลังเปิด',stopped:'ปิด',disabled:'ไม่ใช้',failed:'ล่ม'};
+function render(){const st=S.status,eng=st.engine||{},parts=st.parts||{};
+ live=parts.engine==='running'&&!!eng.alive;
+ const starting=Object.values(parts).some(v=>v==='starting');const chip=$('chip');
+ chip.className=live?'on':(starting?'wait':'');chip.textContent=live?'แพรวออนแล้ว':(starting?'กำลังเปิด… (3-8 นาที)':(st.supervisor?'พร้อม (ยังไม่เริ่ม)':'กำลังเตรียมระบบ'));
+ $('stxt').textContent=(st.tiktok_username?'บัญชี '+st.tiktok_username:'')+(eng.speaking?' · แพรวพูด: '+(eng.speaking.line||'').slice(0,46):'');
+ $('parts').innerHTML=Object.entries(parts).map(([k,v])=>`${PART_TH[k]||k}: <b>${STATE_TH[v]||v}</b>`).join(' · ')+(st.disk?`<br>C: ว่าง ${st.disk.C} GB · D: ว่าง ${st.disk.D} GB`:'')+(S.mem_free_gb!=null?`<br>หน่วยความจำเหลือ <b style='color:${S.mem_free_gb<3?'#ff5a5a':'inherit'}'>${S.mem_free_gb} GB</b>${S.mem_free_gb<3?' (น้อย! ปิดโปรแกรมอื่นก่อน)':''}`:'');
+ $('outst').textContent=S.vcam||'-';
+ const x=S.stats;$('stats').innerHTML=[['ผู้ชมตอนนี้',x.viewers],['คอมเมนต์',x.comments],['ถูกใจ',x.likes],['พิมพ์ 1/สนใจ',x.hands],['ติดตามใหม่',x.follows],['ของขวัญ',x.gifts]]
+  .map(([l,n])=>`<div class="sv"><div class="n">${(n||0).toLocaleString()}</div><div class="l">${l}</div></div>`).join('');
+ if(S.feed.length){FEED=FEED.concat(S.feed).slice(-200);lastFeed=S.feed[S.feed.length-1].id;const f=$('feed'),atB=f.scrollTop+f.clientHeight>=f.scrollHeight-30;
+  f.innerHTML=FEED.slice(-120).map(e=>`<div class="cm ${e.type}"><span class="tm">${e.t}</span><span class="u">${esc(e.user)}</span> ${e.type==='follow'?'กดติดตาม':e.type==='share'?'แชร์ไลฟ์':e.type==='gift'?'ส่งของขวัญ '+esc(e.text):esc(e.text)}</div>`).join('');if(atB)f.scrollTop=f.scrollHeight}
+ spot=S.spot;pinned=S.pinned;const P=S.products||[];
+ $('plist').innerHTML=`<div class="pi${pinned?'':' sel'}" onclick="pick(-1)"><div class="nm">อัตโนมัติ (แพรวสลับสินค้าเองทุก 4 นาที${!pinned&&spot!=null?' · ตอนนี้: เบอร์ '+(spot+1):''})</div></div>`+
+  P.map(p=>`<div class="pi${pinned===p.name?' sel':''}" onclick="pick(${p.i})">${p.img?`<img src="${p.img}">`:'<img>'}<div class="grow"><div class="nm">เบอร์ ${p.i+1} ${esc(p.name)}</div><div class="pr">${esc(p.price)}</div></div></div>`).join('')||'<div class="hint">ยังไม่มีสินค้า (เพิ่มที่หน้า AI LIVE ในเว็บ)</div>';
+ const s=S.settings;TH=THEMES[s.deco]||THEMES.sale;document.documentElement.style.setProperty('--acc',TH.a);if(!s.bg_rotate||!bgCur)setBg(s.theme);
+ if(!setLoaded){setLoaded=true;$('sHl').value=s.headline;$('sTh').innerHTML=S.themes.map(t=>`<option${t===s.theme?' selected':''}>${t}</option>`).join('');
+  $('sDeco').value=s.deco||'sale';$('sSz').value=String(s.praew_size);$('sPr').value=s.show_price?'1':'0';$('sBr').value=s.bg_rotate?'1':'0';$('bShip').checked=!!s.badge_ship;$('bCod').checked=!!s.badge_cod}
+ const sp=eng.speaking;
+ if(sp&&sp.user&&sp.kind!=='quiet'){const c=[...FEED].reverse().find(e=>e.user===sp.user&&e.type!=='join');const k=sp.user+(c?c.text:'');
+  if(k!==bub.k){bub={k,user:sp.user,text:c?c.text:'',t:now(),on:true}}}
+ else if(bub.on){bub.on=false;bub.t=now()}
+}
+let VER=null;async function poll(){try{S=await (await fetch('/api/state?after='+lastFeed,{cache:'no-store'})).json();if(VER&&S.ver&&S.ver!==VER){location.reload();return}VER=S.ver;render()}catch(e){$('chip').textContent='แอปไม่ตอบ'}}
+async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});return r.json()}
+async function act(u){await post(u);poll()}
+async function ctl(a,x){await post('/api/control',Object.assign({action:a},x||{}))}
+async function testc(){const v=$('tc').value.trim();if(!v)return;$('tc').value='';await post('/api/comment',{text:v});poll()}
+async function say(){const v=$('say').value.trim();if(!v)return;$('say').value='';await ctl('say',{text:v})}
+async function pick(i){await post('/api/product',{i});poll()}
+async function sset(o){const r=await post('/api/settings',o);if(r.ok&&S){S.settings=r.settings;render()}}
+poll();setInterval(()=>{if(DBG.has('nopoll')&&S)return;poll()},1000);
+</script></body></html>
