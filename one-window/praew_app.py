@@ -46,6 +46,17 @@ def save_settings(d):
         elif k in ("show_price", "bg_rotate", "badge_ship", "badge_cod", "flip_for_studio", "show_zones", "auto_pin"): s[k] = bool(v)
         elif k == "deco" and v in ("sale", "halloween", "xmas", "newyear", "none"): s[k] = v
         elif k == "accent" and isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v): s[k] = v
+        elif k == "music_track" and v in ("upbeat_a", "upbeat_b", "upbeat_c", "bed_calm", "off"):
+            # 2026-11-30: background music choice -> live_config (next starts) + switched live in the engine now
+            s[k] = v
+            try:
+                cp = os.path.join(LIVE, "live_config.json"); c = json.load(open(cp, encoding="utf-8"))
+                c["music_bed"] = v != "off"
+                if v != "off": c["music_file"] = os.path.join(LIVE, "music", v + ".wav")
+                json.dump(c, open(cp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+                if v == "off": http(SUP + "/api/control", {"action": "music", "value": 0}, timeout=3)
+                else: http(SUP + "/api/control", {"action": "music_file", "path": c["music_file"]}, timeout=5)
+            except Exception as e: log("music switch:", repr(e)[:120])
     json.dump(s, open(SET_P, "w", encoding="utf-8"), ensure_ascii=False, indent=1); return s
 
 # ---------------------------------------------------------------- comment feed + stats (tapped from tiktok_bridge.py)
