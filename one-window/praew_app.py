@@ -43,7 +43,7 @@ def save_settings(d):
         elif k == "theme" and isinstance(v, str) and re.fullmatch(r"[a-z]{2,20}", v) and os.path.exists(os.path.join(BG_DIR, v + ".png")): s[k] = v
         elif k == "praew_size": s[k] = max(0.4, min(0.75, float(v)))
         elif k == "rotate_s": s[k] = max(3, min(20, int(v)))
-        elif k in ("show_price", "bg_rotate", "badge_ship", "badge_cod"): s[k] = bool(v)
+        elif k in ("show_price", "bg_rotate", "badge_ship", "badge_cod", "flip_for_studio"): s[k] = bool(v)
         elif k == "deco" and v in ("sale", "halloween", "xmas", "newyear", "none"): s[k] = v
         elif k == "accent" and isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v): s[k] = v
     json.dump(s, open(SET_P, "w", encoding="utf-8"), ensure_ascii=False, indent=1); return s
@@ -119,6 +119,7 @@ def set_overlay(raw, win):
     pm = cv2.multiply(a[:, :, :3], al, scale=1 / 255.0)          # exported canvas images carry straight alpha
     with ovl_lock: OVL.update(pm=pm, inv=255 - al, t=time.time(), win=win)
     return True
+FLIP = [False]   # settings flip_for_studio (refreshed by refresher())
 def composer():
     last = -1
     while True:
@@ -135,7 +136,9 @@ def composer():
             f = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
             if f is None: continue
             if f.shape[:2] != (1280, 720): f = cv2.resize(f, (720, 1280), interpolation=cv2.INTER_AREA)
-            ok, enc = cv2.imencode(".jpg", cv2.add(cv2.multiply(f, inv, scale=1 / 255.0), pm), [cv2.IMWRITE_JPEG_QUALITY, 85])
+            o = cv2.add(cv2.multiply(f, inv, scale=1 / 255.0), pm)
+            if FLIP[0]: o = cv2.flip(o, 1)   # 2026-11-29: TikTok LIVE Studio mirrors its camera layer and the Mirror switch could not be found
+            ok, enc = cv2.imencode(".jpg", o, [cv2.IMWRITE_JPEG_QUALITY, 85])
             if not ok: continue
             with out_cv:
                 out_frame["win"] = "compose:" + str(win); out_frame["jpg"] = enc.tobytes(); out_frame["n"] += 1; out_frame["t"] = time.time(); out_cv.notify_all()
@@ -257,6 +260,8 @@ MEM = {"free_gb": None, "warned": 0.0}
 def refresher():   # slow local calls (refused ports take ~1-2 s on Windows) never block the page or the launcher
     while True:
         st = status(); CACHE["status"] = st
+        try: FLIP[0] = bool(settings().get("flip_for_studio"))
+        except Exception: pass
         try:
             MEM["free_gb"] = commit_free_gb()
             if MEM["free_gb"] < 3 and time.time() - MEM["warned"] > 60:
@@ -501,6 +506,9 @@ class H(BaseHTTPRequestHandler):
             win = self.headers.get("X-Win") or ""   # two open copies of the page: only one feeds the camera
             if composing(): return self._json({"ok": True, "composing": True})
             if out_frame.get("win") not in (None, win) and time.time() - out_frame["t"] < 0.3: return self._json({"ok": False, "error": "another window feeds the camera"})
+            if raw[:2] == b"\xff\xd8" and FLIP[0] and cv2 is not None:   # same mirror fix for frames that come from the page
+                _im = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+                if _im is not None: raw = cv2.imencode(".jpg", cv2.flip(_im, 1), [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes()
             if raw[:2] == b"\xff\xd8":
                 with out_cv:
                     out_frame["win"] = win; out_frame["jpg"] = raw; out_frame["n"] += 1; out_frame["t"] = time.time(); out_cv.notify_all()
