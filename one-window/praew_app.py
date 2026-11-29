@@ -15,7 +15,7 @@ PORT = 8790
 SUP = "http://127.0.0.1:8760"; ENGINE = "http://127.0.0.1:8775"; MJPEG = ("127.0.0.1", 8776)
 PY_TT = os.path.join(LIVE, "venv-tiktok", "Scripts", "python.exe")
 PY_GPU = os.path.join(LAB, "venv-gpu", "Scripts", "python.exe")
-ENGINE_ARGS = ("--headless --avatar avatar6 --mouth_detail 2.4 --mouth_colour 0.9 --audio_smooth 0.45 --deflicker 1 --blend_in 5 --blend_out 8 " + os.environ.get("PRAEW_ENGINE_EXTRA", "")).strip()   # extra: tests only (e.g. --audio_device none)
+ENGINE_ARGS = ("--headless --avatar avatar7 --mouth_detail 2.4 --mouth_colour 0.9 --audio_smooth 0.45 --deflicker 1 --blend_in 5 --blend_out 8 " + os.environ.get("PRAEW_ENGINE_EXTRA", "")).strip()   # extra: tests only (e.g. --audio_device none)
 SET_P = os.path.join(HERE, "app_settings.json"); PIN_P = os.path.join(LIVE, "pinned.json")
 BG_DIR = os.path.join(LAB, "praew", "bg_lib")
 LOG_P = os.path.join(HERE, "logs", "app.log"); os.makedirs(os.path.dirname(LOG_P), exist_ok=True)
