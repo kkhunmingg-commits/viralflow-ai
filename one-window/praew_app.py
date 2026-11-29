@@ -351,6 +351,13 @@ def shutdown_all(why):
                 pid = l.rsplit(",", 1)[1].strip()
                 if pid.isdigit(): subprocess.run(["taskkill", "/PID", pid, "/F"], capture_output=True); log("stopped leftover", pid, l[:120])
     except Exception as e: log("leftover cleanup failed", e)
+    # 2026-11-30: the ViralFlow website starts Praew through the web bridge. If this app had started the bridge, it was just
+    # stopped with the app: hand it back to the "Praew Live Bridge" task (enabled by Lucky) so the website can start Praew again.
+    try:
+        q = subprocess.run(["schtasks", "/Query", "/TN", "Praew Live Bridge", "/FO", "CSV", "/NH"], capture_output=True, text=True, timeout=10)
+        if q.returncode == 0 and "Disabled" not in (q.stdout or ""):
+            subprocess.run(["schtasks", "/Run", "/TN", "Praew Live Bridge"], capture_output=True, timeout=10); log("web bridge handed back to the Praew Live Bridge task")
+    except Exception as e: log("bridge task restart failed", e)
     os._exit(0)
 def app_window_open():   # the Chrome app window (own profile on D:) is still running
     try:
