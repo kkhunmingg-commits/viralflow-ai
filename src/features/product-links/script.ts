@@ -228,7 +228,7 @@ const HOOKS = ["เจอ{n}ตัวนี้มา ขอโชว์ให้
 const CTA_SHORT = "พิกัดอยู่ในเม้นเลย";
 const CTA_LONG = "ใครเล็งอยู่ ไปส่องพิกัดในเม้นได้เลย";
 /** TikTok Shop clips: the product is in the orange basket of the post (attached in the TikTok app), not a link in the comments. */
-const TIKTOK_CTA: Array<[string, string]> = [[CTA_LONG, "ใครเล็งอยู่ กดตะกร้าสีส้มได้เลย"], [CTA_SHORT, "กดตะกร้าสีส้มเลย"]];
+const TIKTOK_CTA: Array<[string, string]> = [[CTA_LONG, "ใครเล็งอยู่ กดตะกร้าด้านล่างได้เลย"], [CTA_SHORT, "กดตะกร้าด้านล่างเลย"]];
 export const ctaFor = (platform: ProductPlatform, narration: string) =>
   platform === "TIKTOK" ? TIKTOK_CTA.reduce((text, [from, to]) => text.replace(from, to), narration) : narration;
 
@@ -319,12 +319,12 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
     ENGAGE[seed % ENGAGE.length],
     "",
     // TikTok: the basket is attached to the post in the TikTok app (its API cannot), so the caption points to it.
-    ...(tiktok ? ["🛒 กดตะกร้าสีส้มในคลิปนี้ได้เลย", "ราคาและโปรโมชันดูที่ตะกร้า (อาจเปลี่ยนตามร้านค้า)"]
+    ...(tiktok ? ["🛒 กดตะกร้าด้านล่างในคลิปนี้ได้เลย", "ราคาและโปรโมชันดูที่ตะกร้า (อาจเปลี่ยนตามร้านค้า)"]
       : [`🛒 ดูสินค้าใน ${store}: ${input.link}`, "ราคาและโปรโมชันดูที่ลิงก์ (อาจเปลี่ยนตามร้านค้า)"]),
     disclosure,
     hashtags.join(" "),
   ].join("\n").slice(0, 2000);
-  const comment = tiktok ? "🛒 สินค้าอยู่ในตะกร้าสีส้มของคลิปนี้" : `🛒 ลิงก์สินค้า (${store}): ${input.link}`;
+  const comment = tiktok ? "🛒 สินค้าอยู่ในตะกร้าด้านล่างของคลิปนี้" : `🛒 ลิงก์สินค้า (${store}): ${input.link}`;
   const youtubeTitle = shorten(`${trend.hookText} | ${name} #Shorts`, 95);
   const spoken = [...shots.map(s => s.narration), trend.hookText];
   const truth = checkProductTruth([...spoken, caption].join("\n"), kept);

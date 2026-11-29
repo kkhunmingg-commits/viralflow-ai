@@ -115,7 +115,7 @@ export default async function TikTokShopPage({ searchParams }: { searchParams: P
           <label className="manual-check"><input type="checkbox" name="makeClips" defaultChecked /> ทำคลิปออโต้ให้ด้วย</label>
           <button className="manual-primary" type="submit" disabled={!accounts.length}>ทำคลิป + ใส่ในไลฟ์แพรว (เลือกได้ครั้งละ 20)</button>
         </div>
-        <p className="manual-muted">คลิปพูดเฉพาะสิ่งที่อยู่ในชื่อสินค้าบน TikTok Shop ไม่พูดราคา ไม่อ้างเกินจริง และชวนกดตะกร้าสีส้ม เสร็จแล้วรอตรวจที่ <Link href="/product-clips">แท็บคลิปสินค้า</Link> ผ่านแล้วแชร์จากมือถือไปแอป TikTok แล้วปักตะกร้าตัวเดียวกัน</p>
+        <p className="manual-muted">คลิปพูดเฉพาะสิ่งที่อยู่ในชื่อสินค้าบน TikTok Shop ไม่พูดราคา ไม่อ้างเกินจริง และชวนกดตะกร้าด้านล่าง เสร็จแล้วรอตรวจที่ <Link href="/product-clips">แท็บคลิปสินค้า</Link> ผ่านแล้วแชร์จากมือถือไปแอป TikTok แล้วปักตะกร้าตัวเดียวกัน</p>
       </form> : <p className="manual-muted">{products.length ? "ไม่มีสินค้าตามที่กรอง" : commissionOnly ? "ยังไม่มีสินค้าในโชว์เคส กดดึงสินค้าในโชว์เคสด้านบนก่อน" : "ยังไม่มีสินค้า กดดึงสินค้าด้านบนก่อน"}</p>}
     </section>
   </div>;
