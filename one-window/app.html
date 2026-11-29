@@ -64,7 +64,7 @@ label{font-size:12px;color:var(--mut);display:block;margin:8px 0 3px}.ck{display
    <div class="hint" style="margin-top:8px">รายการสินค้ามาจากหน้า AI LIVE ในเว็บ ViralFlow (และ products_local.json) แก้ชื่อ รูป จุดเด่น ได้ที่ http://127.0.0.1:8781/edit ตอนแพรวเปิดอยู่</div></div></div></div>
   <div class="tab" id="tLook"><div class="col"><div class="box"><h3>หน้าจอขายของ</h3>
      <label>ข้อความใต้ชื่อสินค้า (บรรทัดรอง)</label><input id="sHl" onchange="sset({headline:this.value})">
-     <div class="row"><div class="grow"><label>ธีม / ของตกแต่ง</label><select id="sDeco" onchange="sset({deco:this.value})"><option value="sale">ลดราคา (แดง-ส้ม)</option><option value="halloween">ฮาโลวีน (ม่วง)</option><option value="xmas">คริสต์มาส (แดง-เขียว)</option><option value="newyear">ปีใหม่ (ทอง)</option><option value="none">เรียบ</option></select></div>
+     <div class="row"><div class="grow"><label>ธีม / ของตกแต่ง</label><select id="sDeco" onchange="sset({deco:this.value})"><option value="sale">ลดราคา (แดง)</option><option value="halloween">ฮาโลวีน (ม่วง)</option><option value="xmas">คริสต์มาส (แดง-เขียว)</option><option value="newyear">ปีใหม่ (ทอง)</option><option value="none">เรียบ</option></select></div>
       <div class="grow"><label>ฉากหลัง</label><select id="sTh" onchange="sset({theme:this.value})"></select></div></div>
      <div class="row"><div class="grow"><label>ขนาดแพรว</label><select id="sSz" onchange="sset({praew_size:+this.value})"><option value="0.46">เล็ก</option><option value="0.56">กลาง</option><option value="0.64">ใหญ่</option></select></div>
       <div class="grow"><label>สลับฉากเอง</label><select id="sBr" onchange="sset({bg_rotate:this.value==='1'})"><option value="0">ไม่สลับ</option><option value="1">ทุก 3 นาที</option></select></div></div>
@@ -286,8 +286,8 @@ function overlayClean(t,s,p,P,pin){
  // LIVE badge, top-left
  {font(30,900);const lt='LIVE',lw=X.measureText(lt).width+66,pu=0.5+0.5*Math.sin(t*4);rr(36,40,lw,50,25);X.fillStyle='#e4003a';X.fill();
   X.beginPath();X.arc(36+25,65,8,0,7);X.fillStyle=`rgba(255,255,255,${0.5+0.5*pu})`;X.fill();X.fillStyle='#fff';X.fillText(lt,36+lw/2+11,67)}
- // AI disclosure, top-right (sales.json ai_label, default "AI")
- {const al=S.ai_label||'ไลฟ์โดยผู้ช่วย AI';font(26,700);const w=X.measureText(al).width+34;rr(CW-36-w,42,w,46,23);X.fillStyle='rgba(0,0,0,.5)';X.fill();X.fillStyle='#fff';X.fillText(al,CW-36-w/2,66)}
+ // AI label, top-right: only when sales.json ai_label is set (Lucky 2026-11-30: no label on screen by default)
+ if(S.ai_label){const al=S.ai_label;font(26,700);const w=X.measureText(al).width+34;rr(CW-36-w,42,w,46,23);X.fillStyle='rgba(0,0,0,.5)';X.fill();X.fillStyle='#fff';X.fillText(al,CW-36-w/2,66)}
  // product name: one line under the badges, white with a dark outline (no big banner)
  if(p){const nm=p.short||p.name;const fs=fitFont(nm,CW-160,56,30,900);X.globalAlpha=pin;X.lineWidth=fs*0.2;X.strokeStyle='rgba(0,0,0,.7)';X.strokeText(nm,CW/2,150);X.fillStyle='#fff';X.fillText(nm,CW/2,150);
   const sub=s.headline||'';if(sub){const ss=fitFont(sub,CW-300,34,24,800);const sw=X.measureText(sub).width+44;rr(CW/2-sw/2,150+fs*0.6+8,sw,ss*1.5,ss*0.75);X.fillStyle=TH.a;X.fill();X.fillStyle='#fff';X.fillText(sub,CW/2,150+fs*0.6+8+ss*0.78)}
