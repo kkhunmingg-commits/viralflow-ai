@@ -105,7 +105,7 @@ export function hostReply(comment: { user: string; text: string }, product: Live
     case "PRICE": return product?.price
       ? { intent, grounded: true, text: `คุณ${name} ${title} ราคาในตะกร้าตอนนี้ ${product.price.toLocaleString("th-TH")} บาทค่ะ ราคาสุดท้ายดูที่ตะกร้าที่ปักไว้ได้เลย` }
       : { intent, grounded: true, text: `คุณ${name} ราคาล่าสุดดูที่ตะกร้าที่ปักไว้ได้เลยนะคะ` };
-    case "HOW_TO_BUY": return { intent, grounded: true, text: `คุณ${name} กดตะกร้าสีส้มด้านล่าง เลือก ${title} แล้วสั่งได้เลยค่ะ` };
+    case "HOW_TO_BUY": return { intent, grounded: true, text: `คุณ${name} กดตะกร้าด้านล่าง เลือก ${title} แล้วสั่งได้เลยค่ะ` };
     case "SHIPPING": { const f = fact(/ส่ง|จัดส่ง|ปลายทาง/);
       return { intent, grounded: true, text: f ? `คุณ${name} ${f}` : `คุณ${name} รายละเอียดการจัดส่งดูในหน้าสินค้าในตะกร้าได้เลยค่ะ` }; }
     case "STOCK": return { intent, grounded: true, text: `คุณ${name} จำนวนคงเหลือดูที่ตะกร้าได้เลยค่ะ ถ้ายังกดสั่งได้แปลว่ายังมีของ` };
@@ -207,14 +207,14 @@ export function praewProducts(lineup: LiveLineup, candidates: readonly LiveCandi
   };
   const tiktokPrice = (price: number | null) => price ? { price: `${price.toLocaleString("th-TH")} บาท (ราคาสุดท้ายดูที่ตะกร้า)` } : {};
   for (const p of picks) {
-    add({ name: p.title.slice(0, 200), facts: cleanFacts(p.facts), where: "ตะกร้าสีส้มในไลฟ์", source: "TIKTOK_PICK", never_say: [...PRAEW_NEVER_SAY],
+    add({ name: p.title.slice(0, 200), facts: cleanFacts(p.facts), where: "ตะกร้าด้านล่างในไลฟ์", source: "TIKTOK_PICK", never_say: [...PRAEW_NEVER_SAY],
       ...tiktokPrice(p.price), ...(p.image ? { image: p.image } : {}) });
   }
   const byId = new Map(candidates.map(c => [c.productId, c]));
   for (const id of lineup.productIds) {
     const c = byId.get(id);
     if (!c) continue;
-    add({ name: c.title.slice(0, 120), facts: cleanFacts(c.facts), where: "ตะกร้าสีส้มในไลฟ์", source: "TIKTOK_SALES", never_say: [...PRAEW_NEVER_SAY],
+    add({ name: c.title.slice(0, 120), facts: cleanFacts(c.facts), where: "ตะกร้าด้านล่างในไลฟ์", source: "TIKTOK_SALES", never_say: [...PRAEW_NEVER_SAY],
       ...tiktokPrice(c.price), ...(c.imageUrl ? { image: c.imageUrl } : {}) });
   }
   const inLineup = new Set(lineup.productIds), seenIds = new Set<string>();
@@ -223,7 +223,7 @@ export function praewProducts(lineup: LiveLineup, candidates: readonly LiveCandi
     if (inLineup.has(t.productId) || seenIds.has(t.productId)) continue;
     seenIds.add(t.productId);
     ranked.push({ score: productStatsScore(t.stats ?? NO_STATS), at: t.postedAt, item: { name: t.title.slice(0, 120), facts: cleanFacts(t.facts),
-      where: "ตะกร้าสีส้มในไลฟ์", source: "POSTED_TIKTOK", never_say: [...PRAEW_NEVER_SAY], ...tiktokPrice(t.price), ...(t.imageUrl ? { image: t.imageUrl } : {}) } });
+      where: "ตะกร้าด้านล่างในไลฟ์", source: "POSTED_TIKTOK", never_say: [...PRAEW_NEVER_SAY], ...tiktokPrice(t.price), ...(t.imageUrl ? { image: t.imageUrl } : {}) } });
   }
   for (const r of ranked.sort((a, b) => b.score - a.score || b.at.localeCompare(a.at))) add(r.item);
   return out;

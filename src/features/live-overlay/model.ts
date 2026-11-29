@@ -163,7 +163,7 @@ export function promoWords(item: Extract<OverlayItem, { kind: "promo" }>, produc
     title: item.title || (product ? shorten(product.name, 60) : "สินค้าแนะนำในไลฟ์"),
     price: SHOW_PRICES ? item.price || product?.price || "" : "",
     badge: item.badge || "สินค้าในไลฟ์",
-    cta: item.cta || (product?.where.includes("ตะกร้า") || !product ? "กดตะกร้าสีส้มได้เลย 🛒" : "ดูในคลิปสินค้าของช่อง"),
+    cta: item.cta || (product?.where.includes("ตะกร้า") || !product ? "กดตะกร้าด้านล่างได้เลย 🛒" : "ดูในคลิปสินค้าของช่อง"),
     fact: product?.facts[0] ? shorten(product.facts[0], 70) : "",
     image: product?.image ?? null,
   };
@@ -212,7 +212,7 @@ function pinnedProductsWithPrice(products: readonly OverlayProduct[], pin: Pinne
   const pic = pin.image?.startsWith("https://") ? pin.image : null;
   // The cart price TikTok reports for the pin wins: a saved listing price is often not the live price.
   if (best && score >= 0.5) return [{ ...best, price: pin.price || best.price, image: best.image ?? pic }];
-  return [{ name: pin.name.slice(0, 120), price: pin.price || null, facts: [], where: "ตะกร้าสีส้มในไลฟ์", image: pic }];
+  return [{ name: pin.name.slice(0, 120), price: pin.price || null, facts: [], where: "ตะกร้าด้านล่างในไลฟ์", image: pic }];
 }
 
 /** OBS URL token: owner id + a random secret kept in the owner's overlay file. */

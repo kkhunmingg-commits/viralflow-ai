@@ -3,7 +3,7 @@ import { configSchema, emptyConfig, makeItem, overTikTokUi, pickSpot, type Overl
 import { LAYOUTS, NEW_LOOK_GAP_MS, TONES, autoPromoSet, chooseLook, lookLabel, needsArranging, needsFirstSet, productCategory, wantsNewLook } from "./themes";
 
 const beauty: OverlayProduct[] = [
-  { name: "เซรั่มวิตซีหน้าใส", price: "฿199", facts: ["ขนาด 30 มล."], image: "https://cdn.example/a.jpg", where: "ตะกร้าสีส้มในไลฟ์" },
+  { name: "เซรั่มวิตซีหน้าใส", price: "฿199", facts: ["ขนาด 30 มล."], image: "https://cdn.example/a.jpg", where: "ตะกร้าด้านล่างในไลฟ์" },
   { name: "ครีมกันแดด SPF50", price: null, facts: [], image: null, where: "ลิงก์ในโพสต์" },
 ];
 const food: OverlayProduct[] = [{ name: "น้ำพริกเผาสูตรแม่", price: null, facts: ["อร่อยเผ็ดกลาง"], image: null, where: "ลิงก์ในโพสต์" }];

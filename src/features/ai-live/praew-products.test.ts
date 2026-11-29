@@ -14,7 +14,7 @@ describe("Praew's product list (TikTok LIVE: TikTok Shop products only)", () => 
     const candidates = [sale("1", 9)];
     const list = praewProducts(selectLiveLineup(candidates, now), candidates, PRAEW_MAX_PRODUCTS, [], [pick(title, 109, ["มี 6 ขนาดให้เลือก"])]);
     expect(list.map(p => p.source)).toEqual(["TIKTOK_PICK", "TIKTOK_SALES"]);
-    expect(list[0]).toMatchObject({ name: title, where: "ตะกร้าสีส้มในไลฟ์", facts: ["มี 6 ขนาดให้เลือก"] });
+    expect(list[0]).toMatchObject({ name: title, where: "ตะกร้าด้านล่างในไลฟ์", facts: ["มี 6 ขนาดให้เลือก"] });
     expect(list[0].price).toContain("109");
     expect(list[0].image).toMatch(/^https:\/\//);
     expect(list[0].never_say).toContain("รักษา");
@@ -28,7 +28,7 @@ describe("Praew's product list (TikTok LIVE: TikTok Shop products only)", () => 
     const candidates = [sale("1", 9), sale("2", 5), sale("3", 3, [])];
     const list = praewProducts(selectLiveLineup(candidates, now), candidates, PRAEW_MAX_PRODUCTS);
     expect(list.map(p => p.name)).toEqual(["ทีวี 1", "ทีวี 2"]);
-    expect(list[0]).toMatchObject({ source: "TIKTOK_SALES", where: "ตะกร้าสีส้มในไลฟ์" });
+    expect(list[0]).toMatchObject({ source: "TIKTOK_SALES", where: "ตะกร้าด้านล่างในไลฟ์" });
     expect(list[0].price).toContain("199");
   });
   it("then TikTok Shop products with posted clips, best results first, newest first when tied, once", () => {
@@ -41,7 +41,7 @@ describe("Praew's product list (TikTok LIVE: TikTok Shop products only)", () => 
   });
   it("never lists Shopee / Lazada products (they cannot be pinned in a TikTok cart)", () => {
     const list = praewProducts(selectLiveLineup([], now), [], PRAEW_MAX_PRODUCTS, [], [pick("แป้ง a")]);
-    expect(list.every(p => p.where === "ตะกร้าสีส้มในไลฟ์")).toBe(true);
+    expect(list.every(p => p.where === "ตะกร้าด้านล่างในไลฟ์")).toBe(true);
     expect(list.map(p => p.source)).not.toContain("POSTED_CLIP");
   });
   it("scores a product only on counted numbers", () => {

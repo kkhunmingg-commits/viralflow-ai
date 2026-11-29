@@ -4,7 +4,7 @@ import { SHOW_PRICES, pinnedProducts, titleLikeness, configSchema, emptyConfig, 
 
 const seq = (...v: number[]) => { let i = 0; return () => v[i++ % v.length]; };
 const products: OverlayProduct[] = [
-  { name: "เซรั่มวิตซี", price: "฿199", facts: ["ขนาด 30 มล."], image: "https://cdn.example/a.jpg", where: "ตะกร้าสีส้มในไลฟ์" },
+  { name: "เซรั่มวิตซี", price: "฿199", facts: ["ขนาด 30 มล."], image: "https://cdn.example/a.jpg", where: "ตะกร้าด้านล่างในไลฟ์" },
   { name: "กระทะเคลือบ", price: null, facts: [], image: "owner/x/live-overlay/b.png", where: "ลิงก์ Shopee ในโพสต์คลิปสินค้าของช่อง" },
 ];
 
@@ -45,7 +45,7 @@ describe("live overlay model", () => {
     // No price or discount reaches the screen while prices are off (27 Nov), not even one typed by hand.
     expect(SHOW_PRICES).toBe(false);
     expect(promoWords({ ...promo, price: "ลด 50%" }, products[1]).price).toBe("");
-    expect(promoWords(promo, products[0])).toMatchObject({ price: "", fact: "ขนาด 30 มล.", cta: "กดตะกร้าสีส้มได้เลย 🛒" });
+    expect(promoWords(promo, products[0])).toMatchObject({ price: "", fact: "ขนาด 30 มล.", cta: "กดตะกร้าด้านล่างได้เลย 🛒" });
     const ticker = tickerText(makeItem("promo", { template: "ticker" }) as typeof promo, products);
     expect(ticker).toContain("เซรั่มวิตซี · ขนาด 30 มล.");
     expect(ticker).not.toContain("฿");
@@ -70,7 +70,7 @@ describe("live overlay model", () => {
     expect(pinnedProducts(products, { name: "เซรั่มวิตซี", price: "฿249" })[0].price).toBeNull();
     expect(pinnedProducts(products, null).every(p => p.price === null)).toBe(true);
     const other = pinnedProducts(products, { name: "หมอนยางพารา", price: "฿299", image: "https://p16.tiktokcdn.com/x.jpg" });
-    expect(other).toEqual([{ name: "หมอนยางพารา", price: null, facts: [], where: "ตะกร้าสีส้มในไลฟ์", image: "https://p16.tiktokcdn.com/x.jpg" }]);
+    expect(other).toEqual([{ name: "หมอนยางพารา", price: null, facts: [], where: "ตะกร้าด้านล่างในไลฟ์", image: "https://p16.tiktokcdn.com/x.jpg" }]);
     expect(titleLikeness("กระทะเคลือบ non-stick 28cm", "กระทะเคลือบ non stick 28 cm")).toBe(1);
   });
 

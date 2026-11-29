@@ -113,7 +113,7 @@ export async function setTikTokLive(admin: SupabaseClient, owner: string, ids: s
 
 /**
  * The owner picked these best-sellers: each one gets an automatic clip (same Flow pipeline as the link clips, TikTok
- * wording: "กดตะกร้าสีส้ม") and goes into Praew's live list. A product that already has a clip only goes into the live.
+ * wording: "กดตะกร้าด้านล่าง") and goes into Praew's live list. A product that already has a clip only goes into the live.
  */
 export async function pickTikTokProducts(admin: SupabaseClient, owner: string, input: { ids: string[]; tiktokAccountId: string; lengthSeconds: ClipLength; makeClips: boolean },
   now = new Date()) {
