@@ -81,11 +81,19 @@ export function PraewControl({ products, postedCount }: { products: PraewProduct
     return () => { stopped = true; if (timer.current) clearTimeout(timer.current); };
   }, [refresh]);
 
+  // 2026-11-30 (Lucky pressed start and saw nothing for minutes): follow a start command through the PC bridge's reports.
+  const [startReq, setStartReq] = useState<{ id: number; at: number } | null>(null);
+  const [nowMs, setNowMs] = useState(0);
+  useEffect(() => { if (!startReq) return; const t = setInterval(() => setNowMs(Date.now()), 1000); return () => clearInterval(t); }, [startReq]);
+
   const send = useCallback(async (command: PraewCommand, done: string) => {
     setBusy(command.type);
     try {
       const response = await fetch("/api/praew-live", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(command) });
       if (!response.ok) throw new Error();
+      const body = await response.json().catch(() => ({})) as { id?: number };
+      if (command.type === "start" && typeof body.id === "number") { const t = Date.now(); setNowMs(t); setStartReq({ id: body.id, at: t }); }
+      if (command.type === "stop") setStartReq(null);
       setToast(done);
       void refresh();
       return true;
@@ -122,6 +130,25 @@ export function PraewControl({ products, postedCount }: { products: PraewProduct
     if (engineUp) { setStream("trying"); setStreamKey(k => k + 1); }
   }
 
+  // start progress: sent -> the PC took the command (its report's lastCommandId reached ours) -> Praew is up (engine running)
+  let startStep: { text: string; tone: "busy" | "ok" | "bad" } | null = null;
+  if (startReq) {
+    const secs = Math.max(0, Math.round((nowMs - startReq.at) / 1000));
+    const acked = (report?.lastCommandId ?? 0) >= startReq.id && !!report && Date.parse(report.receivedAt) >= startReq.at - 5000;
+    if (engineUp) startStep = { text: "แพรวพร้อมแล้ว", tone: "ok" };
+    else if (acked) startStep = { text: `คอมได้รับคำสั่งแล้ว กำลังเปิดแพรว (ราว 6 นาที) · ผ่านไป ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`, tone: "busy" };
+    else if (secs > 60) startStep = { text: "คอมยังไม่ได้รับคำสั่งเกิน 1 นาที: ตรวจว่าคอมเปิดอยู่ ต่อเน็ต และตัวเชื่อม Praew Live Bridge ทำงาน (คำสั่งยังรออยู่ คอมกลับมาเมื่อไหร่จะเริ่มเอง)", tone: "bad" };
+    else startStep = { text: `ส่งคำสั่งแล้ว รอคอมรับคำสั่ง… (${secs} วิ)`, tone: "busy" };
+  }
+  // keep "ready" visible for 15 s after Praew came up, then hide the progress line
+  const startReady = startStep?.tone === "ok";
+  const startId = startReq?.id;
+  useEffect(() => {
+    if (!startReady || startId === undefined) return;
+    const t = setTimeout(() => setStartReq(r => (r && r.id === startId ? null : r)), 15000);
+    return () => clearTimeout(t);
+  }, [startReady, startId]);
+
   const say = async () => {
     if (!text.trim()) return;
     if (await send({ type: "say", text: text.trim() }, "ส่งให้แพรวพูดแล้ว")) setText("");
@@ -151,11 +178,13 @@ export function PraewControl({ products, postedCount }: { products: PraewProduct
             : report?.detail ?? (report?.speaking ? `กำลังพูด: “${report.speaking}”` : "พร้อมรับคำสั่ง")}
         </p>
         {status && status.pending > 0 && online ? <p className="praew-pending">มีคำสั่งรอคอมทำ {status.pending} รายการ</p> : null}
+        {startStep ? <p className={`praew-start-step tone-${startStep.tone}`} role="status" aria-live="polite">{startStep.text}</p> : null}
 
         <div className="praew-big">
           {running
             ? <button type="button" className="praew-btn stop" disabled={!!busy} onClick={() => send({ type: "stop" }, "สั่งปิดไลฟ์แล้ว")}>■ ปิดระบบไลฟ์</button>
-            : <button type="button" className="praew-btn go" disabled={!!busy || !online} onClick={() => send({ type: "start" }, "สั่งเปิดระบบแล้ว รอประมาณ 1 นาที")}>▶ เริ่มไลฟ์แพรว</button>}
+            : <button type="button" className="praew-btn go" disabled={!!busy || (!!startReq && startStep?.tone === "busy")} title={online ? "" : "คอมยังไม่ออนไลน์: คำสั่งจะรอไว้ คอมต่อเน็ตเมื่อไหร่จะเริ่มเอง"}
+                onClick={() => send({ type: "start" }, online ? "ส่งคำสั่งแล้ว" : "ส่งคำสั่งแล้ว (คอมยังไม่ออนไลน์ จะเริ่มเมื่อคอมเชื่อมต่อ)")}>▶ เริ่มไลฟ์แพรว</button>}
           <button type="button" className="praew-btn panic" disabled={!!busy || !online} title="หยุดพูดทันที ยิ้มนิ่ง ไม่ตอบอะไร" onClick={() => send({ type: "idle" }, "หยุดพูดทันทีแล้ว")}>✋ หยุดพูดทันที</button>
         </div>
 

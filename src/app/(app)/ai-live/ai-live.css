@@ -335,3 +335,7 @@
 .pmk-bg-img.bg-custom { background: repeating-linear-gradient(45deg, #1f2736 0 8px, #19202d 8px 16px); }
 .pmk-bg-img:not(.bg-custom) i { padding: 2px 6px; border-radius: 6px; color: #e2e8f0; background: rgba(15, 20, 30, .55); }
 .pmk-scene-edit { display: grid; gap: 8px; margin-top: 8px; padding: 10px; border: 1px solid #334055; border-radius: 10px; background: #121826; }
+.praew-start-step { margin: 0; font-size: 13px; padding: 6px 10px; border-radius: 8px; }
+.praew-start-step.tone-busy { color: #fde68a; background: rgba(250, 204, 21, 0.12); }
+.praew-start-step.tone-ok { color: #86efac; background: rgba(34, 197, 94, 0.14); }
+.praew-start-step.tone-bad { color: #fca5a5; background: rgba(239, 68, 68, 0.14); }
