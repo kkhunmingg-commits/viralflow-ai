@@ -382,8 +382,13 @@ def frame_watch():
     # 2026-11-28: the page died once with "Aw, Snap! Out of Memory" (RAM was nearly full) and the camera froze: reopen it
     while True:
         time.sleep(5)
-        if out_frame["n"] > 50 and time.time() - out_frame["t"] > 12 and app_window_open():
-            log("no camera frames for 12 s although the window is open (page crashed?): reopening the window")
+        # 2026-11-29: after a memory crunch the page kept sending plain frames but no graphics layer (stuck state, slow 10 fps camera):
+        # if Praew is running and no graphics layer came for 45 s, reopen the window too
+        stuck = (cv2 is not None and (CACHE.get("status") or {}).get("parts", {}).get("engine") == "running" and OVL["t"] > 0
+                 and time.time() - OVL["t"] > 45 and time.time() - out_frame["t"] < 5)
+        if (out_frame["n"] > 50 and time.time() - out_frame["t"] > 12 or stuck) and app_window_open():
+            log("page stuck (no graphics layer for 45 s): reopening the window" if stuck else "no camera frames for 12 s although the window is open (page crashed?): reopening the window")
+            OVL["t"] = time.time()   # give the reopened page time
             try:
                 r = subprocess.run(["wmic", "process", "where", "name='chrome.exe'", "get", "ProcessId,CommandLine", "/format:csv"], capture_output=True, text=True, timeout=10)
                 for l in (r.stdout or "").splitlines():
