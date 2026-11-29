@@ -43,7 +43,7 @@ def save_settings(d):
         elif k == "theme" and isinstance(v, str) and re.fullmatch(r"[a-z]{2,20}", v) and os.path.exists(os.path.join(BG_DIR, v + ".png")): s[k] = v
         elif k == "praew_size": s[k] = max(0.4, min(0.75, float(v)))
         elif k == "rotate_s": s[k] = max(3, min(20, int(v)))
-        elif k in ("show_price", "bg_rotate", "badge_ship", "badge_cod", "flip_for_studio"): s[k] = bool(v)
+        elif k in ("show_price", "bg_rotate", "badge_ship", "badge_cod", "flip_for_studio", "show_zones"): s[k] = bool(v)
         elif k == "deco" and v in ("sale", "halloween", "xmas", "newyear", "none"): s[k] = v
         elif k == "accent" and isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v): s[k] = v
     json.dump(s, open(SET_P, "w", encoding="utf-8"), ensure_ascii=False, indent=1); return s
