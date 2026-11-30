@@ -19,10 +19,13 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ ok: false }, { status: 403, headers: noStore });
   }
   const client = await createClient();
-  const { data, error } = await client.auth.getUser();
-  if (error || !data.user) return NextResponse.json({ ok: false, signedIn: false }, { status: 401, headers: noStore });
+  // 1 Dec: same check as the site's own pages (a verified sign-in token). getUser() also asks the auth server, which
+  // answered "signed out" to the extension while Lucky's ViralFlow pages showed him signed in.
+  const { data, error } = await client.auth.getClaims();
+  const owner = !error && typeof data?.claims?.sub === "string" ? data.claims.sub : null;
+  if (!owner) return NextResponse.json({ ok: false, signedIn: false }, { status: 401, headers: noStore });
   try {
-    const products = await liveBasket(client, data.user.id);
+    const products = await liveBasket(client, owner);
     return NextResponse.json({ ok: true, signedIn: true, pinEverySec: PIN_EVERY_SECONDS, products }, { headers: noStore });
   } catch (cause) {
     console.error("[tiktok-shop/live-basket] failed", cause);

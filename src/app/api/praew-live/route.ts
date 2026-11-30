@@ -9,8 +9,9 @@ export const dynamic = "force-dynamic";
 const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers });
 async function signedIn() {
-  const { data } = await (await createClient()).auth.getUser();
-  return data.user?.id ?? null;
+  // 1 Dec: verified sign-in token, like the site's pages (see tiktok-shop/live-basket)
+  const { data, error } = await (await createClient()).auth.getClaims();
+  return !error && typeof data?.claims?.sub === "string" ? data.claims.sub : null;
 }
 
 /** The AI LIVE page polls this for what Praew's show on the owner's PC is doing. */
