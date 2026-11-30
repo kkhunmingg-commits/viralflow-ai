@@ -415,6 +415,22 @@ def _chrome_profile():
             if want in str(info.get("name", "")).lower() or want == d.lower(): return d
         return ls.get("last_used") or "Default"
     except Exception: return "Default"
+def _window_with(title_part):
+    """True when a visible top-level window title contains this text (Chrome shows the active tab's title)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u = ctypes.windll.user32; found = []
+        def cb(h, _):
+            if u.IsWindowVisible(h):
+                n = u.GetWindowTextLengthW(h)
+                if n:
+                    b = ctypes.create_unicode_buffer(n + 1); u.GetWindowTextW(h, b, n + 1)
+                    if title_part in b.value: found.append(1)
+            return True
+        u.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)(cb), 0)
+        return bool(found)
+    except Exception: return False
 def live_ready_helpers():
     done = False
     while True:
@@ -433,7 +449,9 @@ def live_ready_helpers():
                 subprocess.Popen([LIVE_STUDIO], cwd=os.path.dirname(LIVE_STUDIO)); log("opened TikTok LIVE Studio")
         except Exception as e: log("LIVE Studio open failed:", repr(e)[:100])
         try:
-            if CHROME:
+            if _window_with("TikTok Shop Streamer Desktop"):   # 2026-12-01: already open (its tab is in front): no duplicate
+                log("LIVE Manager already open - not opening another")
+            elif CHROME:
                 prof = _chrome_profile()
                 subprocess.Popen([CHROME, f"--profile-directory={prof}", LIVE_MANAGER]); log("opened LIVE Manager in Chrome profile", prof)
         except Exception as e: log("LIVE Manager open failed:", repr(e)[:100])
