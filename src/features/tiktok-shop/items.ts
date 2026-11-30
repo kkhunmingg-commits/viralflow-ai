@@ -85,4 +85,4 @@ export const fmtCount = (n: number | null | undefined) => n === null || n === un
   : n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")} ล้าน` : n.toLocaleString("th-TH");
 
 /** The LIVE Manager tab pins the next product in the live basket this often (Praew presents the pinned one). */
-export const PIN_EVERY_SECONDS = 180;
+export const PIN_EVERY_SECONDS = 600;   // 1 Dec: 10 min (Lucky): each pin made the browser-pushed live hitch for a moment
