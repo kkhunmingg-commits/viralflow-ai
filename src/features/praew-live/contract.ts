@@ -25,6 +25,8 @@ export const commandSchema = z.discriminatedUnion("type", [
   // 27 Nov: a viewer's comment read from LIVE Manager's chat by the extension (TikTok refuses the PC's comment reader).
   z.object({ type: z.literal("comment"), user: z.string().trim().max(24).default(""), text: z.string().trim().min(1).max(200) }),
   z.object({ type: z.literal("followers"), count: z.number().int().min(0).max(10_000_000) }),
+  // 1 Dec: the product the extension just pinned in LIVE Manager (checked on the page), so Praew talks about that one.
+  z.object({ type: z.literal("pin"), title: z.string().trim().min(1).max(300), productId: z.string().trim().max(40).optional() }),
   // 30 Nov: before every start, pick the best showcase products for the live by themselves (off = the owner's own picks).
   z.object({ type: z.literal("autoPick"), on: z.boolean() }),
   // 30 Nov: the price policy of the auto pick (best-picks.ts PICK_POLICIES).

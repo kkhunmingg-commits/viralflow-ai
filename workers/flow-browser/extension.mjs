@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.5.8";
+export const EXTENSION_VERSION = "1.5.9";
 export const EXTENSION_DIR = "chrome-extension";
 
 const SHOPEE = ["co.th", "com.my", "sg", "ph", "vn", "co.id", "com", "tw", "com.br"].flatMap(tld => [`https://shopee.${tld}/*`, `https://*.shopee.${tld}/*`]);
@@ -149,6 +149,14 @@ function background({ portal, start }) {
         try {
           const response = await fetch(portal + "/api/praew-live", { method: "POST", credentials: "include", headers: { "content-type": "application/json", "x-viralflow-extension": "1" }, body: JSON.stringify({ type: "comment", user: String(msg.user || "").slice(0, 24), text: String(msg.text || "").slice(0, 200) }) });
           return { ok: response.ok, signedIn: response.status !== 401 };
+        } catch { return { ok: false, offline: true }; }
+      }
+      if (msg.type === "vf-live-pin") {
+        // 1 Dec: tell Praew (through ViralFlow -> PC bridge) which product is really pinned, so she talks about that one.
+        try {
+          const response = await fetch(portal + "/api/praew-live", { method: "POST", credentials: "include", headers: { "content-type": "application/json", "x-viralflow-extension": "1" },
+            body: JSON.stringify({ type: "pin", title: String(msg.title || "").slice(0, 300), productId: String(msg.productId || "").slice(0, 40) }) });
+          return { ok: response.ok };
         } catch { return { ok: false, offline: true }; }
       }
       if (msg.type === "vf-kick") { setTimeout(poll, 500); return { ok: true }; }
@@ -518,7 +526,7 @@ function liveManagerPage() {
   }
   const ADD = /^(Add products|เพิ่มสินค้า)$/i;
   const PIN = /^(Pin|ปักหมุด|ปัก)$/i;
-  const UNPIN = /^(Unpin|เลิกปักหมุด|ยกเลิกปักหมุด|เลิกปัก)$/i;
+  const UNPIN = /^(Unpin|เลิกปักหมุด|ยกเลิกปักหมุด|ยกเลิกการปักหมุด|เลิกปัก)$/i;
   const drawer = () => all(".arco-drawer").find(d => vis(d) && d.querySelector(".arco-tabs-header-title"));
   const blockingModal = () => all(".arco-modal").find(m => vis(m));
 
@@ -677,16 +685,13 @@ function liveManagerPage() {
 
   /** The pin control of the product card that shows this title, or null when that card is not on screen. */
   function pinOf(title) {
+    // 1 Dec: only product rows of the Buy now list (the rows with a trash-can icon). A coupon/promo card ("ลด 12%") is never touched.
     const key = title.replace(/\s+/g, " ").slice(0, 24);
-    for (const b of all("button,[role=button]").filter(b => vis(b) && !b.closest(".arco-drawer"))) {
-      const label = text(b) || b.getAttribute("aria-label") || "";
-      const isPin = PIN.test(label), isUnpin = UNPIN.test(label);
-      if (!isPin && !isUnpin) continue;
-      let card = b.parentElement;
-      for (let i = 0; i < 8 && card; i++, card = card.parentElement) {
-        if (text(card).replace(/\s+/g, " ").includes(key)) return { button: b, pinned: isUnpin };
-        if (all("button", card).filter(x => PIN.test(text(x)) || UNPIN.test(text(x))).length > 1) break;
-      }
+    for (const row of basketRows()) {
+      if (!text(row).replace(/\s+/g, " ").includes(key)) continue;
+      const b = all("button,[role=button]", row).find(x => vis(x) && (PIN.test(text(x) || x.getAttribute("aria-label") || "") || UNPIN.test(text(x) || x.getAttribute("aria-label") || "")));
+      if (!b) return { button: null, pinned: /ปักหมุดแล้ว|Pinned/i.test(text(row)), row };
+      return { button: b, pinned: UNPIN.test(text(b) || b.getAttribute("aria-label") || ""), row };
     }
     return null;
   }
@@ -715,6 +720,12 @@ function liveManagerPage() {
    */
   const live = () => all("span,div").some(e => vis(e) && !e.children.length && /^\d{2}:\d{2}:\d{2}$/.test(text(e)) && text(e) !== "00:00:00");
   let lastPinAt = 0, next = 0;
+  async function pinLog(entry) {
+    const log = ((await chrome.storage.local.get("vfPinLog")).vfPinLog || []).slice(-49);
+    log.push({ at: new Date().toISOString(), ...entry });
+    await chrome.storage.local.set({ vfPinLog: log });
+  }
+  const isPinnedNow = async title => { const f = await findPin(title); return !!f && f.pinned; };
   async function pinNext(products, everySec) {
     if (!live()) { say(`ตะกร้า ${products.length} ตัวพร้อม · ระบบจะปักให้เองเมื่อเริ่มไลฟ์`); return; }
     if (Date.now() - lastPinAt < everySec * 1000) return;
@@ -722,13 +733,23 @@ function liveManagerPage() {
       const p = products[next % products.length];
       next++;
       const found = await findPin(p.title);
-      if (!found) continue;
-      if (!found.pinned) { found.button.click(); await wait(1000); }
+      if (!found || (!found.button && !found.pinned)) continue;
+      let ok = found.pinned;
+      // 1 Dec: click, then check on the page that the row really shows it is pinned; one retry.
+      for (let attempt = 0; !ok && attempt < 2 && found.button; attempt++) {
+        const f = attempt ? await findPin(p.title) : found;
+        if (!f || !f.button) break;
+        f.button.click();
+        for (let i = 0; i < 10 && !ok; i++) { await wait(500); ok = await isPinnedNow(p.title); }
+      }
+      await pinLog({ productId: p.productId, title: p.title.slice(0, 80), ok });
+      if (!ok) { say(`ปักไม่ติด: ${p.title.slice(0, 30)}… จะลองตัวถัดไป`); continue; }
       lastPinAt = Date.now();
-      say(`📌 ปักแล้ว: ${p.title.slice(0, 40)} · ตัวต่อไปใน ${Math.round(everySec / 60)} นาที`);
+      const told = await send({ type: "vf-live-pin", productId: p.productId, title: p.title });
+      say(`📌 ปักแล้ว: ${p.title.slice(0, 40)}` + (told.ok ? " · บอกแพรวแล้ว" : " · ส่งให้แพรวไม่ได้") + ` · ตัวต่อไปใน ${Math.round(everySec / 60)} นาที`);
       return;
     }
-    say("ไลฟ์อยู่ แต่หาปุ่มปักของสินค้าในตะกร้าไม่เจอ");
+    say("ไลฟ์อยู่ แต่ปักสินค้าในตะกร้าไม่ติด");
   }
 
   let busy = false;
