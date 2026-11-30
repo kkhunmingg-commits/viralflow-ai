@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.6.0";
+export const EXTENSION_VERSION = "1.6.1";
 export const EXTENSION_DIR = "chrome-extension";
 
 const SHOPEE = ["co.th", "com.my", "sg", "ph", "vn", "co.id", "com", "tw", "com.br"].flatMap(tld => [`https://shopee.${tld}/*`, `https://*.shopee.${tld}/*`]);
@@ -86,6 +86,16 @@ function background({ portal, start }) {
   }
   chrome.alarms.create("vf-post", { periodInMinutes: 1 });
   chrome.alarms.onAlarm.addListener(async alarm => { if (alarm.name === "vf-post" && !(await reloadIfUpdated())) poll(); });
+  // 1 Dec: Chrome slows timers in a hidden or minimized tab; during a live LIVE Manager is often behind other windows. An alarm
+  // here (service worker, not throttled like a page) nudges the LIVE Manager tab every 30 s to run its basket/pin/chat step.
+  chrome.alarms.create("vf-live-tick", { periodInMinutes: 0.5 });
+  chrome.alarms.onAlarm.addListener(async alarm => {
+    if (alarm.name !== "vf-live-tick") return;
+    try {
+      const tabs = await chrome.tabs.query({ url: "https://shop.tiktok.com/streamer/live/*" });
+      for (const t of tabs) chrome.tabs.sendMessage(t.id, { type: "vf-live-tick" }).catch(() => {});
+    } catch { /* no LIVE Manager tab */ }
+  });
   chrome.runtime.onStartup.addListener(poll);
   chrome.runtime.onInstalled.addListener(poll);
   chrome.tabs.onRemoved.addListener(async tabId => {
@@ -711,7 +721,9 @@ function liveManagerPage() {
       scroller.scrollTop += Math.max(200, scroller.clientHeight - 80);
       await wait(400);
     }
+    // 1 Dec: always put the list back where it was (the jump showed on the browser-pushed live)
     if (!found) scroller.scrollTop = start;
+    else setTimeout(() => { scroller.scrollTop = start; }, 1500);
     return found;
   }
   /**
@@ -773,6 +785,7 @@ function liveManagerPage() {
     } finally { busy = false; }
   }
   setTimeout(tick, 4000);
+  chrome.runtime.onMessage.addListener(msg => { if (msg && msg.type === "vf-live-tick") { tick(); readChat().catch(() => {}); } });
   setInterval(tick, 15_000);
 
   /**
