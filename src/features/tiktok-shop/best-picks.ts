@@ -106,12 +106,12 @@ export const discountPct = (p: TikTokShopProduct) =>
 /**
  * 30 Nov 15:26 (Lucky: "sells steadily", commission balanced by the system itself). No real sales data exists for the showcase,
  * so these honest PROXIES are used and named as such in the reason:
- *   - repeat-purchase type, guessed from the title (consumables, beauty, health, home, small gadgets)
+ *   - repeat-purchase type, guessed from the title (consumables: beauty, personal care, food/supplements, cleaning)
  *   - stock depth: a seller keeping thousands in stock expects steady orders (mild)
  *   - mid price for a live (฿150-1,500 best, up to ฿5,000 allowed)
  * Expected earning = how likely a viewer buys × commission^0.4 (a big commission alone does not win).
  */
-const REPEAT = /สบู่|แชมพู|ครีมนวด|ครีม|เซรั่ม|โลชั่น|กันแดด|ลิป|รองพื้น|แป้ง|มาส์ก|มาสก์|โทนเนอร์|คลีนซิ่ง|น้ำหอม|ยาสีฟัน|แปรงสีฟัน|น้ำยา|ผงซักฟอก|ปรับผ้านุ่ม|ทิชชู่|กระดาษ|ถุงขยะ|ผ้าอ้อม|กาแฟ|ชา|โกโก้|ขนม|อาหาร|เครื่องดื่ม|โปรตีน|วิตามิน|คอลลาเจน|อาหารเสริม|ไฟเบอร์|น้ำผึ้ง|ผ้าปู|ปลอกหมอน|หมอน|ผ้าขนหนู|ถุงเท้า|ชุดชั้นใน|ทิชชู|ทำความสะอาด|ไม้ถูพื้น|ฟองน้ำ|ก้านไม้หอม|เทียนหอม|สายชาร์จ|หัวชาร์จ|พาวเวอร์แบงค์|power ?bank|หูฟัง|shampoo|serum|cream|lotion|coffee|protein|vitamin|collagen|soap|toothpaste/i;
+const REPEAT = /สบู่|แชมพู|ครีมนวด|ครีม|เซรั่ม|โลชั่น|กันแดด|ลิป|รองพื้น|แป้ง|มาส์ก|มาสก์|โทนเนอร์|คลีนซิ่ง|ยาสีฟัน|น้ำยา|ผงซักฟอก|ปรับผ้านุ่ม|ทิชชู|ถุงขยะ|ผ้าอ้อม|กาแฟ|ชาเขียว|ชาไทย|โกโก้|ขนม|เครื่องดื่ม|โปรตีน|วิตามิน|คอลลาเจน|อาหารเสริม|ไฟเบอร์|น้ำผึ้ง|ทำความสะอาด|ก้านไม้หอม|เทียนหอม|shampoo|serum|cream|lotion|coffee|protein|vitamin|collagen|soap|toothpaste|whey|kera/i;
 export const isRepeatType = (p: TikTokShopProduct) => REPEAT.test(p.title);
 export function smartScore(p: TikTokShopProduct) {
   const price = p.price ?? 5_000;
