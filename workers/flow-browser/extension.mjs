@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.5.6";
+export const EXTENSION_VERSION = "1.5.7";
 export const EXTENSION_DIR = "chrome-extension";
 
 const SHOPEE = ["co.th", "com.my", "sg", "ph", "vn", "co.id", "com", "tw", "com.br"].flatMap(tld => [`https://shopee.${tld}/*`, `https://*.shopee.${tld}/*`]);
@@ -634,6 +634,47 @@ function liveManagerPage() {
     say(`ตะกร้าไลฟ์ครบ ${products.length} ตัว` + (added ? ` (เพิ่มใหม่ ${added})` : "") + (failed ? ` · เพิ่มไม่ได้ ${failed}` : ""));
   }
 
+  /**
+   * 30 Nov (Lucky: fully automatic): before the live, take out of "Buy now" what ViralFlow did not choose this time (the best
+   * products are re-chosen at every start). Only rows whose title is read; never during a live. Each removed title is logged
+   * (chrome.storage "vfRemoved") so it can be added back by its link.
+   */
+  const tkey = t => String(t || "").toLowerCase().replace(/^\s*\[live\]\s*/i, "").replace(/[^a-z0-9฀-๿]+/g, "");
+  const chosenRow = (title, products) => {
+    const k = tkey(title);
+    return products.some(p => { const q = tkey(p.title); return !!k && !!q && (k.startsWith(q.slice(0, 20)) || q.startsWith(k.slice(0, 20))); });
+  };
+  const basketRows = () => all("div.rounded-4.mb-8").filter(r => vis(r) && r.querySelector("svg[class*=arco-icon-del]") && !r.closest(".arco-drawer"));
+  const rowTitle = r => (text(r).split(String.fromCharCode(10)).find(l => l.trim().length > 8) || "").trim();
+  async function pruneBasket(products) {
+    if (live() || !products.length) return 0;
+    let removed = 0;
+    for (let round = 0; round < 25; round++) {
+      let row = basketRows().find(r => !chosenRow(rowTitle(r), products));
+      if (!row) {   // the list draws rows as it scrolls: look further down once
+        const list = basketRows()[0] && basketRows()[0].parentElement && basketRows()[0].parentElement.closest("[class*=overflow]");
+        if (list) { list.scrollTop = list.scrollHeight; await wait(800); row = basketRows().find(r => !chosenRow(rowTitle(r), products)); list.scrollTop = 0; }
+        if (!row) break;
+      }
+      const title = rowTitle(row);
+      const icon = row.querySelector("svg[class*=arco-icon-del]");
+      (icon.closest("button,span,div") || icon).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      // TikTok asks "... will be removed from your LIVE list once ...": confirm with its other button (not Cancel). It only takes
+      // the product off this LIVE's list; it can be added back by its link.
+      const box = await until(() => all(".arco-modal,.arco-popconfirm,.arco-popover-content").find(e => vis(e) && /removed from your LIVE list|ออกจากรายการ/i.test(text(e))), 3000);
+      const btns = box ? visibleButtons(box) : [];
+      const ok = btns.length === 2 && btns.some(b => /^(Cancel|ยกเลิก)$/i.test(text(b))) ? btns.find(b => !/^(Cancel|ยกเลิก)$/i.test(text(b))) : null;
+      if (!ok) break;
+      ok.click(); removed++;
+      const log = ((await chrome.storage.local.get("vfRemoved")).vfRemoved || []).slice(-49);
+      log.push({ title: title.slice(0, 200), at: new Date().toISOString() });
+      await chrome.storage.local.set({ vfRemoved: log });
+      say(`เอาออกจากตะกร้า (ไม่ได้ถูกเลือกรอบนี้): ${title.slice(0, 30)}…`);
+      await wait(1800);
+    }
+    return removed;
+  }
+
   /** The pin control of the product card that shows this title, or null when that card is not on screen. */
   function pinOf(title) {
     const key = title.replace(/\s+/g, " ").slice(0, 24);
@@ -702,6 +743,7 @@ function liveManagerPage() {
       if (!products.length) { say("ยังไม่มีสินค้าที่เลือกไว้ขายในไลฟ์ (เลือกที่หน้า สินค้าขายดี TikTok)"); return; }
       if (!/\/streamer\/live\//.test(location.pathname)) { say("เปิดหน้า LIVE console เพื่อให้ระบบเติมและปักตะกร้า"); return; }
       await fillBasket(products);
+      await pruneBasket(products);
       await pinNext(products, basket.pinEverySec || 180);
     } catch (error) {
       say("สะดุด: " + String(error && error.message || error).slice(0, 80));
