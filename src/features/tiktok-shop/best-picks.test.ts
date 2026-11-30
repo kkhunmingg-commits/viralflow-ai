@@ -42,8 +42,9 @@ describe("best picks", () => {
       p({ title: "pricey", shop_name: "A", commission: 700, price: 4800 }),
       p({ title: "deal", shop_name: "B", commission: 60, price: 299, original_price: 599 }),
       p({ title: "plain", shop_name: "C", commission: 60, price: 299 }),
-    ], 3, "smart");
-    expect(out.map(x => x.product.title)).toEqual(["deal", "plain", "pricey"]);
+      p({ title: "fake 90% off", shop_name: "D", commission: 60, price: 199, original_price: 1990 }),
+    ], 4, "smart");
+    expect(out.map(x => x.product.title)).toEqual(["deal", "plain", "pricey"]);   // 90% off = inflated price, skipped
     expect(out[0].reason).toContain("ลด 50%");
   });
 });

@@ -65,7 +65,7 @@ export const PICK_POLICIES = ["smart", "mix", "budget", "under1000", "commission
 export type PickPolicy = typeof PICK_POLICIES[number];
 export const DEFAULT_PICK_POLICY: PickPolicy = "smart";
 export const PICK_POLICY_TH: Record<PickPolicy, string> = {
-  smart: "ขายง่ายสุด: ลดราคาเยอะ + ราคาจับต้องได้ + ขายดี/รีวิวดี (ถ้ามีข้อมูล) ค่าคอมเป็นรอง",
+  smart: "คุ้มจริง: มีส่วนลดจริง (ไม่เกิน 70%) + ขายดี/รีวิวดี (ถ้ามีข้อมูล) ราคาสูงได้ ค่าคอมเป็นรอง",
   mix: "ผสม: ราคาไม่เกิน ฿500 4 ตัว + ค่าคอมสูงสุด 1 ตัว",
   budget: "ราคาไม่เกิน ฿500 ทั้งหมด (ค่าคอม % สูงสุดก่อน)",
   under1000: "ราคาไม่เกิน ฿1,000 ทั้งหมด (ค่าคอม % สูงสุดก่อน)",
@@ -104,18 +104,23 @@ export const discountPct = (p: TikTokShopProduct) =>
   p.original_price && p.price && p.original_price > p.price ? Math.round((1 - p.price / p.original_price) * 100) : 0;
 export function smartScore(p: TikTokShopProduct) {
   const price = p.price ?? 5_000;
-  const promo = Math.min(discountPct(p), 60) / 60;                                   // 60%+ off = full marks
-  const easy = price <= 300 ? 1 : price <= 600 ? 0.8 : price <= 1_000 ? 0.6 : price <= 2_000 ? 0.35 : price <= 3_000 ? 0.15 : 0.05;
+  // Lucky (30 Nov 15:24): real discounts only, "not over the top". A 70%+ cut is almost always an inflated "original" price:
+  // it earns no promo credit and a small penalty. A real 10-50% discount earns full credit at 50%.
+  const d = discountPct(p);
+  const promo = Math.min(d, 60) / 60;
+  // Pricier is fine if it is good value: the price barely matters.
+  const easy = price <= 2_000 ? 1 : price <= 3_500 ? 0.8 : 0.6;
   const sells = p.sold_count && p.sold_count > 0 ? Math.min(1, Math.log10(1 + p.sold_count) / 4) : 0;   // 10k sold = full
   const trust = p.rating != null ? Math.max(0, Math.min(1, (p.rating - 4) / 0.8)) : 0;
   const commission = Math.min(rate(p), 0.3) / 0.3;
   // weights follow Lucky's order; sales/rating weigh in only for products that have them
-  return 0.30 * sells + 0.30 * promo + 0.20 * easy + 0.10 * trust + 0.10 * commission;
+  return 0.30 * sells + 0.35 * promo + 0.10 * trust + 0.05 * easy + 0.20 * commission;
 }
 
 /** The top `count` sellable products under the price policy; at most one per shop and no near-duplicate titles. */
 export function chooseBest(products: TikTokShopProduct[], count = BEST_PICK_COUNT, policy: PickPolicy = DEFAULT_PICK_POLICY): BestPick[] {
-  if (policy === "smart") return distinct(products.filter(p => !notSellable(p)).map(p => ({ product: p, score: smartScore(p), reason: reasonFor(p) }))
+  // smart: a 70%+ "discount" is an inflated original price, not a real deal: such listings are skipped
+  if (policy === "smart") return distinct(products.filter(p => !notSellable(p) && discountPct(p) <= 70).map(p => ({ product: p, score: smartScore(p), reason: reasonFor(p) }))
     .sort((a, b) => b.score - a.score || (b.product.commission ?? 0) - (a.product.commission ?? 0)), count);
   if (policy === "budget") return distinct(byRate(products, 500), count);
   if (policy === "under1000") return distinct(byRate(products, 1_000), count);
