@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 type Item = { id: string; title: string; image: string | null; reason: string | null };
-type View = { autoPick: boolean; count: number; live: Item[]; best: Item[] };
+type View = { autoPick: boolean; count: number; live: Item[]; best: Item[]; policy: string; policies: Record<string, string> };
 
 /**
  * 30 Nov (Lucky: "always pick the best products before every live"): what auto-pick chooses and why, with a switch to turn it
@@ -32,6 +32,12 @@ export function BestProducts() {
     setNote(on ? "เปิดแล้ว: ทุกครั้งที่กดเริ่มไลฟ์ ระบบจะเลือกสินค้าที่ดีที่สุดให้เอง" : "ปิดแล้ว: ใช้สินค้าที่คุณติ๊กเลือกเองที่หน้าสินค้า TikTok");
     load(); setBusy(false);
   };
+  const setPolicy = async (policy: string) => {
+    setBusy(true);
+    await fetch("/api/praew-live", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "pickPolicy", policy }) }).catch(() => null);
+    setNote("เปลี่ยนเกณฑ์แล้ว ใช้ตอนกดเริ่มไลฟ์ครั้งถัดไป (หรือกด เลือกใหม่ตอนนี้)");
+    load(); setBusy(false);
+  };
   const pickNow = async () => {
     setBusy(true); setNote("");
     const r = await fetch("/api/praew-live/best", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => null);
@@ -48,8 +54,12 @@ export function BestProducts() {
       <label className="best-auto"><input type="checkbox" checked={view.autoPick} disabled={busy} onChange={e => void setAuto(e.target.checked)} />
         เลือกให้เองทุกครั้งก่อนไลฟ์</label>
     </div>
+    {view.autoPick ? <label className="best-policy">เกณฑ์ราคา
+      <select value={view.policy} disabled={busy} onChange={e => void setPolicy(e.target.value)}>
+        {Object.entries(view.policies).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+      </select></label> : null}
     <p className="best-how">{view.autoPick
-      ? `ตอนกด "เริ่มไลฟ์แพรว" ระบบเลือก ${view.count} ตัวที่น่าจะได้ค่าคอมมากสุด: ค่าคอมต่อชิ้นสูง × ขายง่ายในไลฟ์ (ราคา ฿100–5,000, มียอดขาย/รีวิวดีได้คะแนนเพิ่ม) เอาเฉพาะตัวที่อยู่ในโชว์เคส มีของ และไม่ซ้ำร้าน แพรวพูดตามลำดับนี้ และระบบเติมเข้าตะกร้า LIVE Manager ให้เอง`
+      ? `ตอนกด "เริ่มไลฟ์แพรว" ระบบเลือก ${view.count} ตัวตามเกณฑ์ราคาด้านบน เอาเฉพาะตัวที่อยู่ในโชว์เคส ได้ค่าคอม มีของ (สต็อก 20 ขึ้นไป) และไม่ซ้ำร้าน แพรวพูดตามลำดับนี้ ระบบเติมเข้าตะกร้า LIVE Manager และเอาตัวที่ไม่ได้เลือกออกให้เอง`
       : "ปิดการเลือกเองอยู่: ไลฟ์ใช้สินค้าที่คุณติ๊กเลือกที่หน้าสินค้า TikTok"}</p>
     {list.length ? <ol className="best-list">{list.map(p => <li key={p.id}>
       {p.image ? <img src={p.image} alt="" width={44} height={44} loading="lazy" /> : <span className="best-noimg" />}

@@ -27,6 +27,8 @@ export const commandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("followers"), count: z.number().int().min(0).max(10_000_000) }),
   // 30 Nov: before every start, pick the best showcase products for the live by themselves (off = the owner's own picks).
   z.object({ type: z.literal("autoPick"), on: z.boolean() }),
+  // 30 Nov: the price policy of the auto pick (best-picks.ts PICK_POLICIES).
+  z.object({ type: z.literal("pickPolicy"), policy: z.enum(["mix", "budget", "under1000", "commission"]) }),
   z.object({ type: z.literal("tiktok"), username: z.string().trim().transform(v => v.replace(/^@/, "")).pipe(z.string().regex(/^[A-Za-z0-9._]{0,24}$/)) }),
 ]);
 export type PraewCommand = z.infer<typeof commandSchema>;
@@ -37,7 +39,7 @@ export type QueuedCommand = PraewCommand & { id: number; at: string };
 export interface PraewDesired {
   seq: number;
   commands: QueuedCommand[];
-  settings: { running: boolean; muted: boolean; chatter: boolean; overlay: boolean; tiktok: string; followers: number | null; voice?: string; products?: boolean; engine?: LiveEngine; litePresenter?: string; autoPick?: boolean };
+  settings: { running: boolean; muted: boolean; chatter: boolean; overlay: boolean; tiktok: string; followers: number | null; voice?: string; products?: boolean; engine?: LiveEngine; litePresenter?: string; autoPick?: boolean; pickPolicy?: "mix" | "budget" | "under1000" | "commission" };
 }
 export const emptyDesired = (): PraewDesired => ({ seq: 0, commands: [], settings: { running: false, muted: false, chatter: true, overlay: true, tiktok: "", followers: null } });
 const KEEP_COMMANDS = 40;
@@ -58,6 +60,7 @@ export function enqueue(desired: PraewDesired, command: PraewCommand, now = new 
   if (command.type === "engine") settings.engine = command.name;
   if (command.type === "litePresenter") settings.litePresenter = command.folder;
   if (command.type === "autoPick") settings.autoPick = command.on;
+  if (command.type === "pickPolicy") settings.pickPolicy = command.policy;
   return { seq: id, settings, commands: [...desired.commands, { ...command, id, at: now.toISOString() }].slice(-KEEP_COMMANDS) };
 }
 export const commandsAfter = (desired: PraewDesired, after: number) => desired.commands.filter(c => c.id > after);

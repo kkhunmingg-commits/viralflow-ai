@@ -350,3 +350,5 @@
 .best-list b { display: block; font-size: 13px; font-weight: 600; }
 .best-list small { font-size: 12px; opacity: .75; }
 .best-note { margin: 0; font-size: 13px; color: #86efac; }
+.best-policy { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.best-policy select { padding: 4px 8px; border-radius: 8px; }

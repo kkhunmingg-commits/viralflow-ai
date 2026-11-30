@@ -22,8 +22,19 @@ describe("best picks", () => {
       p({ title: "b", shop_name: "B", commission: 200, price: 700 }),
       p({ title: "c", shop_name: "B", commission: 190, price: 700 }),
       p({ title: "d", shop_name: "D", commission: 100, price: 600, sold_count: 20_000, rating: 4.8 }),
-    ], 5);
+    ], 5, "commission");
     expect(out.map(x => x.product.title)).toEqual(["d", "b", "a"]);   // proven sales + good rating beat a slightly higher commission
     expect(out[0].reason).toContain("ค่าคอม");
+  });
+  it("price policies keep the live affordable", () => {
+    const items = [
+      p({ title: "big", shop_name: "S1", commission: 700, price: 4800 }),
+      p({ title: "cheap high %", shop_name: "S2", commission: 120, price: 300 }),
+      p({ title: "cheap low %", shop_name: "S3", commission: 40, price: 400 }),
+      p({ title: "mid", shop_name: "S4", commission: 250, price: 900 }),
+    ];
+    expect(chooseBest(items, 5, "budget").map(x => x.product.title)).toEqual(["cheap high %", "cheap low %"]);
+    expect(chooseBest(items, 5, "under1000").map(x => x.product.title)).toEqual(["cheap high %", "mid", "cheap low %"]);
+    expect(chooseBest(items, 3, "mix").map(x => x.product.title)).toEqual(["cheap high %", "cheap low %", "big"]);
   });
 });

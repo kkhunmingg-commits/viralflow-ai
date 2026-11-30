@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createProductClip } from "@/features/product-links/service";
 import type { ClipLength } from "@/features/product-links/script";
 import { cleanItems, factsFromTitle, tiktokImageUrl, tiktokProductUrl } from "./items";
-import { BEST_PICK_COUNT, chooseBest } from "./best-picks";
+import { BEST_PICK_COUNT, DEFAULT_PICK_POLICY, chooseBest, type PickPolicy } from "./best-picks";
 
 /** One TikTok Shop product as the owner's list shows it. */
 export interface TikTokShopProduct {
@@ -142,9 +142,9 @@ export async function pickTikTokProducts(admin: SupabaseClient, owner: string, i
  * 30 Nov: put the best showcase products into the live (see best-picks.ts) and take the rest out. Rank 1 gets the newest
  * picked_at, so the live list, the basket the extension fills and Praew's talk order all follow the ranking.
  */
-export async function autoPickLive(admin: SupabaseClient, owner: string, count = BEST_PICK_COUNT, now = new Date()) {
-  const { products } = await listTikTokProducts(admin, owner, 1000, { sort: "commission", commissionOnly: true });
-  const picks = chooseBest(products, count);
+export async function autoPickLive(admin: SupabaseClient, owner: string, count = BEST_PICK_COUNT, policy: PickPolicy = DEFAULT_PICK_POLICY, now = new Date()) {
+  const products = await sellableShowcase(admin, owner);
+  const picks = chooseBest(products, count, policy);
   if (!picks.length) return picks;   // nothing sellable read yet: keep whatever is in the live
   const chosen = new Set(picks.map(p => p.product.id));
   const off = (await admin.from("tiktok_shop_products").select("id").eq("owner_id", owner).eq("live", true)).data ?? [];
@@ -155,4 +155,17 @@ export async function autoPickLive(admin: SupabaseClient, owner: string, count =
     if (r.error) throw new Error("TIKTOK_PRODUCTS_NOT_SAVED");
   }
   return picks;
+}
+
+/** Every showcase product with commission and stock (the whole showcase, not only the 1,000 highest commissions). */
+export async function sellableShowcase(client: SupabaseClient, owner: string) {
+  const all: TikTokShopProduct[] = [];
+  for (let from = 0; from < 10_000; from += 1000) {
+    const r = await client.from("tiktok_shop_products").select(COLUMNS).eq("owner_id", owner).eq("in_showcase", true).gt("commission", 0)
+      .or("stock.is.null,stock.gt.0").order("commission", { ascending: false }).range(from, from + 999);
+    if (r.error) { if (missingTable(r.error)) return all; throw new Error("TIKTOK_PRODUCTS_UNAVAILABLE"); }
+    all.push(...(r.data ?? []).map(x => row(x as Record<string, unknown>)));
+    if ((r.data ?? []).length < 1000) break;
+  }
+  return all;
 }

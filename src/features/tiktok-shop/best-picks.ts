@@ -44,7 +44,8 @@ export function bestScore(p: TikTokShopProduct) {
 
 const fmt = (n: number) => n.toLocaleString("th-TH", { maximumFractionDigits: 0 });
 function reasonFor(p: TikTokShopProduct) {
-  const parts = [`ค่าคอม ฿${fmt(p.commission ?? 0)}/ชิ้น`, `ราคา ฿${fmt(p.price ?? 0)}`];
+  const pct = p.price ? Math.round(((p.commission ?? 0) / p.price) * 100) : 0;
+  const parts = [`ค่าคอม ฿${fmt(p.commission ?? 0)}/ชิ้น (${pct}%)`, `ราคา ฿${fmt(p.price ?? 0)}`];
   if (p.sold_count) parts.push(`ขายแล้ว ${fmt(p.sold_count)} ชิ้น`);
   if (p.rating != null) parts.push(`คะแนน ${p.rating.toFixed(1)}`);
   parts.push(p.stock == null ? "มีของ" : `สต็อก ${fmt(p.stock)}`);
@@ -52,16 +53,52 @@ function reasonFor(p: TikTokShopProduct) {
 }
 const key = (t: string) => t.toLowerCase().replace(/\[[^\]]*\]|\([^)]*\)/g, "").replace(/[^a-z0-9฀-๿]+/g, "").slice(0, 24);
 
-/** The top `count` sellable products by score; at most one per shop and no near-duplicate titles, so the live has variety. */
-export function chooseBest(products: TikTokShopProduct[], count = BEST_PICK_COUNT): BestPick[] {
-  const ranked = products.filter(p => !notSellable(p)).map(p => ({ product: p, score: bestScore(p), reason: reasonFor(p) }))
-    .sort((a, b) => b.score - a.score);
+/**
+ * 30 Nov (Lucky: "the picks are all quite expensive"): how prices are chosen.
+ *   budget    : all ≤ ฿500, highest commission % first (then commission baht)
+ *   mix       : 4 of "budget" + 1 highest-commission product up to ฿5,000 (default)
+ *   under1000 : all ≤ ฿1,000, highest commission % first
+ *   commission: the first version, commission baht × ease of selling up to ฿5,000
+ */
+export const PICK_POLICIES = ["mix", "budget", "under1000", "commission"] as const;
+export type PickPolicy = typeof PICK_POLICIES[number];
+export const DEFAULT_PICK_POLICY: PickPolicy = "mix";
+export const PICK_POLICY_TH: Record<PickPolicy, string> = {
+  mix: "ผสม: ราคาไม่เกิน ฿500 4 ตัว + ค่าคอมสูงสุด 1 ตัว",
+  budget: "ราคาไม่เกิน ฿500 ทั้งหมด (ค่าคอม % สูงสุดก่อน)",
+  under1000: "ราคาไม่เกิน ฿1,000 ทั้งหมด (ค่าคอม % สูงสุดก่อน)",
+  commission: "ค่าคอมเป็นบาทสูงสุด (ราคาถึง ฿5,000)",
+};
+const rate = (p: TikTokShopProduct) => (p.commission ?? 0) / Math.max(p.price ?? 1, 1);
+
+function distinct(ranked: BestPick[], count: number, taken: BestPick[] = []): BestPick[] {
   const out: BestPick[] = []; const shops = new Set<string>(); const titles = new Set<string>();
+  for (const r of taken) { const shop = (r.product.shop_name ?? "").trim().toLowerCase(); if (shop) shops.add(shop); titles.add(key(r.product.title)); }
   for (const r of ranked) {
+    if (out.length >= count) break;
     const shop = (r.product.shop_name ?? "").trim().toLowerCase(); const t = key(r.product.title);
     if ((shop && shops.has(shop)) || titles.has(t)) continue;
     out.push(r); if (shop) shops.add(shop); titles.add(t);
-    if (out.length >= count) break;
   }
   return out;
+}
+function byRate(products: TikTokShopProduct[], maxPrice: number): BestPick[] {
+  return products.filter(p => !notSellable(p) && (p.price ?? Infinity) <= maxPrice)
+    .map(p => ({ product: p, score: rate(p), reason: reasonFor(p) }))
+    .sort((a, b) => b.score - a.score || (b.product.commission ?? 0) - (a.product.commission ?? 0));
+}
+function byScore(products: TikTokShopProduct[]): BestPick[] {
+  return products.filter(p => !notSellable(p)).map(p => ({ product: p, score: bestScore(p), reason: reasonFor(p) })).sort((a, b) => b.score - a.score);
+}
+
+/** The top `count` sellable products under the price policy; at most one per shop and no near-duplicate titles. */
+export function chooseBest(products: TikTokShopProduct[], count = BEST_PICK_COUNT, policy: PickPolicy = DEFAULT_PICK_POLICY): BestPick[] {
+  if (policy === "budget") return distinct(byRate(products, 500), count);
+  if (policy === "under1000") return distinct(byRate(products, 1_000), count);
+  if (policy === "commission") return distinct(byScore(products), count);
+  // mix: one big earner first (highest commission baht up to ฿5,000), then the cheap ones
+  const top = distinct([...products].filter(p => !notSellable(p)).sort((a, b) => (b.commission ?? 0) - (a.commission ?? 0))
+    .map(p => ({ product: p, score: p.commission ?? 0, reason: reasonFor(p) })), 1);
+  const cheap = distinct(byRate(products, 500), count - top.length, top);
+  return [...cheap, ...top].slice(0, count);
 }

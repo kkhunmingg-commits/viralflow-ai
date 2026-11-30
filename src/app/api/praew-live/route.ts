@@ -40,8 +40,9 @@ export async function POST(request: Request) {
     const admin = createAdminClient();
     // 30 Nov (Lucky): every start first picks the best products for this live (unless the owner turned auto-pick off).
     let picked: string[] | undefined;
-    if (parsed.data.type === "start" && (await readDesired(admin, owner)).settings.autoPick !== false) {
-      picked = await autoPickLive(admin, owner).then(p => p.map(x => x.product.title.slice(0, 80))).catch(error => { console.error("[praew-live] auto pick failed", error); return undefined; });
+    const current = parsed.data.type === "start" ? (await readDesired(admin, owner)).settings : null;
+    if (current && current.autoPick !== false) {
+      picked = await autoPickLive(admin, owner, undefined, current.pickPolicy).then(p => p.map(x => x.product.title.slice(0, 80))).catch(error => { console.error("[praew-live] auto pick failed", error); return undefined; });
     }
     const desired = await pushCommand(admin, owner, parsed.data);
     return reply({ ok: true, id: desired.seq, settings: desired.settings, picked });
