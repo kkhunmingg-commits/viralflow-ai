@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.5.7";
+export const EXTENSION_VERSION = "1.5.8";
 export const EXTENSION_DIR = "chrome-extension";
 
 const SHOPEE = ["co.th", "com.my", "sg", "ph", "vn", "co.id", "com", "tw", "com.br"].flatMap(tld => [`https://shopee.${tld}/*`, `https://*.shopee.${tld}/*`]);
@@ -759,7 +759,8 @@ function liveManagerPage() {
   const seen = new WeakSet();
   let primed = false, sent = 0;
   function chatList() {
-    const header = all("div,span").find(e => vis(e) && !e.children.length && text(e) === "Chat");
+    // 30 Nov: LIVE Manager can be in Thai (Lucky switched it): the chat panel's heading is then "แชท".
+    const header = all("div,span,p").find(e => vis(e) && !e.children.length && /^(Chat|แชท)$/i.test(text(e)));   // the heading is a <p> (checked 30 Nov)
     for (let box = header && header.parentElement, i = 0; box && i < 8; box = box.parentElement, i++) {
       const list = box.querySelector(".arco-list-content");
       if (list) return list;
@@ -783,7 +784,7 @@ function liveManagerPage() {
       seen.add(row);
       if (!primed) continue;
       const c = parseRow(row);
-      if (!c || !c.text || /Welcome to TikTok LIVE|Community Guidelines/i.test(c.text)) continue;
+      if (!c || !c.text || /Welcome to TikTok LIVE|Community Guidelines|ยินดีต้อนรับสู่|แนวทางชุมชน|แนวทางปฏิบัติของชุมชน/i.test(c.text)) continue;
       const answer = await send({ type: "vf-live-comment", user: c.user, text: c.text });
       if (answer.ok) sent++;
       chatNote = answer.ok ? `ส่งคอมเมนต์ให้แพรวแล้ว ${sent}` : answer.signedIn === false ? "ล็อกอิน ViralFlow ใน Chrome นี้ก่อน แพรวถึงจะอ่านคอมเมนต์ได้" : "ส่งคอมเมนต์ให้แพรวไม่ได้ (เน็ตหรือเซิร์ฟเวอร์)";
