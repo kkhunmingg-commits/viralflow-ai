@@ -397,7 +397,9 @@ function render(){const st=S.status,eng=st.engine||{},parts=st.parts||{};
   const al=$('audAlarm');if(on&&A.alarm){al.style.display='block';al.textContent='⚠ '+A.alarm+' — TikTok อาจเตือน "ไม่ตรวจพบเสียง" (เช็กว่า LIVE Studio เปิดเสียงคอม/Desktop audio ไว้)';al.style.opacity=(Date.now()/500|0)%2?1:.55}else al.style.display='none'}
  const x=S.stats;$('stats').innerHTML=[['ผู้ชมตอนนี้',x.viewers],['คอมเมนต์',x.comments],['ถูกใจ',x.likes],['พิมพ์ 1/สนใจ',x.hands],['ติดตามใหม่',x.follows],['ของขวัญ',x.gifts]]
   .map(([l,n])=>`<div class="sv"><div class="n">${(n||0).toLocaleString()}</div><div class="l">${l}</div></div>`).join('');
- if(S.feed.length){FEED=FEED.concat(S.feed).slice(-200);lastFeed=S.feed[S.feed.length-1].id;const f=$('feed'),atB=f.scrollTop+f.clientHeight>=f.scrollHeight-30;
+ // 2026-11-30: two polls in flight (typing a test comment polls at once + the 1 s timer) both returned the same entries -> shown twice. Add each id once.
+ const nf=(S.feed||[]).filter(e=>e.id>lastFeed);
+ if(nf.length){FEED=FEED.concat(nf).slice(-200);lastFeed=nf[nf.length-1].id;const f=$('feed'),atB=f.scrollTop+f.clientHeight>=f.scrollHeight-30;
   f.innerHTML=FEED.slice(-120).map(e=>`<div class="cm ${e.type}"><span class="tm">${e.t}</span><span class="u">${esc(e.user)}</span> ${e.type==='follow'?'กดติดตาม':e.type==='share'?'แชร์ไลฟ์':e.type==='gift'?'ส่งของขวัญ '+esc(e.text):esc(e.text)}</div>`).join('');if(atB)f.scrollTop=f.scrollHeight}
  spot=S.spot;pinned=S.pinned;const P=S.products||[];
  $('plist').innerHTML=`<div class="pi${pinned?'':' sel'}" onclick="pick(-1)"><div class="nm">อัตโนมัติ (แพรวสลับสินค้าเองทุก 4 นาที${!pinned&&spot!=null?' · ตอนนี้: เบอร์ '+(spot+1):''})</div></div>`+
