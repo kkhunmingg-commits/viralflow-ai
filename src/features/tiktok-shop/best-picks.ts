@@ -109,10 +109,11 @@ export const discountPct = (p: TikTokShopProduct) =>
  *   - repeat-purchase type, guessed from the title (consumables: beauty, personal care, food/supplements, cleaning)
  *   - stock depth: a seller keeping thousands in stock expects steady orders (mild)
  *   - mid price for a live (฿150-1,500 best, up to ฿5,000 allowed)
- * Expected earning = how likely a viewer buys × commission^0.4 (a big commission alone does not win).
+ * Expected earning = how likely a viewer buys × commission^0.3 (a big commission alone does not win).
  */
 const REPEAT = /สบู่|แชมพู|ครีมนวด|ครีม|เซรั่ม|โลชั่น|กันแดด|ลิป|รองพื้น|แป้ง|มาส์ก|มาสก์|โทนเนอร์|คลีนซิ่ง|ยาสีฟัน|น้ำยา|ผงซักฟอก|ปรับผ้านุ่ม|ทิชชู|ถุงขยะ|ผ้าอ้อม|กาแฟ|ชาเขียว|ชาไทย|โกโก้|ขนม|เครื่องดื่ม|โปรตีน|วิตามิน|คอลลาเจน|อาหารเสริม|ไฟเบอร์|น้ำผึ้ง|ทำความสะอาด|ก้านไม้หอม|เทียนหอม|shampoo|serum|cream|lotion|coffee|protein|vitamin|collagen|soap|toothpaste|whey|kera/i;
-export const isRepeatType = (p: TikTokShopProduct) => REPEAT.test(p.title);
+// a machine/device that mentions coffee or vitamins is not itself a repeat purchase
+export const isRepeatType = (p: TikTokShopProduct) => REPEAT.test(p.title) && !/เครื่อง|อุปกรณ์|machine|device/i.test(p.title);
 export function smartScore(p: TikTokShopProduct) {
   const price = p.price ?? 5_000;
   const d = discountPct(p);
@@ -122,8 +123,8 @@ export function smartScore(p: TikTokShopProduct) {
   const priceFit = price >= 150 && price <= 1_500 ? 1 : price < 150 ? 0.7 : price <= 3_000 ? 0.7 : 0.45;
   const sells = p.sold_count && p.sold_count > 0 ? Math.min(1, Math.log10(1 + p.sold_count) / 4) : 0;   // real, when known
   const trust = p.rating != null ? Math.max(0, Math.min(1, (p.rating - 4) / 0.8)) : 0;                  // real, when known
-  const likely = 0.15 + 0.30 * promo + 0.20 * repeat + 0.10 * depth + 0.10 * priceFit + 0.30 * sells + 0.10 * trust;
-  return likely * Math.pow(Math.min(p.commission ?? 0, 600), 0.4);
+  const likely = 0.15 + 0.30 * promo + 0.20 * repeat + 0.10 * depth + 0.20 * priceFit + 0.30 * sells + 0.10 * trust;
+  return likely * Math.pow(Math.min(p.commission ?? 0, 600), 0.3);
 }
 
 /** The top `count` sellable products under the price policy; at most one per shop and no near-duplicate titles. */
