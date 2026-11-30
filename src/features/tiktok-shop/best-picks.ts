@@ -45,7 +45,8 @@ export function bestScore(p: TikTokShopProduct) {
 const fmt = (n: number) => n.toLocaleString("th-TH", { maximumFractionDigits: 0 });
 function reasonFor(p: TikTokShopProduct) {
   const pct = p.price ? Math.round(((p.commission ?? 0) / p.price) * 100) : 0;
-  const parts = [`ค่าคอม ฿${fmt(p.commission ?? 0)}/ชิ้น (${pct}%)`, `ราคา ฿${fmt(p.price ?? 0)}`];
+  const off = p.original_price && p.price && p.original_price > p.price ? Math.round((1 - p.price / p.original_price) * 100) : 0;
+  const parts = [off ? `ลด ${off}% (จาก ฿${fmt(p.original_price ?? 0)} เหลือ ฿${fmt(p.price ?? 0)})` : `ราคา ฿${fmt(p.price ?? 0)}`, `ค่าคอม ฿${fmt(p.commission ?? 0)} (${pct}%)`];
   if (p.sold_count) parts.push(`ขายแล้ว ${fmt(p.sold_count)} ชิ้น`);
   if (p.rating != null) parts.push(`คะแนน ${p.rating.toFixed(1)}`);
   parts.push(p.stock == null ? "มีของ" : `สต็อก ${fmt(p.stock)}`);
@@ -60,10 +61,11 @@ const key = (t: string) => t.toLowerCase().replace(/\[[^\]]*\]|\([^)]*\)/g, "").
  *   under1000 : all ≤ ฿1,000, highest commission % first
  *   commission: the first version, commission baht × ease of selling up to ฿5,000
  */
-export const PICK_POLICIES = ["mix", "budget", "under1000", "commission"] as const;
+export const PICK_POLICIES = ["smart", "mix", "budget", "under1000", "commission"] as const;
 export type PickPolicy = typeof PICK_POLICIES[number];
-export const DEFAULT_PICK_POLICY: PickPolicy = "mix";
+export const DEFAULT_PICK_POLICY: PickPolicy = "smart";
 export const PICK_POLICY_TH: Record<PickPolicy, string> = {
+  smart: "ขายง่ายสุด: ลดราคาเยอะ + ราคาจับต้องได้ + ขายดี/รีวิวดี (ถ้ามีข้อมูล) ค่าคอมเป็นรอง",
   mix: "ผสม: ราคาไม่เกิน ฿500 4 ตัว + ค่าคอมสูงสุด 1 ตัว",
   budget: "ราคาไม่เกิน ฿500 ทั้งหมด (ค่าคอม % สูงสุดก่อน)",
   under1000: "ราคาไม่เกิน ฿1,000 ทั้งหมด (ค่าคอม % สูงสุดก่อน)",
@@ -91,8 +93,30 @@ function byScore(products: TikTokShopProduct[]): BestPick[] {
   return products.filter(p => !notSellable(p)).map(p => ({ product: p, score: bestScore(p), reason: reasonFor(p) })).sort((a, b) => b.score - a.score);
 }
 
+/**
+ * 30 Nov, Lucky's own definition of "best": (1) selling well / trending now, (2) a special price or promotion so viewers buy
+ * easily, (3) few cancellations/returns and good ratings, (4) commission high or medium, not the main factor.
+ * What is real data today: the discount (original vs current price in the showcase), the price, the commission and the stock.
+ * Units sold and rating are used when a TikTok Shop page gave them (none of the showcase has them yet); cancellation/return
+ * rates are not available anywhere ViralFlow can read.
+ */
+export const discountPct = (p: TikTokShopProduct) =>
+  p.original_price && p.price && p.original_price > p.price ? Math.round((1 - p.price / p.original_price) * 100) : 0;
+export function smartScore(p: TikTokShopProduct) {
+  const price = p.price ?? 5_000;
+  const promo = Math.min(discountPct(p), 60) / 60;                                   // 60%+ off = full marks
+  const easy = price <= 300 ? 1 : price <= 600 ? 0.8 : price <= 1_000 ? 0.6 : price <= 2_000 ? 0.35 : price <= 3_000 ? 0.15 : 0.05;
+  const sells = p.sold_count && p.sold_count > 0 ? Math.min(1, Math.log10(1 + p.sold_count) / 4) : 0;   // 10k sold = full
+  const trust = p.rating != null ? Math.max(0, Math.min(1, (p.rating - 4) / 0.8)) : 0;
+  const commission = Math.min(rate(p), 0.3) / 0.3;
+  // weights follow Lucky's order; sales/rating weigh in only for products that have them
+  return 0.30 * sells + 0.30 * promo + 0.20 * easy + 0.10 * trust + 0.10 * commission;
+}
+
 /** The top `count` sellable products under the price policy; at most one per shop and no near-duplicate titles. */
 export function chooseBest(products: TikTokShopProduct[], count = BEST_PICK_COUNT, policy: PickPolicy = DEFAULT_PICK_POLICY): BestPick[] {
+  if (policy === "smart") return distinct(products.filter(p => !notSellable(p)).map(p => ({ product: p, score: smartScore(p), reason: reasonFor(p) }))
+    .sort((a, b) => b.score - a.score || (b.product.commission ?? 0) - (a.product.commission ?? 0)), count);
   if (policy === "budget") return distinct(byRate(products, 500), count);
   if (policy === "under1000") return distinct(byRate(products, 1_000), count);
   if (policy === "commission") return distinct(byScore(products), count);

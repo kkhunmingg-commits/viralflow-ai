@@ -37,4 +37,13 @@ describe("best picks", () => {
     expect(chooseBest(items, 5, "under1000").map(x => x.product.title)).toEqual(["cheap high %", "mid", "cheap low %"]);
     expect(chooseBest(items, 3, "mix").map(x => x.product.title)).toEqual(["cheap high %", "cheap low %", "big"]);
   });
+  it("smart: a discounted affordable product beats a pricey high-commission one", () => {
+    const out = chooseBest([
+      p({ title: "pricey", shop_name: "A", commission: 700, price: 4800 }),
+      p({ title: "deal", shop_name: "B", commission: 60, price: 299, original_price: 599 }),
+      p({ title: "plain", shop_name: "C", commission: 60, price: 299 }),
+    ], 3, "smart");
+    expect(out.map(x => x.product.title)).toEqual(["deal", "plain", "pricey"]);
+    expect(out[0].reason).toContain("ลด 50%");
+  });
 });
