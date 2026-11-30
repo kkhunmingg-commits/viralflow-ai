@@ -31,7 +31,7 @@ def http(url, body=None, timeout=3):
     req = urllib.request.Request(url, data, {"Content-Type": "application/json"} if data is not None else {})
     return json.loads(urllib.request.urlopen(req, timeout=timeout).read() or b"{}")
 
-DEFAULT_SET = {"headline": "ลดพิเศษเฉพาะในไลฟ์", "subline": "", "theme": "shop", "deco": "sale", "badge_ship": False, "badge_cod": False, "praew_size": 0.56,
+DEFAULT_SET = {"headline": "ราคาพิเศษ ดูในตะกร้า", "subline": "", "theme": "shop", "deco": "sale", "badge_ship": False, "badge_cod": False, "praew_size": 0.56,
                "rotate_s": 6, "show_price": False, "bg_rotate": False, "accent": "#ff2d55"}
 def settings():
     try: return {**DEFAULT_SET, **json.load(open(SET_P, encoding="utf-8"))}
