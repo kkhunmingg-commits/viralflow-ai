@@ -395,6 +395,40 @@ def open_window():
     subprocess.Popen([CHROME, "--app=http://127.0.0.1:%d/" % PORT, f"--user-data-dir={PROFILE}", f"--disk-cache-dir={PROFILE}\\cache", "--window-position=0,0",
                       "--window-size=1560,1040", "--no-first-run", "--no-default-browser-check", "--disable-background-timer-throttling",
                       "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-features=CalculateNativeWinOcclusion,Translate"])
+# 2026-11-30 (Lucky: "why so many steps"): once Praew is ready, do the rest of the setup myself - clear the test comments from the
+# panel, open TikTok LIVE Studio (its launcher needs no admin prompt) and LIVE Manager in Lucky's own Chrome (last-used profile,
+# the one with the ViralFlow extension that sends LIVE chat to Praew). Lucky only presses Go LIVE. Off: app_settings auto_open false.
+FEED_EPOCH = [0]
+LIVE_STUDIO = r"D:\TikTok LIVE Studio\TikTok LIVE Studio Launcher.exe"
+LIVE_MANAGER = "https://shop.tiktok.com/streamer/live/product/dashboard?region=th"
+def _running(exe):
+    try: return exe.lower() in subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {exe}", "/NH"], capture_output=True, text=True, timeout=8).stdout.lower()
+    except Exception: return False
+def _chrome_profile():
+    try: return json.load(open(os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome", "User Data", "Local State"), encoding="utf-8"))["profile"]["last_used"] or "Default"
+    except Exception: return "Default"
+def live_ready_helpers():
+    done = False
+    while True:
+        time.sleep(3)
+        st = CACHE.get("status") or {}
+        up_now = (st.get("parts") or {}).get("engine") == "running" and bool((st.get("engine") or {}).get("alive"))
+        if not up_now: done = False; continue
+        if done: continue
+        done = True
+        with feed_lock:
+            kept = [e for e in feed if e.get("type") != "test"]; feed.clear(); feed.extend(kept)
+        FEED_EPOCH[0] += 1; log("Praew ready: test comments cleared from the panel")
+        if settings().get("auto_open", True) is False: continue
+        try:
+            if os.path.isfile(LIVE_STUDIO) and not _running("TikTok LIVE Studio.exe"):
+                subprocess.Popen([LIVE_STUDIO], cwd=os.path.dirname(LIVE_STUDIO)); log("opened TikTok LIVE Studio")
+        except Exception as e: log("LIVE Studio open failed:", repr(e)[:100])
+        try:
+            if CHROME:
+                prof = _chrome_profile()
+                subprocess.Popen([CHROME, f"--profile-directory={prof}", LIVE_MANAGER]); log("opened LIVE Manager in Chrome profile", prof)
+        except Exception as e: log("LIVE Manager open failed:", repr(e)[:100])
 def frame_watch():
     if os.environ.get("PRAEW_NO_FRAME_WATCH"): return   # tests only
     # 2026-11-28: the page died once with "Aw, Snap! Out of Memory" (RAM was nearly full) and the camera froze: reopen it
@@ -440,7 +474,7 @@ class H(BaseHTTPRequestHandler):
                 hb["last"] = time.time(); hb["seen"] = True
                 after = int((self.path.split("after=")[1:] or ["0"])[0].split("&")[0] or 0)
                 with feed_lock: f = [e for e in feed if e["id"] > after]
-                return self._json({"status": CACHE["status"], "feed": f, "stats": stats, "settings": settings(), **products_state(), "ver": int(os.path.getmtime(os.path.join(HERE, "app.html"))), "vcam": vcam_state(), "mem_free_gb": MEM["free_gb"], "audio": AUDIO, "out_n": out_frame["n"], "themes": sorted(x[:-4] for x in os.listdir(BG_DIR) if x.endswith(".png"))})
+                return self._json({"status": CACHE["status"], "feed": f, "stats": stats, "settings": settings(), **products_state(), "ver": int(os.path.getmtime(os.path.join(HERE, "app.html"))), "vcam": vcam_state(), "mem_free_gb": MEM["free_gb"], "audio": AUDIO, "out_n": out_frame["n"], "feed_epoch": FEED_EPOCH[0], "themes": sorted(x[:-4] for x in os.listdir(BG_DIR) if x.endswith(".png"))})
             if p.startswith("/bg/"):
                 n = os.path.basename(p)[:-4] if p.endswith(".png") else ""
                 f = os.path.join(BG_DIR, n + ".png")
@@ -571,5 +605,5 @@ if __name__ == "__main__":
     log("praew one-window app on http://127.0.0.1:%d/" % PORT)
     threading.Thread(target=start_supervisor, daemon=True).start()
     if "--no_web_bridge" not in sys.argv: threading.Thread(target=start_web_bridge, daemon=True).start()
-    for fn in (hb_watch, pin_refresher, vcam_watch, refresher, boost_window, frame_watch, praew_reader, composer, audio_guard, ocr_watch): threading.Thread(target=fn, daemon=True).start()
+    for fn in (hb_watch, pin_refresher, vcam_watch, refresher, boost_window, frame_watch, praew_reader, composer, audio_guard, ocr_watch, live_ready_helpers): threading.Thread(target=fn, daemon=True).start()
     srv.serve_forever()
