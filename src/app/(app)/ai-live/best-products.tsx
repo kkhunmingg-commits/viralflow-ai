@@ -1,0 +1,61 @@
+"use client";
+
+/* Product photos are TikTok's own image links, not files Next can optimise. */
+/* eslint-disable @next/next/no-img-element */
+
+import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+
+type Item = { id: string; title: string; image: string | null; reason: string | null };
+type View = { autoPick: boolean; count: number; live: Item[]; best: Item[] };
+
+/**
+ * 30 Nov (Lucky: "always pick the best products before every live"): what auto-pick chooses and why, with a switch to turn it
+ * off (then the owner's own picks on the TikTok products page are used) and a button to pick again now.
+ */
+export function BestProducts() {
+  const router = useRouter();
+  const [view, setView] = useState<View | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [ver, setVer] = useState(0);
+  const load = useCallback(() => setVer(v => v + 1), []);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/praew-live/best", { cache: "no-store" }).then(r => (r.ok ? r.json() : null)).then((v: View | null) => { if (alive && v) setView(v); }).catch(() => {});
+    return () => { alive = false; };
+  }, [ver]);
+
+  const setAuto = async (on: boolean) => {
+    setBusy(true);
+    await fetch("/api/praew-live", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "autoPick", on }) }).catch(() => null);
+    setNote(on ? "เปิดแล้ว: ทุกครั้งที่กดเริ่มไลฟ์ ระบบจะเลือกสินค้าที่ดีที่สุดให้เอง" : "ปิดแล้ว: ใช้สินค้าที่คุณติ๊กเลือกเองที่หน้าสินค้า TikTok");
+    load(); setBusy(false);
+  };
+  const pickNow = async () => {
+    setBusy(true); setNote("");
+    const r = await fetch("/api/praew-live/best", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => null);
+    const body = r?.ok ? await r.json() as { picked: Item[] } : null;
+    setNote(body ? (body.picked.length ? `เลือกแล้ว ${body.picked.length} ตัว ใส่ในไลฟ์ให้แล้ว` : "ยังไม่มีสินค้าที่ขายได้ (ดึงสินค้าในโชว์เคสก่อน)") : "เลือกไม่สำเร็จ ลองใหม่อีกครั้ง");
+    load(); router.refresh(); setBusy(false);
+  };
+
+  if (!view) return null;
+  const list = view.autoPick ? view.best : view.live;
+  return <section className="praew-card best-products" aria-label="สินค้าที่ดีที่สุดสำหรับไลฟ์">
+    <div className="best-head">
+      <h3>สินค้าที่ดีที่สุดสำหรับไลฟ์</h3>
+      <label className="best-auto"><input type="checkbox" checked={view.autoPick} disabled={busy} onChange={e => void setAuto(e.target.checked)} />
+        เลือกให้เองทุกครั้งก่อนไลฟ์</label>
+    </div>
+    <p className="best-how">{view.autoPick
+      ? `ตอนกด "เริ่มไลฟ์แพรว" ระบบเลือก ${view.count} ตัวที่น่าจะได้ค่าคอมมากสุด: ค่าคอมต่อชิ้นสูง × ขายง่ายในไลฟ์ (ราคา ฿100–5,000, มียอดขาย/รีวิวดีได้คะแนนเพิ่ม) เอาเฉพาะตัวที่อยู่ในโชว์เคส มีของ และไม่ซ้ำร้าน แพรวพูดตามลำดับนี้ และระบบเติมเข้าตะกร้า LIVE Manager ให้เอง`
+      : "ปิดการเลือกเองอยู่: ไลฟ์ใช้สินค้าที่คุณติ๊กเลือกที่หน้าสินค้า TikTok"}</p>
+    {list.length ? <ol className="best-list">{list.map(p => <li key={p.id}>
+      {p.image ? <img src={p.image} alt="" width={44} height={44} loading="lazy" /> : <span className="best-noimg" />}
+      <div><b>{p.title}</b>{p.reason ? <small>{p.reason}</small> : null}</div>
+    </li>)}</ol> : <p className="best-how">ยังไม่มีสินค้าที่ขายได้ ไปที่หน้าสินค้า TikTok แล้วกด &quot;ดึงสินค้าในโชว์เคส&quot; ก่อน</p>}
+    {view.autoPick ? <button type="button" className="praew-btn" disabled={busy} onClick={() => void pickNow()}>เลือกใหม่ตอนนี้</button> : null}
+    {note ? <p className="best-note" role="status">{note}</p> : null}
+  </section>;
+}

@@ -9,6 +9,7 @@ import { LivePlan } from "./live-plan";
 import { OverlayEditor } from "./overlay-editor";
 import { LivePresenterConsole } from "./presenter-console";
 import { PraewControl } from "./praew-control";
+import { BestProducts } from "./best-products";
 import { PresenterMaker } from "./presenter-maker";
 import { PresenterStudio } from "./presenter-studio";
 import "./ai-live.css";
@@ -38,6 +39,7 @@ export default async function AiLivePage({ searchParams }: { searchParams: Promi
       action={<span className="phase-chip">ทดสอบ · ยังใช้เสียงทดสอบ</span>} />
     <PraewControl products={praewProducts(sources.lineup, sources.candidates, PRAEW_MAX_PRODUCTS, sources.postedTikTok, sources.picks)}
       postedCount={sources.picks.length + sources.postedTikTok.length} />
+    <BestProducts />
     <PresenterMaker />
     <details className="praew-card lo-section" id="live-overlay" open>
       <summary>องค์ประกอบบนจอไลฟ์<small>ข้อความโปร · นาฬิกา · รูป · อีโมจิเด้ง · ป้ายสินค้าอัตโนมัติ — ขึ้นบนไลฟ์ผ่าน OBS</small></summary>

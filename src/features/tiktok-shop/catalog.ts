@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createProductClip } from "@/features/product-links/service";
 import type { ClipLength } from "@/features/product-links/script";
 import { cleanItems, factsFromTitle, tiktokImageUrl, tiktokProductUrl } from "./items";
+import { BEST_PICK_COUNT, chooseBest } from "./best-picks";
 
 /** One TikTok Shop product as the owner's list shows it. */
 export interface TikTokShopProduct {
@@ -135,4 +136,23 @@ export async function pickTikTokProducts(admin: SupabaseClient, owner: string, i
     await admin.from("tiktok_shop_products").update({ live: true, picked_at: at, updated_at: at, ...(clipId ? { clip_id: clipId } : {}) }).eq("owner_id", owner).eq("id", p.id);
   }
   return { picked: products.length, made, failed };
+}
+
+/**
+ * 30 Nov: put the best showcase products into the live (see best-picks.ts) and take the rest out. Rank 1 gets the newest
+ * picked_at, so the live list, the basket the extension fills and Praew's talk order all follow the ranking.
+ */
+export async function autoPickLive(admin: SupabaseClient, owner: string, count = BEST_PICK_COUNT, now = new Date()) {
+  const { products } = await listTikTokProducts(admin, owner, 1000, { sort: "commission", commissionOnly: true });
+  const picks = chooseBest(products, count);
+  if (!picks.length) return picks;   // nothing sellable read yet: keep whatever is in the live
+  const chosen = new Set(picks.map(p => p.product.id));
+  const off = (await admin.from("tiktok_shop_products").select("id").eq("owner_id", owner).eq("live", true)).data ?? [];
+  await setTikTokLive(admin, owner, (off as Array<{ id: string }>).map(r => r.id).filter(id => !chosen.has(id)), false, now);
+  for (let i = 0; i < picks.length; i++) {
+    const at = new Date(now.getTime() - i * 1000).toISOString();
+    const r = await admin.from("tiktok_shop_products").update({ live: true, picked_at: at, updated_at: now.toISOString() }).eq("owner_id", owner).eq("id", picks[i].product.id);
+    if (r.error) throw new Error("TIKTOK_PRODUCTS_NOT_SAVED");
+  }
+  return picks;
 }

@@ -2,6 +2,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { commandSchema, isOnline } from "@/features/praew-live/contract";
 import { pushCommand, readDesired, readReport, readSnapshot } from "@/features/praew-live/service";
+import { autoPickLive } from "@/features/tiktok-shop/catalog";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -36,8 +37,14 @@ export async function POST(request: Request) {
   const parsed = commandSchema.safeParse(body);
   if (!parsed.success) return reply({ error: "invalid_command" }, 400);
   try {
-    const desired = await pushCommand(createAdminClient(), owner, parsed.data);
-    return reply({ ok: true, id: desired.seq, settings: desired.settings });
+    const admin = createAdminClient();
+    // 30 Nov (Lucky): every start first picks the best products for this live (unless the owner turned auto-pick off).
+    let picked: string[] | undefined;
+    if (parsed.data.type === "start" && (await readDesired(admin, owner)).settings.autoPick !== false) {
+      picked = await autoPickLive(admin, owner).then(p => p.map(x => x.product.title.slice(0, 80))).catch(error => { console.error("[praew-live] auto pick failed", error); return undefined; });
+    }
+    const desired = await pushCommand(admin, owner, parsed.data);
+    return reply({ ok: true, id: desired.seq, settings: desired.settings, picked });
   } catch (error) {
     return reply({ error: error instanceof Error ? error.message : "failed" }, 500);
   }
