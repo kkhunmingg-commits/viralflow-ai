@@ -40,11 +40,11 @@ describe("best picks", () => {
   it("smart: a discounted affordable product beats a pricey high-commission one", () => {
     const out = chooseBest([
       p({ title: "pricey", shop_name: "A", commission: 700, price: 4800 }),
-      p({ title: "deal", shop_name: "B", commission: 60, price: 299, original_price: 599 }),
+      p({ title: "deal serum", shop_name: "B", commission: 60, price: 299, original_price: 599 }),
       p({ title: "plain", shop_name: "C", commission: 60, price: 299 }),
       p({ title: "fake 90% off", shop_name: "D", commission: 60, price: 199, original_price: 1990 }),
     ], 4, "smart");
-    expect(out.map(x => x.product.title)).toEqual(["deal", "plain", "pricey"]);   // 90% off = inflated price, skipped
+    expect(out.map(x => x.product.title)).toEqual(["deal serum", "pricey", "plain"]);   // real deal on a repeat-buy item leads; 90% off skipped   // 90% off = inflated price, skipped
     expect(out[0].reason).toContain("ลด 50%");
   });
 });

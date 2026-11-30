@@ -48,8 +48,9 @@ function reasonFor(p: TikTokShopProduct) {
   const off = p.original_price && p.price && p.original_price > p.price ? Math.round((1 - p.price / p.original_price) * 100) : 0;
   const parts = [off ? `ลด ${off}% (จาก ฿${fmt(p.original_price ?? 0)} เหลือ ฿${fmt(p.price ?? 0)})` : `ราคา ฿${fmt(p.price ?? 0)}`, `ค่าคอม ฿${fmt(p.commission ?? 0)} (${pct}%)`];
   if (p.sold_count) parts.push(`ขายแล้ว ${fmt(p.sold_count)} ชิ้น`);
+  if (isRepeatType(p)) parts.push("ของใช้ซื้อซ้ำ (เดาจากชื่อ)");
   if (p.rating != null) parts.push(`คะแนน ${p.rating.toFixed(1)}`);
-  parts.push(p.stock == null ? "มีของ" : `สต็อก ${fmt(p.stock)}`);
+  parts.push(p.stock == null ? "มีของ" : `สต็อก ${fmt(p.stock)}${p.stock >= 5_000 ? " (สต็อกเยอะ = น่าจะขายได้เรื่อยๆ, เดา)" : ""}`);
   return parts.join(" · ");
 }
 const key = (t: string) => t.toLowerCase().replace(/\[[^\]]*\]|\([^)]*\)/g, "").replace(/[^a-z0-9฀-๿]+/g, "").slice(0, 24);
@@ -65,7 +66,7 @@ export const PICK_POLICIES = ["smart", "mix", "budget", "under1000", "commission
 export type PickPolicy = typeof PICK_POLICIES[number];
 export const DEFAULT_PICK_POLICY: PickPolicy = "smart";
 export const PICK_POLICY_TH: Record<PickPolicy, string> = {
-  smart: "คุ้มจริง: มีส่วนลดจริง (ไม่เกิน 70%) + ขายดี/รีวิวดี (ถ้ามีข้อมูล) ราคาสูงได้ ค่าคอมเป็นรอง",
+  smart: "คุ้มจริง ขายได้เรื่อยๆ: ส่วนลดจริง + ของใช้ซื้อซ้ำ + ราคากลางๆ + ค่าคอมสมดุล",
   mix: "ผสม: ราคาไม่เกิน ฿500 4 ตัว + ค่าคอมสูงสุด 1 ตัว",
   budget: "ราคาไม่เกิน ฿500 ทั้งหมด (ค่าคอม % สูงสุดก่อน)",
   under1000: "ราคาไม่เกิน ฿1,000 ทั้งหมด (ค่าคอม % สูงสุดก่อน)",
@@ -102,19 +103,27 @@ function byScore(products: TikTokShopProduct[]): BestPick[] {
  */
 export const discountPct = (p: TikTokShopProduct) =>
   p.original_price && p.price && p.original_price > p.price ? Math.round((1 - p.price / p.original_price) * 100) : 0;
+/**
+ * 30 Nov 15:26 (Lucky: "sells steadily", commission balanced by the system itself). No real sales data exists for the showcase,
+ * so these honest PROXIES are used and named as such in the reason:
+ *   - repeat-purchase type, guessed from the title (consumables, beauty, health, home, small gadgets)
+ *   - stock depth: a seller keeping thousands in stock expects steady orders (mild)
+ *   - mid price for a live (฿150-1,500 best, up to ฿5,000 allowed)
+ * Expected earning = how likely a viewer buys × commission^0.4 (a big commission alone does not win).
+ */
+const REPEAT = /สบู่|แชมพู|ครีมนวด|ครีม|เซรั่ม|โลชั่น|กันแดด|ลิป|รองพื้น|แป้ง|มาส์ก|มาสก์|โทนเนอร์|คลีนซิ่ง|น้ำหอม|ยาสีฟัน|แปรงสีฟัน|น้ำยา|ผงซักฟอก|ปรับผ้านุ่ม|ทิชชู่|กระดาษ|ถุงขยะ|ผ้าอ้อม|กาแฟ|ชา|โกโก้|ขนม|อาหาร|เครื่องดื่ม|โปรตีน|วิตามิน|คอลลาเจน|อาหารเสริม|ไฟเบอร์|น้ำผึ้ง|ผ้าปู|ปลอกหมอน|หมอน|ผ้าขนหนู|ถุงเท้า|ชุดชั้นใน|ทิชชู|ทำความสะอาด|ไม้ถูพื้น|ฟองน้ำ|ก้านไม้หอม|เทียนหอม|สายชาร์จ|หัวชาร์จ|พาวเวอร์แบงค์|power ?bank|หูฟัง|shampoo|serum|cream|lotion|coffee|protein|vitamin|collagen|soap|toothpaste/i;
+export const isRepeatType = (p: TikTokShopProduct) => REPEAT.test(p.title);
 export function smartScore(p: TikTokShopProduct) {
   const price = p.price ?? 5_000;
-  // Lucky (30 Nov 15:24): real discounts only, "not over the top". A 70%+ cut is almost always an inflated "original" price:
-  // it earns no promo credit and a small penalty. A real 10-50% discount earns full credit at 50%.
   const d = discountPct(p);
-  const promo = Math.min(d, 60) / 60;
-  // Pricier is fine if it is good value: the price barely matters.
-  const easy = price <= 2_000 ? 1 : price <= 3_500 ? 0.8 : 0.6;
-  const sells = p.sold_count && p.sold_count > 0 ? Math.min(1, Math.log10(1 + p.sold_count) / 4) : 0;   // 10k sold = full
-  const trust = p.rating != null ? Math.max(0, Math.min(1, (p.rating - 4) / 0.8)) : 0;
-  const commission = Math.min(rate(p), 0.3) / 0.3;
-  // weights follow Lucky's order; sales/rating weigh in only for products that have them
-  return 0.30 * sells + 0.35 * promo + 0.10 * trust + 0.05 * easy + 0.20 * commission;
+  const promo = Math.min(d, 60) / 60;                                                 // real discount (70%+ listings skipped)
+  const repeat = isRepeatType(p) ? 1 : 0;                                             // proxy
+  const depth = p.stock ? Math.min(1, Math.log10(1 + p.stock) / 4.5) : 0.3;           // proxy: ~30k in stock = full
+  const priceFit = price >= 150 && price <= 1_500 ? 1 : price < 150 ? 0.7 : price <= 3_000 ? 0.7 : 0.45;
+  const sells = p.sold_count && p.sold_count > 0 ? Math.min(1, Math.log10(1 + p.sold_count) / 4) : 0;   // real, when known
+  const trust = p.rating != null ? Math.max(0, Math.min(1, (p.rating - 4) / 0.8)) : 0;                  // real, when known
+  const likely = 0.15 + 0.30 * promo + 0.20 * repeat + 0.10 * depth + 0.10 * priceFit + 0.30 * sells + 0.10 * trust;
+  return likely * Math.pow(Math.min(p.commission ?? 0, 600), 0.4);
 }
 
 /** The top `count` sellable products under the price policy; at most one per shop and no near-duplicate titles. */
