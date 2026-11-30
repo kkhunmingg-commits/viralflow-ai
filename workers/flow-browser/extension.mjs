@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.5.5";
+export const EXTENSION_VERSION = "1.5.6";
 export const EXTENSION_DIR = "chrome-extension";
 
 const SHOPEE = ["co.th", "com.my", "sg", "ph", "vn", "co.id", "com", "tw", "com.br"].flatMap(tld => [`https://shopee.${tld}/*`, `https://*.shopee.${tld}/*`]);
@@ -535,6 +535,9 @@ function liveManagerPage() {
   box.append(line, toggle);
   document.body.appendChild(box);
   let paused = false;
+  // 30 Nov: declared here, before the first say(). It used to be declared with the chat reader further down, so say("กำลังเชื่อม…")
+  // threw (temporal dead zone) and stopped everything: no basket fill, no pinning, no comments.
+  let chatNote = "";
   const say = t => { line.textContent = "ViralFlow · " + t + (chatNote ? " · " + chatNote : ""); };
   const showToggle = () => { toggle.textContent = paused ? "▶ เริ่มออโต้" : "⏸ หยุดออโต้"; toggle.style.background = paused ? "#25c26e" : "#444"; toggle.style.color = "#fff"; };
   toggle.onclick = async () => { paused = !paused; showToggle(); await chrome.storage.local.set({ vfLivePaused: paused }); say(paused ? "หยุดออโต้ไว้" : "เริ่มออโต้แล้ว"); };
@@ -712,7 +715,7 @@ function liveManagerPage() {
    * network). Only comments that appear after the page opened are sent, each once, while a live runs.
    */
   const seen = new WeakSet();
-  let primed = false, sent = 0, chatNote = "";
+  let primed = false, sent = 0;
   function chatList() {
     const header = all("div,span").find(e => vis(e) && !e.children.length && text(e) === "Chat");
     for (let box = header && header.parentElement, i = 0; box && i < 8; box = box.parentElement, i++) {
