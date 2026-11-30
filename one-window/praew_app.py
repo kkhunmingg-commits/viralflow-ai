@@ -405,7 +405,14 @@ def _running(exe):
     try: return exe.lower() in subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {exe}", "/NH"], capture_output=True, text=True, timeout=8).stdout.lower()
     except Exception: return False
 def _chrome_profile():
-    try: return json.load(open(os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome", "User Data", "Local State"), encoding="utf-8"))["profile"]["last_used"] or "Default"
+    # Lucky (2026-11-30): LIVE Manager is used in his Chrome profile "Kkhunmingg" (the TikTok account; has the ViralFlow extension).
+    # app_settings "live_manager_profile" can name another profile; fallback = the last-used profile.
+    try:
+        ls = json.load(open(os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome", "User Data", "Local State"), encoding="utf-8"))["profile"]
+        want = str(settings().get("live_manager_profile") or "khunming").lower()
+        for d, info in (ls.get("info_cache") or {}).items():
+            if want in str(info.get("name", "")).lower() or want == d.lower(): return d
+        return ls.get("last_used") or "Default"
     except Exception: return "Default"
 def live_ready_helpers():
     done = False
