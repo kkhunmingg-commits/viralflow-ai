@@ -43,6 +43,7 @@ def save_settings(d):
         elif k == "layout" and v in ("clean", "rich", "v2", "v3"): s[k] = v
         elif k == "theme" and isinstance(v, str) and re.fullmatch(r"[a-z]{2,20}", v) and os.path.exists(os.path.join(BG_DIR, v + ".png")): s[k] = v
         elif k == "praew_size": s[k] = max(0.4, min(0.75, float(v)))
+        elif k == "frame_scale": s[k] = max(0.6, min(1.0, float(v)))
         elif k == "rotate_s": s[k] = max(3, min(20, int(v)))
         elif k in ("show_price", "bg_rotate", "badge_ship", "badge_cod", "flip_for_studio", "show_zones", "auto_pin", "camera_motion"): s[k] = bool(v)
         elif k == "deco" and v in ("sale", "halloween", "xmas", "newyear", "none"): s[k] = v
@@ -142,6 +143,22 @@ def cam_warp(f, t):
     dx = 0.35 * (z - 1.0) * w * math.sin(t / 37.0 + 0.7); dy = 0.30 * (z - 1.0) * h * math.sin(t / 53.0 + 2.1)
     M = np.float32([[z, 0, (1 - z) * w / 2 + dx], [0, z, (1 - z) * h * 0.42 + dy]])        # zoom around the face height
     return cv2.warpAffine(f, M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+# 2026-12-01 (preview, Lucky: "why do others' mouths look smooth"): a wider shot - Praew's picture scaled down (settings
+# "frame_scale" < 1, e.g. 0.82), standing on the bottom edge, the space around filled with her own room, blurred, with a soft seam.
+# A smaller face makes the redrawn mouth less visible. Default 1.0 = unchanged.
+FSCALE = [1.0]; _FS = {}
+def frame_scale(f, k):
+    h, w = f.shape[:2]; nw, nh = int(w * k) // 2 * 2, int(h * k) // 2 * 2
+    small = cv2.resize(f, (w // 8, h // 8), interpolation=cv2.INTER_AREA)
+    bg = cv2.resize(cv2.GaussianBlur(small, (0, 0), 3), (w, h), interpolation=cv2.INTER_LINEAR)
+    fg = cv2.resize(f, (nw, nh), interpolation=cv2.INTER_AREA); x0, y0 = (w - nw) // 2, h - nh
+    m = _FS.get((nw, nh))
+    if m is None:
+        mm = np.zeros((nh, nw), np.float32); e = max(8, nw // 14); mm[e:, e:nw - e] = 1.0
+        mm = (cv2.GaussianBlur(mm, (0, 0), e / 2.5) * 255).astype(np.uint8); m = _FS[(nw, nh)] = (cv2.merge([mm] * 3), cv2.merge([255 - mm] * 3))
+    roi = bg[y0:, x0:x0 + nw]
+    bg[y0:, x0:x0 + nw] = cv2.add(cv2.multiply(fg, m[0], scale=1 / 255.0), cv2.multiply(roi, m[1], scale=1 / 255.0))
+    return bg
 # 2026-12-01 layout v2 (settings "layout": "v2"): Praew smaller + product photo window, composed here (layout_v2.py)
 LAYOUT = ["clean"]
 try:
@@ -174,6 +191,7 @@ def composer():
             if f is None: continue
             if f.shape[:2] != (1280, 720): f = cv2.resize(f, (720, 1280), interpolation=cv2.INTER_AREA)
             if CAM[0] and not (LAYOUT[0] == "v2"): f = cam_warp(f, time.time())
+            if FSCALE[0] < 0.999: f = frame_scale(f, FSCALE[0])
             o = LV2.compose(f, pm, inv) if (LAYOUT[0] == "v2" and LV2 is not None) else cv2.add(cv2.multiply(f, inv, scale=1 / 255.0), pm)
             if FLIP[0]: o = cv2.flip(o, 1)   # 2026-11-29: TikTok LIVE Studio mirrors its camera layer and the Mirror switch could not be found
             ok, enc = cv2.imencode(".jpg", o, [cv2.IMWRITE_JPEG_QUALITY, 85])
@@ -331,7 +349,7 @@ MEM = {"free_gb": None, "warned": 0.0}
 def refresher():   # slow local calls (refused ports take ~1-2 s on Windows) never block the page or the launcher
     while True:
         st = status(); CACHE["status"] = st
-        try: FLIP[0] = bool(settings().get("flip_for_studio")); LAYOUT[0] = str(settings().get("layout") or "clean"); CAM[0] = settings().get("camera_motion", True) is not False
+        try: FLIP[0] = bool(settings().get("flip_for_studio")); LAYOUT[0] = str(settings().get("layout") or "clean"); CAM[0] = settings().get("camera_motion", True) is not False; FSCALE[0] = float(settings().get("frame_scale", 1.0) or 1.0)
         except Exception: pass
         if LAYOUT[0] == "v2": v2_product_sync()
         try:
