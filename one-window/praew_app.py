@@ -39,7 +39,8 @@ def settings():
 def save_settings(d):
     s = settings()
     for k, v in d.items():
-        if k in ("headline", "subline") and isinstance(v, str): s[k] = v.strip()[:60]
+        if k in ("headline", "subline", "v2_headline") and isinstance(v, str): s[k] = v.strip()[:60]
+        elif k == "layout" and v in ("clean", "rich", "v2"): s[k] = v
         elif k == "theme" and isinstance(v, str) and re.fullmatch(r"[a-z]{2,20}", v) and os.path.exists(os.path.join(BG_DIR, v + ".png")): s[k] = v
         elif k == "praew_size": s[k] = max(0.4, min(0.75, float(v)))
         elif k == "rotate_s": s[k] = max(3, min(20, int(v)))
@@ -131,6 +132,19 @@ def set_overlay(raw, win):
     with ovl_lock: OVL.update(pm=pm, inv=255 - al, t=time.time(), win=win)
     return True
 FLIP = [False]   # settings flip_for_studio (refreshed by refresher())
+# 2026-12-01 layout v2 (settings "layout": "v2"): Praew smaller + product photo window, composed here (layout_v2.py)
+LAYOUT = ["clean"]
+try:
+    import layout_v2; LV2 = layout_v2.Layout()
+except Exception as _e:
+    LV2 = None
+def v2_product_sync():
+    if LV2 is None: return
+    try:
+        st = products_state(); ps = sales.products(); i = st.get("spot")
+        if i is None or i >= len(ps): return
+        p = ps[i]; LV2.set_product(p.get("name"), [x for x in (p.get("image"), p.get("image_url")) if x])
+    except Exception as e: log("v2 product: %s" % e)
 def composer():
     last = -1
     while True:
@@ -147,7 +161,7 @@ def composer():
             f = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
             if f is None: continue
             if f.shape[:2] != (1280, 720): f = cv2.resize(f, (720, 1280), interpolation=cv2.INTER_AREA)
-            o = cv2.add(cv2.multiply(f, inv, scale=1 / 255.0), pm)
+            o = LV2.compose(f, pm, inv) if (LAYOUT[0] == "v2" and LV2 is not None) else cv2.add(cv2.multiply(f, inv, scale=1 / 255.0), pm)
             if FLIP[0]: o = cv2.flip(o, 1)   # 2026-11-29: TikTok LIVE Studio mirrors its camera layer and the Mirror switch could not be found
             ok, enc = cv2.imencode(".jpg", o, [cv2.IMWRITE_JPEG_QUALITY, 85])
             if not ok: continue
@@ -271,8 +285,9 @@ MEM = {"free_gb": None, "warned": 0.0}
 def refresher():   # slow local calls (refused ports take ~1-2 s on Windows) never block the page or the launcher
     while True:
         st = status(); CACHE["status"] = st
-        try: FLIP[0] = bool(settings().get("flip_for_studio"))
+        try: FLIP[0] = bool(settings().get("flip_for_studio")); LAYOUT[0] = str(settings().get("layout") or "clean")
         except Exception: pass
+        if LAYOUT[0] == "v2": v2_product_sync()
         try:
             MEM["free_gb"] = commit_free_gb()
             if MEM["free_gb"] < 3 and time.time() - MEM["warned"] > 60:
