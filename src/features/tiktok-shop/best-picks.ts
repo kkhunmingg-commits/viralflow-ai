@@ -140,8 +140,7 @@ export function smartScore(p: TikTokShopProduct) {
  *   - a small random nudge (+-8 %) between products that score about the same, from a seed (the preview matches the next pick)
  */
 export type Freshness = { recent?: string[][]; seed?: string };
-export const RECENT_PENALTY = [0.55, 0.8];
-export const MAX_CARRY = 2;
+export const RECENT_RUNS = 6;
 export const JITTER = 0.16;
 export function seededRandom(seed: string) {
   let h = 1779033703 ^ seed.length;
@@ -151,17 +150,16 @@ export function seededRandom(seed: string) {
 /** Products that pass the smart policy's filters (the pool the rotation picks from). */
 export const smartPool = (products: TikTokShopProduct[]) => products.filter(p => !notSellable(p) && discountPct(p) <= 70);
 function rotate(ranked: BestPick[], count: number, fresh: Freshness): BestPick[] {
-  // the same product family counts as used too (Kera 5 boxes in the last live -> Kera 3 boxes is not "new")
+  // 1 Dec 11:50 (Lucky: "always find new ones"): nothing used in the last RECENT_RUNS lives comes back (the same product family
+  // counts as used: Kera 5 boxes -> Kera 3 boxes is not new) unless fewer than `count` new ones qualify.
   const titleOf = new Map(ranked.map(r => [r.product.id, r.product.title]));
-  const widen = (ids: string[]) => { const t = ids.map(id => titleOf.get(id)).filter((x): x is string => !!x);
-    return new Set([...ids, ...ranked.filter(r => t.some(x => sameFamily(x, r.product.title))).map(r => r.product.id)]); };
-  const last = widen(fresh.recent?.[0] ?? []), before = widen(fresh.recent?.[1] ?? []);
+  const used = (fresh.recent ?? []).slice(0, RECENT_RUNS).flat();
+  const usedTitles = used.map(id => titleOf.get(id)).filter((x): x is string => !!x);
+  const isUsed = (r: BestPick) => used.includes(r.product.id) || usedTitles.some(x => sameFamily(x, r.product.title));
   const rnd = seededRandom(fresh.seed ?? "");
-  const scored = ranked.map(r => ({ ...r, score: r.score * (last.has(r.product.id) ? RECENT_PENALTY[0] : before.has(r.product.id) ? RECENT_PENALTY[1] : 1) * (1 + JITTER * (rnd() - 0.5)) }))
-    .sort((a, b) => b.score - a.score);
-  let carried = 0;
-  const allowed = scored.filter(r => !last.has(r.product.id) || carried++ < MAX_CARRY);
-  return distinct(allowed, count);
+  const scored = ranked.map(r => ({ ...r, score: r.score * (1 + JITTER * (rnd() - 0.5)) })).sort((a, b) => b.score - a.score);
+  const fresh_ = distinct(scored.filter(r => !isUsed(r)), count);
+  return fresh_.length >= count ? fresh_ : [...fresh_, ...distinct(scored.filter(isUsed), count - fresh_.length, fresh_)];
 }
 
 /** The top `count` sellable products under the price policy; at most one per shop and no near-duplicate titles. */

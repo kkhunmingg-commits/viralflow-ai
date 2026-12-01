@@ -144,7 +144,7 @@ export async function pickTikTokProducts(admin: SupabaseClient, owner: string, i
  * picked_at, so the live list, the basket the extension fills and Praew's talk order all follow the ranking.
  */
 /** 1 Dec: which products each auto pick chose (newest first, last 6 runs), so the next live rotates instead of repeating. */
-export type PickHistory = { runs: Array<{ at: string; ids: string[] }> };
+export type PickHistory = { runs: Array<{ at: string; ids: string[]; early?: boolean; started?: boolean }> };
 const historyPath = (owner: string) => {
   if (!/^[0-9a-f-]{36}$/i.test(owner)) throw new Error("INVALID_OWNER");
   return `owner/${owner}/praew-live/pick-history.json`;
@@ -162,15 +162,28 @@ export async function pickHistory(admin: SupabaseClient, owner: string): Promise
 }
 /** The rotation inputs for the next pick: the last two runs, and a seed that changes every run and every hour. */
 export function freshnessFor(history: PickHistory, now = new Date()): Freshness {
-  return { recent: history.runs.slice(0, 2).map(r => r.ids), seed: `${history.runs.length}:${history.runs[0]?.at ?? ""}:${now.toISOString().slice(0, 13)}` };
+  return { recent: history.runs.slice(0, 6).map(r => r.ids), seed: `${history.runs.length}:${history.runs[0]?.at ?? ""}:${now.toISOString().slice(0, 13)}` };
 }
 
-export async function autoPickLive(admin: SupabaseClient, owner: string, count = BEST_PICK_COUNT, policy: PickPolicy = DEFAULT_PICK_POLICY, now = new Date()) {
+/**
+ * early = picked ahead of the live (button / right after the last live), so the basket and Praew are ready before going live;
+ * the next start then goes live with that pick (marked started) instead of picking again. Otherwise every start picks new.
+ */
+export async function autoPickLive(admin: SupabaseClient, owner: string, count = BEST_PICK_COUNT, policy: PickPolicy = DEFAULT_PICK_POLICY, now = new Date(), early = false) {
   const products = await sellableShowcase(admin, owner);
   const history = await pickHistory(admin, owner);
+  const top = history.runs[0];
+  if (!early && top?.early && !top.started && now.getTime() - Date.parse(top.at) < 12 * 3600_000) {
+    const byId = new Map(products.map(p => [p.id, p]));
+    const kept = top.ids.map(id => byId.get(id)).filter((p): p is TikTokShopProduct => !!p);
+    if (kept.length >= Math.min(count, top.ids.length)) {
+      await saveStateFile(admin, historyPath(owner), { runs: [{ ...top, started: true }, ...history.runs.slice(1)] }, "PICK_HISTORY_NOT_SAVED").catch(() => {});
+      return chooseBest(kept, count, policy);
+    }
+  }
   const picks = chooseBest(products, count, policy, freshnessFor(history, now));
   if (!picks.length) return picks;   // nothing sellable read yet: keep whatever is in the live
-  await saveStateFile(admin, historyPath(owner), { runs: [{ at: now.toISOString(), ids: picks.map(p => p.product.id) }, ...history.runs].slice(0, 6) }, "PICK_HISTORY_NOT_SAVED")
+  await saveStateFile(admin, historyPath(owner), { runs: [{ at: now.toISOString(), ids: picks.map(p => p.product.id), early }, ...history.runs].slice(0, 8) }, "PICK_HISTORY_NOT_SAVED")
     .catch(error => console.error("[best-picks] history not saved", error));
   const chosen = new Set(picks.map(p => p.product.id));
   const off = (await admin.from("tiktok_shop_products").select("id").eq("owner_id", owner).eq("live", true)).data ?? [];

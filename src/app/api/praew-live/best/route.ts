@@ -50,7 +50,7 @@ export async function POST(request: Request) {
   try {
     const admin = createAdminClient();
     const policy = (await readDesired(admin, owner)).settings.pickPolicy;
-    const picks = await autoPickLive(admin, owner, undefined, policy);
+    const picks = await autoPickLive(admin, owner, undefined, policy, new Date(), true);   // ahead of the live: the next start uses it
     return reply({ ok: true, picked: picks.map(view) });
   } catch (error) {
     return reply({ error: error instanceof Error ? error.message : "failed" }, 500);
