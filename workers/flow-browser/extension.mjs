@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.6.8";
+export const EXTENSION_VERSION = "1.6.9";
 export const EXTENSION_DIR = "chrome-extension";
 
 const SHOPEE = ["co.th", "com.my", "sg", "ph", "vn", "co.id", "com", "tw", "com.br"].flatMap(tld => [`https://shopee.${tld}/*`, `https://*.shopee.${tld}/*`]);
@@ -93,7 +93,13 @@ function background({ portal, start }) {
     if (alarm.name !== "vf-live-tick") return;
     try {
       const tabs = await chrome.tabs.query({ url: "https://shop.tiktok.com/streamer/live/*" });
-      for (const t of tabs) chrome.tabs.sendMessage(t.id, { type: "vf-live-tick" }).catch(() => {});
+      for (const t of tabs) {
+        // 1 Dec: Chrome's Memory Saver unloads a LIVE Manager tab left in the background before the live: nothing ran there
+        // (no basket fill, no prices). Keep it loaded; one that was already unloaded is loaded again (an unloaded tab is never live).
+        if (t.autoDiscardable !== false) chrome.tabs.update(t.id, { autoDiscardable: false }).catch(() => {});
+        if (t.discarded) { chrome.tabs.reload(t.id).catch(() => {}); continue; }
+        chrome.tabs.sendMessage(t.id, { type: "vf-live-tick" }).catch(() => {});
+      }
     } catch { /* no LIVE Manager tab */ }
   });
   chrome.runtime.onStartup.addListener(poll);
