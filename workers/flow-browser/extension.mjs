@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.6.1";
+export const EXTENSION_VERSION = "1.6.2";
 export const EXTENSION_DIR = "chrome-extension";
 
 const SHOPEE = ["co.th", "com.my", "sg", "ph", "vn", "co.id", "com", "tw", "com.br"].flatMap(tld => [`https://shopee.${tld}/*`, `https://*.shopee.${tld}/*`]);
@@ -166,6 +166,16 @@ function background({ portal, start }) {
         try {
           const response = await fetch(portal + "/api/praew-live", { method: "POST", credentials: "include", headers: { "content-type": "application/json", "x-viralflow-extension": "1" },
             body: JSON.stringify({ type: "pin", title: String(msg.title || "").slice(0, 300), productId: String(msg.productId || "").slice(0, 40) }) });
+          return { ok: response.ok };
+        } catch { return { ok: false, offline: true }; }
+      }
+      if (msg.type === "vf-live-prices" || msg.type === "vf-tt-media") {
+        // 1 Dec: LIVE Manager basket prices (Praew's price strip) / photos of a product page the owner opened (Praew's photo window)
+        const body = msg.type === "vf-live-prices"
+          ? { type: "prices", items: (Array.isArray(msg.items) ? msg.items : []).slice(0, 30).map(i => ({ title: String(i.title || "").slice(0, 300), price: String(i.price || "").slice(0, 40), sample: String(i.sample || "").slice(0, 200) })).filter(i => i.title) }
+          : { type: "media", productId: String(msg.productId || ""), title: String(msg.title || "").slice(0, 300), images: (Array.isArray(msg.images) ? msg.images : []).slice(0, 12).map(String) };
+        try {
+          const response = await fetch(portal + "/api/praew-live", { method: "POST", credentials: "include", headers: { "content-type": "application/json", "x-viralflow-extension": "1" }, body: JSON.stringify(body) });
           return { ok: response.ok };
         } catch { return { ok: false, offline: true }; }
       }
@@ -457,6 +467,40 @@ function tiktokPage() {
     return out;
   }
   const collect = () => { const list = fromData(); return list.concat(fromCards(new Set(list.map(i => i.productId)))); };
+  /**
+   * 1 Dec: on a product page the owner opened, the product's own photos (TikTok's image servers only) go to Praew's photo
+   * window for that product. Read from the page's own product data; no extra requests to TikTok, nothing opened by itself.
+   */
+  const IMG = /^https:\/\/[a-z0-9.-]+\.(ibyteimg|tiktokcdn|tiktokcdn-us|byteimg)\.com\//;
+  function productId() { const m = /\/(?:pdp|view\/product)\/(?:[^/]+\/)?(\d{6,30})/.exec(location.pathname); return m ? m[1] : null; }
+  function gallery(id) {
+    const urls = [], add = u => { if (typeof u === "string" && IMG.test(u) && !urls.includes(u) && urls.length < 12) urls.push(u); };
+    let title = "";
+    for (const elId of ["__MODERN_ROUTER_DATA__", "__MODERN_SSR_DATA__"]) {
+      const el = document.getElementById(elId); if (!el) continue;
+      let data; try { data = JSON.parse(el.textContent || ""); } catch { continue; }
+      const pics = (o, depth, path) => {
+        if (!o || typeof o !== "object" || depth > 6) return;
+        if (Array.isArray(o)) { for (const x of o) pics(x, depth + 1, path); return; }
+        if (Array.isArray(o.url_list) && /image|img|cover/i.test(path) && !/seller|shop|logo|avatar|icon|review|comment|video|live|banner/i.test(path)) add(o.url_list[0]);
+        for (const k in o) pics(o[k], depth + 1, path + "/" + k);
+      };
+      const find = (o, depth) => {
+        if (!o || typeof o !== "object" || depth > 18) return;
+        if (Array.isArray(o)) { for (const x of o) find(x, depth + 1); return; }
+        if (String(o.product_id || "") === id) { if (!title && typeof o.title === "string") title = o.title; pics(o, 0, ""); }
+        for (const k in o) find(o[k], depth + 1);
+      };
+      find(data, 0);
+    }
+    return { title, urls };
+  }
+  const mediaSent = new Set();
+  setInterval(() => {
+    const id = productId(); if (!id || mediaSent.has(id)) return;
+    const g = gallery(id); if (!g.urls.length) return;
+    mediaSent.add(id); send({ type: "vf-tt-media", productId: id, title: g.title, images: g.urls });
+  }, 3000);
   (async () => {
     let pending = false;
     for (let i = 0; i < 3 && !pending; i++) { pending = !!(await send({ type: "vf-tt-pending" })).pending; if (!pending) await wait(600); }
@@ -766,6 +810,27 @@ function liveManagerPage() {
     say("ไลฟ์อยู่ แต่ปักสินค้าในตะกร้าไม่ติด");
   }
 
+  /**
+   * 1 Dec: the price each basket row shows (the price a viewer pays in this live), for the price strip on Praew's screen.
+   * Only a row's own plain baht amount that is not struck through and not a commission line; a row without one sends no price.
+   */
+  const BAHT = /^฿\s?[\d,]+(?:\.\d+)?$/;
+  function rowPrice(r) {
+    const c = all("*", r).find(e => !e.children.length && vis(e) && BAHT.test(text(e))
+      && !/line-through/.test(getComputedStyle(e).textDecorationLine || "")
+      && !/ค่าคอม|คอมมิชชั่น|Commission|Earn|รายได้/i.test(text(e.parentElement && e.parentElement.parentElement)));
+    return c ? text(c).replace(/\s/g, "") : "";
+  }
+  let lastPrices = "", lastPricesAt = 0;
+  async function sendPrices() {
+    const items = basketRows().map(r => ({ title: rowTitle(r), price: rowPrice(r), sample: text(r).replace(/\s+/g, " ").slice(0, 200) })).filter(i => i.title);
+    if (!items.length) return;
+    const key = JSON.stringify(items.map(i => [i.title, i.price]));
+    if (key === lastPrices && Date.now() - lastPricesAt < 10 * 60_000) return;
+    const r = await send({ type: "vf-live-prices", items });
+    if (r.ok) { lastPrices = key; lastPricesAt = Date.now(); }
+  }
+
   let busy = false;
   async function tick() {
     if (busy || paused) return;
@@ -780,6 +845,7 @@ function liveManagerPage() {
       await fillBasket(products);
       await pruneBasket(products);
       await pinNext(products, basket.pinEverySec || 180);
+      await sendPrices().catch(() => {});
     } catch (error) {
       say("สะดุด: " + String(error && error.message || error).slice(0, 80));
     } finally { busy = false; }
