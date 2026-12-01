@@ -53,6 +53,10 @@ function reasonFor(p: TikTokShopProduct) {
   parts.push(p.stock == null ? "มีของ" : `สต็อก ${fmt(p.stock)}${p.stock >= 5_000 ? " (สต็อกเยอะ = น่าจะขายได้เรื่อยๆ, เดา)" : ""}`);
   return parts.join(" · ");
 }
+/** 1 Dec: brand/model words (Latin, 4+ letters, not generic): two titles sharing 2 of them are one product family. */
+const GENERIC = new Set(["promotion", "official", "free", "with", "skin", "care", "skincare", "pro", "max", "plus", "set", "pack", "size", "new", "original", "brand", "shop", "store", "mall"]);
+export const family = (t: string) => new Set((t.toLowerCase().match(/[a-z][a-z0-9]{3,}/g) ?? []).filter(w => !GENERIC.has(w)));
+export const sameFamily = (a: string, b: string) => { const fa = family(a); let n = 0; for (const w of family(b)) if (fa.has(w) && ++n >= 2) return true; return false; };
 const key = (t: string) => t.toLowerCase().replace(/\[[^\]]*\]|\([^)]*\)/g, "").replace(/[^a-z0-9฀-๿]+/g, "").slice(0, 24);
 
 /**
@@ -81,6 +85,7 @@ function distinct(ranked: BestPick[], count: number, taken: BestPick[] = []): Be
     if (out.length >= count) break;
     const shop = (r.product.shop_name ?? "").trim().toLowerCase(); const t = key(r.product.title);
     if ((shop && shops.has(shop)) || titles.has(t)) continue;
+    if ([...taken, ...out].some(x => sameFamily(x.product.title, r.product.title))) continue;   // e.g. PB / PLAYBOY "Bella Flap Bag"
     out.push(r); if (shop) shops.add(shop); titles.add(t);
   }
   return out;
@@ -113,7 +118,8 @@ export const discountPct = (p: TikTokShopProduct) =>
  */
 const REPEAT = /สบู่|แชมพู|ครีมนวด|ครีม|เซรั่ม|โลชั่น|กันแดด|ลิป|รองพื้น|แป้ง|มาส์ก|มาสก์|โทนเนอร์|คลีนซิ่ง|ยาสีฟัน|น้ำยา|ผงซักฟอก|ปรับผ้านุ่ม|ทิชชู|ถุงขยะ|ผ้าอ้อม|กาแฟ|ชาเขียว|ชาไทย|โกโก้|ขนม|เครื่องดื่ม|โปรตีน|วิตามิน|คอลลาเจน|อาหารเสริม|ไฟเบอร์|น้ำผึ้ง|ทำความสะอาด|ก้านไม้หอม|เทียนหอม|shampoo|serum|cream|lotion|coffee|protein|vitamin|collagen|soap|toothpaste|whey|kera/i;
 // a machine/device that mentions coffee or vitamins is not itself a repeat purchase
-export const isRepeatType = (p: TikTokShopProduct) => REPEAT.test(p.title) && !/เครื่อง|อุปกรณ์|machine|device/i.test(p.title);
+// (1 Dec: "สีครีม" = cream colour of a bag/clothes, not a cream product)
+export const isRepeatType = (p: TikTokShopProduct) => REPEAT.test(p.title.replace(/สี\s*ครีม|cream\s*colou?r/gi, "")) && !/เครื่อง|อุปกรณ์|machine|device|กระเป๋า|เสื้อ|กางเกง|รองเท้า|bag/i.test(p.title);
 export function smartScore(p: TikTokShopProduct) {
   const price = p.price ?? 5_000;
   const d = discountPct(p);
@@ -145,7 +151,11 @@ export function seededRandom(seed: string) {
 /** Products that pass the smart policy's filters (the pool the rotation picks from). */
 export const smartPool = (products: TikTokShopProduct[]) => products.filter(p => !notSellable(p) && discountPct(p) <= 70);
 function rotate(ranked: BestPick[], count: number, fresh: Freshness): BestPick[] {
-  const last = new Set(fresh.recent?.[0] ?? []), before = new Set(fresh.recent?.[1] ?? []);
+  // the same product family counts as used too (Kera 5 boxes in the last live -> Kera 3 boxes is not "new")
+  const titleOf = new Map(ranked.map(r => [r.product.id, r.product.title]));
+  const widen = (ids: string[]) => { const t = ids.map(id => titleOf.get(id)).filter((x): x is string => !!x);
+    return new Set([...ids, ...ranked.filter(r => t.some(x => sameFamily(x, r.product.title))).map(r => r.product.id)]); };
+  const last = widen(fresh.recent?.[0] ?? []), before = widen(fresh.recent?.[1] ?? []);
   const rnd = seededRandom(fresh.seed ?? "");
   const scored = ranked.map(r => ({ ...r, score: r.score * (last.has(r.product.id) ? RECENT_PENALTY[0] : before.has(r.product.id) ? RECENT_PENALTY[1] : 1) * (1 + JITTER * (rnd() - 0.5)) }))
     .sort((a, b) => b.score - a.score);

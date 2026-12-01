@@ -65,3 +65,14 @@ describe("rotation between lives (1 Dec)", () => {
     expect(l2).not.toEqual(l1);
   });
 });
+
+describe("product families (1 Dec)", () => {
+  it("treats brand-model twins as one product", async () => {
+    const { sameFamily, isRepeatType } = await import("./best-picks");
+    expect(sameFamily("PB:รุ่น Bella Flap Bag(R) กระเป๋าสะพายข้าง", "PLAYBOY รุ่น Bella Flap Bag(R) กระเป๋าสะพาย")).toBe(true);
+    expect(sameFamily("[Promotion Kera 5 กล่อง ] BioActive+ Concentrated Liquid Kera", "[Promotion 3 กล่อง] BioActive+ Concentrated Liquid")).toBe(true);
+    expect(sameFamily("YOOLE 5 in 1 High-Speed Air Styler", "MAPLE'S ผ้าปู รุ่นCooling Satin-Silk")).toBe(false);
+    expect(isRepeatType(p({ title: "กระเป๋าสะพาย สีครีม" }))).toBe(false);
+    expect(isRepeatType(p({ title: "ครีมกันแดด SPF50" }))).toBe(true);
+  });
+});
