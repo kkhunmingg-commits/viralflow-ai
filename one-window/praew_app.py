@@ -32,7 +32,9 @@ def http(url, body=None, timeout=3):
     return json.loads(urllib.request.urlopen(req, timeout=timeout).read() or b"{}")
 
 DEFAULT_SET = {"headline": "ราคาพิเศษ ดูในตะกร้า", "subline": "", "theme": "shop", "deco": "sale", "badge_ship": False, "badge_cod": False, "praew_size": 0.56,
-               "rotate_s": 6, "show_price": False, "bg_rotate": False, "accent": "#ff2d55"}
+               "rotate_s": 6, "show_price": False, "bg_rotate": False, "accent": "#ff2d55",
+               # 2026-12-01 Lucky chose the wider shot (82 %, no camera zoom): a smaller face makes the redrawn mouth less visible
+               "frame_scale": 0.82, "camera_motion": False}
 def settings():
     try: return {**DEFAULT_SET, **json.load(open(SET_P, encoding="utf-8"))}
     except Exception: return dict(DEFAULT_SET)
