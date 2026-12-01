@@ -157,7 +157,9 @@ def composer():
             with ovl_lock: pm, inv, ot, win = OVL["pm"], OVL["inv"], OVL["t"], OVL["win"]
             # 2026-11-29: keep composing with the last graphics layer while the app window is alive (after an engine restart the page
             # took up to a minute to send a fresh layer and the camera fell back to the slower page frames = stutter)
-            if pm is None or (time.time() - ot > 2.0 and not (time.time() - hb["last"] < 10 and time.time() - ot < 300)): continue
+            # 2026-12-01: also while the window is being reopened (no heartbeat for a few seconds): Praew keeps moving under the
+            # last graphics for up to 5 min instead of the camera freezing
+            if pm is None or time.time() - ot > 300: continue
             f = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
             if f is None: continue
             if f.shape[:2] != (1280, 720): f = cv2.resize(f, (720, 1280), interpolation=cv2.INTER_AREA)
@@ -521,7 +523,14 @@ def frame_watch():
 def hb_watch():
     while True:
         time.sleep(5)
-        if hb["seen"] and time.time() - hb["last"] > 60 and not app_window_open(): shutdown_all("window closed (no heartbeat 60 s, no app window)")
+        if not hb["seen"] or app_window_open(): continue
+        # 2026-12-01 (Lucky closed the window -> live picture went black): while Praew runs, a closed window is opened again
+        # (the camera picture needs it); everything stops only with the app's own Stop / close-program buttons.
+        eng = (CACHE.get("status") or {}).get("parts", {}).get("engine")
+        if eng in ("running", "starting") and time.time() - hb["last"] > 8:
+            log("app window closed while Praew runs: opening it again (stop Praew with the app's Stop button)")
+            hb["last"] = time.time(); threading.Thread(target=open_window, daemon=True).start(); continue
+        if time.time() - hb["last"] > 60: shutdown_all("window closed (no heartbeat 60 s, no app window)")
 
 # ---------------------------------------------------------------- HTTP
 class H(BaseHTTPRequestHandler):

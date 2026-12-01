@@ -346,7 +346,7 @@ function overlayV2(t,s,p,P,pin){
  P.slice(0,n).forEach((q,k)=>{const cx=qx+cw*k+cw/2,on=p&&q.i===p.i;const x0=cx-ls/2;
   X.save();rr(x0,ly+4,ls,ls,14);X.clip();X.fillStyle='#fff';X.fillRect(x0,ly+4,ls,ls);const qi=pimg(q.img);if(ok(qi))cover(qi,x0,ly+4,ls,ls);X.restore();
   if(on){X.lineWidth=5;X.strokeStyle=TH.a;rr(x0-3,ly+1,ls+6,ls+6,16);X.stroke()}
-  font(22,900);X.fillStyle=on?'#ffd400':'#fff';const pr=q.live_price?(q.i+1)+' · '+q.live_price:'เบอร์ '+(q.i+1);   // 2026-12-01: only the price LIVE Manager's basket showsX.fillText(pr,cx,ly+ls+26,cw-8)});
+  font(22,900);X.fillStyle=on?'#ffd400':'#fff';/* 2026-12-01: only the price LIVE Manager's basket shows */const pr=q.live_price?(q.i+1)+' · '+q.live_price:'เบอร์ '+(q.i+1);X.fillText(pr,cx,ly+ls+26,cw-8)});
 }
 function overlayRest(t,s,p,P,pin){
  // 3) decorations
@@ -454,7 +454,9 @@ function render(){const st=S.status,eng=st.engine||{},parts=st.parts||{};
   if(txt&&k!==bub.k){bub={k,user:sp.user,text:txt,t:now(),on:true}}}
  else if(bub.on){bub.on=false;bub.t=now()}
 }
-let VER=null;async function poll(){try{S=await (await fetch('/api/state?after='+lastFeed,{cache:'no-store'})).json();if(VER&&S.ver&&S.ver!==VER){location.reload();return}VER=S.ver;render()}catch(e){$('chip').textContent='แอปไม่ตอบ'}}
+let VER=null,leaveOk=false;async function poll(){try{S=await (await fetch('/api/state?after='+lastFeed,{cache:'no-store'})).json();if(VER&&S.ver&&S.ver!==VER){leaveOk=true;location.reload();return}VER=S.ver;render()}catch(e){$('chip').textContent='แอปไม่ตอบ'}}
+// 2026-12-01: closing this window while Praew runs blacks out the live picture: Chrome asks "Leave site?" first
+addEventListener('beforeunload',e=>{if(!leaveOk&&S&&((S.status||{}).parts||{}).engine==='running'){e.preventDefault();e.returnValue=''}});
 async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});return r.json()}
 async function act(u){await post(u);poll()}
 async function ctl(a,x){await post('/api/control',Object.assign({action:a},x||{}))}
