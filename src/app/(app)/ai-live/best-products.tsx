@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 type Item = { id: string; title: string; image: string | null; reason: string | null };
-type View = { autoPick: boolean; count: number; live: Item[]; best: Item[]; policy: string; policies: Record<string, string> };
+type View = { autoPick: boolean; count: number; live: Item[]; best: Item[]; policy: string; policies: Record<string, string>; showcase?: number; pool?: number; poolShops?: number };
 
 /**
  * 30 Nov (Lucky: "always pick the best products before every live"): what auto-pick chooses and why, with a switch to turn it
@@ -61,6 +61,10 @@ export function BestProducts() {
     <p className="best-how">{view.autoPick
       ? `ตอนกด "เริ่มไลฟ์แพรว" ระบบเลือก ${view.count} ตัวตามเกณฑ์ราคาด้านบน เอาเฉพาะตัวที่อยู่ในโชว์เคส ได้ค่าคอม มีของ (สต็อก 20 ขึ้นไป) และไม่ซ้ำร้าน แพรวพูดตามลำดับนี้ ระบบเติมเข้าตะกร้า LIVE Manager และเอาตัวที่ไม่ได้เลือกออกให้เอง`
       : "ปิดการเลือกเองอยู่: ไลฟ์ใช้สินค้าที่คุณติ๊กเลือกที่หน้าสินค้า TikTok"}</p>
+    {view.autoPick && view.pool != null ? <p className="best-how">{`ผ่านเกณฑ์ ${view.pool} ตัว (${view.poolShops ?? 0} ร้าน) จากโชว์เคส ${view.showcase ?? 0} ตัว · แต่ละไลฟ์หมุนสินค้า: ตัวจากไลฟ์ก่อนเก็บไว้ไม่เกิน 2 ตัว`}</p> : null}
+    {view.autoPick && view.live.length ? <><h4 className="best-sub">ในไลฟ์ตอนนี้</h4><ol className="best-list">{view.live.map(p => <li key={p.id}>
+      {p.image ? <img src={p.image} alt="" width={44} height={44} loading="lazy" /> : <span className="best-noimg" />}
+      <div><b>{p.title}</b></div></li>)}</ol><h4 className="best-sub">ไลฟ์ถัดไป (ถ้ากดเริ่มตอนนี้)</h4></> : null}
     {list.length ? <ol className="best-list">{list.map(p => <li key={p.id}>
       {p.image ? <img src={p.image} alt="" width={44} height={44} loading="lazy" /> : <span className="best-noimg" />}
       <div><b>{p.title}</b>{p.reason ? <small>{p.reason}</small> : null}</div>

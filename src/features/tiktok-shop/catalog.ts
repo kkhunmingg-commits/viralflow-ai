@@ -3,7 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createProductClip } from "@/features/product-links/service";
 import type { ClipLength } from "@/features/product-links/script";
 import { cleanItems, factsFromTitle, tiktokImageUrl, tiktokProductUrl } from "./items";
-import { BEST_PICK_COUNT, DEFAULT_PICK_POLICY, chooseBest, type PickPolicy } from "./best-picks";
+import { BEST_PICK_COUNT, DEFAULT_PICK_POLICY, chooseBest, type Freshness, type PickPolicy } from "./best-picks";
+import { readStateFile, saveStateFile } from "@/features/flow-farm/service";
 
 /** One TikTok Shop product as the owner's list shows it. */
 export interface TikTokShopProduct {
@@ -142,10 +143,35 @@ export async function pickTikTokProducts(admin: SupabaseClient, owner: string, i
  * 30 Nov: put the best showcase products into the live (see best-picks.ts) and take the rest out. Rank 1 gets the newest
  * picked_at, so the live list, the basket the extension fills and Praew's talk order all follow the ranking.
  */
+/** 1 Dec: which products each auto pick chose (newest first, last 6 runs), so the next live rotates instead of repeating. */
+export type PickHistory = { runs: Array<{ at: string; ids: string[] }> };
+const historyPath = (owner: string) => {
+  if (!/^[0-9a-f-]{36}$/i.test(owner)) throw new Error("INVALID_OWNER");
+  return `owner/${owner}/praew-live/pick-history.json`;
+};
+export const readPickHistory = async (admin: SupabaseClient, owner: string): Promise<PickHistory> =>
+  (await readStateFile<PickHistory>(admin, historyPath(owner)).catch(() => null)) ?? { runs: [] };
+/** The history, or (first run with rotation) what is in the live now as the last live. */
+export async function pickHistory(admin: SupabaseClient, owner: string): Promise<PickHistory> {
+  const history = await readPickHistory(admin, owner);
+  if (!history.runs.length) {
+    const live = (await admin.from("tiktok_shop_products").select("id").eq("owner_id", owner).eq("live", true)).data ?? [];
+    if (live.length) history.runs.push({ at: "", ids: (live as Array<{ id: string }>).map(r => r.id) });
+  }
+  return history;
+}
+/** The rotation inputs for the next pick: the last two runs, and a seed that changes every run and every hour. */
+export function freshnessFor(history: PickHistory, now = new Date()): Freshness {
+  return { recent: history.runs.slice(0, 2).map(r => r.ids), seed: `${history.runs.length}:${history.runs[0]?.at ?? ""}:${now.toISOString().slice(0, 13)}` };
+}
+
 export async function autoPickLive(admin: SupabaseClient, owner: string, count = BEST_PICK_COUNT, policy: PickPolicy = DEFAULT_PICK_POLICY, now = new Date()) {
   const products = await sellableShowcase(admin, owner);
-  const picks = chooseBest(products, count, policy);
+  const history = await pickHistory(admin, owner);
+  const picks = chooseBest(products, count, policy, freshnessFor(history, now));
   if (!picks.length) return picks;   // nothing sellable read yet: keep whatever is in the live
+  await saveStateFile(admin, historyPath(owner), { runs: [{ at: now.toISOString(), ids: picks.map(p => p.product.id) }, ...history.runs].slice(0, 6) }, "PICK_HISTORY_NOT_SAVED")
+    .catch(error => console.error("[best-picks] history not saved", error));
   const chosen = new Set(picks.map(p => p.product.id));
   const off = (await admin.from("tiktok_shop_products").select("id").eq("owner_id", owner).eq("live", true)).data ?? [];
   await setTikTokLive(admin, owner, (off as Array<{ id: string }>).map(r => r.id).filter(id => !chosen.has(id)), false, now);

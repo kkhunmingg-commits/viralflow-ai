@@ -48,3 +48,20 @@ describe("best picks", () => {
     expect(out[0].reason).toContain("ลด 50%");
   });
 });
+
+describe("rotation between lives (1 Dec)", () => {
+  const pool = Array.from({ length: 12 }, (_, i) => p({ id: "p" + i, title: "สินค้า " + i + " ตัวอย่าง", shop_name: "shop" + i, commission: 200 - i * 5, price: 500 }));
+  it("keeps at most 2 of the last live and still picks 5", () => {
+    const first = chooseBest(pool, 5, "smart").map(x => x.product.id);
+    const next = chooseBest(pool, 5, "smart", { recent: [first], seed: "a" }).map(x => x.product.id);
+    expect(next).toHaveLength(5);
+    expect(next.filter(id => first.includes(id)).length).toBeLessThanOrEqual(2);
+  });
+  it("is the same for the same seed (preview = next pick) and differs across lives", () => {
+    const a = chooseBest(pool, 5, "smart", { recent: [], seed: "x" }).map(x => x.product.id);
+    expect(chooseBest(pool, 5, "smart", { recent: [], seed: "x" }).map(x => x.product.id)).toEqual(a);
+    const l1 = chooseBest(pool, 5, "smart", { recent: [a], seed: "1" }).map(x => x.product.id);
+    const l2 = chooseBest(pool, 5, "smart", { recent: [l1, a], seed: "2" }).map(x => x.product.id);
+    expect(l2).not.toEqual(l1);
+  });
+});

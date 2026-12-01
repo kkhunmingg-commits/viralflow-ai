@@ -127,11 +127,41 @@ export function smartScore(p: TikTokShopProduct) {
   return likely * Math.pow(Math.min(p.commission ?? 0, 600), 0.3);
 }
 
+/**
+ * 1 Dec (Lucky: "why are the products always the same"): the same showcase always gave the same top 5. Rotation:
+ *   - products of the last live score x0.55, of the live before x0.8 (they still come back when clearly the best)
+ *   - at most MAX_CARRY products of the last live are kept
+ *   - a small random nudge (+-8 %) between products that score about the same, from a seed (the preview matches the next pick)
+ */
+export type Freshness = { recent?: string[][]; seed?: string };
+export const RECENT_PENALTY = [0.55, 0.8];
+export const MAX_CARRY = 2;
+export const JITTER = 0.16;
+export function seededRandom(seed: string) {
+  let h = 1779033703 ^ seed.length;
+  for (let i = 0; i < seed.length; i++) { h = Math.imul(h ^ seed.charCodeAt(i), 3432918353); h = (h << 13) | (h >>> 19); }
+  return () => { h = Math.imul(h ^ (h >>> 16), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
+}
+/** Products that pass the smart policy's filters (the pool the rotation picks from). */
+export const smartPool = (products: TikTokShopProduct[]) => products.filter(p => !notSellable(p) && discountPct(p) <= 70);
+function rotate(ranked: BestPick[], count: number, fresh: Freshness): BestPick[] {
+  const last = new Set(fresh.recent?.[0] ?? []), before = new Set(fresh.recent?.[1] ?? []);
+  const rnd = seededRandom(fresh.seed ?? "");
+  const scored = ranked.map(r => ({ ...r, score: r.score * (last.has(r.product.id) ? RECENT_PENALTY[0] : before.has(r.product.id) ? RECENT_PENALTY[1] : 1) * (1 + JITTER * (rnd() - 0.5)) }))
+    .sort((a, b) => b.score - a.score);
+  let carried = 0;
+  const allowed = scored.filter(r => !last.has(r.product.id) || carried++ < MAX_CARRY);
+  return distinct(allowed, count);
+}
+
 /** The top `count` sellable products under the price policy; at most one per shop and no near-duplicate titles. */
-export function chooseBest(products: TikTokShopProduct[], count = BEST_PICK_COUNT, policy: PickPolicy = DEFAULT_PICK_POLICY): BestPick[] {
+export function chooseBest(products: TikTokShopProduct[], count = BEST_PICK_COUNT, policy: PickPolicy = DEFAULT_PICK_POLICY, fresh?: Freshness): BestPick[] {
   // smart: a 70%+ "discount" is an inflated original price, not a real deal: such listings are skipped
-  if (policy === "smart") return distinct(products.filter(p => !notSellable(p) && discountPct(p) <= 70).map(p => ({ product: p, score: smartScore(p), reason: reasonFor(p) }))
-    .sort((a, b) => b.score - a.score || (b.product.commission ?? 0) - (a.product.commission ?? 0)), count);
+  if (policy === "smart") {
+    const ranked = smartPool(products).map(p => ({ product: p, score: smartScore(p), reason: reasonFor(p) }))
+      .sort((a, b) => b.score - a.score || (b.product.commission ?? 0) - (a.product.commission ?? 0));
+    return fresh ? rotate(ranked, count, fresh) : distinct(ranked, count);
+  }
   if (policy === "budget") return distinct(byRate(products, 500), count);
   if (policy === "under1000") return distinct(byRate(products, 1_000), count);
   if (policy === "commission") return distinct(byScore(products), count);
