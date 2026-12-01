@@ -294,7 +294,7 @@ function overlayClean(t,s,p,P,pin){
  if(S.ai_label){const al=S.ai_label;font(26,700);const w=X.measureText(al).width+34;rr(CW-36-w,42,w,46,23);X.fillStyle='rgba(0,0,0,.5)';X.fill();X.fillStyle='#fff';X.fillText(al,CW-36-w/2,66)}
  // product name: one line under the badges, white with a dark outline (no big banner)
  if(p){const nm=p.short||p.name;const SL=CW*0.13,SR=CW*0.87,TY=CH*0.215;const fs=fitFont(nm,SR-SL,CW*0.07,CW*0.04,900);X.globalAlpha=pin;X.lineWidth=fs*0.2;X.strokeStyle='rgba(0,0,0,.7)';X.strokeText(nm,CW/2,TY);X.fillStyle='#fff';X.fillText(nm,CW/2,TY);
-  const sub=s.headline||'';if(sub){const ss=fitFont(sub,CW-300,34,24,800);const sw=X.measureText(sub).width+44;rr(CW/2-sw/2,TY+fs*0.6+8,sw,ss*1.5,ss*0.75);X.fillStyle=TH.a;X.fill();X.fillStyle='#fff';X.fillText(sub,CW/2,TY+fs*0.6+8+ss*0.78)}
+  /* 2026-12-01: the price LIVE Manager's basket shows, when known */const sub=p.live_price?'ราคาในตะกร้า '+p.live_price:(s.headline||'');if(sub){const ss=fitFont(sub,CW-300,34,24,800);const sw=X.measureText(sub).width+44;rr(CW/2-sw/2,TY+fs*0.6+8,sw,ss*1.5,ss*0.75);X.fillStyle=TH.a;X.fill();X.fillStyle='#fff';X.fillText(sub,CW/2,TY+fs*0.6+8+ss*0.78)}
   X.globalAlpha=1}
  // 2026-12-01: a real clock (Bangkok time) - shows it is live; inside the phone-safe zone, right side under the title
  {const d=new Date(),hm=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');font(30,800);const w=X.measureText(hm).width+40,cx=CW*0.87-w,cy=CH*0.29;

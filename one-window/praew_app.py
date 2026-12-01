@@ -294,10 +294,13 @@ def products_state():
     s = CACHE.get("engine_spot")   # the engine's own spotlight (what Praew is talking about), refreshed in the background
     if s: spot = next((o["i"] for o in out if o["name"] == s), None)
     pin = None
-    try: pin = json.load(open(PIN_P, encoding="utf-8")).get("name") if os.path.exists(PIN_P) else None
+    # 2026-12-01 (screen said Vegame while Praew talked about DR.NAME): a pin older than 45 min is not the cart any more (same
+    # rule as sales.pinned()); and what Praew is talking about (the engine's spotlight) always wins, so the screen matches her.
+    try:
+        if os.path.exists(PIN_P) and time.time() - os.path.getmtime(PIN_P) < 45 * 60: pin = json.load(open(PIN_P, encoding="utf-8")).get("name")
     except Exception: pass
-    if pin is not None:
-        spot = next((o["i"] for o in out if o["name"] == pin), spot)
+    if pin is not None and spot is None:
+        spot = next((o["i"] for o in out if same_title(o["name"], pin)), spot)
     return {"products": out, "spot": spot if spot is not None else (0 if out else None), "pinned": pin,
             "ai_label": sales.cfg().get("ai_label", ""), "cart": sales.cfg().get("cart", "")}
 CACHE = {"status": {"supervisor": False, "parts": {}, "engine": {}}, "engine_spot": None}
