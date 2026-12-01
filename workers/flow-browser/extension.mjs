@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.6.3";
+export const EXTENSION_VERSION = "1.6.4";
 export const EXTENSION_DIR = "chrome-extension";
 
 const SHOPEE = ["co.th", "com.my", "sg", "ph", "vn", "co.id", "com", "tw", "com.br"].flatMap(tld => [`https://shopee.${tld}/*`, `https://*.shopee.${tld}/*`]);
@@ -98,6 +98,25 @@ function background({ portal, start }) {
   });
   chrome.runtime.onStartup.addListener(poll);
   chrome.runtime.onInstalled.addListener(poll);
+  /**
+   * 1 Dec (Lucky: no more F5 after every update): after an update, the open TikTok Shop tabs still run the old page script,
+   * cut off from the extension. LIVE Manager tab not live -> reload it once; live (running timer or practice badge) -> never
+   * reload (it is the stream): load the new page script into it instead. Other TikTok Shop tabs get the new script too.
+   */
+  chrome.runtime.onInstalled.addListener(async details => {
+    if (details.reason !== "update") return;
+    try {
+      for (const t of await chrome.tabs.query({ url: "https://shop.tiktok.com/*" })) {
+        const lm = /^https:\/\/shop\.tiktok\.com\/streamer\//.test(t.url || "");
+        if (!lm) { chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["tiktok.js"] }).catch(() => {}); continue; }
+        const [probe] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: () =>
+          Array.prototype.some.call(document.querySelectorAll("span,div,p"), e => e.getClientRects().length > 0 && !e.children.length
+            && ((/^\d{2}:\d{2}:\d{2}$/.test((e.textContent || "").trim()) && (e.textContent || "").trim() !== "00:00:00") || /^(Practice mode|โหมดฝึกซ้อม)$/i.test((e.textContent || "").trim()))) }).catch(() => [{ result: true }]);
+        if (probe && probe.result === false) chrome.tabs.reload(t.id);
+        else chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["live-manager.js"] }).catch(() => {});
+      }
+    } catch { /* no TikTok Shop tab */ }
+  });
   chrome.tabs.onRemoved.addListener(async tabId => {
     const posting = await get("posting");
     if (posting && posting.tabId === tabId) await finish(tabId, { ok: false, error: posting.published ? "UNKNOWN" : "STOPPED" });
@@ -853,15 +872,20 @@ function liveManagerPage() {
     return all("input,textarea").filter(e => vis(e) && !e.disabled && !e.readOnly && e.type !== "file" && e.type !== "checkbox" && e.type !== "radio")
       .find(e => TITLE_HINT.test([e.placeholder, e.getAttribute("aria-label"), e.name, e.id, text(e.closest("label")), text(e.parentElement && e.parentElement.previousElementSibling), text(e.parentElement && e.parentElement.parentElement && e.parentElement.parentElement.previousElementSibling)].join(" ")));
   }
-  let titleDone = false, titleReported = false;
+  let titleDone = false, titleReported = "";
   async function setTitle(products) {
     if (titleDone || live()) return;
     const box = titleBox();
-    if (!titleReported) {
-      titleReported = true;
-      const fields = all("input,textarea").filter(vis).map(describe);
-      const ai = all("span,div,p,label").filter(e => vis(e) && !e.children.length && /AI|AIGC|ปัญญาประดิษฐ์|generated|สร้างขึ้น/i.test(text(e))).map(e => "AI-text: " + text(e).slice(0, 120));
-      send({ type: "vf-live-title", title: "", filled: false, saved: false, fields: fields.concat(ai).slice(0, 20) });
+    // report what is on screen (once, and again whenever a dialog/drawer opens): text boxes, buttons, any AI-content option
+    const dialogs = all(".arco-modal,.arco-drawer,[role=dialog]").filter(vis);
+    const seen = "d:" + dialogs.map(d => text(d).slice(0, 40)).join("|");
+    if (seen !== titleReported) {
+      titleReported = seen;
+      const root = dialogs.length ? dialogs : [document.body];
+      const fields = root.flatMap(r => all("input,textarea", r).filter(vis).map(describe));
+      const buttons = root.flatMap(r => all("button,[role=button],[role=switch],[role=checkbox]", r).filter(vis).map(b => "button: " + (text(b) || b.getAttribute("aria-label") || "").slice(0, 40))).filter(x => x.length > 8);
+      const ai = all("span,div,p,label").filter(e => vis(e) && !e.children.length && /AI|AIGC|ปัญญาประดิษฐ์|generated|สร้างขึ้น|เนื้อหาที่สร้าง/i.test(text(e))).map(e => "AI-text: " + text(e).slice(0, 120));
+      send({ type: "vf-live-title", title: dialogs.length ? "(dialog open)" : "", filled: false, saved: false, fields: ai.concat(fields, buttons).slice(0, 20) });
     }
     if (!box) return;
     const cur = String(box.value || "").trim();
@@ -875,10 +899,11 @@ function liveManagerPage() {
     box.focus(); Object.getOwnPropertyDescriptor(proto, "value").set.call(box, title);
     box.dispatchEvent(new Event("input", { bubbles: true })); box.dispatchEvent(new Event("change", { bubbles: true })); box.blur();
     await wait(400);
-    // the box's own Save button: inside the same dialog/form, labelled exactly Save / บันทึก / Confirm / ยืนยัน (never LIVE/start)
+    // the box's own Save button: inside the same dialog/form, labelled exactly Save / บันทึก (never Confirm/OK: in a go-live
+    // dialog that could start the live)
     let saved = false;
     for (let root = box.parentElement, i = 0; root && i < 8 && !saved; root = root.parentElement, i++) {
-      const b = all("button", root).filter(vis).find(x => /^(Save|บันทึก|Confirm|ยืนยัน|OK|ตกลง)$/i.test(text(x)) && !/LIVE|ไลฟ์|Go|เริ่ม|Start|End|Stop/i.test(text(x)));
+      const b = all("button", root).filter(vis).find(x => /^(Save|บันทึก)$/i.test(text(x)));
       if (b && !b.disabled) { b.click(); saved = true; }
     }
     titleDone = true;
@@ -1208,7 +1233,7 @@ export function extensionFiles(portal, { icon = false } = {}) {
   const manifest = {
     manifest_version: 3, name: "ViralFlow", version: EXTENSION_VERSION,
     description: "ส่งสินค้าจาก Shopee/Lazada และสินค้าขายดีจาก TikTok Shop เข้า ViralFlow, เติมและปักตะกร้าไลฟ์ใน LIVE Manager ให้เอง และโพสต์คลิปที่คุณกดผ่านไป Facebook, Instagram, YouTube ด้วยบัญชีใน Chrome ของคุณ",
-    permissions: ["storage", "alarms"],
+    permissions: ["storage", "alarms", "scripting"],
     host_permissions: [`${origin}/*`, ...SHOPEE, ...LAZADA, ...SOCIAL, ...TIKTOK_SHOP],
     ...(icon ? { icons: { 128: "icon-128.png" }, action: { default_icon: { 128: "icon-128.png" }, default_title: "ViralFlow" } } : {}),
     background: { service_worker: "background.js" },

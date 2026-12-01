@@ -7,7 +7,8 @@ const manifest = JSON.parse(files["manifest.json"]);
 
 test("runs on the ViralFlow pages, Shopee/Lazada, and the three posting sites only", () => {
   assert.equal(manifest.manifest_version, 3);
-  assert.deepEqual(manifest.permissions, ["storage", "alarms"]);
+  // 1 Dec: "scripting" only reaches the sites already listed (host_permissions): it reloads/refreshes open TikTok Shop tabs after an update
+  assert.deepEqual(manifest.permissions, ["storage", "alarms", "scripting"]);
   assert.deepEqual(manifest.content_scripts[0].matches, ["https://viralflow.example/product-clips*"]);
   assert.ok(manifest.content_scripts[1].matches.includes("https://*.shopee.co.th/*"));
   assert.ok(manifest.content_scripts[1].matches.includes("https://*.lazada.co.th/*"));
