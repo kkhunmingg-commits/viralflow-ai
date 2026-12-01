@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.6.2";
+export const EXTENSION_VERSION = "1.6.3";
 export const EXTENSION_DIR = "chrome-extension";
 
 const SHOPEE = ["co.th", "com.my", "sg", "ph", "vn", "co.id", "com", "tw", "com.br"].flatMap(tld => [`https://shopee.${tld}/*`, `https://*.shopee.${tld}/*`]);
@@ -166,6 +166,15 @@ function background({ portal, start }) {
         try {
           const response = await fetch(portal + "/api/praew-live", { method: "POST", credentials: "include", headers: { "content-type": "application/json", "x-viralflow-extension": "1" },
             body: JSON.stringify({ type: "pin", title: String(msg.title || "").slice(0, 300), productId: String(msg.productId || "").slice(0, 40) }) });
+          return { ok: response.ok };
+        } catch { return { ok: false, offline: true }; }
+      }
+      if (msg.type === "vf-live-title") {
+        // 1 Dec (Lucky: name the live automatically): what was filled, and which fields the page has (for checking)
+        const body = { type: "liveTitle", title: String(msg.title || "").slice(0, 100), filled: !!msg.filled, saved: !!msg.saved,
+          fields: (Array.isArray(msg.fields) ? msg.fields : []).slice(0, 20).map(f => String(f).slice(0, 160)) };
+        try {
+          const response = await fetch(portal + "/api/praew-live", { method: "POST", credentials: "include", headers: { "content-type": "application/json", "x-viralflow-extension": "1" }, body: JSON.stringify(body) });
           return { ok: response.ok };
         } catch { return { ok: false, offline: true }; }
       }
@@ -831,6 +840,52 @@ function liveManagerPage() {
     if (r.ok) { lastPrices = key; lastPricesAt = Date.now(); }
   }
 
+  /**
+   * 1 Dec (Lucky: "name the live automatically"): before going live, fill LIVE Manager's LIVE title box with a real title made
+   * from the products of this live, and press that box's own Save/บันทึก (never Go LIVE / start). Only while not live and only
+   * when the box is on screen; a title the owner typed themself (not "Untitled" and not one of ours) is left alone. What the page
+   * shows (its text boxes, any AI-content option) is reported once so it can be checked.
+   */
+  const shortName = t => String(t || "").replace(/\[[^\]]*\]|\([^)]*\)|【[^】]*】/g, " ").replace(/\s+/g, " ").trim().split(" ").slice(0, 3).join(" ").slice(0, 22);
+  const describe = e => [e.tagName.toLowerCase(), e.placeholder || "", e.getAttribute("aria-label") || "", (text(e.closest("label")) || text(e.parentElement && e.parentElement.previousElementSibling) || "").slice(0, 40), "val=" + String(e.value || "").slice(0, 30), "max=" + (e.maxLength > 0 ? e.maxLength : "")].join(" | ");
+  const TITLE_HINT = /title|ชื่อ\s*(live|ไลฟ์)|หัวข้อ|ชื่อเรื่อง/i;
+  function titleBox() {
+    return all("input,textarea").filter(e => vis(e) && !e.disabled && !e.readOnly && e.type !== "file" && e.type !== "checkbox" && e.type !== "radio")
+      .find(e => TITLE_HINT.test([e.placeholder, e.getAttribute("aria-label"), e.name, e.id, text(e.closest("label")), text(e.parentElement && e.parentElement.previousElementSibling), text(e.parentElement && e.parentElement.parentElement && e.parentElement.parentElement.previousElementSibling)].join(" ")));
+  }
+  let titleDone = false, titleReported = false;
+  async function setTitle(products) {
+    if (titleDone || live()) return;
+    const box = titleBox();
+    if (!titleReported) {
+      titleReported = true;
+      const fields = all("input,textarea").filter(vis).map(describe);
+      const ai = all("span,div,p,label").filter(e => vis(e) && !e.children.length && /AI|AIGC|ปัญญาประดิษฐ์|generated|สร้างขึ้น/i.test(text(e))).map(e => "AI-text: " + text(e).slice(0, 120));
+      send({ type: "vf-live-title", title: "", filled: false, saved: false, fields: fields.concat(ai).slice(0, 20) });
+    }
+    if (!box) return;
+    const cur = String(box.value || "").trim();
+    if (cur && !/untitled/i.test(cur) && !/^แพรวพาช้อป/.test(cur)) { titleDone = true; return; }
+    const first = products[0] ? shortName(products[0].title) : "";
+    const max = box.maxLength > 0 ? box.maxLength : 32;
+    let title = first ? `แพรวพาช้อป · ${first} ราคาพิเศษในตะกร้า` : "แพรวพาช้อป ราคาพิเศษในตะกร้า";
+    if (title.length > max) title = first ? `แพรวพาช้อป · ${first}`.slice(0, max) : title.slice(0, max);
+    if (cur === title) { titleDone = true; return; }
+    const proto = box.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    box.focus(); Object.getOwnPropertyDescriptor(proto, "value").set.call(box, title);
+    box.dispatchEvent(new Event("input", { bubbles: true })); box.dispatchEvent(new Event("change", { bubbles: true })); box.blur();
+    await wait(400);
+    // the box's own Save button: inside the same dialog/form, labelled exactly Save / บันทึก / Confirm / ยืนยัน (never LIVE/start)
+    let saved = false;
+    for (let root = box.parentElement, i = 0; root && i < 8 && !saved; root = root.parentElement, i++) {
+      const b = all("button", root).filter(vis).find(x => /^(Save|บันทึก|Confirm|ยืนยัน|OK|ตกลง)$/i.test(text(x)) && !/LIVE|ไลฟ์|Go|เริ่ม|Start|End|Stop/i.test(text(x)));
+      if (b && !b.disabled) { b.click(); saved = true; }
+    }
+    titleDone = true;
+    send({ type: "vf-live-title", title, filled: true, saved, fields: [describe(box)] });
+    say(`ตั้งชื่อไลฟ์แล้ว: ${title}`);
+  }
+
   let busy = false;
   async function tick() {
     if (busy || paused) return;
@@ -846,6 +901,7 @@ function liveManagerPage() {
       await pruneBasket(products);
       await pinNext(products, basket.pinEverySec || 180);
       await sendPrices().catch(() => {});
+      await setTitle(products).catch(() => {});
     } catch (error) {
       say("สะดุด: " + String(error && error.message || error).slice(0, 80));
     } finally { busy = false; }

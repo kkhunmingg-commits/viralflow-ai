@@ -30,6 +30,9 @@ export const commandSchema = z.discriminatedUnion("type", [
   // 1 Dec: the prices LIVE Manager's own basket shows (read from its rows by the extension), for the price strip on Praew's screen.
   z.object({ type: z.literal("prices"), items: z.array(z.object({ title: z.string().trim().min(1).max(300), price: z.string().trim().max(40).default(""),
     sample: z.string().max(200).optional() })).max(30) }),
+  // 1 Dec (Lucky: name the live automatically): the LIVE title the extension filled in LIVE Manager, and the page's text boxes.
+  z.object({ type: z.literal("liveTitle"), title: z.string().max(100).default(""), filled: z.boolean().default(false), saved: z.boolean().default(false),
+    fields: z.array(z.string().max(160)).max(20).default([]) }),
   // 1 Dec: real photos of a product, from the product page the owner opened in their own Chrome (TikTok's image servers only).
   z.object({ type: z.literal("media"), productId: z.string().regex(/^\d{6,30}$/), title: z.string().trim().max(300).default(""),
     images: z.array(z.string().max(2000).regex(/^https:\/\/[a-z0-9.-]+\.(ibyteimg|tiktokcdn|tiktokcdn-us|byteimg)\.com\//)).min(1).max(12) }),
