@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.6.7";
+export const EXTENSION_VERSION = "1.6.8";
 export const EXTENSION_DIR = "chrome-extension";
 
 const SHOPEE = ["co.th", "com.my", "sg", "ph", "vn", "co.id", "com", "tw", "com.br"].flatMap(tld => [`https://shopee.${tld}/*`, `https://*.shopee.${tld}/*`]);
@@ -705,6 +705,9 @@ function liveManagerPage() {
   const RECHECK_MS = 30 * 60_000;
   const quietCount = new Map();
   async function fillBasket(products) {
+    // 1 Dec: a product whose row is already in "Buy now" needs no add window (after a reload all were re-checked one by one)
+    const rows = basketRows().map(rowTitle);
+    for (const p of products) if (rows.some(t => chosenRow(t, [p]))) checkedAt.set(p.productId, Date.now());
     const due = products.filter(p => !checkedAt.has(p.productId) || Date.now() - checkedAt.get(p.productId) > RECHECK_MS);
     if (!due.length) return;
     if (!(await clearPopups())) { say("มีหน้าต่างค้างบนหน้านี้ ปิดก่อนแล้วระบบจะเติมตะกร้าต่อ"); return; }
@@ -921,10 +924,11 @@ function liveManagerPage() {
     say(`ตั้งชื่อไลฟ์แล้ว: ${title}`);
   }
 
-  let busy = false;
+  let busy = false, busySince = 0;
   async function tick() {
+    if (busy && Date.now() - busySince > 4 * 60_000) { busy = false; say("รอบก่อนค้าง เริ่มใหม่"); }   // a stuck step never blocks for long
     if (busy || paused) return;
-    busy = true;
+    busy = true; busySince = Date.now();
     try {
       const basket = await send({ type: "vf-basket" });
       if (basket.offline) { say("ต่อ ViralFlow ไม่ได้ (เน็ตหรือเซิร์ฟเวอร์)"); return; }
@@ -943,7 +947,9 @@ function liveManagerPage() {
     } finally { busy = false; }
   }
   setTimeout(tick, 4000);
-  chrome.runtime.onMessage.addListener(msg => { if (msg && msg.type === "vf-live-tick") { tick(); readChat().catch(() => {}); } });
+  chrome.runtime.onMessage.addListener(msg => { if (msg && msg.type === "vf-live-tick") { tick(); readChat().catch(() => {}); sendPrices().catch(() => {}); } });
+  // prices are read on their own too (reading only): they keep coming even while a basket step is busy
+  setInterval(() => { sendPrices().catch(() => {}); }, 60_000);
   setInterval(tick, 15_000);
 
   /**
