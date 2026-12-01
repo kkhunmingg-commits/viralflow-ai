@@ -44,7 +44,7 @@ def save_settings(d):
         elif k == "theme" and isinstance(v, str) and re.fullmatch(r"[a-z]{2,20}", v) and os.path.exists(os.path.join(BG_DIR, v + ".png")): s[k] = v
         elif k == "praew_size": s[k] = max(0.4, min(0.75, float(v)))
         elif k == "rotate_s": s[k] = max(3, min(20, int(v)))
-        elif k in ("show_price", "bg_rotate", "badge_ship", "badge_cod", "flip_for_studio", "show_zones", "auto_pin"): s[k] = bool(v)
+        elif k in ("show_price", "bg_rotate", "badge_ship", "badge_cod", "flip_for_studio", "show_zones", "auto_pin", "camera_motion"): s[k] = bool(v)
         elif k == "deco" and v in ("sale", "halloween", "xmas", "newyear", "none"): s[k] = v
         elif k == "accent" and isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v): s[k] = v
         elif k == "music_track" and v in ("upbeat_a", "upbeat_b", "upbeat_c", "bed_calm", "off"):
@@ -132,6 +132,16 @@ def set_overlay(raw, win):
     with ovl_lock: OVL.update(pm=pm, inv=255 - al, t=time.time(), win=win)
     return True
 FLIP = [False]   # settings flip_for_studio (refreshed by refresher())
+# 2026-12-01 (Lucky: "Praew moves the same as before"): a slow camera on Praew's picture only (graphics stay fixed): zoom 0-4 %
+# and a small drift, from three slow waves with unrelated periods (never repeats, never quick). The mouth is already pasted
+# into the engine frame, so the whole frame moves together. Settings "camera_motion": false turns it off.
+CAM = [True]
+def cam_warp(f, t):
+    h, w = f.shape[:2]; import math
+    z = 1.0 + 0.02 + 0.012 * math.sin(t / 23.0) + 0.008 * math.sin(t / 61.0 + 1.3)          # 1.00 .. 1.04
+    dx = 0.35 * (z - 1.0) * w * math.sin(t / 37.0 + 0.7); dy = 0.30 * (z - 1.0) * h * math.sin(t / 53.0 + 2.1)
+    M = np.float32([[z, 0, (1 - z) * w / 2 + dx], [0, z, (1 - z) * h * 0.42 + dy]])        # zoom around the face height
+    return cv2.warpAffine(f, M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
 # 2026-12-01 layout v2 (settings "layout": "v2"): Praew smaller + product photo window, composed here (layout_v2.py)
 LAYOUT = ["clean"]
 try:
@@ -163,6 +173,7 @@ def composer():
             f = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
             if f is None: continue
             if f.shape[:2] != (1280, 720): f = cv2.resize(f, (720, 1280), interpolation=cv2.INTER_AREA)
+            if CAM[0] and not (LAYOUT[0] == "v2"): f = cam_warp(f, time.time())
             o = LV2.compose(f, pm, inv) if (LAYOUT[0] == "v2" and LV2 is not None) else cv2.add(cv2.multiply(f, inv, scale=1 / 255.0), pm)
             if FLIP[0]: o = cv2.flip(o, 1)   # 2026-11-29: TikTok LIVE Studio mirrors its camera layer and the Mirror switch could not be found
             ok, enc = cv2.imencode(".jpg", o, [cv2.IMWRITE_JPEG_QUALITY, 85])
@@ -273,9 +284,9 @@ def same_title(a, b):
 def live_prices():
     try:
         d = json.load(open(LIVE_PRICES_P, encoding="utf-8"))
-        return d.get("items", []) if time.time() - float(d.get("at", 0)) < 12 * 3600 else []
+        return d.get("items", []) if time.time() - float(d.get("at", 0)) < 5 * 60 else []   # extension re-reads every 2 min; older = not shown
     except Exception: return []
-_MEDIA = {"t": 0.0, "list": []}
+_MEDIA = {"t": 0.0, "list": []}; SHOWN_PRICE = {}
 def media_for(name):
     if time.time() - _MEDIA["t"] > 30:
         lst = []
@@ -290,6 +301,12 @@ def products_state():
     ps = sales.products(); rp = raw_prices(); out = [product_view(p, i, len(ps), rp) for i, p in enumerate(ps)]
     lp = live_prices()
     for o in out: o["live_price"] = next((x.get("price") for x in lp if x.get("price") and same_title(x.get("title"), o["name"])), "")
+    # audit: every change of a price shown on screen, with the basket row it came from (bridge.log has the full row text)
+    for o in out:
+        if SHOWN_PRICE.get(o["name"]) != o["live_price"]:
+            SHOWN_PRICE[o["name"]] = o["live_price"]
+            src = next((x.get("title", "") for x in lp if x.get("price") == o["live_price"] and same_title(x.get("title"), o["name"])), "")
+            log("price on screen: %s -> %s (basket row: %s)" % (o["short"] or o["name"][:30], o["live_price"] or "hidden (ดูราคาในตะกร้า)", src[:60]))
     spot = None
     s = CACHE.get("engine_spot")   # the engine's own spotlight (what Praew is talking about), refreshed in the background
     if s: spot = next((o["i"] for o in out if o["name"] == s), None)
@@ -314,7 +331,7 @@ MEM = {"free_gb": None, "warned": 0.0}
 def refresher():   # slow local calls (refused ports take ~1-2 s on Windows) never block the page or the launcher
     while True:
         st = status(); CACHE["status"] = st
-        try: FLIP[0] = bool(settings().get("flip_for_studio")); LAYOUT[0] = str(settings().get("layout") or "clean")
+        try: FLIP[0] = bool(settings().get("flip_for_studio")); LAYOUT[0] = str(settings().get("layout") or "clean"); CAM[0] = settings().get("camera_motion", True) is not False
         except Exception: pass
         if LAYOUT[0] == "v2": v2_product_sync()
         try:
