@@ -346,7 +346,7 @@ function overlayV2(t,s,p,P,pin){
  P.slice(0,n).forEach((q,k)=>{const cx=qx+cw*k+cw/2,on=p&&q.i===p.i;const x0=cx-ls/2;
   X.save();rr(x0,ly+4,ls,ls,14);X.clip();X.fillStyle='#fff';X.fillRect(x0,ly+4,ls,ls);const qi=pimg(q.img);if(ok(qi))cover(qi,x0,ly+4,ls,ls);X.restore();
   if(on){X.lineWidth=5;X.strokeStyle=TH.a;rr(x0-3,ly+1,ls+6,ls+6,16);X.stroke()}
-  font(22,900);X.fillStyle=on?'#ffd400':'#fff';const pr=s.show_price&&q.price?q.price.replace(/\s*บาท$/,'')+'.-':'เบอร์ '+(q.i+1);X.fillText(pr,cx,ly+ls+26,cw-8)});
+  font(22,900);X.fillStyle=on?'#ffd400':'#fff';const pr=q.live_price?(q.i+1)+' · '+q.live_price:'เบอร์ '+(q.i+1);   // 2026-12-01: only the price LIVE Manager's basket showsX.fillText(pr,cx,ly+ls+26,cw-8)});
 }
 function overlayRest(t,s,p,P,pin){
  // 3) decorations

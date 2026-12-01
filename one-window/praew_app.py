@@ -5,7 +5,7 @@
 # picture comes in through /stream.mjpg (same-origin proxy of the engine's MJPEG so the page can key it with WebGL).
 # The supervisor (live\supervisor.py) still runs every part; this server starts it hidden if it is not running.
 # All files stay on D:. Closing the window stops everything after 40 s without a heartbeat (re-open within 40 s = nothing stops).
-import os, sys, json, time, threading, subprocess, urllib.request, collections, re, mimetypes, socket
+import os, sys, json, time, threading, subprocess, urllib.request, collections, re, mimetypes, socket, glob
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIVE = r"D:\ViralFlowAI\workspace\presenter-lab\live"; LAB = os.path.dirname(LIVE)
@@ -143,7 +143,7 @@ def v2_product_sync():
     try:
         st = products_state(); ps = sales.products(); i = st.get("spot")
         if i is None or i >= len(ps): return
-        p = ps[i]; LV2.set_product(p.get("name"), [x for x in (p.get("image"), p.get("image_url")) if x])
+        p = ps[i]; LV2.set_product(p.get("name"), [x for x in (p.get("image"), p.get("image_url")) if x] + media_for(p.get("name")))
     except Exception as e: log("v2 product: %s" % e)
 def composer():
     last = -1
@@ -262,8 +262,32 @@ def product_view(p, i, n, rp=None):
     return {"i": i, "n": n, "name": p["name"], "short": p.get("short", ""), "price": sales.price_plain(p) or (rp or {}).get(p["name"], ""), "promo": p.get("promo") if sales.promo_active(p) else "",
             "promo_end": sales.promo_end_ts(p), "facts": p.get("facts", [])[:5], "shipping": p.get("shipping") or sales.cfg().get("shipping", ""),
             "cod": p.get("cod") or sales.cfg().get("cod", ""), "where": p.get("where", ""), "img": img}
+# 2026-12-01: prices read from LIVE Manager's own basket rows (ViralFlow extension -> bridge -> live_prices.json) and photos
+# saved from product pages Lucky opened (bridge -> product-media/<id>/). Matched to Praew's products by title.
+LIVE_PRICES_P = os.path.join(LIVE, "live_prices.json"); MEDIA_DIR = r"D:\ViralFlowAI\product-media"
+def _tkey(t): return re.sub(r"[^a-z0-9฀-๿]+", "", re.sub(r"^\s*\[live\]\s*", "", str(t or "").lower()))
+def same_title(a, b):
+    ka, kb = _tkey(a), _tkey(b); return bool(ka and kb and (ka.startswith(kb[:20]) or kb.startswith(ka[:20])))
+def live_prices():
+    try:
+        d = json.load(open(LIVE_PRICES_P, encoding="utf-8"))
+        return d.get("items", []) if time.time() - float(d.get("at", 0)) < 12 * 3600 else []
+    except Exception: return []
+_MEDIA = {"t": 0.0, "list": []}
+def media_for(name):
+    if time.time() - _MEDIA["t"] > 30:
+        lst = []
+        for m in glob.glob(os.path.join(MEDIA_DIR, "*", "meta.json")):
+            try: lst.append((json.load(open(m, encoding="utf-8")).get("title", ""), os.path.dirname(m)))
+            except Exception: pass
+        _MEDIA.update(t=time.time(), list=lst)
+    for title, d in _MEDIA["list"]:
+        if same_title(title, name): return sorted(glob.glob(os.path.join(d, "*.jpg")))
+    return []
 def products_state():
     ps = sales.products(); rp = raw_prices(); out = [product_view(p, i, len(ps), rp) for i, p in enumerate(ps)]
+    lp = live_prices()
+    for o in out: o["live_price"] = next((x.get("price") for x in lp if x.get("price") and same_title(x.get("title"), o["name"])), "")
     spot = None
     s = CACHE.get("engine_spot")   # the engine's own spotlight (what Praew is talking about), refreshed in the background
     if s: spot = next((o["i"] for o in out if o["name"] == s), None)
