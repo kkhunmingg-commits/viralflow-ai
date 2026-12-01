@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.6.4";
+export const EXTENSION_VERSION = "1.6.5";
 export const EXTENSION_DIR = "chrome-extension";
 
 const SHOPEE = ["co.th", "com.my", "sg", "ph", "vn", "co.id", "com", "tw", "com.br"].flatMap(tld => [`https://shopee.${tld}/*`, `https://*.shopee.${tld}/*`]);
@@ -872,7 +872,9 @@ function liveManagerPage() {
     return all("input,textarea").filter(e => vis(e) && !e.disabled && !e.readOnly && e.type !== "file" && e.type !== "checkbox" && e.type !== "radio")
       .find(e => TITLE_HINT.test([e.placeholder, e.getAttribute("aria-label"), e.name, e.id, text(e.closest("label")), text(e.parentElement && e.parentElement.previousElementSibling), text(e.parentElement && e.parentElement.parentElement && e.parentElement.parentElement.previousElementSibling)].join(" ")));
   }
-  let titleDone = false, titleReported = "";
+  let titleDone = false, titleReported = "", lastProducts = [];
+  // the LIVE title is asked in the window "เริ่ม LIVE ตอนนี้" opens: look every second while a window is open (fill before the owner confirms)
+  setInterval(() => { if (!titleDone && all(".arco-modal,.arco-drawer,[role=dialog]").some(vis)) setTitle(lastProducts).catch(() => {}); }, 1000);
   async function setTitle(products) {
     if (titleDone || live()) return;
     const box = titleBox();
@@ -926,6 +928,7 @@ function liveManagerPage() {
       await pruneBasket(products);
       await pinNext(products, basket.pinEverySec || 180);
       await sendPrices().catch(() => {});
+      lastProducts = products;
       await setTitle(products).catch(() => {});
     } catch (error) {
       say("สะดุด: " + String(error && error.message || error).slice(0, 80));
