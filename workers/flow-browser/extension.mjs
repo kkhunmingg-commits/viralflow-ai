@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.6.6";
+export const EXTENSION_VERSION = "1.6.7";
 export const EXTENSION_DIR = "chrome-extension";
 
 const SHOPEE = ["co.th", "com.my", "sg", "ph", "vn", "co.id", "com", "tw", "com.br"].flatMap(tld => [`https://shopee.${tld}/*`, `https://*.shopee.${tld}/*`]);
@@ -207,6 +207,7 @@ function background({ portal, start }) {
           return { ok: response.ok };
         } catch { return { ok: false, offline: true }; }
       }
+      if (msg.type === "vf-wait") { await new Promise(r => setTimeout(r, Math.max(0, Math.min(Number(msg.ms) || 0, 20_000)))); return { ok: true }; }
       if (msg.type === "vf-kick") { setTimeout(poll, 500); return { ok: true }; }
       if (msg.type === "vf-task") {
         const posting = await get("posting");
@@ -557,7 +558,10 @@ function tiktokPage() {
  */
 function liveManagerPage() {
   const send = msg => new Promise(done => { try { chrome.runtime.sendMessage(msg, answer => done(answer || {})); } catch { done({}); } });
-  const wait = ms => new Promise(done => setTimeout(done, ms));
+  // 1 Dec: Chrome slows timers in a hidden tab to about once a minute (LIVE Manager usually sits behind other windows before the
+  // live), so filling the basket took many minutes. Waits are timed by the extension's background instead (not slowed).
+  const wait = ms => new Promise(done => { let over = false; const end = () => { if (!over) { over = true; done(); } };
+    const t = setTimeout(end, ms); try { chrome.runtime.sendMessage({ type: "vf-wait", ms }, () => { void chrome.runtime.lastError; clearTimeout(t); end(); }); } catch { /* old page */ } });
   /**
    * In a tab ViralFlow opened to read the owner's showcase: list every showcase product with its commission, through
    * the same list LIVE Manager's "Showcase products" page loads (the owner's own sign-in, read only), and hand it back.
