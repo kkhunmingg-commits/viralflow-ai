@@ -40,7 +40,7 @@ def save_settings(d):
     s = settings()
     for k, v in d.items():
         if k in ("headline", "subline", "v2_headline") and isinstance(v, str): s[k] = v.strip()[:60]
-        elif k == "layout" and v in ("clean", "rich", "v2"): s[k] = v
+        elif k == "layout" and v in ("clean", "rich", "v2", "v3"): s[k] = v
         elif k == "theme" and isinstance(v, str) and re.fullmatch(r"[a-z]{2,20}", v) and os.path.exists(os.path.join(BG_DIR, v + ".png")): s[k] = v
         elif k == "praew_size": s[k] = max(0.4, min(0.75, float(v)))
         elif k == "rotate_s": s[k] = max(3, min(20, int(v)))

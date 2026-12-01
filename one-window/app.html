@@ -255,7 +255,7 @@ function frame(){const t=now(),s=S&&S.settings;if(!s)return;
    if(!v2){X.fillStyle=g;X.fillRect(0,0,CW,CH)}
    const clean=(s.layout||'clean')!=='rich';   // 2026-11-28 TikTok warning: no promo cards over the host (see overlayClean)
    if(p&&!clean)drawProducts(t,p,P,pin,true);
-   (v2?overlayV2:clean?overlayClean:overlayRest)(t,s,p,P,pin);X=OX;ovT=t;pushOV()}
+   (v2?overlayV2:s.layout==='v3'?overlayV3:clean?overlayClean:overlayRest)(t,s,p,P,pin);X=OX;ovT=t;pushOV()}
   X.setTransform(1,0,0,1,0,0);X.drawImage(OV,0,0);
   // app preview only (never sent: the camera gets the graphics layer, and the guide is skipped when this canvas itself is sent)
   if(s.show_zones&&composeOn()){X.save();X.setTransform(2/3,0,0,2/3,0,0);X.fillStyle='rgba(255,215,0,.18)';X.strokeStyle='rgba(255,215,0,.9)';X.lineWidth=4;X.setLineDash([16,10]);
@@ -347,6 +347,36 @@ function overlayV2(t,s,p,P,pin){
   X.save();rr(x0,ly+4,ls,ls,14);X.clip();X.fillStyle='#fff';X.fillRect(x0,ly+4,ls,ls);const qi=pimg(q.img);if(ok(qi))cover(qi,x0,ly+4,ls,ls);X.restore();
   if(on){X.lineWidth=5;X.strokeStyle=TH.a;rr(x0-3,ly+1,ls+6,ls+6,16);X.stroke()}
   font(22,900);X.fillStyle=on?'#ffd400':'#fff';/* 2026-12-01: only the price LIVE Manager's basket shows */const pr=q.live_price?(q.i+1)+' · '+q.live_price:'เบอร์ '+(q.i+1);X.fillText(pr,cx,ly+ls+26,cw-8)});
+}
+// 2026-12-01 layout v3 "A" (Lucky's choice): Praew full-screen; a bold product band across the phone-safe width at the top
+// (photo, name, real basket price); clock; the real comment she answers; the 5 products with basket prices at the bottom.
+// Units 1080x1920 (= the 720x1280 mockup x1.5). Safe width 120..960; top band below TikTok's header.
+function overlayV3(t,s,p,P,pin){
+ const SL=120,SR=960,W=SR-SL,by=258,bh=225;X.textBaseline='middle';X.lineJoin='round';
+ if(p){
+  X.save();X.globalAlpha=pin;X.shadowColor='rgba(0,0,0,.35)';X.shadowBlur=27;X.shadowOffsetY=9;rr(SL,by,W,bh,36);
+  let g=X.createLinearGradient(SL,0,SR,0);g.addColorStop(0,TH.a);g.addColorStop(1,TH.b||TH.a);X.fillStyle=g;X.fill();X.restore();
+  X.globalAlpha=pin;const ps=bh-36;X.save();rr(SL+18,by+18,ps,ps,24);X.clip();X.fillStyle='#fff';X.fillRect(SL+18,by+18,ps,ps);const pi=pimg(p.img);if(ok(pi))cover(pi,SL+18,by+18,ps,ps);X.restore();
+  const tx=SL+ps+45,tw=SR-tx-21;X.textAlign='left';X.fillStyle='#fff';
+  font(36,800);X.globalAlpha=pin*.92;X.fillText('แพรวพาช้อป'+(p.n>1?' · เบอร์ '+(p.i+1):''),tx,by+45,tw);X.globalAlpha=pin;
+  const nm=p.short||p.name;const ns=fitFont(nm,tw,51,30,900);X.fillText(nm,tx,by+105,tw);
+  const pl=p.live_price?p.live_price.replace(/\.00$/,'')+'  ในตะกร้า':'กด'+(S.cart||'ตะกร้า');font(39,900);const pw=Math.min(tw,X.measureText(pl).width+48);
+  rr(tx,by+144,pw,60,30);X.fillStyle='#fff';X.fill();X.fillStyle=TH.a;X.fillText(pl,tx+24,by+175,pw-40);X.globalAlpha=1}
+ // clock (real time), right under the band
+ {const d=new Date(),hm=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');font(36,800);const w=X.measureText(hm).width+45;
+  rr(SR-w,by+bh+18,w,57,28);X.fillStyle='rgba(0,0,0,.45)';X.fill();X.textAlign='center';X.fillStyle='#fff';X.fillText(hm,SR-w/2,by+bh+48)}
+ // the real viewer comment Praew is answering (left, under the band; fades out after 90 s)
+ if(bub.user&&(bub.on||now()-bub.t<90)){X.globalAlpha=bub.on?1:Math.max(0,Math.min(1,(90-(now()-bub.t))/5));font(33,700);X.textAlign='left';
+  const room=W-200,line=wrap(bub.user+'  '+bub.text,room-50,1)[0]||'',lw=Math.min(room,X.measureText(line).width+54),cy=by+bh+18;
+  rr(SL,cy,lw,57,28);X.fillStyle='rgba(255,255,255,.92)';X.fill();font(33,900);X.fillStyle=TH.a;X.fillText(bub.user,SL+27,cy+30);
+  const uw=X.measureText(bub.user+'  ').width;font(33,700);X.fillStyle='#222';X.fillText(line.slice(bub.user.length).trim(),SL+27+uw,cy+30,Math.max(10,lw-uw-50));X.globalAlpha=1}
+ // bottom: the products with the basket price, the one she talks about highlighted
+ const n=Math.min(P.length,5);if(!n){X.textAlign='center';return}
+ const sy=1402,sh=144,cw=W/n;rr(SL,sy,W,sh,30);X.fillStyle='rgba(0,0,0,.5)';X.fill();X.textAlign='center';
+ P.slice(0,n).forEach((q,k)=>{const cx=SL+cw*k+cw/2,sz=84,x0=cx-sz/2,on=p&&q.i===p.i;
+  X.save();rr(x0,sy+12,sz,sz,15);X.clip();X.fillStyle='#fff';X.fillRect(x0,sy+12,sz,sz);const qi=pimg(q.img);if(ok(qi))cover(qi,x0,sy+12,sz,sz);X.restore();
+  if(on){X.lineWidth=6;X.strokeStyle=TH.a;rr(x0-3,sy+9,sz+6,sz+6,18);X.stroke()}
+  font(25,900);X.fillStyle=on?'#ffe14d':'#fff';X.fillText(q.live_price?(q.i+1)+' · '+q.live_price.replace(/\.00$/,''):'เบอร์ '+(q.i+1),cx,sy+sh-21,cw-9)});
 }
 function overlayRest(t,s,p,P,pin){
  // 3) decorations
