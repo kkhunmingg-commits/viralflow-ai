@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.6.5";
+export const EXTENSION_VERSION = "1.6.6";
 export const EXTENSION_DIR = "chrome-extension";
 
 const SHOPEE = ["co.th", "com.my", "sg", "ph", "vn", "co.id", "com", "tw", "com.br"].flatMap(tld => [`https://shopee.${tld}/*`, `https://*.shopee.${tld}/*`]);
@@ -843,7 +843,11 @@ function liveManagerPage() {
    * Only a row's own plain baht amount that is not struck through and not a commission line; a row without one sends no price.
    */
   const BAHT = /^฿\s?[\d,]+(?:\.\d+)?$/;
+  // a price range ("฿199 - ฿399", variants) is shown as the basket shows its low end: "เริ่ม ฿199"
+  const RANGE = /^฿\s?([\d,]+(?:\.\d+)?)\s*[-–~]\s*฿?\s?[\d,]+(?:\.\d+)?$/;
   function rowPrice(r) {
+    const rg = all("*", r).find(e => !e.children.length && vis(e) && RANGE.test(text(e)));
+    if (rg) return "เริ่ม ฿" + RANGE.exec(text(rg))[1];
     const c = all("*", r).find(e => !e.children.length && vis(e) && BAHT.test(text(e))
       && !/line-through/.test(getComputedStyle(e).textDecorationLine || "")
       && !/ค่าคอม|คอมมิชชั่น|Commission|Earn|รายได้/i.test(text(e.parentElement && e.parentElement.parentElement)));
@@ -854,7 +858,7 @@ function liveManagerPage() {
     const items = basketRows().map(r => ({ title: rowTitle(r), price: rowPrice(r), sample: text(r).replace(/\s+/g, " ").slice(0, 200) })).filter(i => i.title);
     if (!items.length) return;
     const key = JSON.stringify(items.map(i => [i.title, i.price]));
-    if (key === lastPrices && Date.now() - lastPricesAt < 10 * 60_000) return;
+    if (key === lastPrices && Date.now() - lastPricesAt < 2 * 60_000) return;   // re-read every 2 min (the screen hides prices older than 5 min)
     const r = await send({ type: "vf-live-prices", items });
     if (r.ok) { lastPrices = key; lastPricesAt = Date.now(); }
   }
