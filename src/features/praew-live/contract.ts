@@ -72,7 +72,11 @@ export function enqueue(desired: PraewDesired, command: PraewCommand, now = new 
   if (command.type === "litePresenter") settings.litePresenter = command.folder;
   if (command.type === "autoPick") settings.autoPick = command.on;
   if (command.type === "pickPolicy") settings.pickPolicy = command.policy;
-  return { seq: id, settings, commands: [...desired.commands, { ...command, id, at: now.toISOString() }].slice(-KEEP_COMMANDS) };
+  // 1 Dec: the state file is capped at 64 KB; basket prices / LIVE title reports / photos are large and repeat every few minutes,
+  // so only the newest one of each of those types is kept (prices every 2 min had filled the file and every new command failed).
+  const BULKY = new Set(["prices", "liveTitle", "media"]);
+  const kept = desired.commands.filter(c => !(BULKY.has(c.type) && c.type === command.type && c.type !== "media"));
+  return { seq: id, settings, commands: [...kept, { ...command, id, at: now.toISOString() }].slice(-KEEP_COMMANDS) };
 }
 export const commandsAfter = (desired: PraewDesired, after: number) => desired.commands.filter(c => c.id > after);
 
