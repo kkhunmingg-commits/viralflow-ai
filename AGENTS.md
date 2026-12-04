@@ -7,3 +7,14 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+# Vercel free quota (owner rule, 4 Dec 2026: never exceed it again)
+
+The project runs on Vercel **Hobby (free)**. Usage must stay inside its free limits at all times
+(roughly per 30 days: 1M function invocations, 1M CDN requests, 4 h Fluid Active CPU, 360 GB-hrs
+provisioned memory, 10 GB functions storage). Going over blocks deploys and can pause the site.
+- No polling faster than 30 s from pages, the Chrome extension or PC workers; poll only while the tab is visible.
+  Prefer Supabase Realtime or the PC talking to Supabase directly over a loop that calls a Vercel route.
+- Every deployment keeps ~1 GB of functions (ffmpeg). Batch changes into few deploys and delete old
+  deployments, keeping only the newest 3.
+- Never suggest upgrading to Pro or any paid add-on.
