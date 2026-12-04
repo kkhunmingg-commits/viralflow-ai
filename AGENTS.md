@@ -22,3 +22,6 @@ provisioned memory, 10 GB functions storage). Going over blocks deploys and can 
   `outputFileTracingIncludes`: they are traced from their imports and an extra copy splits the build. Do not add per-route `maxDuration`, `memory`
   or `preferredRegion` exports and keep `outputFileTracingIncludes` groups few: each distinct setting adds a function.
   Check before deploying: `vercel build`, then count `find .vercel/output/functions -name '*.func' -type d`.
+- Before every deploy: if the change adds polling, a loop, a cron, a function, a large file or anything else that
+  could push usage toward the free limits, tell Lucky what the risk is (decision card, in Thai) before deploying.
+  `src/vercel-quota-guard.test.ts` fails on the known causes (per-route maxDuration, ffmpeg includes, fast polling).

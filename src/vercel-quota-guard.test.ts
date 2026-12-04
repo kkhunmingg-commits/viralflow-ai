@@ -1,0 +1,33 @@
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+/**
+ * 4 Dec 2026 (owner rule): ViralFlow must stay inside Vercel Hobby's free quota. These checks fail the test run
+ * before a change that would split the build past 12 functions or bring back the every-few-seconds polling.
+ */
+const root = process.cwd();
+const files = (dir: string): string[] => readdirSync(dir).flatMap(name => {
+  const path = join(dir, name);
+  return statSync(path).isDirectory() ? files(path) : /\.(ts|tsx)$/.test(name) && !/\.test\./.test(name) ? [path] : [];
+});
+const read = (path: string) => readFileSync(join(root, path), "utf8");
+
+describe("Vercel Hobby quota guard", () => {
+  it("has no per-route maxDuration / memory / preferredRegion (each one adds a Vercel function)", () => {
+    const offenders = files(join(root, "src/app")).filter(f => /export const (maxDuration|memory|preferredRegion)\b/.test(readFileSync(f, "utf8")));
+    expect(offenders).toEqual([]);
+  });
+  it("does not add ffmpeg/ffprobe to outputFileTracingIncludes (a second copy splits the build)", () => {
+    expect(read("next.config.ts")).not.toMatch(/node_modules\/(ffmpeg|ffprobe)-static/);
+  });
+  it("keeps page polling at 30 s or slower", () => {
+    const fast = Number(/FAST_MS = (\d+)/.exec(read("src/components/live-refresh.tsx"))?.[1]);
+    expect(fast).toBeGreaterThanOrEqual(30_000);
+  });
+  it("keeps the extension's background alarms at 1 minute or slower", () => {
+    const periods = [...read("workers/flow-browser/extension.mjs").matchAll(/periodInMinutes: ([\d.]+)/g)].map(m => Number(m[1]));
+    expect(periods.length).toBeGreaterThan(0);
+    expect(Math.min(...periods)).toBeGreaterThanOrEqual(1);
+  });
+});
