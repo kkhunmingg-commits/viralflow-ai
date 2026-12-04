@@ -10,7 +10,7 @@ import { inboxContext, releaseRetryableInboxReceipt } from "@/features/tiktok/in
 import { assertInboxMedia, inboxPublicReceipt, LIBRARY_INBOX_MAX_BYTES, sendInboxVideo } from "@/features/tiktok/inbox-flow";
 
 export const runtime = "nodejs";
-export const maxDuration = 300;
+// 4 Dec: maxDuration comes from the project default (300 s); a per-route value splits the build into more functions than Vercel Hobby allows (12).
 const headers = { "Cache-Control": "no-store" };
 // Only reasons the owner can act on are passed through; everything else stays generic.
 const reasons = new Set(["inbox_reconnect_required", "inbox_not_available", "account_unavailable", "CLIP_NOT_IN_LIBRARY", "invalid_mp4"]);

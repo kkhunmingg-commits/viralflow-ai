@@ -10,7 +10,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { assertInboxMedia, INBOX_MAX_BYTES, inboxPublicReceipt, refreshInboxReceipt, sendInboxVideo } from "@/features/tiktok/inbox-flow";
 
 export const runtime = "nodejs";
-export const maxDuration = 300;
+// 4 Dec: maxDuration comes from the project default (300 s); a per-route value splits the build into more functions than Vercel Hobby allows (12).
 const uuid = z.string().uuid();
 const headers = { "Cache-Control": "no-store" };
 const failure = (status = 400) => NextResponse.json({ error: "ไม่สามารถส่งวิดีโอได้ กรุณาตรวจบัญชีและลองตรวจสถานะอีกครั้ง" }, { status, headers });

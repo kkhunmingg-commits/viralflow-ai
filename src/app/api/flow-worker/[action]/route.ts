@@ -6,7 +6,7 @@ import { claimClip, clipUploadUrl, completeClip, failClip, finishWithoutCredits,
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 // Drama Studio cuts episodes (ffmpeg) in the background of the worker's poll.
-export const maxDuration = 300;
+// 4 Dec: maxDuration comes from the project default (300 s); a per-route value splits the build into more functions than Vercel Hobby allows (12).
 
 const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 const KNOWN = new Set(["FLOW_ACCOUNT_UNAVAILABLE", "PRODUCT_IMAGE_UNAVAILABLE", "CLIP_NOT_GENERATING", "UPLOADED_VIDEO_MISSING", "INVALID_MP4",

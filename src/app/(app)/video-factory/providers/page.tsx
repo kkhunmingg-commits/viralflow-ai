@@ -7,7 +7,7 @@ import {assertProviderAdministrator} from "@/features/video-provider/access";
 import {providerSettings,listProviderJobs} from "@/features/video-provider/service";
 import {ProviderPanel,type ProviderJobView} from "./panel";
 import "./styles.css";
-export const maxDuration=300;
+// 4 Dec: maxDuration comes from the project default (300 s); a per-route value splits the build into more functions than Vercel Hobby allows (12).
 export default async function VideoProvidersPage({searchParams}:{searchParams:Promise<{project?:string}>}){
   const client=await createClient(),{data}=await client.auth.getUser();if(!data.user)redirect("/login");
   try{assertProviderAdministrator(data.user);}catch{redirect("/auto");}

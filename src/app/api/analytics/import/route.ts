@@ -3,7 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { enforceOwnerMutationRateLimit } from "@/lib/security/rate-limit";
 import { decodeReportFile, importOwnerReport, previewOwnerReport, type ReportKind } from "@/features/analytics/report-import";
 export const runtime = "nodejs";
-export const maxDuration = 300;
+// 4 Dec: maxDuration comes from the project default (300 s); a per-route value splits the build into more functions than Vercel Hobby allows (12).
 const MESSAGES: Record<string, string> = {
   REPORT_ACCOUNT_IS_MOCK: "บัญชีทดลองนำเข้าผลจริงไม่ได้",
   REPORT_ACCOUNT_NOT_FOUND: "ไม่พบบัญชี TikTok นี้ในระบบของคุณ",

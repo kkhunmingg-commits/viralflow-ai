@@ -5,7 +5,7 @@ import { enforceOwnerMutationRateLimit } from "@/lib/security/rate-limit";
 import { contentRequestSchema } from "@/features/content-export/contracts";
 import { listContentRuns, startContentRun, advanceContentRun, stopContentRun, reviewContentRun } from "@/features/content-export/service";
 export const runtime = "nodejs";
-export const maxDuration = 300;
+// 4 Dec: maxDuration comes from the project default (300 s); a per-route value splits the build into more functions than Vercel Hobby allows (12).
 export const dynamic = "force-dynamic";
 async function authenticated() {
   const client = await createClient(), auth = await client.auth.getUser();

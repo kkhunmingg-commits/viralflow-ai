@@ -9,7 +9,8 @@ import { importSchema } from "@/features/tiktok-shop/items";
  * The ViralFlow Chrome extension posts here from ViralFlow's own /product-clips/tiktok page (same site, so the owner's
  * sign-in comes with it): the best-sellers it read on TikTok Shop's web pages (shop.tiktok.com) in the owner's Chrome.
  */
-export const maxDuration = 60;
+// 4 Dec: no own maxDuration (the project default, 300 s): Vercel Hobby allows 12 functions per deployment and every distinct setting makes another one.
+
 const MAX_BODY = 3_000_000; // ~400 products a part (the extension splits a showcase)
 const answer = (ok: boolean, message: string, status = 200, saved = 0) =>
   NextResponse.json({ ok, message, saved }, { status, headers: { "Cache-Control": "no-store" } });

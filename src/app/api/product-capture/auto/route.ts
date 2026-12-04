@@ -11,7 +11,8 @@ import { captureProductPage, finishProductLookup } from "@/features/product-link
  * The ViralFlow Chrome extension posts here from ViralFlow's own /product-clips/fetch page (same site, so the owner's
  * sign-in comes with it): what the owner's Chrome read on the Shopee/Lazada product page, or why it could not.
  */
-export const maxDuration = 120;
+// 4 Dec: no own maxDuration (the project default, 300 s): Vercel Hobby allows 12 functions per deployment and every distinct setting makes another one.
+
 const MAX_BODY = 4_400_000;
 const bodySchema = z.object({
   jobId: z.uuid().optional(),

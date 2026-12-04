@@ -12,7 +12,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
-export const maxDuration = 300;
+// 4 Dec: maxDuration comes from the project default (300 s); a per-route value splits the build into more functions than Vercel Hobby allows (12).
 const headers = { "Cache-Control": "no-store" };
 // Only reasons the owner can act on are passed through; everything else stays generic.
 const reasons = new Set(["publish_reconnect_required", "publish_not_available", "account_unavailable", "CLIP_NOT_IN_LIBRARY", "CLIP_BUSY_OR_GONE",

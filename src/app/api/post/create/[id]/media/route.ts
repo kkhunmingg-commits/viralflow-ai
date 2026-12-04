@@ -3,7 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { contentMedia } from "@/features/content-export/service";
 export const runtime = "nodejs";
-export const maxDuration = 300;
+// 4 Dec: maxDuration comes from the project default (300 s); a per-route value splits the build into more functions than Vercel Hobby allows (12).
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   const auth = await (await createClient()).auth.getUser();
   if (auth.error || !auth.data.user) return new Response(null, { status: 401 });

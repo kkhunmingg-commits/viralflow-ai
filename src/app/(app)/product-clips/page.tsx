@@ -30,7 +30,7 @@ import "./product-clips.css";
 export const metadata = { title: "คลิปสินค้าจากลิงก์ · Viral Flow AI" };
 export const dynamic = "force-dynamic";
 // Opening the tab may cut a finished clip (ffmpeg) in the background.
-export const maxDuration = 300;
+// 4 Dec: maxDuration comes from the project default (300 s); a per-route value splits the build into more functions than Vercel Hobby allows (12).
 
 const STATUS_TH: Record<ProductClipView["status"], string> = {
   PRODUCING: "กำลังสร้างช็อตใน Flow", ASSEMBLING: "กำลังตัดต่อ", REVIEW: "รอตรวจ", APPROVED: "อนุมัติแล้ว (โพสต์เอง)", PUBLISHING: "กำลังโพสต์",

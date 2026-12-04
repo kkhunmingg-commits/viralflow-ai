@@ -18,7 +18,7 @@ import { ContentHome } from "./content-home";
 import "./operator.css";
 import { BrandIcon } from "@/components/brand-icon";
 
-export const maxDuration = 300;
+// 4 Dec: maxDuration comes from the project default (300 s); a per-route value splits the build into more functions than Vercel Hobby allows (12).
 
 type QueueResult = { id: string; status: string; created_at: string; video_id: string | null; video_kind: string };
 type Reservation = { state: string; reserved_usd: number | string; actual_usd: number | string | null };

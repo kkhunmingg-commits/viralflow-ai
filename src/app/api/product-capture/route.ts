@@ -12,7 +12,8 @@ import { captureProductPage, imageType } from "@/features/product-links/service"
  *    origin is accepted, and the reply is a ViralFlow page that shows what was read and sends it on by itself.
  * 2. From that ViralFlow page (same site, so the owner's sign-in comes with it): the clip waiting for the product is filled.
  */
-export const maxDuration = 120;
+// 4 Dec: no own maxDuration (the project default, 300 s): Vercel Hobby allows 12 functions per deployment and every distinct setting makes another one.
+
 const HOME = "/product-clips";
 const MAX_BODY = 4_400_000;
 
