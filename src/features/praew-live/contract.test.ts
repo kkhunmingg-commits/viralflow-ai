@@ -30,7 +30,7 @@ describe("praew live commands", () => {
     expect(r.queue).toEqual([]);
     const now = Date.parse("2026-11-18T10:00:00Z");
     expect(isOnline({ receivedAt: "2026-11-18T09:59:50Z" }, now)).toBe(true);
-    expect(isOnline({ receivedAt: "2026-11-18T09:59:00Z" }, now)).toBe(false);
+    expect(isOnline({ receivedAt: "2026-11-18T09:55:00Z" }, now)).toBe(false);
     expect(isOnline(null, now)).toBe(false);
   });
   it("switches the picture engine and Lite presenter as settings, and reads them back from the PC", () => {

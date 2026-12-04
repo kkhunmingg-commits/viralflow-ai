@@ -115,7 +115,7 @@ export type PraewReport = z.infer<typeof reportSchema> & { receivedAt: string };
 /** A small JPEG of the picture, base64; the state bucket holds files up to 64 KB. */
 export const snapshotSchema = z.object({ jpeg: z.string().max(60_000).regex(/^[A-Za-z0-9+/=]+$/) });
 
-/** The bridge reports every ~3 s: seen in the last 20 s means the PC is on. */
-export const ONLINE_WITHIN_MS = 20_000;
+/** 4 Dec (Vercel free quota): the bridge reports every 60 s during a live, every 3 min otherwise: seen in the last 4 min means the PC is on. */
+export const ONLINE_WITHIN_MS = 240_000;
 export const isOnline = (report: Pick<PraewReport, "receivedAt"> | null, now = Date.now()) =>
   report !== null && now - Date.parse(report.receivedAt) < ONLINE_WITHIN_MS;
