@@ -23,23 +23,21 @@ const nextConfig: NextConfig = {
     "/*": ["./.runtime/**/*", "./workers/flow-browser/workspace/**/*", "./workers/flow-browser/selectors.json", "./.git/**/*", "./.env", "./.env.*"],
   },
   outputFileTracingIncludes: {
-    "/video-factory/providers": ["./node_modules/ffmpeg-static/ffmpeg", "./node_modules/ffprobe-static/bin/linux/x64/ffprobe"],
-    "/api/post/create": ["./node_modules/ffmpeg-static/ffmpeg", "./node_modules/ffprobe-static/bin/linux/x64/ffprobe"],
-    "/api/post/create/product": ["./node_modules/ffmpeg-static/ffmpeg", "./node_modules/ffprobe-static/bin/linux/x64/ffprobe"],
-    // Real-media composer: Thai caption font plus the binaries it shells out to.
-    "/creative-studio/[id]": ["./assets/fonts/**", "./node_modules/ffmpeg-static/ffmpeg", "./node_modules/ffprobe-static/bin/linux/x64/ffprobe"],
-    "/video-factory/[id]": ["./assets/fonts/**", "./node_modules/ffmpeg-static/ffmpeg", "./node_modules/ffprobe-static/bin/linux/x64/ffprobe"],
+    // Real-media composer: Thai caption font. ffmpeg/ffprobe are traced from their imports (4 Dec: an explicit include doubled
+    // them and split the build into more functions than Vercel Hobby allows).
+    "/creative-studio/[id]": ["./assets/fonts/**"],
+    "/video-factory/[id]": ["./assets/fonts/**"],
     // The Windows installer embeds the Flow worker and its setup script.
     "/api/flow-installer": ["./workers/flow-browser/*.mjs", "./workers/flow-browser/installer/setup.ps1"],
     // The installed worker pulls its own files from here (self-update).
     // Drama Studio takes last frames and cuts episodes in this route's background work.
-    "/api/flow-worker/[action]": ["./workers/flow-browser/*.mjs", "./workers/flow-browser/installer/setup.ps1", "./assets/fonts/**", "./node_modules/ffmpeg-static/ffmpeg"],
-    "/drama": ["./assets/fonts/**", "./node_modules/ffmpeg-static/ffmpeg"],
+    "/api/flow-worker/[action]": ["./workers/flow-browser/*.mjs", "./workers/flow-browser/installer/setup.ps1", "./assets/fonts/**"],
+    "/drama": ["./assets/fonts/**"],
     // The drama tab lives in the clip page; its buttons move a series on, which may check a shot.
-    "/post": ["./assets/fonts/**", "./node_modules/ffmpeg-static/ffmpeg"],
-    "/drama/[id]": ["./assets/fonts/**", "./node_modules/ffmpeg-static/ffmpeg"],
+    "/post": ["./assets/fonts/**"],
+    "/drama/[id]": ["./assets/fonts/**"],
     // Product clips from a pasted link: opening the tab may cut a finished clip in the background.
-    "/product-clips": ["./assets/fonts/**", "./node_modules/ffmpeg-static/ffmpeg"],
+    "/product-clips": ["./assets/fonts/**"],
   },
   poweredByHeader: false,
   async headers() {

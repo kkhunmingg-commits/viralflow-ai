@@ -18,6 +18,7 @@ provisioned memory, 10 GB functions storage). Going over blocks deploys and can 
 - Every deployment keeps ~1 GB of functions (ffmpeg). Batch changes into few deploys and delete old
   deployments, keeping only the newest 3.
 - Never suggest upgrading to Pro or any paid add-on.
-- Vercel Hobby allows at most 12 functions per deployment (now 11). Do not add per-route `maxDuration`, `memory`
+- Vercel Hobby allows at most 12 functions per deployment (now 4, ~170 MB each). Never add ffmpeg/ffprobe to
+  `outputFileTracingIncludes`: they are traced from their imports and an extra copy splits the build. Do not add per-route `maxDuration`, `memory`
   or `preferredRegion` exports and keep `outputFileTracingIncludes` groups few: each distinct setting adds a function.
   Check before deploying: `vercel build`, then count `find .vercel/output/functions -name '*.func' -type d`.

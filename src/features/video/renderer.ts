@@ -1,5 +1,5 @@
 import {spawn} from "node:child_process";
-import {existsSync} from "node:fs";
+import {existsSync,readdirSync} from "node:fs";
 import {stat} from "node:fs/promises";
 import {join} from "node:path";
 import ffprobeStatic from "ffprobe-static";
@@ -18,7 +18,11 @@ export class FFmpegVideoRenderer implements VideoRenderer {
   readonly provider="local-ffmpeg";
   readonly model="ffmpeg-template-v1";
   private ffmpeg=ffmpegBinary();
-  private ffprobe=(()=>{if(process.env.FFPROBE_BINARY)return process.env.FFPROBE_BINARY;const local=join(process.cwd(),"node_modules","ffprobe-static","bin",process.platform,process.arch==="arm64"?"arm64":"x64",process.platform==="win32"?"ffprobe.exe":"ffprobe");return existsSync(local)?local:ffprobeStatic.path})();
+  private ffprobe=(()=>{if(process.env.FFPROBE_BINARY)return process.env.FFPROBE_BINARY;const local=join(process.cwd(),"node_modules","ffprobe-static","bin",process.platform,process.arch==="arm64"?"arm64":"x64",process.platform==="win32"?"ffprobe.exe":"ffprobe");if(existsSync(local))return local;
+    // 4 Dec: the traced copy sits in pnpm's store (no explicit include: each one made another Vercel function).
+    const sub=["bin",process.platform,process.arch==="arm64"?"arm64":"x64",process.platform==="win32"?"ffprobe.exe":"ffprobe"];
+    try{const store=join(process.cwd(),"node_modules",".pnpm");for(const dir of readdirSync(store))if(dir.startsWith("ffprobe-static@")){const p=join(store,dir,"node_modules","ffprobe-static",...sub);if(existsSync(p))return p;}}catch{/* no pnpm store here */}
+    return ffprobeStatic.path})();
   async render(input:VideoRenderInput,productImagePath:string,voicePath:string,outputPath:string){
     if(!this.ffmpeg)throw new Error("FFmpeg binary is unavailable");
     const motion=input.variation?.motionPattern??"ZOOM_IN",zoom=motion==="ZOOM_OUT"?"if(eq(on,0),1.06,max(zoom-0.00025,1))":motion==="STATIC"?"1":"min(zoom+0.00025,1.06)";
