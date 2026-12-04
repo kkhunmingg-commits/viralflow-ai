@@ -84,11 +84,11 @@ function background({ portal, start }) {
     } catch { /* folder being rewritten: try next minute */ }
     return false;
   }
-  chrome.alarms.create("vf-post", { periodInMinutes: 1 });
+  chrome.alarms.create("vf-post", { periodInMinutes: 2 }); // 4 Dec (Vercel Hobby free quota): one check every 2 min instead of 1.
   chrome.alarms.onAlarm.addListener(async alarm => { if (alarm.name === "vf-post" && !(await reloadIfUpdated())) poll(); });
   // 1 Dec: Chrome slows timers in a hidden or minimized tab; during a live LIVE Manager is often behind other windows. An alarm
   // here (service worker, not throttled like a page) nudges the LIVE Manager tab every 30 s to run its basket/pin/chat step.
-  chrome.alarms.create("vf-live-tick", { periodInMinutes: 0.5 });
+  chrome.alarms.create("vf-live-tick", { periodInMinutes: 1 });
   chrome.alarms.onAlarm.addListener(async alarm => {
     if (alarm.name !== "vf-live-tick") return;
     try {
@@ -953,10 +953,10 @@ function liveManagerPage() {
     } finally { busy = false; }
   }
   setTimeout(tick, 4000);
-  chrome.runtime.onMessage.addListener(msg => { if (msg && msg.type === "vf-live-tick") { tick(); readChat().catch(() => {}); sendPrices().catch(() => {}); } });
+  chrome.runtime.onMessage.addListener(msg => { if (msg && msg.type === "vf-live-tick") { tick(); readChat().catch(() => {}); } });
   // prices are read on their own too (reading only): they keep coming even while a basket step is busy
-  setInterval(() => { sendPrices().catch(() => {}); }, 60_000);
-  setInterval(tick, 15_000);
+  setInterval(() => { sendPrices().catch(() => {}); }, 180_000);
+  setInterval(tick, 60_000); // 4 Dec (Vercel Hobby free quota): the basket/prices calls ran 24/7 in the kept-alive LIVE Manager tab.
 
   /**
    * 27 Nov: Praew reads the viewers' comments from this page's Chat panel (TikTok blocks the comment reader on this

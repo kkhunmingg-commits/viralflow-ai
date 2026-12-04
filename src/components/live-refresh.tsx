@@ -2,7 +2,8 @@
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 
-const FAST_MS = 4000, SLOW_MS = 15000;
+// 4 Dec (Vercel Hobby free quota): every check is a paid function call; 4 s polling alone used ~15 calls/min per open tab.
+const FAST_MS = 30000, SLOW_MS = 60000;
 
 /**
  * Keeps every signed-in page current without a manual reload: polls a tiny fingerprint of the owner's data while the

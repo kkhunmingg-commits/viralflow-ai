@@ -35,7 +35,8 @@ export function ContentStudio({ accounts, products, configured, initialRuns, ini
       } catch (error) { if (!disposed) setMessage(error instanceof Error ? error.message : "ยังเชื่อมต่อไม่ได้"); }
       finally { pumping.current = false; }
     };
-    const timer = setInterval(pump, 8000); void pump();
+    const timer = setInterval(() => { if (document.visibilityState === "visible") void pump(); }, 30000); // 4 Dec (Vercel Hobby free quota): every 30 s, only while the tab is visible.
+    void pump();
     return () => { disposed = true; clearInterval(timer); };
   }, []);
   async function start(formData: FormData) {

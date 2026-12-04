@@ -6,7 +6,7 @@ import type { OverlayConfig, OverlayProduct } from "@/features/live-overlay/mode
 import "./overlay.css";
 
 type Data = { config: OverlayConfig; updatedAt: string; products: OverlayProduct[] };
-const POLL_MS = 5000;
+const POLL_MS = 20000; // 4 Dec: slower polling keeps Vercel Hobby inside its free quota.
 
 export function LiveOverlayClient({ token }: { token: string }) {
   const [data, setData] = useState<Data | null>(null);

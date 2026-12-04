@@ -114,7 +114,7 @@ export function LivePresenterConsole({ accounts, products }: { accounts: Choice[
       } catch { /* The next poll may recover after a transient worker disconnect. */ }
     };
     void poll();
-    const timer = window.setInterval(() => { void poll(); }, 1000);
+    const timer = window.setInterval(() => { void poll(); }, 5000); // 4 Dec: slower polling keeps Vercel Hobby inside its free quota.
     return () => { mounted = false; window.clearInterval(timer); };
   }, [sessionId]);
 

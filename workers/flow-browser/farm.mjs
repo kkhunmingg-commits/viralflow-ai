@@ -206,7 +206,7 @@ async function lookupLoop(settings) {
   while (lookupsRunning) {
     let busy = 0;
     try { busy = await lookupPass(settings); } catch (error) { stamp(`ดึงข้อมูลสินค้าไม่สำเร็จ: ${message(error)}`); }
-    await new Promise(done => setTimeout(done, busy ? 2_000 : 20_000));
+    await new Promise(done => setTimeout(done, busy ? 2_000 : 90_000));
   }
 }
 

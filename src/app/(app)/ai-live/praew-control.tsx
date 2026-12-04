@@ -62,7 +62,7 @@ export function PraewControl({ products, postedCount }: { products: PraewProduct
 
   const refresh = useCallback(async () => {
     try {
-      const picture = polls.current++ % 10 === 0;
+      const picture = polls.current++ % 6 === 0;
       const response = await fetch(`/api/praew-live${picture ? "" : "?picture=0"}`, { cache: "no-store" });
       if (!response.ok) throw new Error(String(response.status));
       const next = await response.json() as Status;
@@ -75,7 +75,7 @@ export function PraewControl({ products, postedCount }: { products: PraewProduct
     let stopped = false;
     const loop = async () => {
       if (!document.hidden) await refresh();
-      if (!stopped) timer.current = setTimeout(loop, 3000);
+      if (!stopped) timer.current = setTimeout(loop, 10000); // 4 Dec: slower polling keeps Vercel Hobby inside its free quota.
     };
     void loop();
     return () => { stopped = true; if (timer.current) clearTimeout(timer.current); };

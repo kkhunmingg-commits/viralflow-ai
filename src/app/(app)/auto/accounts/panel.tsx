@@ -44,7 +44,7 @@ export function AutomationDashboard({ initial }: { initial: AutomationView }) {
   useEffect(() => { let alive = true; const timer = setInterval(() => {
     if (document.visibilityState !== "visible") return;
     start(async () => { try { const next = await refreshAccountsAction(); if (alive) { setView(next); setError(false); } } catch { if (alive) setError(true); } });
-  }, 20000); return () => { alive = false; clearInterval(timer); }; }, []);
+  }, 60000); return () => { alive = false; clearInterval(timer); }; }, []);
   const accounts = view.accounts, enabled = accounts.filter(a => a.config?.enabled && !a.config.paused && a.connected);
   const generationTarget = enabled.reduce((n,a) => n + (a.recommendation?.generation ?? 0),0), publishingTarget = enabled.reduce((n,a) => n + (a.recommendation?.publishing ?? 0),0);
   const sum = (key: "produced" | "ready" | "published" | "waiting" | "failed") => accounts.reduce((n,a) => n + Number(a[key]),0);

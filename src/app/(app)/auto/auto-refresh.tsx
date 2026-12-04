@@ -11,7 +11,7 @@ export function AutoRefresh() {
     const refresh = () => {
       if (document.visibilityState === "visible") router.refresh();
     };
-    const timer = window.setInterval(refresh, 12_000);
+    const timer = window.setInterval(refresh, 60_000); // 4 Dec: slower polling keeps Vercel Hobby inside its free quota.
     document.addEventListener("visibilitychange", refresh);
     return () => {
       window.clearInterval(timer);

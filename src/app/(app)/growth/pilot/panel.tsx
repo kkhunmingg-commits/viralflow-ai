@@ -8,7 +8,7 @@ const value=(n:number|null|undefined,digits=0)=>n===null||n===undefined?"UNKNOWN
 const actions:Record<string,string>={COLD_START:"เริ่มเรียนรู้",OBSERVE:"เก็บข้อมูล",INCREASE:"เพิ่มทีละน้อย",MAINTAIN:"รักษาจังหวะ",REDUCE:"ลดความถี่",PAUSE:"พักโพสต์",OWNER_REVIEW:"ต้องตรวจบัญชี"};
 export function GrowthPilotDashboard({initial}:{initial:GrowthPilotView}){
  const [view,setView]=useState(initial),[confirmed,setConfirmed]=useState(false),[message,setMessage]=useState(""),[pending,start]=useTransition();
- useEffect(()=>{let alive=true;const timer=setInterval(()=>{if(document.visibilityState!=="visible")return;start(async()=>{try{const next=await refreshGrowthPilotAction();if(alive)setView(next);}catch{if(alive)setMessage("อัปเดตไม่ได้ กำลังรอข้อมูล");}});},20000);return()=>{alive=false;clearInterval(timer);};},[]);
+ useEffect(()=>{let alive=true;const timer=setInterval(()=>{if(document.visibilityState!=="visible")return;start(async()=>{try{const next=await refreshGrowthPilotAction();if(alive)setView(next);}catch{if(alive)setMessage("อัปเดตไม่ได้ กำลังรอข้อมูล");}});},60000);return()=>{alive=false;clearInterval(timer);};},[]);
  function run(task:()=>Promise<GrowthPilotView>){setMessage("");start(async()=>{try{setView(await task());}catch{setMessage("ทำรายการไม่ได้ ตรวจสิทธิ์บัญชีและข้อมูลที่กรอก");}});}
  const d=view.decision,m=d?.metrics;
  return <div className="ma-dashboard gp-dashboard"><header className="ma-heading"><div><p>VIRAL FLOW AI</p><h1>ค่อย ๆ ปั้นช่อง ในจังหวะของคุณ</h1><span>เรียนรู้จากผลลัพธ์จริง • ทุกแผนมีเหตุผล</span></div><Link href="/auto">กลับหน้าหลัก</Link></header>

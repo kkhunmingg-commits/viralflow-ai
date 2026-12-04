@@ -54,7 +54,7 @@ export function LitePresenterPicker({ catalog, selected, voice, thumbnails, disa
 }
 
 type Run = <T>(operation: (client: LocalLiveClient, signal: AbortSignal) => Promise<T>) => Promise<T>;
-const POLL_MS = 15000;
+const POLL_MS = 60000;
 
 /**
  * "สร้างพิธีกรจากรูปของฉัน": turn a photo the owner already saved (with likeness consent) in the

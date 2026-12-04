@@ -35,9 +35,9 @@ export function LiveClipProgressPanel({ accountId, initial }: { accountId: strin
           if (changed.length) router.refresh();
         } catch { if (!cancelled) setStale(true); }
       }
-      if (!cancelled) timer = setTimeout(poll, busy ? 4000 : 20000);
+      if (!cancelled) timer = setTimeout(poll, busy ? 15000 : 60000);
     }
-    timer = setTimeout(poll, busy ? 4000 : 20000);
+    timer = setTimeout(poll, busy ? 15000 : 60000);
     const onVisible = () => { if (document.visibilityState === "visible") { clearTimeout(timer); void poll(); } };
     document.addEventListener("visibilitychange", onVisible);
     return () => { cancelled = true; clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); };
