@@ -237,3 +237,26 @@ describe("no AI corner label (18 Nov)", () => {
     expect(ass).toContain("พิกัดในเม้นเลย");
   });
 });
+
+describe("affiliate auto lengths (9 Dec)", () => {
+  const input = { platform: "TIKTOK" as const, link: "https://shop.tiktok.com/x", title: "กระเป๋าสะพายข้าง ผ้าไนลอน กันน้ำ", imageCount: 1,
+    facts: ["ผ้าไนลอนกันน้ำ", "มีช่องซิปด้านหน้า", "สายปรับความยาวได้", "น้ำหนักเบา"] };
+  it("plans Meta AI clips as 10-second takes, up to 6 scenes for 60 s", () => {
+    const script = writeProductClip({ ...input, lengthSeconds: 60, shotSeconds: 10 });
+    expect(script.shots).toHaveLength(6);
+    expect(script.shotSeconds).toBe(10);
+    expect(script.shots[0].prompt).toContain("10 seconds");
+    expect(script.shots[1].prompt).toContain("second 9");
+  });
+  it("keeps Google Flow at 8-second takes (40 s = 5 scenes)", () => {
+    const script = writeProductClip({ ...input, lengthSeconds: 40 });
+    expect(script.shots).toHaveLength(5);
+    expect(script.shots[0].prompt).toContain("8 seconds");
+    expect(writeProductClip({ ...input, lengthSeconds: 40, shotSeconds: 10 }).shots).toHaveLength(4);
+  });
+  it("gives every middle scene its own topic", () => {
+    const script = writeProductClip({ ...input, lengthSeconds: 60, shotSeconds: 10 });
+    const middle = script.shots.slice(1, -1).map(s => s.narration);
+    expect(new Set(middle).size).toBe(middle.length);
+  });
+});

@@ -4,7 +4,10 @@ export interface NavigationEntry extends NavigationItem { also?: readonly string
 
 /** Clip studios: one sidebar entry, switched with tabs inside the page. */
 /** 16 Nov owner: the AI girl replaces the old warm-up clips on the clip page; product-link clips and drama keep their own pages. */
+/** 9 Dec (Lucky): the one-button affiliate flow (find commission products → clips → library → post) comes first. */
+export const AFFILIATE_HREF = "/product-clips/affiliate";
 export const clipStudioTabs: readonly NavigationItem[] = [
+  { href: AFFILIATE_HREF, label: "Affiliate ออโต้", short: "★" },
   { href: "/post", label: "คลิปสาว AI", short: "💃" },
   { href: "/product-clips", label: "คลิปสินค้า Shopee/Lazada", short: "🛒" },
   { href: "/product-clips/tiktok", label: "สินค้าขายดี TikTok", short: "♪" },
@@ -15,8 +18,9 @@ export const navigationGroups: ReadonlyArray<{ label: string; items: readonly Na
   {
     label: "งานประจำวัน",
     items: [
+      { href: AFFILIATE_HREF, label: "Affiliate ออโต้", short: "★" },
       { href: "/auto", label: "หน้าหลัก", short: "⌂" },
-      { href: "/post", label: "สร้างคลิป", short: "▶", also: [...clipStudioTabs.map(tab => tab.href), "/girl"] },
+      { href: "/post", label: "สร้างคลิป", short: "▶", also: [...clipStudioTabs.filter(tab => tab.href !== AFFILIATE_HREF).map(tab => tab.href), "/girl"] },
       { href: "/ai-live", label: "AI LIVE", short: "●" },
     ],
   },
@@ -37,7 +41,10 @@ export const primaryNavigation = navigation;
 const onPage = (pathname: string, href: string) => pathname === href || pathname.startsWith(href + "/");
 
 /** Whether a sidebar/tab-bar entry is the current page (its in-page tabs included). */
-export const isNavActive = (pathname: string, item: NavigationEntry) =>
-  [item.href, ...(item.also ?? [])].some(href => onPage(pathname, href))
-  // A nested entry (AI LIVE Lite under AI LIVE) owns its own pages.
-  && !navigation.some(other => other !== item && other.href.startsWith(item.href + "/") && onPage(pathname, other.href));
+export function isNavActive(pathname: string, item: NavigationEntry) {
+  const matched = [item.href, ...(item.also ?? [])].filter(href => onPage(pathname, href));
+  if (!matched.length) return false;
+  // A more specific entry owns its own pages (AI LIVE Lite under AI LIVE, Affiliate ออโต้ under the clip pages).
+  const best = Math.max(...matched.map(href => href.length));
+  return !navigation.some(other => other !== item && onPage(pathname, other.href) && other.href.length > best);
+}

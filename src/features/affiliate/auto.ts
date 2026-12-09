@@ -1,0 +1,50 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { chooseBest, type BestPick } from "@/features/tiktok-shop/best-picks";
+import { sellableShowcase } from "@/features/tiktok-shop/catalog";
+import { factsFromTitle } from "@/features/tiktok-shop/items";
+import { createProductClip } from "@/features/product-links/service";
+import { scenesFor, type ClipLength, type ShotSeconds } from "@/features/product-links/script";
+
+/**
+ * 9 Dec (Lucky): the one-button affiliate flow. "เริ่ม" ranks the products that pay the owner a commission (TikTok Shop
+ * showcase, read by the extension) from the best down, and queues a clip for the best ones that have no clip yet.
+ * Ranking is the live's "smart" ranking (real discount, repeat-purchase type, price, units sold, rating, balanced
+ * commission), one product per shop.
+ */
+export const RANK_SIZE = 30;
+export const MAX_PER_RUN = 10;
+/** A product whose clip ended like this may get a new clip. */
+const RETRY_STATUSES = new Set(["FAILED", "REJECTED"]);
+
+export interface RankedProduct extends BestPick { rank: number; clipStatus: string | null }
+
+export async function affiliateRanking(admin: SupabaseClient, owner: string): Promise<RankedProduct[]> {
+  const products = await sellableShowcase(admin, owner);
+  const picks = chooseBest(products, RANK_SIZE, "smart");
+  const clipIds = picks.map(p => p.product.clip_id).filter((v): v is string => !!v);
+  const clips = clipIds.length ? await admin.from("product_link_clips").select("id,status").eq("owner_id", owner).in("id", clipIds) : { data: [] };
+  const status = new Map(((clips.data ?? []) as Array<{ id: string; status: string }>).map(c => [c.id, c.status]));
+  return picks.map((p, i) => ({ ...p, rank: i + 1, clipStatus: p.product.clip_id ? status.get(p.product.clip_id) ?? null : null }));
+}
+
+export const needsClip = (p: RankedProduct) => !p.clipStatus || RETRY_STATUSES.has(p.clipStatus);
+
+/** Queues clips for the best-ranked products without one, from rank 1 down. */
+export async function startAffiliateRun(admin: SupabaseClient, owner: string,
+  input: { tiktokAccountId: string; count: number; lengthSeconds: ClipLength; shotSeconds: ShotSeconds }, now = new Date()) {
+  const ranking = await affiliateRanking(admin, owner);
+  const todo = ranking.filter(needsClip).slice(0, Math.max(1, Math.min(MAX_PER_RUN, input.count)));
+  let made = 0; const failed: string[] = []; const titles: string[] = [];
+  for (const pick of todo) {
+    const p = pick.product;
+    try {
+      const clip = await createProductClip(admin, owner, { tiktokAccountId: input.tiktokAccountId, platform: "TIKTOK", source: "TIKTOK_SHOP", link: p.product_url,
+        productUrl: p.product_url, externalId: p.product_id, title: p.title, facts: factsFromTitle(p.title, 6), lengthSeconds: input.lengthSeconds,
+        shotSeconds: input.shotSeconds, imageUrls: p.image_url ? [p.image_url] : [], uploads: [] }, now);
+      await admin.from("tiktok_shop_products").update({ clip_id: clip.id, updated_at: now.toISOString() }).eq("owner_id", owner).eq("id", p.id);
+      made++; titles.push(`#${pick.rank} ${p.title.slice(0, 30)}`);
+    } catch { failed.push(`#${pick.rank} ${p.title.slice(0, 30)}`); }
+  }
+  return { ranked: ranking.length, made, failed, titles, scenes: scenesFor(input.lengthSeconds, input.shotSeconds) };
+}

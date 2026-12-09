@@ -13,8 +13,24 @@ import { PLATFORM_LABEL, type ProductPlatform } from "./link";
  * used as reference change from take to take, so the product is seen from different sides.
  */
 export const PRODUCT_SCRIPT_VERSION = "product-link-script-v3";
-export const CLIP_LENGTHS = [8, 16, 24, 32, 40] as const;
+/**
+ * 9 Dec (Lucky): Google Flow makes 8-second takes (1–5 takes: 8–40 s); Meta AI makes 10-second takes (1–6 takes: 10–60 s).
+ * A clip's length is its takes × the take length of the maker it was planned for.
+ */
+export const SHOT_SECONDS = { GOOGLE: 8, META: 10 } as const;
+export type ShotSeconds = typeof SHOT_SECONDS[keyof typeof SHOT_SECONDS];
+export const MAX_SCENES: Record<ShotSeconds, number> = { 8: 5, 10: 6 };
+export const GOOGLE_LENGTHS = [8, 16, 24, 32, 40] as const;
+export const META_LENGTHS = [10, 20, 30, 40, 50, 60] as const;
+export const CLIP_LENGTHS = [8, 10, 16, 20, 24, 30, 32, 40, 50, 60] as const;
 export type ClipLength = typeof CLIP_LENGTHS[number];
+/** The lengths a maker can make, longest last. */
+export const lengthsFor = (shotSeconds: ShotSeconds): readonly ClipLength[] => shotSeconds === 10 ? META_LENGTHS : GOOGLE_LENGTHS;
+/** How many takes a clip of this length has; a length that is not a whole number of takes falls back to 8-second takes. */
+export function scenesFor(lengthSeconds: number, shotSeconds: ShotSeconds = 8) {
+  const seconds = lengthSeconds % shotSeconds === 0 ? shotSeconds : 8;
+  return Math.max(1, Math.min(MAX_SCENES[seconds as ShotSeconds] ?? 5, Math.round(lengthSeconds / seconds)));
+}
 export type ShotRole = "HERO" | "HOOK" | "DETAIL" | "IN_USE" | "OVERVIEW" | "CLOSE" | "PRESENTER" | "LIFESTYLE" | "PRESENTER_CLOSE";
 
 export interface ProductShot {
@@ -27,7 +43,10 @@ export interface ProductShot {
 }
 export interface DroppedFact { text: string; reason: string }
 export interface ProductClipScript {
-  version: string; lengthSeconds: ClipLength; family: CategoryFamily; setId: string; setTh: string;
+  version: string; lengthSeconds: ClipLength;
+  /** Seconds per take: 8 (Google Flow) or 10 (Meta AI). Older scripts have none: 8. */
+  shotSeconds?: ShotSeconds;
+  family: CategoryFamily; setId: string; setTh: string;
   shortName: string; facts: string[]; dropped: DroppedFact[]; shots: ProductShot[];
   /** Caption for Facebook / Instagram / YouTube description (product link included). */
   caption: string; hashtags: string[];
@@ -41,6 +60,8 @@ export interface ProductClipScript {
 }
 export interface ScriptInput {
   platform: ProductPlatform; link: string; title: string; facts: string[]; imageCount: number; lengthSeconds: ClipLength;
+  /** Seconds per take of the clip maker (8 = Google Flow, 10 = Meta AI); default 8. */
+  shotSeconds?: ShotSeconds;
   /** Picks among equally good sets/hooks, so two clips of one product do not look the same. */
   variant?: number;
   /** For the seasonal / payday shopping moment (Bangkok date). */
@@ -56,13 +77,16 @@ const ROLE_TH: Record<ShotRole, string> = { HERO: "โชว์สินค้�
  * cut feels like an edited advert instead of one table seen five times. Supplements stay hands only (a person
  * holding a supplement and talking reads as a testimonial).
  */
-export const ROLES: Record<ClipLength, ShotRole[]> = {
-  8: ["PRESENTER"], 16: ["PRESENTER", "DETAIL"], 24: ["PRESENTER", "DETAIL", "LIFESTYLE"], 32: ["PRESENTER", "DETAIL", "LIFESTYLE", "PRESENTER_CLOSE"],
-  40: ["PRESENTER", "DETAIL", "LIFESTYLE", "IN_USE", "PRESENTER_CLOSE"],
+/** Keyed by the number of takes (1–6). 9 Dec (Lucky): every take has its own topic (hook, detail, daily use, use, other side, close). */
+export const ROLES: Record<number, ShotRole[]> = {
+  1: ["PRESENTER"], 2: ["PRESENTER", "DETAIL"], 3: ["PRESENTER", "DETAIL", "LIFESTYLE"], 4: ["PRESENTER", "DETAIL", "LIFESTYLE", "PRESENTER_CLOSE"],
+  5: ["PRESENTER", "DETAIL", "LIFESTYLE", "IN_USE", "PRESENTER_CLOSE"],
+  6: ["PRESENTER", "DETAIL", "LIFESTYLE", "IN_USE", "OVERVIEW", "PRESENTER_CLOSE"],
 };
 /** The hands-only plan (supplements, or a variant without a person). */
-export const HANDS_ROLES: Record<ClipLength, ShotRole[]> = {
-  8: ["HERO"], 16: ["HOOK", "CLOSE"], 24: ["HOOK", "DETAIL", "CLOSE"], 32: ["HOOK", "DETAIL", "IN_USE", "CLOSE"], 40: ["HOOK", "DETAIL", "IN_USE", "OVERVIEW", "CLOSE"],
+export const HANDS_ROLES: Record<number, ShotRole[]> = {
+  1: ["HERO"], 2: ["HOOK", "CLOSE"], 3: ["HOOK", "DETAIL", "CLOSE"], 4: ["HOOK", "DETAIL", "IN_USE", "CLOSE"], 5: ["HOOK", "DETAIL", "IN_USE", "OVERVIEW", "CLOSE"],
+  6: ["HOOK", "HERO", "DETAIL", "IN_USE", "OVERVIEW", "CLOSE"],
 };
 const PERSON_ROLES: ShotRole[] = ["PRESENTER", "LIFESTYLE", "PRESENTER_CLOSE"];
 
@@ -233,9 +257,15 @@ export const ctaFor = (platform: ProductPlatform, narration: string) =>
   platform === "TIKTOK" ? TIKTOK_CTA.reduce((text, [from, to]) => text.replace(from, to), narration) : narration;
 
 /** The Thai line spoken in each take, from the product name and the kept facts only. */
-export function narrationFor(role: ShotRole, name: string, facts: string[], seed: number, family: CategoryFamily, total = 1, trendHook?: string) {
+export function narrationFor(role: ShotRole, name: string, facts: string[], seed: number, family: CategoryFamily, total = 1, trendHook?: string, slot?: number) {
   // Supplements: the name and the link only. A spoken benefit is a health claim on every platform.
   const usable = family === "HEALTH_SUPPLEMENT" ? [] : facts;
+  // 9 Dec (Lucky: a different topic in every scene): the takes between the opening and the close each get the next fact.
+  if (slot !== undefined && MIDDLE_ROLES.includes(role) && total > 2) {
+    const fact = usable[slot];
+    if (fact) return shorten(role === "HERO" ? `${name} ${fact}` : fact, 50);
+    return shorten(FALLBACK[role] ?? "ดูกันชัด ๆ อีกมุม", 50);
+  }
   const hook = trendHook || pick(HOOKS, seed).replace("{n}", name);
   switch (role) {
     case "PRESENTER": if (total > 1) return shorten(hook, 64);
@@ -252,24 +282,29 @@ export function narrationFor(role: ShotRole, name: string, facts: string[], seed
   }
 }
 
+const MIDDLE_ROLES: ShotRole[] = ["HERO", "DETAIL", "IN_USE", "LIFESTYLE", "OVERVIEW"];
+const FALLBACK: Partial<Record<ShotRole, string>> = { HERO: "ตัวจริงหน้าตาแบบนี้เลย", DETAIL: "ดูรายละเอียดตรงนี้กันชัด ๆ", IN_USE: "มุมนี้ให้เห็นทรงกับขนาดชัด ๆ",
+  LIFESTYLE: "ใช้จริงทุกวัน หยิบง่าย ใช้ง่าย", OVERVIEW: "อีกมุม ให้เห็นทรงเต็ม ๆ" };
+
 export function shotPrompt(input: { title: string; style: SetStyle; role: ShotRole; position: number; total: number; narration: string; trend?: TrendFormat; setTouch?: string;
-  presenter?: string; pose?: string; nextRole?: ShotRole }) {
+  presenter?: string; pose?: string; nextRole?: ShotRole; shotSeconds?: ShotSeconds }) {
+  const take = input.shotSeconds ?? 8, speechEnd = take - 2, cutAt = take - 1;
   const shot = ROLE_SHOT[input.role], s = input.style, first = input.position === 0, last = input.position === input.total - 1;
   const person = PERSON_ROLES.includes(input.role) && input.presenter;
   return [
-    `Use the attached reference image as the exact product (${input.title}). The reference may be a shop banner: take only the product from it and ignore its background, badges, colour swatches and any words printed around the product. Show only this product itself: leave out anything else in the reference photo (spatula, spoon, brush, puff, box, cable or other bundled extra). The video never shows the reference photo itself: the very first frame is already the real set in motion. Photoreal vertical 9:16 video, 8 seconds, one continuous take.`,
+    `Use the attached reference image as the exact product (${input.title}). The reference may be a shop banner: take only the product from it and ignore its background, badges, colour swatches and any words printed around the product. Show only this product itself: leave out anything else in the reference photo (spatula, spoon, brush, puff, box, cable or other bundled extra). The video never shows the reference photo itself: the very first frame is already the real set in motion. Photoreal vertical 9:16 video, ${take} seconds, one continuous take.`,
     // The first second decides whether people keep watching: open on the format's scroll-stopping beat, already in motion.
     ...(first && input.trend && !person ? [`OPENING (first second, made to stop the scroll on Reels/Shorts/TikTok): ${input.trend.opening}. Never start on a still frame.`] : []),
     ...(first && person ? ["OPENING (first second, made to stop the scroll): the presenter is already talking straight into the lens with eye contact and lively expression, product coming up beside the face. Never start on a still frame."] : []),
     ...(last && input.total > 1 ? ["LOOP: the final frame mirrors the composition of the advert's first frame, so the clip loops seamlessly when it replays."] : []),
-    ...(input.total > 1 ? [`ADVERT EDIT: this is shot ${input.position + 1} of ${input.total} of one fast, smoothly edited product advert. Each shot is a clearly different camera set-up (shot size and angle change at every cut: selfie medium close-up, macro of the hands, lifestyle wide), while the place, light, palette${input.presenter ? ", the presenter" : ""} and the same hands stay the same, so the cuts feel like one shoot of one person. Motion carries across the cut: START: ${shot.start}. END: ${shot.end}${input.nextRole && !last ? `, still in gentle motion so the cut to the next shot flows` : ""}. Speech is finished by second 6, because the edit cuts each shot at about second 7.`] : []),
+    ...(input.total > 1 ? [`ADVERT EDIT: this is shot ${input.position + 1} of ${input.total} of one fast, smoothly edited product advert. Each shot is a clearly different camera set-up (shot size and angle change at every cut: selfie medium close-up, macro of the hands, lifestyle wide), while the place, light, palette${input.presenter ? ", the presenter" : ""} and the same hands stay the same, so the cuts feel like one shoot of one person. Motion carries across the cut: START: ${shot.start}. END: ${shot.end}${input.nextRole && !last ? `, still in gentle motion so the cut to the next shot flows` : ""}. Speech is finished by second ${speechEnd}, because the edit cuts each shot at about second ${cutAt}.`] : []),
     ...(person ? [`PRESENTER (identical in every shot): ${input.presenter}. A real person filmed on a phone: natural skin texture, real expressions, relaxed and genuine like a friend recommending something, not a model posing.`] : []),
     `SET: ${s.set}; props: ${s.props}${input.setTouch ? `; ${input.setTouch}` : ""}. Styled like a premium product advert, uncluttered.`,
     `SHOT: ${shot.framing}${input.role === "LIFESTYLE" ? "; a lived-in corner of the same home, real and tidy" : ""}.`,
     `ACTION: ${input.role === "LIFESTYLE" && input.pose ? `the presenter is ${input.pose}` : person ? `${ACTIONS[shot.action].en.replace(/^a hand|^two hands|^one hand/i, "the presenter's hand")}` : ACTIONS[shot.action].en}.${person ? "" : ` Hands: ${s.hands}.`}`,
     `CONTINUITY: the same pair of hands in every take — natural skin, short clean bare nails, no nail polish, no rings or jewellery. There is exactly one product, the same single object from the moment it is in frame to the last frame; it never appears, multiplies or changes on its own. The set and props stay fixed for the whole take.${person ? " The presenter's face, hair and clothes never change." : ""}`,
     `CAMERA: ${first && input.trend && !person ? input.trend.camera : shot.camera}. Shallow depth of field, product always in sharp focus. The camera is never perfectly static: a slow, smooth, motivated move the whole take.`,
-    `TIMING: ${shot.timing}.`,
+    `TIMING: ${take === 8 ? shot.timing : shot.timing.replace("to second 8", `to second ${take}`).replace("by second 6", `by second ${speechEnd}`)}.`,
     `LIGHT & COLOUR: ${s.lighting}; palette ${s.palette}; mood ${s.mood}. The same light and colour grade as every other shot of this advert.`,
     "PRODUCT FIDELITY: keep the product identical to the reference — same shape, proportions, colours, logo and every printed word; any display shows exactly the same characters as the reference and stays perfectly still.",
     person && input.role !== "LIFESTYLE"
@@ -290,12 +325,15 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   // Supplements stay hands only; every other family gets the presenter plan, and one variant in four keeps the
   // hands-only look so a product's remakes do not all look alike.
   const handsOnly = family === "HEALTH_SUPPLEMENT" || (input.variant ?? 0) % 4 === 3;
-  const roles = (handsOnly ? HANDS_ROLES : ROLES)[input.lengthSeconds];
+  const shotSeconds: ShotSeconds = input.shotSeconds === 10 && input.lengthSeconds % 10 === 0 ? 10 : 8;
+  const roles = (handsOnly ? HANDS_ROLES : ROLES)[scenesFor(input.lengthSeconds, shotSeconds)];
+  let slot = 0;
   const presenter = handsOnly ? undefined : pick(PRESENTERS, seed >> 2), pose = pick(LIFESTYLE_POSES, seed >> 4);
   const trend = pickTrend(input.title, family, name, kept, seed);
   const moment = shoppingMoment(input.now ?? new Date());
   const shots: ProductShot[] = roles.map((role, position) => {
-    const narration = ctaFor(input.platform, narrationFor(role, name, kept, seed, family, roles.length, trend.spoken));
+    const middle = roles.length > 2 && MIDDLE_ROLES.includes(role);
+    const narration = ctaFor(input.platform, narrationFor(role, name, kept, seed, family, roles.length, trend.spoken, middle ? slot++ : undefined));
     const shot = ROLE_SHOT[role];
     // The watch family shows the product worn for the use-angle take; the face is never shown.
     const action: HandAction = role === "IN_USE" && family === "WATCH_ACCESSORY" ? "WRIST_GLANCE" : shot.action;
@@ -303,7 +341,7 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
       // One photo for every take (10 Nov: a different listing photo per take showed a puff, a pink case, a white case).
       imageIndex: 0,
       prompt: shotPrompt({ title: mainProductTitle(input.title).slice(0, 200), style, role, position, total: roles.length, narration, trend: trend.format, setTouch: moment?.setTouch || undefined,
-        presenter, pose, nextRole: roles[position + 1] }) };
+        presenter, pose, nextRole: roles[position + 1], shotSeconds }) };
   });
   const store = PLATFORM_LABEL[input.platform], tiktok = input.platform === "TIKTOK", tag = store.replace(/\s+/g, "");
   const hashtags = [...new Set([`#${tag}`, "#ป้ายยา", FAMILY_TAG[family], ...(moment ? [moment.hashtag] : []),
@@ -331,7 +369,7 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   const claims = claimIssues(spoken, "GENERATIVE", [input.title, ...kept]);
   const issues = [...truth.issues.map(i => `${i.code}: ${i.message}`), ...claims.map(c => `${c.code}: ${c.text}`)];
   const status = truth.status === "REJECT" ? "REJECT" : truth.status === "REVIEW" || claims.length ? "REVIEW" : "PASS";
-  return { version: PRODUCT_SCRIPT_VERSION, lengthSeconds: input.lengthSeconds, family, setId: style.id, setTh: style.nameTh, shortName: name, facts: kept, dropped,
+  return { version: PRODUCT_SCRIPT_VERSION, lengthSeconds: input.lengthSeconds, shotSeconds, family, setId: style.id, setTh: style.nameTh, shortName: name, facts: kept, dropped,
     shots, caption, hashtags, comment, youtubeTitle, compliance: { status, issues }, disclosure,
     format: trend.format.format, formatTh: trend.format.nameTh, hookText: trend.hookText, moment: moment?.key ?? null };
 }

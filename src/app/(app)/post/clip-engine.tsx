@@ -8,7 +8,7 @@ import { clipEngineAction } from "./clip-engine-actions";
  * 9 Dec (Lucky): which tool makes every queued clip (ads, drama shots, presenter takes, AI-girl clips).
  * Meta AI runs in the owner's own Chrome through the ViralFlow extension; it needs no PC worker and no credits.
  */
-export async function ClipEngineChoice({ owner, back }: { owner: string; back: "/post" | "/product-clips" | "/drama" | "/ai-live" }) {
+export async function ClipEngineChoice({ owner, back }: { owner: string; back: "/post" | "/product-clips" | "/drama" | "/ai-live" | "/product-clips/affiliate" }) {
   const { engine, metaLogin } = await clipEngine(createAdminClient(), owner).catch(() => ({ engine: "GOOGLE" as const, metaLogin: null }));
   const meta = engine !== "GOOGLE";
   return <section className="manual-panel clip-engine" aria-labelledby="clip-engine-title">

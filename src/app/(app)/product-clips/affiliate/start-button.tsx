@@ -1,0 +1,41 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+const FLAG = "vf-affiliate-start";
+/** A showcase read older than this is read again before ranking. */
+const STALE_MS = 6 * 3600_000;
+
+/**
+ * 9 Dec (Lucky: press Start and it runs): the big "เริ่ม" button. With the ViralFlow extension in this Chrome and an old
+ * showcase read, it first has the extension read the TikTok showcase (commissions, stock; the extension reloads the page
+ * when it is done), then submits the ranking + clip queue form by itself. Without the extension it ranks what is saved.
+ */
+export function StartButton({ formId, lastPull }: { formId: string; lastPull: string | null }) {
+  const [busy, setBusy] = useState(false);
+  const started = useRef(false);
+  const submit = () => (document.getElementById(formId) as HTMLFormElement | null)?.requestSubmit();
+  // Back from the showcase read (the extension reloaded the page): rank and queue now.
+  useEffect(() => {
+    if (started.current || sessionStorage.getItem(FLAG) !== "1") return;
+    started.current = true;
+    sessionStorage.removeItem(FLAG);
+    const form = document.getElementById(formId) as HTMLFormElement | null;
+    if (form) { form.requestSubmit(); queueMicrotask(() => setBusy(true)); }
+  }, [formId]);
+  const start = () => {
+    setBusy(true);
+    const extension = document.documentElement.dataset.vfExtension === "1";
+    const showcase = document.getElementById("vf-tt-showcase") as HTMLButtonElement | null;
+    const stale = !lastPull || Date.now() - Date.parse(lastPull) > STALE_MS;
+    if (extension && showcase && !showcase.disabled && stale) {
+      sessionStorage.setItem(FLAG, "1");
+      showcase.click();
+      return;
+    }
+    submit();
+  };
+  return <button type="button" className="manual-primary aff-start" onClick={start} disabled={busy}>
+    {busy ? "กำลังทำงาน… (อ่านโชว์เคสประมาณ 3 นาที อย่าปิดหน้านี้)" : "▶ เริ่ม"}
+  </button>;
+}

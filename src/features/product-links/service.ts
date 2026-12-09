@@ -10,7 +10,7 @@ import { PLATFORM_LABEL, productIdFromUrl, type ProductPlatform } from "./link";
 import type { ProductCapture } from "./capture";
 import { detailsFromBrowser, LOOKUP_MAX_ATTEMPTS, lookupErrorLabel, type LookupResult, type LookupState } from "./browser-lookup";
 import { factCandidates } from "./source";
-import { writeProductClip, type ClipLength, type ProductClipScript } from "./script";
+import { writeProductClip, type ClipLength, type ProductClipScript, type ShotSeconds } from "./script";
 import { buildProductSubtitles } from "./subtitles";
 
 const BUCKET = "video-assets";
@@ -79,6 +79,8 @@ async function saveImages(admin: SupabaseClient, owner: string, jobId: string, i
 export interface NewProductClip {
   tiktokAccountId: string; platform: ProductPlatform; source: "MANUAL_LINK" | "AFFILIATE_API" | "TIKTOK_SHOP"; link: string; productUrl: string | null; externalId: string | null;
   title: string; facts: string[]; lengthSeconds: ClipLength;
+  /** 8 = Google Flow takes, 10 = Meta AI takes (9 Dec). Default: 8 when the length allows it. */
+  shotSeconds?: ShotSeconds;
   /** Listing photo URLs chosen by the owner (marketplace hosts only) and/or photos uploaded from the computer. */
   imageUrls: string[]; uploads: Uint8Array[];
   /** A remake reuses the photos already saved. */
@@ -95,7 +97,7 @@ async function prepare(admin: SupabaseClient, owner: string, id: string, input: 
   }
   if (!paths.length) throw new Error("NO_USABLE_IMAGE");
   const script = writeProductClip({ platform: input.platform, link: input.link, title: input.title, facts: input.facts, imageCount: paths.length,
-    lengthSeconds: input.lengthSeconds, variant: input.variant });
+    lengthSeconds: input.lengthSeconds, variant: input.variant, shotSeconds: input.shotSeconds ?? (input.lengthSeconds % 8 === 0 ? 8 : 10) });
   if (script.compliance.status === "REJECT") throw new Error("SCRIPT_REJECTED");
   return { paths, script };
 }
@@ -357,7 +359,8 @@ async function assemble(admin: SupabaseClient, owner: string, job: ProductClipJo
       inputs.push({ bytes: new Uint8Array(await file.data.arrayBuffer()), durationSeconds: Number(shot.duration_seconds ?? 8), subtitle: job.script.shots[i]?.narration ?? "",
         trimStartSeconds: SHOT_TRIM_START,
         // 17 Nov: every take but the last is cut at 7 s (speech ends by 6 s), so the edit keeps moving.
-        ...(i < shots.length - 1 && !/-v[12]$/.test(job.script.version) ? { maxSeconds: SHOT_CUT_AT } : {}) });
+        // 9 Dec: Meta AI takes are 10 s: cut at 9 s.
+        ...(i < shots.length - 1 && !/-v[12]$/.test(job.script.version) ? { maxSeconds: (job.script.shotSeconds ?? 8) - (8 - SHOT_CUT_AT) } : {}) });
     }
     const { assembleEpisode } = await import("@/features/drama/media");
     const video = await assembleEpisode({ shots: inputs, transitionSeconds: SHOT_DISSOLVE, ass: durations => buildProductSubtitles({ lines: [], durations,
@@ -509,7 +512,7 @@ export async function remakeProductClip(admin: SupabaseClient, owner: string, id
     }
   }
   const created = await createProductClip(admin, owner, { tiktokAccountId: job.tiktok_account_id, platform: job.platform, source: job.source === "AFFILIATE_API" ? "AFFILIATE_API" : "MANUAL_LINK",
-    link: job.link, productUrl: job.product_url, externalId: job.external_id, title: job.title, facts: job.facts, lengthSeconds: job.length_seconds,
+    link: job.link, productUrl: job.product_url, externalId: job.external_id, title: job.title, facts: job.facts, lengthSeconds: job.length_seconds, shotSeconds: job.script.shotSeconds,
     imageUrls: [], uploads: [], imagePaths: job.image_paths, variant: Date.parse(job.created_at) % 97 + 1 }, now);
   if (job.status === "FAILED") await discardFiles(admin, owner, job, true);
   return created;

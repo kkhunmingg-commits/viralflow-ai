@@ -9,7 +9,7 @@ import { CLIP_ENGINES, clipEngineLabels } from "@/features/flow-farm/meta-ai-con
 import { setClipEngine, setMetaLogin } from "@/features/flow-farm/meta-ai";
 
 /** Pages that show the clip-maker choice; the form says which one to go back to. */
-const BACK = ["/post", "/product-clips", "/drama", "/ai-live"] as const;
+const BACK = ["/post", "/product-clips", "/drama", "/ai-live", "/product-clips/affiliate"] as const;
 const schema = z.object({ engine: z.enum(CLIP_ENGINES).optional(), retry: z.literal("1").optional(), back: z.enum(BACK).default("/post") });
 
 /** 9 Dec (Lucky): pick the clip maker (Google Flow, Meta AI or both), or let Meta AI try again after signing in. */
