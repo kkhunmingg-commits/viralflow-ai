@@ -1,4 +1,4 @@
-param([string]$PortalUrl = 'https://viralflow-ai-blond.vercel.app')
+param([string]$PortalUrl = 'https://viralflow-ai-ivory.vercel.app')
 . (Join-Path $PSScriptRoot 'enter-drive-d.ps1')
 $portal = [uri]$PortalUrl
 $loopbackHttp = $portal.Scheme -eq 'http' -and $portal.Host -in @('localhost','127.0.0.1')

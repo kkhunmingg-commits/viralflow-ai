@@ -7,11 +7,11 @@ This release changes public website content, documentation and exact public-rout
 | Field | Value |
 | --- | --- |
 | Registered app / website name | Viral Flow AI |
-| Website URL | https://viralflow-ai-blond.vercel.app/ |
-| Privacy Policy URL | https://viralflow-ai-blond.vercel.app/privacy |
-| Terms of Service URL | https://viralflow-ai-blond.vercel.app/terms |
-| Web OAuth Redirect URI (keep as-is) | https://viralflow-ai-blond.vercel.app/auth/tiktok/callback |
-| Public reviewer instructions | https://viralflow-ai-blond.vercel.app/review-guide |
+| Website URL | https://viralflow-ai-ivory.vercel.app/ |
+| Privacy Policy URL | https://viralflow-ai-ivory.vercel.app/privacy |
+| Terms of Service URL | https://viralflow-ai-ivory.vercel.app/terms |
+| Web OAuth Redirect URI (keep as-is) | https://viralflow-ai-ivory.vercel.app/auth/tiktok/callback |
+| Public reviewer instructions | https://viralflow-ai-ivory.vercel.app/review-guide |
 
 - Confirm ownership for the website and legal URLs in **URL properties**. The existing verification file is retained unchanged and is explicitly public; compare its content with the Portal challenge before clicking Verify. Serving the file successfully is not proof that TikTok has verified ownership.
 - Keep existing Login Kit / Content Posting API and existing `user.info.basic` / `video.publish` integration unchanged. Review the Portal's selected products/scopes for consistency; do not add draft upload or TikTok LIVE to this website submission.

@@ -23,7 +23,7 @@ Initial cache configuration used `npm_config_*` plus XDG cache variables. pnpm 1
 
 ## Real pilot status
 
-Owner supplied the existing portal `https://viralflow-ai-blond.vercel.app`. No `.env.local`, real product handoff, calibrated selectors or real MP4 was present locally at restoration. Connected Supabase inventory did not identify a ViralFlow-named project; no unrelated project was selected and no database was modified.
+Owner supplied the existing portal `https://viralflow-ai-ivory.vercel.app`. No `.env.local`, real product handoff, calibrated selectors or real MP4 was present locally at restoration. Connected Supabase inventory did not identify a ViralFlow-named project; no unrelated project was selected and no database was modified.
 
 Google refused sign-in in the automated Chromium session. The owner confirmed successful login in ordinary Chrome assisted mode. The UI-control tool could not start due to `helper_unknown_error: setup refresh had errors`, so this session cannot inspect/control that signed-in Chrome or export its authenticated creative project. No cookies/passwords were read or copied. Do not claim a completed real pilot until the correct creative brief, Google output, successful server import and final owner download are independently observed.
 

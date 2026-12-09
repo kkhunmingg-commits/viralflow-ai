@@ -128,7 +128,7 @@ class AgentConfig:
     grant_public_key_pem: bytes
     data_dir: Path
     allowed_origins: frozenset[str] = frozenset({
-        "https://viralflow-ai-blond.vercel.app",
+        "https://viralflow-ai-ivory.vercel.app",
         "http://localhost:3000",
         "http://127.0.0.1:3000",
     })

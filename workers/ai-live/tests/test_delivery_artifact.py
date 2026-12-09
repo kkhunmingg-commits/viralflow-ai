@@ -116,7 +116,7 @@ class PackagedRuntimeTests(unittest.TestCase):
                         self.fail("Packaged launcher exited before becoming available")
                     try:
                         request = urllib.request.Request("http://127.0.0.1:8786/v1/discovery",
-                            headers={"Origin": "https://viralflow-ai-blond.vercel.app"})
+                            headers={"Origin": "https://viralflow-ai-ivory.vercel.app"})
                         with local_transport.open(request, timeout=0.4) as reply:
                             response = json.loads(reply.read(8192))
                         break
