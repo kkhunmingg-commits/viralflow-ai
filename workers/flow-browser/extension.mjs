@@ -90,9 +90,12 @@ function background({ portal, start }) {
     else if (Date.now() - job.at > META_LIMIT_MS) await metaFinish(job.tabId, { ok: false, error: "META_TIMEOUT", notStarted: !job.submitted });
   }
   async function metaStart(clip) {
-    const tab = await chrome.tabs.create({ url: "https://www.meta.ai/", active: false });
+    // 9 Dec: Meta AI's message box only takes typing in a tab that has focus, so the tab opens in front for the few
+    // seconds it takes to type and send; the tab the owner was on comes back as soon as the prompt is sent.
+    const [before] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+    const tab = await chrome.tabs.create({ url: "https://www.meta.ai/", active: true });
     chrome.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {});
-    await store.set({ metaJob: { tabId: tab.id, clip, at: Date.now(), started: false, submitted: false } });
+    await store.set({ metaJob: { tabId: tab.id, clip, at: Date.now(), started: false, submitted: false, back: before && before.id !== tab.id ? before.id : null } });
   }
   const toHex = buffer => Array.prototype.map.call(new Uint8Array(buffer), b => b.toString(16).padStart(2, "0")).join("");
   async function metaDeliver(tabId, msg) {
@@ -163,11 +166,14 @@ function background({ portal, start }) {
     } catch { /* folder being rewritten: try next minute */ }
     return false;
   }
-  chrome.alarms.create("vf-post", { periodInMinutes: 2 }); // 4 Dec (Vercel Hobby free quota): one check every 2 min instead of 1.
+  // 9 Dec: create an alarm only when it is missing. The service worker starts again on every vf-live-tick (each minute), and
+  // creating "vf-post" again each time restarted its 2-minute countdown, so it never fired (no post or Meta AI checks).
+  const ensureAlarm = (name, periodInMinutes) => chrome.alarms.get(name).then(a => { if (!a || a.periodInMinutes !== periodInMinutes) chrome.alarms.create(name, { periodInMinutes }); });
+  ensureAlarm("vf-post", 2); // 4 Dec (Vercel Hobby free quota): one check every 2 min instead of 1.
   chrome.alarms.onAlarm.addListener(async alarm => { if (alarm.name === "vf-post" && !(await reloadIfUpdated())) poll(); });
   // 1 Dec: Chrome slows timers in a hidden or minimized tab; during a live LIVE Manager is often behind other windows. An alarm
   // here (service worker, not throttled like a page) nudges the LIVE Manager tab every 30 s to run its basket/pin/chat step.
-  chrome.alarms.create("vf-live-tick", { periodInMinutes: 1 });
+  ensureAlarm("vf-live-tick", 1);
   chrome.alarms.onAlarm.addListener(async alarm => {
     if (alarm.name !== "vf-live-tick") return;
     try {
@@ -316,6 +322,7 @@ function background({ portal, start }) {
       if (msg.type === "vf-meta-step") {
         const job = await get("metaJob");
         if (job && job.tabId === tabId) await store.set({ metaJob: { ...job, step: String(msg.step || "").slice(0, 120), submitted: job.submitted || !!msg.submitted } });
+        if (job && job.tabId === tabId && msg.submitted && !job.submitted && job.back) chrome.tabs.update(job.back, { active: true }).catch(() => {});
         return { ok: true };
       }
       if (msg.type === "vf-meta-video") return metaDeliver(tabId, msg);
@@ -1401,6 +1408,8 @@ function metaPage() {
   }
   /** Meta AI's message box: a textarea, an input ("Ask Meta AI anything…") or a rich-text editor, the lowest one on screen. */
   function composer() {
+    const own = all('[data-testid="composer-input"]').find(shown);
+    if (own) return own;
     const list = all('textarea, input[type="text"][aria-label], input[placeholder], [contenteditable="true"][role="textbox"], div[contenteditable="true"]')
       .filter(el => shown(el) && !el.closest("[aria-hidden=true]") && !/search|ค้นหา/i.test(el.getAttribute("aria-label") || el.getAttribute("placeholder") || ""));
     return list.sort((a, b) => b.getBoundingClientRect().top - a.getBoundingClientRect().top)[0] || null;
@@ -1413,8 +1422,20 @@ function metaPage() {
       el.dispatchEvent(new Event("input", { bubbles: true }));
       return;
     }
-    document.execCommand("selectAll", false);
+    // Meta AI's editor (Lexical) takes typed text from insertText; a paste is the fallback when the page had no focus.
+    click(el);
+    el.focus();
     document.execCommand("insertText", false, text.replace(/\n+/g, " "));
+  }
+  async function typeVerified(el, text) {
+    typeInto(el, text);
+    await wait(1500);
+    if (boxText(el).length > 10) return;
+    const data = new DataTransfer();
+    data.setData("text/plain", text.replace(/\n+/g, " "));
+    el.focus();
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    await wait(1500);
   }
   const boxText = el => (el.tagName === "TEXTAREA" || el.tagName === "INPUT" ? el.value : el.innerText || "").trim();
   function sendButton() {
@@ -1478,7 +1499,7 @@ function metaPage() {
       const prompt = (clip.imageUrl ? "Animate this image into a vertical 9:16 video. " : "Create a vertical 9:16 video. ") + String(clip.prompt || "").replace(/\s+/g, " ").trim();
       step("กำลังใส่คำสั่ง…");
       const target = composer() || box;
-      typeInto(target, prompt.slice(0, 2000));
+      await typeVerified(target, prompt.slice(0, 2000));
       await until(() => boxText(target).length > 10, 10_000, "META_PROMPT_BOX", true);
       const known = new Set(all("video").map(srcOf).filter(Boolean)), before = pageText();
       const counts = { no: count(NO_VIDEO, before), limit: count(LIMIT, before), refused: count(REFUSED, before) };
