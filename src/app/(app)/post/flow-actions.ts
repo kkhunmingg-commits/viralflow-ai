@@ -44,7 +44,7 @@ export async function startBatchAction(formData: FormData) {
   if (!added && needsGirl) done(formData, "ยังไม่ได้เลือกหน้าสาว AI ไปที่แท็บ “สาว AI ประจำช่อง” สร้างหน้าแล้วกดเลือกก่อน ระบบถึงจะทำคลิปได้");
   if (!added) done(formData, "วันนี้มีคลิปครบตามจำนวนแล้ว");
   // A selling account with no product photo approved for promotion silently got warm-up clips before; say why.
-  const missing = noProducts ? " · บัญชีขายของยังไม่มีสินค้าที่รูปผ่านการอนุมัติสิทธิ์ จึงทำคลิปปั้นช่องแทน: เพิ่มสินค้าแล้วอนุมัติรูปที่หน้า วิดีโอ › สิทธิ์สื่อ (/video-factory/rights)" : "";
+  const missing = noProducts ? " · บัญชีขายของยังไม่มีสินค้าที่รูปผ่านการอนุมัติสิทธิ์ จึงทำคลิปปั้นช่องแทน: ทำคลิปสินค้าที่แท็บ Affiliate ออโต้" : "";
   done(formData, `เข้าคิวแล้ว ${added} คลิป${affiliate ? ` จากสินค้า ${products} ตัว` : " (คลิปสาว AI)"} เครื่องที่เปิด Flow worker จะเริ่มสร้างเอง${missing}`);
 }
 

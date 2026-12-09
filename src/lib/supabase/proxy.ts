@@ -6,9 +6,7 @@ const publicPaths = new Set(["/", "/login", "/terms", "/privacy", "/review-guide
 // A hidden menu is not access control. These internal pages need a trusted
 // server-managed role in app_metadata, never user_metadata.
 const diagnosticPages = [
-  "/dashboard", "/product-radar", "/recommendations", "/categories", "/creative-studio",
-  "/video-factory", "/compliance", "/commerce", "/analytics", "/learning", "/growth",
-  "/operations", "/settings/integrations", "/auto/runs", "/auto-mode", "/publisher",
+  "/analytics", "/auto/runs",
 ];
 
 export async function updateSession(request: NextRequest) {

@@ -3,9 +3,9 @@ import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { ClipStudioTabs } from "@/components/clip-studio-tabs";
+import { StudioBar, StudioHeader, StudioPage, StudioSteps } from "@/components/studio";
 import { clipEngine } from "@/features/flow-farm/meta-ai";
-import { CLIP_ENGINES, type ClipEngine } from "@/features/flow-farm/meta-ai-contracts";
+import type { ClipEngine } from "@/features/flow-farm/meta-ai-contracts";
 import { affiliateRanking, MAX_PER_RUN, needsClip, type RankedProduct } from "@/features/affiliate/auto";
 import { CLOUD_LIMIT_BYTES, CLOUD_STOP_BYTES, storageUsedBytes } from "@/features/affiliate/library";
 import { listProductClips, tickProductClips, type ProductClipView } from "@/features/product-links/service";
@@ -13,12 +13,13 @@ import { lengthsFor, scenesFor, SHOT_SECONDS } from "@/features/product-links/sc
 import { socialReadiness } from "@/features/social-publish/config";
 import { discountPct } from "@/features/tiktok-shop/best-picks";
 import { fmtCount } from "@/features/tiktok-shop/items";
-import { clipEngineAction } from "../../post/clip-engine-actions";
 import { bangkokTime, STATUS_TH } from "../clip-cards";
 import { AffiliateClipCard } from "./clip-card";
 import { deleteProductClipAction } from "../actions";
 import { StartButton } from "./start-button";
 import { startAffiliateAction } from "./actions";
+import { ManualPick, type PickFilter } from "./manual-pick";
+import { TIKTOK_PULL_URLS } from "@/features/tiktok-shop/categories";
 import "../../post/post.css";
 import "../../post/flow-studio.css";
 import "../product-clips.css";
@@ -35,19 +36,14 @@ const CLIP_CHIP: Record<string, { text: string; tone: string }> = {
   APPROVED: { text: "พร้อมโพสต์", tone: "ready" }, PUBLISHING: { text: "กำลังโพสต์", tone: "work" }, PUBLISHED: { text: "โพสต์แล้ว", tone: "done" },
   REJECTED: { text: "ไม่ผ่าน · ทำใหม่ได้", tone: "muted" }, FAILED: { text: "ไม่สำเร็จ · ทำใหม่ได้", tone: "muted" },
 };
-const ENGINE: Record<ClipEngine, { name: string; note: string }> = {
-  GOOGLE: { name: "Google Flow", note: "ซีนละ 8 วิ · สูงสุด 40 วิ" },
-  META: { name: "Meta AI", note: "ซีนละ 10 วิ · สูงสุด 60 วิ" },
-  BOTH: { name: "ใช้ทั้งคู่", note: "เร็วขึ้น · ซีนละ 8 วิ" },
-};
 const baht = (n: number | null | undefined) => n == null ? "–" : `฿${n.toLocaleString("th-TH", { maximumFractionDigits: 0 })}`;
 const mb = (bytes: number) => Math.round(bytes / 1_000_000).toLocaleString("th-TH");
 
-export default async function AffiliatePage({ searchParams }: { searchParams: Promise<{ msg?: string }> }) {
+export default async function AffiliatePage({ searchParams }: { searchParams: Promise<{ msg?: string } & PickFilter> }) {
   const client = await createClient();
   const { data, error } = await client.auth.getUser();
   if (error || !data.user) redirect(`/login?next=${BACK}`);
-  const owner = data.user.id, { msg } = await searchParams;
+  const owner = data.user.id, { msg, ...filter } = await searchParams;
   const admin = createAdminClient();
   after(() => tickProductClips(admin, owner).catch(() => {}));
   const [ranking, clips, engineState, accountsResult, lastPullResult, storage] = await Promise.all([
@@ -81,33 +77,18 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
     { n: 4, href: "#aff-post", title: "เลือกคลิปโพสต์", value: ready.length, unit: "พร้อมโพสต์", hint: "TikTok · Shopee · Reels · YouTube" },
   ];
 
-  return <div className="manual-page aff">
-    <ClipStudioTabs />
-
-    <header className="aff-hero">
-      <div className="aff-hero-copy">
-        <p className="aff-kicker">Viral Flow AI · Affiliate</p>
-        <h1>Affiliate ออโต้</h1>
-        <p>กดเริ่มครั้งเดียว ระบบหาสินค้าที่ได้ค่าคอม จัดอันดับ ทำคลิปไล่จากตัวที่ดีที่สุด แล้วพักไว้ในคลังรอคุณเลือกโพสต์</p>
-      </div>
-      <div className="aff-storage" aria-label="พื้นที่เก็บคลิป">
-        <p className="aff-storage-title">พื้นที่เก็บคลิป</p>
-        <p><strong>💾 คอม D:</strong> คลังหลัก ไม่จำกัด · {savedOnPc} คลิป</p>
-        {storage !== null && <>
-          <div className={full ? "aff-meter full" : "aff-meter"} role="meter" aria-valuemin={0} aria-valuemax={CLOUD_LIMIT_BYTES} aria-valuenow={storage}
-            aria-label="พื้นที่คลาวด์ฟรีที่ใช้"><span style={{ width: `${Math.min(100, (storage / CLOUD_LIMIT_BYTES) * 100)}%` }} /></div>
-          <p className="aff-muted">☁ คลาวด์ฟรี {mb(storage)} / {mb(CLOUD_LIMIT_BYTES)} MB · {full ? "เต็มเกือบหมด หยุดทำคลิปใหม่ไว้ก่อน" : "ลบเองเมื่อโพสต์แล้ว"}</p>
-        </>}
-      </div>
-    </header>
-
-    <nav className="aff-steps" aria-label="ขั้นตอน">
-      {steps.map(s => <a key={s.n} href={s.href} className={s.value ? "aff-step on" : "aff-step"}>
-        <span className="aff-step-n">{s.n}</span>
-        <span className="aff-step-body"><span className="aff-step-title">{s.title}</span>
-          <span className="aff-step-value"><b>{s.value}</b> {s.unit}</span><span className="aff-step-hint">{s.hint}</span></span>
-      </a>)}
-    </nav>
+  return <StudioPage className="aff">
+    <StudioHeader kicker="Viral Flow AI · Affiliate" title="Affiliate ออโต้" aside={<>
+      <p className="studio-aside-title">พื้นที่เก็บคลิป</p>
+      <p><strong>💾 คอม D:</strong> คลังหลัก ไม่จำกัด · {savedOnPc} คลิป</p>
+      {storage !== null && <>
+        <div className={full ? "aff-meter full" : "aff-meter"} role="meter" aria-valuemin={0} aria-valuemax={CLOUD_LIMIT_BYTES} aria-valuenow={storage}
+          aria-label="พื้นที่คลาวด์ฟรีที่ใช้"><span style={{ width: `${Math.min(100, (storage / CLOUD_LIMIT_BYTES) * 100)}%` }} /></div>
+        <p className="aff-muted">☁ คลาวด์ฟรี {mb(storage)} / {mb(CLOUD_LIMIT_BYTES)} MB · {full ? "เต็มเกือบหมด หยุดทำคลิปใหม่ไว้ก่อน" : "ลบเองเมื่อโพสต์แล้ว"}</p>
+      </>}
+    </>}>กดเริ่มครั้งเดียว ระบบหาสินค้าที่ได้ค่าคอม จัดอันดับ ทำคลิปไล่จากตัวที่ดีที่สุด แล้วพักไว้ในคลังรอคุณเลือกโพสต์</StudioHeader>
+    <StudioBar owner={owner} back={BACK} />
+    <StudioSteps steps={steps.map(s => ({ href: s.href, title: s.title, value: s.value, unit: s.unit, hint: s.hint, on: s.value > 0 }))} />
 
     {msg && <p className="aff-toast" role="status">{msg.slice(0, 500)}</p>}
 
@@ -116,19 +97,9 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
         <h2 id="aff-start">เริ่มหาสินค้าและทำคลิป</h2>
         <p className="aff-muted">ใช้ Chrome ที่มีส่วนขยาย ViralFlow และล็อกอิน TikTok ไว้ ถ้าข้อมูลโชว์เคสเก่ากว่า 6 ชั่วโมง ระบบจะอ่านใหม่ให้ก่อน (ประมาณ 3 นาที)</p>
         {/* The extension's TikTok script reads the showcase when this hidden button is pressed (same as the TikTok tab). */}
-        <div id="vf-tt" data-urls="[]" hidden />
+        <div id="vf-tt" data-urls={JSON.stringify(TIKTOK_PULL_URLS)} hidden />
         <button id="vf-tt-showcase" type="button" data-url={SHOWCASE_URL} disabled hidden>showcase</button>
         <p id="vf-tt-status" className="aff-toast" role="status" hidden />
-
-        <div className="aff-field">
-          <span className="aff-label">ทำคลิปด้วย</span>
-          <form action={clipEngineAction} className="aff-pills">
-            <input type="hidden" name="back" value={BACK} />
-            {CLIP_ENGINES.map(value => <button key={value} type="submit" name="engine" value={value} aria-pressed={value === engine}
-              className={value === engine ? "aff-pill on" : "aff-pill"}><b>{ENGINE[value].name}</b><small>{ENGINE[value].note}</small></button>)}
-          </form>
-          {engine !== "GOOGLE" && engineState.metaLogin?.state === "FAILED" && <p className="aff-warn">Meta AI หยุดรับงานไว้ (ล็อกอิน meta.ai ใน Chrome แล้วกดเลือก Meta AI อีกครั้ง)</p>}
-        </div>
 
         {accounts.length ? <form id="aff-form" action={startAffiliateAction} className="aff-settings">
           <label className="aff-select"><span className="aff-label">บัญชี TikTok</span><select name="tiktokAccountId" defaultValue={accounts[0].id}>
@@ -158,6 +129,8 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
       </> : <Empty icon="🔎" text="ยังไม่มีสินค้าที่ได้ค่าคอม กด “เริ่ม” ใน Chrome ที่มีส่วนขยาย ViralFlow ระบบจะอ่านโชว์เคสของคุณให้" />}
     </section>
 
+    <ManualPick client={client} owner={owner} filter={filter} accounts={accounts} lengths={lengths} />
+
     <section className="aff-section" id="aff-working" aria-labelledby="aff-working-title">
       <header className="aff-section-head"><div><p className="aff-kicker">ขั้นที่ 2</p><h2 id="aff-working-title">กำลังทำคลิป</h2></div></header>
       {working.length ? <div className="aff-progress-list">{working.map(job => <Progress key={job.id} job={job} />)}</div>
@@ -186,7 +159,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
       <summary><span className="aff-kicker">ประวัติ</span> โพสต์แล้ว / ไม่ผ่าน ({history.length})</summary>
       <div className="aff-clip-list">{history.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} />)}</div>
     </details>}
-  </div>;
+  </StudioPage>;
 }
 
 function ProductCard({ r }: { r: RankedProduct }) {

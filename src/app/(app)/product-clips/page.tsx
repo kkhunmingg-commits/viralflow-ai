@@ -5,12 +5,9 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { ClipStudioTabs } from "@/components/clip-studio-tabs";
-import { flowLogins, listFlowAccounts, shareFlowAccounts, workerLastSeen } from "@/features/flow-farm/service";
-import type { FlowAccountView } from "@/features/flow-farm/capacity";
+import { StudioBar, StudioEmpty, StudioHeader, StudioMessage, StudioPage, StudioSection, StudioSteps } from "@/components/studio";
 import { listProductClips, tickProductClips, type ProductClipView } from "@/features/product-links/service";
 import { SOCIAL_LABEL, socialReadiness } from "@/features/social-publish/config";
-import { ClipEngineChoice } from "../post/clip-engine";
 import { ProductLinkForm } from "./link-form";
 import { CaptureButton } from "./capture-button";
 import { ExtensionPostingStatus } from "./extension-status";
@@ -21,7 +18,7 @@ import "../post/flow-studio.css";
 /** The Chrome Web Store listing of the ViralFlow extension, once it is published (one-click install). */
 const STORE_URL = process.env.NEXT_PUBLIC_CHROME_EXTENSION_URL?.startsWith("https://chromewebstore.google.com/") ? process.env.NEXT_PUBLIC_CHROME_EXTENSION_URL : null;
 import "./product-clips.css";
-import { bangkokTime, DoneCard, ReviewCard, WorkingCard } from "./clip-cards";
+import { DoneCard, ReviewCard, WorkingCard } from "./clip-cards";
 
 export const metadata = { title: "คลิปสินค้าจากลิงก์ · Viral Flow AI" };
 export const dynamic = "force-dynamic";
@@ -29,12 +26,7 @@ export const dynamic = "force-dynamic";
 // 4 Dec: maxDuration comes from the project default (300 s); a per-route value splits the build into more functions than Vercel Hobby allows (12).
 
 async function loadPage(client: Awaited<ReturnType<typeof createClient>>, owner: string) {
-  const [jobs, lastSeen, google] = await Promise.all([
-    listProductClips(client, owner).then(list => ({ list, available: true })).catch(() => ({ list: [] as ProductClipView[], available: false })),
-    workerLastSeen(client, owner).catch(() => null),
-    shareFlowAccounts(createAdminClient(), owner).catch(() => {}).then(() => flowLogins(createAdminClient(), owner)).then(logins => listFlowAccounts(client, owner, new Date(), logins)).catch(() => [] as FlowAccountView[]),
-  ]);
-  return { ...jobs, lastSeen, google: google.filter(g => g.active), now: Date.now() };
+  return listProductClips(client, owner).then(list => ({ list, available: true })).catch(() => ({ list: [] as ProductClipView[], available: false }));
 }
 
 export default async function ProductClipsPage({ searchParams }: { searchParams: Promise<{ msg?: string; account?: string }> }) {
@@ -48,29 +40,27 @@ export default async function ProductClipsPage({ searchParams }: { searchParams:
   const accounts = ((accountsResult.data ?? []) as Array<{ id: string; display_name: string; is_mock: boolean | null }>)
     .filter(a => process.env.NODE_ENV !== "production" || !a.is_mock).map(a => ({ id: a.id, name: a.display_name }));
   const initialAccount = z.uuid().safeParse(account).success && accounts.some(a => a.id === account) ? account! : accounts[0]?.id ?? "";
-  const { list, available, lastSeen, google, now } = await loadPage(client, owner);
+  const { list, available } = await loadPage(client, owner);
   const readiness = socialReadiness(owner);
-  const online = lastSeen !== null && now - Date.parse(lastSeen) < 3 * 60_000;
   const host = (await headers()).get("host") ?? "";
   const capture = bookmarkletHref(/^[a-z0-9.-]+(:\d+)?$/i.test(host) ? `${/^(localhost|127\.)/.test(host) ? "http" : "https"}://${host}` : "");
   const review = list.filter(j => j.status === "REVIEW"), working = list.filter(j => ["PRODUCING", "ASSEMBLING", "PUBLISHING"].includes(j.status)),
     finished = list.filter(j => ["APPROVED", "PUBLISHED", "FAILED", "REJECTED"].includes(j.status));
 
-  return <div className="manual-page">
-    <ClipStudioTabs />
-    <header className="manual-hero"><div><p className="manual-eyebrow">Viral Flow AI · Shopee · Lazada · Reels · Shorts</p><h1>คลิปสินค้าจากลิงก์</h1>
-      <p>วางลิงก์สินค้า ระบบดึงรูปและข้อมูล เขียนสคริปต์ที่พูดเฉพาะสิ่งที่หน้าร้านบอก ไม่เวอร์ ไม่อ้างเกินจริง สร้างคลิปด้วยเครดิตฟรีของ Google Flow แล้วรอให้คุณตรวจ ผ่านแล้วโพสต์ Facebook Reels, Instagram Reels, YouTube Shorts พร้อมคอมเมนต์ลิงก์ให้เอง</p></div></header>
-    <ol className="manual-steps" aria-label="ขั้นตอน"><li><span>1</span>วางลิงก์ + เลือก 8–40 วิ</li><li><span>2</span>Flow สร้างช็อตเอง</li><li><span>3</span>ตรวจคลิป</li><li><span>4</span>โพสต์ + คอมเมนต์ลิงก์อัตโนมัติ</li></ol>
-    {msg && <p className="library-message" role="status">{msg.slice(0, 300)}</p>}
+  return <StudioPage>
+    <StudioHeader kicker="Viral Flow AI · Shopee · Lazada · Reels · Shorts" title="คลิปสินค้าจากลิงก์">
+      วางลิงก์สินค้า ระบบดึงรูปและข้อมูล เขียนสคริปต์ที่พูดเฉพาะสิ่งที่หน้าร้านบอก ไม่อ้างเกินจริง ทำคลิปให้เอง แล้วรอคุณกดผ่านก่อนโพสต์</StudioHeader>
+    <StudioBar owner={owner} back="/product-clips" />
+    <StudioSteps steps={[
+      { href: "#pl-new", title: "วางลิงก์สินค้า", hint: "Shopee · Lazada" },
+      { href: "#pl-working", title: "ระบบทำคลิป", value: working.length, unit: "กำลังทำ", on: working.length > 0 },
+      { href: "#pl-review", title: "ตรวจคลิป", value: review.length, unit: "รอตรวจ", on: review.length > 0 },
+      { href: "#pl-done", title: "โพสต์", value: finished.filter(j => j.status === "APPROVED").length, unit: "พร้อมโพสต์", hint: "ลิงก์สินค้าในแคปชัน" },
+    ]} />
+    <StudioMessage msg={msg} />
     {!available && <p className="manual-warning">ฐานข้อมูลยังไม่มีตาราง product_link_clips: รันไฟล์ supabase/migrations/20261108160000_product_link_clips.sql ใน Supabase SQL Editor ก่อน แล้วหน้านี้จะใช้ได้</p>}
-    <p className={online ? "flow-worker online" : "flow-worker"} role="status"><span aria-hidden="true">●</span>
-      {online ? "เครื่องสร้างคลิปออนไลน์ ช็อตที่เข้าคิวจะเริ่มทำเอง" : <>เครื่องสร้างคลิปไม่ได้ทำงาน{lastSeen ? ` (เห็นล่าสุด ${bangkokTime(lastSeen)})` : ""} เปิดคอมที่ติดตั้งไว้ หรือติดตั้งที่ <Link href="/post">หน้าคลิปโปรโมท</Link></>}</p>
 
-    <ClipEngineChoice owner={owner} back="/product-clips" />
-    <GoogleAccounts accounts={google} />
-
-    <section className="manual-panel" aria-labelledby="pl-new">
-      <div className="manual-section-head"><div><p className="manual-eyebrow">ขั้นที่ 1</p><h2 id="pl-new">ทำคลิปจากลิงก์สินค้า</h2></div></div>
+    <StudioSection id="pl-new" step={1} title="ทำคลิปจากลิงก์สินค้า" kicker="วางลิงก์ + เลือกความยาว">
       {accounts.length ? <ProductLinkForm accounts={accounts} initialAccount={initialAccount} />
         : <p className="manual-warning">ต้องมีบัญชี TikTok ที่ผูกบัญชี Google Flow ไว้ก่อน (ใช้คิวเดียวกับคลิปโปรโมท) <Link href="/accounts">เชื่อมบัญชี →</Link></p>}
       <details className="pl-manual pl-extension" open={working.some(j => j.script.lookup?.state === "LOGIN" || /NO_EXTENSION/.test(j.script.lookup?.note ?? ""))}>
@@ -88,25 +78,30 @@ export default async function ProductClipsPage({ searchParams }: { searchParams:
         </ol>
         <p className="manual-muted">ใช้ Chrome ที่ล็อกอิน ViralFlow ไว้ ไม่ต้องจับคู่อะไรเพิ่ม · ติดตั้งแบบที่ 2 แล้ว หน้าสินค้าจะมีปุ่ม ⚡ ส่งเข้า ViralFlow มุมขวาล่างให้ด้วย ไม่ต้องใช้บุ๊กมาร์ก</p>
       </details>
-    </section>
+    </StudioSection>
 
-    <section className="manual-panel" aria-labelledby="pl-review">
-      <div className="manual-section-head"><div><p className="manual-eyebrow">ขั้นที่ 3 · ไม่มีอะไรโพสต์จนกว่าจะกดผ่าน</p><h2 id="pl-review">คลิปรอตรวจ ({review.length})</h2></div></div>
-      {review.length === 0 ? <p className="manual-muted">คลิปที่ตัดต่อเสร็จจะมารอตรงนี้</p> : <div className="pl-cards">{review.map(job => <ReviewCard key={job.id} job={job} ready={readiness.ready} />)}</div>}
-    </section>
 
-    {working.length > 0 && <section className="manual-panel" aria-labelledby="pl-working">
-      <div className="manual-section-head"><div><p className="manual-eyebrow">ขั้นที่ 2</p><h2 id="pl-working">กำลังทำ ({working.length})</h2></div></div>
-      <div className="pl-cards">{working.map(job => <WorkingCard key={job.id} job={job} />)}</div>
-    </section>}
 
-    {finished.length > 0 && <section className="manual-panel" aria-labelledby="pl-done">
-      <div className="manual-section-head"><div><p className="manual-eyebrow">ขั้นที่ 4</p><h2 id="pl-done">โพสต์แล้ว / ประวัติ</h2></div></div>
-      <div className="pl-cards">{finished.map(job => <DoneCard key={job.id} job={job} />)}</div>
-    </section>}
 
-    <section className="manual-panel" aria-labelledby="pl-autopost">
-      <div className="manual-section-head"><div><p className="manual-eyebrow">ฟรี · ไม่ต้องขอคีย์หรือตั้งค่าอะไร</p><h2 id="pl-autopost">โพสต์ออโต้ทุกแพลตฟอร์ม</h2></div></div>
+
+
+
+    <StudioSection id="pl-working" step={2} title={`กำลังทำ (${working.length})`} kicker="ระบบทำเองเบื้องหลัง">
+      {working.length ? <div className="pl-cards">{working.map(job => <WorkingCard key={job.id} job={job} />)}</div>
+        : <StudioEmpty icon="🎬">ยังไม่มีคลิปที่กำลังทำ วางลิงก์ในขั้นที่ 1 แล้วความคืบหน้าจะมาโชว์ตรงนี้</StudioEmpty>}
+    </StudioSection>
+
+    <StudioSection id="pl-review" step={3} title={`คลิปรอตรวจ (${review.length})`} kicker="ไม่มีอะไรโพสต์จนกว่าจะกดผ่าน">
+      {review.length ? <div className="pl-cards">{review.map(job => <ReviewCard key={job.id} job={job} ready={readiness.ready} />)}</div>
+        : <StudioEmpty icon="🗂️">คลิปที่ตัดต่อเสร็จจะมารอตรวจตรงนี้</StudioEmpty>}
+    </StudioSection>
+
+    <StudioSection id="pl-done" step={4} title="โพสต์ / ประวัติ" kicker="พร้อมโพสต์ · โพสต์แล้ว">
+      {finished.length ? <div className="pl-cards">{finished.map(job => <DoneCard key={job.id} job={job} />)}</div>
+        : <StudioEmpty icon="🚀">คลิปที่กดผ่านแล้วจะมาอยู่ตรงนี้ พร้อมปุ่มแชร์และดาวน์โหลด</StudioEmpty>}
+    </StudioSection>
+
+    <details className="manual-panel" id="pl-autopost"><summary>ตั้งค่าโพสต์ออโต้ Facebook · Instagram · YouTube<small>ฟรี ผ่านส่วนขยาย ViralFlow ใน Chrome ทำครั้งเดียว</small></summary>
       <ExtensionPostingStatus />
       <ol className="pl-setup-steps">
         <li>ติดตั้งส่วนขยาย ViralFlow ใน Chrome: มากับ <Link href="/post">ตัวติดตั้งเครื่องสร้างคลิป</Link> อยู่แล้ว (ติดตั้งครั้งเดียว อัปเดตเอง) หรือดาวน์โหลดแยกในหัวข้อ “ตัวเชื่อม Shopee/Lazada” ด้านบน</li>
@@ -115,21 +110,7 @@ export default async function ProductClipsPage({ searchParams }: { searchParams:
       </ol>
       <p className="manual-muted">Facebook: โพสต์ลงโปรไฟล์ที่ใช้อยู่ ถ้าอยากลงเพจ ให้สลับเป็นเพจใน Facebook ก่อน · ลิงก์สินค้าอยู่ท้ายแคปชัน (Instagram กดลิงก์ในแคปชันไม่ได้ คนต้องคัดลอกไปเปิด) · TikTok และ Shopee Video ต้องแชร์จากมือถือ เพราะ Shopee ให้ครีเอเตอร์/Affiliate ลงวิดีโอและเพิ่มสินค้าได้ในแอปเท่านั้น (บนเว็บมีเฉพาะ Seller Centre ของร้านตัวเอง)</p>
       {readiness.ready.length > 0 && <p className="manual-muted">โพสต์ผ่านคีย์ของระบบ (ไม่ต้องใช้ Chrome): {readiness.ready.map(p => SOCIAL_LABEL[p]).join(", ")}</p>}
-    </section>
-  </div>;
+    </details>
+  </StudioPage>;
 }
 
-/** Lucky, 10 Nov: which Google (Flow) accounts are signed in and how many takes each can still make today. */
-function GoogleAccounts({ accounts }: { accounts: FlowAccountView[] }) {
-  if (!accounts.length) return null;
-  const left = accounts.reduce((sum, a) => sum + a.remainingEstimate, 0);
-  const state = (a: FlowAccountView) => a.loginState !== "READY" ? (a.loginState === "FAILED" ? "⚠ ล็อกอินไม่สำเร็จ" : "⏳ รอล็อกอิน")
-    : a.exhaustedToday || a.remainingEstimate === 0 ? `เครดิตหมดวันนี้ (ใช้ ${a.clipsToday} ช็อต)` : `เหลือ ~${a.remainingEstimate} ช็อต (ใช้ ${a.clipsToday}/${a.clipsPerDayEstimate})`;
-  return <section className="manual-panel pl-google" aria-labelledby="pl-google">
-    <div className="manual-section-head"><div><p className="manual-eyebrow">บัญชี Google Flow · เครดิตรีเซ็ตทุกวัน</p>
-      <h2 id="pl-google">{left > 0 ? `วันนี้ทำได้อีก ~${left} ช็อต (คลิป 40 วิ ≈ ${Math.floor(left / 5)} คลิป · 16 วิ ≈ ${Math.floor(left / 2)} คลิป)` : "เครดิตวันนี้หมดทุกบัญชีแล้ว รอพรุ่งนี้"}</h2></div></div>
-    <ul className="pl-google-list">{accounts.map(a => <li key={a.id} className={a.remainingEstimate > 0 ? "ok" : "empty"}>
-      <span>{a.label}</span><span>{state(a)}</span></li>)}</ul>
-    <p className="manual-muted">ตัวเลขเป็นค่าประมาณจากจำนวนช็อตที่ทำไปวันนี้ เครดิตจริงดูได้ใน Flow</p>
-  </section>;
-}

@@ -1,5 +1,6 @@
 /* eslint-disable @next/next/no-img-element -- signed Supabase URLs expire; next/image would cache them */
 import Link from "next/link";
+import { StudioSteps } from "@/components/studio";
 import type { ReactNode } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DRAMA_GENRES, dramaGenreLabels, episodeStatusLabels, seriesStatusLabels } from "@/features/drama/contracts";
@@ -81,8 +82,7 @@ export async function DramaHome({ client, owner, library, libraryCount = 0 }: { 
 
   return <div className="drama-page">
     <OneVideoAtATime />
-    <ol className="drama-steps" aria-label="ขั้นตอนทำละคร">{steps.map((step, i) => <li key={step.href} className={step.todo ? "is-todo" : undefined}>
-      <a href={step.href}><span aria-hidden="true">{i + 1}</span><strong>{step.title}</strong><small>{step.note}</small></a></li>)}</ol>
+    <StudioSteps label="ขั้นตอนทำละคร" steps={steps.map(step => ({ href: step.href, title: step.title, hint: step.note, on: step.todo }))} />
 
     <section className="manual-panel drama-step" id="step-accounts" aria-labelledby="accounts-title">
       {stepHead(1, "accounts-title", "เตรียมบัญชี", "ไม่ล็อกบัญชีกับเรื่องแล้ว ทุกบัญชีเป็นกองกลาง ตอนใหม่ใช้บัญชีที่เหลือเต็ม 5/5 ช็อตที่ต้องซ่อมใช้บัญชีที่เหลือไม่เต็ม ระบบเลือกให้เอง")}

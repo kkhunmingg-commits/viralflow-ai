@@ -8,12 +8,14 @@ import { enforceOwnerMutationRateLimit } from "@/lib/security/rate-limit";
 import { clipEngine } from "@/features/flow-farm/meta-ai";
 import { MAX_PER_RUN, startAffiliateRun } from "@/features/affiliate/auto";
 import { CLOUD_STOP_BYTES, storageUsedBytes } from "@/features/affiliate/library";
-import { lengthsFor, SHOT_SECONDS, type ClipLength } from "@/features/product-links/script";
+import { CLIP_LENGTHS, lengthsFor, SHOT_SECONDS, type ClipLength } from "@/features/product-links/script";
+import { pickTikTokProducts, setTikTokLive } from "@/features/tiktok-shop/catalog";
 
 const HOME = "/product-clips/affiliate";
 function done(message: string): never {
   revalidatePath(HOME);
   revalidatePath("/product-clips");
+  revalidatePath("/ai-live");
   redirect(`${HOME}?msg=${encodeURIComponent(message)}`);
 }
 
@@ -46,4 +48,38 @@ export async function startAffiliateAction(formData: FormData) {
     result.made ? `เข้าคิวทำคลิปแล้ว ${result.made} คลิป (${lengthSeconds} วิ = ${result.scenes} ซีน × ${shotSeconds} วิ): ${result.titles.join(", ")}` : "สินค้าอันดับต้นๆ มีคลิปครบแล้ว",
     result.failed.length ? `ทำไม่ได้ ${result.failed.length} ตัว (รูปสินค้าโหลดไม่ได้): ${result.failed.join(", ")}` : "",
   ].filter(Boolean).join(" · "));
+}
+
+async function ownerFor(bucket: string) {
+  const client = await createClient(), { data, error } = await client.auth.getUser();
+  if (error || !data.user) redirect(`/login?next=${HOME}`);
+  await enforceOwnerMutationRateLimit(bucket, data.user.id);
+  return data.user.id;
+}
+
+const pickSchema = z.object({
+  ids: z.array(z.uuid()).min(1).max(20),
+  tiktokAccountId: z.uuid(),
+  lengthSeconds: z.coerce.number().refine((v): v is ClipLength => (CLIP_LENGTHS as readonly number[]).includes(v)),
+  makeClips: z.boolean(),
+});
+
+/** Picked by hand (merged in from the old TikTok tab): make a clip of each and put them in Praew's TikTok LIVE list. */
+export async function pickTikTokProductsAction(formData: FormData) {
+  const parsed = pickSchema.safeParse({ ids: formData.getAll("id").map(String), tiktokAccountId: formData.get("tiktokAccountId"),
+    lengthSeconds: formData.get("lengthSeconds"), makeClips: formData.get("makeClips") === "on" });
+  if (!parsed.success) done(formData.getAll("id").length ? "เลือกได้ครั้งละไม่เกิน 20 สินค้า และต้องเลือกบัญชี TikTok" : "ยังไม่ได้ติ๊กเลือกสินค้า");
+  const ownerId = await ownerFor("tiktok-shop-pick");
+  const result = await pickTikTokProducts(createAdminClient(), ownerId, { ids: parsed.data.ids, tiktokAccountId: parsed.data.tiktokAccountId,
+    lengthSeconds: parsed.data.lengthSeconds as ClipLength, makeClips: parsed.data.makeClips });
+  done([`ใส่ในไลฟ์แพรวแล้ว ${result.picked} สินค้า`, result.made ? `เข้าคิวทำคลิป ${result.made} คลิป` : "",
+    result.failed.length ? `ทำคลิปไม่ได้ ${result.failed.length} ตัว (รูปสินค้าโหลดไม่ได้ กดดึงสินค้าใหม่แล้วลองอีกครั้ง): ${result.failed.join(", ")}` : ""].filter(Boolean).join(" · "));
+}
+
+export async function setLiveAction(formData: FormData) {
+  const parsed = z.object({ id: z.uuid(), live: z.enum(["on", "off"]) }).safeParse({ id: formData.get("id"), live: formData.get("live") });
+  if (!parsed.success) done("คำขอไม่ถูกต้อง");
+  const ownerId = await ownerFor("tiktok-shop-pick");
+  await setTikTokLive(createAdminClient(), ownerId, [parsed.data.id], parsed.data.live === "on");
+  done(parsed.data.live === "on" ? "ใส่ในไลฟ์แพรวแล้ว" : "เอาออกจากไลฟ์แพรวแล้ว");
 }

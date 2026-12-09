@@ -8,7 +8,7 @@ import { addFlowAccountAction, flowAccountAction, startBatchAction } from "./flo
 import type { DraftReceipt } from "./tiktok-draft-button";
 import { GirlStudio } from "../girl/girl-studio";
 import { ClipLibrary } from "./clip-library";
-import { ClipEngineChoice } from "./clip-engine";
+import { StudioSection } from "@/components/studio";
 
 /** Lucky, 10 Nov: one short line per Google account, like the product-clips page (credits left today on the right). */
 function accountState(f: { active: boolean; loginState: string | null; exhaustedToday: boolean; remainingEstimate: number; clipsToday: number; clipsPerDayEstimate: number }) {
@@ -21,7 +21,6 @@ import "./flow-studio.css";
 
 export interface StudioAccount { id: string; display_name: string; daily_post_target: number | null; effective_mode: string | null }
 
-const bangkokTime = (iso: string) => new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
 
 /** Reads outside render; a missing table (migration not applied yet) shows a notice instead of an error page. */
 async function loadStudio(client: SupabaseClient, owner: string, accountId: string) {
@@ -79,13 +78,9 @@ export async function FlowStudio({ client, owner, account }: { client: SupabaseC
 
   return <>
     {unavailable && <p className="manual-warning">ยังอ่านข้อมูลระบบ Flow ไม่ได้ (ฐานข้อมูลยังไม่ได้เพิ่มตาราง flow_clips) ปุ่มด้านล่างจะใช้ได้หลังอัปเดตฐานข้อมูล</p>}
-    <p className={online ? "flow-worker online" : "flow-worker"} role="status"><span aria-hidden="true">●</span>
-      {online ? "เครื่องสร้างคลิปออนไลน์ กำลังรอ/ทำงานเบื้องหลัง"
-        : lastSeen ? `เครื่องสร้างคลิปไม่ได้ทำงาน (เห็นล่าสุด ${bangkokTime(lastSeen)}) เปิดคอมเครื่องที่ติดตั้งไว้ หรือติดตั้งใหม่ด้านล่าง`
-          : "ยังไม่ได้ติดตั้งเครื่องสร้างคลิปในคอมพิวเตอร์ ติดตั้งครั้งเดียวด้านล่าง"}</p>
-    {online ? <details className="manual-panel"><summary>ติดตั้งในคอมเครื่องอื่น / อัปเดตตัวสร้างคลิป</summary>
+    {online ? <details className="manual-panel" id="setup"><summary>ติดตั้งในคอมเครื่องอื่น / อัปเดตตัวสร้างคลิป<small>เครื่องนี้ออนไลน์อยู่แล้ว ไม่ต้องทำอะไร</small></summary>
       <p className="manual-muted">ใช้ได้ทีละเครื่องต่อบัญชีเว็บ ดาวน์โหลดใหม่แล้วเครื่องเดิมจะหยุดทำงาน</p>{installer}</details>
-      : <section className="manual-panel" aria-labelledby="install-title">
+      : <section className="manual-panel" id="setup" aria-labelledby="install-title">
         <div className="manual-section-head"><div><p className="manual-eyebrow">ครั้งเดียว · Windows · ต้องมี Google Chrome</p>
           <h2 id="install-title">ติดตั้งเครื่องสร้างคลิปในคอมพิวเตอร์</h2></div></div>
         <ol className="manual-muted">
@@ -97,11 +92,7 @@ export async function FlowStudio({ client, owner, account }: { client: SupabaseC
         <p className="manual-muted">ไฟล์นี้ผูกกับบัญชีเว็บที่ล็อกอินอยู่ ให้เพื่อนล็อกอินเว็บด้วยบัญชีของตัวเองแล้วดาวน์โหลดเอง ถอนการติดตั้งได้ที่ Settings &gt; Apps</p>
       </section>}
 
-    <ClipEngineChoice owner={owner} back="/post" />
-
-    <section className="manual-panel" aria-labelledby="google-title">
-      <div className="manual-section-head"><div><p className="manual-eyebrow">ขั้นที่ 1 · ฟรี ไม่มีค่าใช้จ่ายต่อคลิป</p>
-        <h2 id="google-title">บัญชี Google Flow · ใช้ร่วมกันทุกบัญชี TikTok ({own.length}/{MAX_SHARED_FLOW_ACCOUNTS})</h2></div></div>
+    <StudioSection id="google" step={1} kicker="ฟรี · ใช้ร่วมกันทุกหน้าและทุกบัญชี TikTok" title={`บัญชี Google Flow (${own.length}/${MAX_SHARED_FLOW_ACCOUNTS})`}>
       <p className="manual-muted">ผูกบัญชี Google ได้สูงสุด {MAX_SHARED_FLOW_ACCOUNTS} บัญชี ทุกบัญชี TikTok ใช้ร่วมกัน หมุนใช้เครดิตฟรีทุกวัน ระบบใช้บัญชีบนสุดจนเครดิตหมดก่อนแล้วค่อยย้ายบัญชีถัดไป
         ถ้ามีบัญชีที่เครดิตเหลือเยอะ ผูกบัญชีเดียวก็พอ ระบบจะใช้บัญชีนั้นไปเรื่อย ๆ จนเครดิตหมด</p>
       {own.length ? <ol className="flow-google-list">{own.map((f, index) => <li key={f.id} className={!f.active || f.loginState !== "READY" ? "wait" : f.exhaustedToday || f.remainingEstimate === 0 ? "empty" : "ok"}>
@@ -123,16 +114,13 @@ export async function FlowStudio({ client, owner, account }: { client: SupabaseC
         <button className="manual-secondary" type="submit">+ ผูกบัญชี Google</button></form>}
       <p className="manual-muted">กดผูกแล้ว คอมพิวเตอร์จะเปิดหน้าล็อกอิน Google ของบัญชีนั้นให้เองทีละบัญชี ล็อกอินเสร็จหน้าต่างปิดเอง
         หลังจากนั้นการสร้างคลิปทำงานเบื้องหลังทั้งหมด ไม่มีหน้าต่างโผล่ และไม่กดสร้างถ้าคลิปใช้เกิน 10 เครดิต</p>
-    </section>
+    </StudioSection>
 
-    <section className="manual-panel" aria-labelledby="girl-title">
-      <div className="manual-section-head"><div><p className="manual-eyebrow">ขั้นที่ 2 · สาว AI ประจำช่อง</p><h2 id="girl-title">หน้าน้อง: คนเดิมทุกคลิป</h2></div></div>
+    <StudioSection id="girl" step={2} kicker="สาว AI ประจำช่อง" title="หน้าน้อง: คนเดิมทุกคลิป">
       <GirlStudio owner={owner} />
-    </section>
+    </StudioSection>
 
-    <section className="manual-panel" aria-labelledby="make-title">
-      <div className="manual-section-head"><div><p className="manual-eyebrow">ขั้นที่ 3 · วันนี้ {bangkokDate()}</p><h2 id="make-title">สร้างคลิปสาว AI</h2></div>
-        <span className="manual-private">เครดิตฟรีวันนี้ทำได้อีกประมาณ {capacity} คลิป</span></div>
+    <StudioSection id="make" step={3} kicker={`วันนี้ ${bangkokDate()}`} title="สร้างคลิปสาว AI" note={<span className="manual-private">เครดิตฟรีวันนี้ทำได้อีกประมาณ {capacity} คลิป</span>}>
       <form action={startBatchAction} className="library-start">
         <input type="hidden" name="accountId" value={account.id} />{back}
         <label className="manual-filter">จำนวนคลิปที่จะสร้างเพิ่ม<input name="count" type="number" min={1} max={30} defaultValue={1} /></label>
@@ -144,7 +132,7 @@ export async function FlowStudio({ client, owner, account }: { client: SupabaseC
         ? "ระบบเลือกสินค้าขายดีที่มีรูปผ่านการตรวจสิทธิ์ (จาก TikTok Shop API เมื่อได้สิทธิ์ ระหว่างนี้จากสินค้าที่นำเข้า) แล้วทำคลิปโฆษณาไม่ซ้ำฉาก"
         : "ทุกคลิปเป็นน้องคนเดิม คอนเทนต์ใหม่ทุกคลิป ไม่ซ้ำแนว วันละ 2–3 คลิป"} ถ้าเครดิตทุกบัญชี Google หมด ระบบจะหยุดที่คลิปที่ทำได้แล้วรอโพสต์ คลิปที่เหลือข้ามไปวันถัดไป</p>
       {live && <LiveClipProgressPanel key={account.id} accountId={account.id} initial={live} />}
-    </section>
+    </StudioSection>
 
     <ClipLibrary library={library} now={now} back={account.id} publishable={publishScope ? [account.id] : []} eyebrow="ขั้นที่ 4 · รอโพสต์" title="คลังคลิปสาว AI"
       empty="คลิปที่สร้างเสร็จและผ่านการตรวจ (MP4 แนวตั้ง 9:16 ไม่ซ้ำ) จะมาอยู่ตรงนี้ ตอนละครอยู่ในแท็บ “ละครซีรีส์”" />

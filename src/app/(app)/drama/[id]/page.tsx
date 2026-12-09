@@ -11,7 +11,7 @@ import { seriesPlaces } from "@/features/drama/showrunner";
 import { continueAfterCreditsAction, deleteSeriesAction, newStoryAction, redoShotAction, remakeTakeAction, retryEpisodeAction, reviewEpisodeAction, seriesStatusAction, shotSecondsAction, skipShotAction, startNextEpisodeAction, takeAction } from "../actions";
 import { OneVideoAtATime } from "../one-video";
 import { RestoreCut } from "../restore-cut";
-import { ClipStudioTabs } from "@/components/clip-studio-tabs";
+import { StudioHeader, StudioMessage, StudioPage } from "@/components/studio";
 import "../../post/post.css";
 import "../drama.css";
 export const metadata = { title: "ละครซีรีส์ · Viral Flow AI" };
@@ -61,12 +61,11 @@ export default async function DramaSeriesPage({ params, searchParams }: { params
   const accountLabel = (id: string | null) => google.find(g => g.id === id)?.label ?? null;
   const mainLabel = accountLabel(series.flow_account_id);
 
-  return <div className="manual-page drama-page">
-    <ClipStudioTabs />
-    <header className="manual-hero"><div><p className="manual-eyebrow">Drama Studio · {dramaGenreLabels[series.genre]} · {seriesStatusLabels[series.status]}</p><h1>{series.title}</h1>
-      <p>{series.logline}</p></div>
-      <Link className="manual-back" href="/drama">← ละครทั้งหมด</Link></header>
-    {msg && <p className="library-message" role="status">{msg.slice(0, 300)}</p>}
+  return <StudioPage className="drama-page">
+    <StudioHeader kicker={`หนัง/ละครซีรีส์ · ${dramaGenreLabels[series.genre]} · ${seriesStatusLabels[series.status]}`} title={series.title}
+      aside={<><p className="studio-aside-title">เรื่องนี้</p><p>{dramaGenreLabels[series.genre]} · {seriesStatusLabels[series.status]}</p>
+        <Link className="studio-link" href="/drama">← กลับไปหน้าหนัง/ละครทั้งหมด</Link></>}>{series.logline}</StudioHeader>
+    <StudioMessage msg={msg} />
 
     <div className="drama-controls">
       {series.status === "ACTIVE" && <form action={seriesStatusAction}><input type="hidden" name="id" value={series.id} /><input type="hidden" name="status" value="PAUSED" />
@@ -181,5 +180,5 @@ export default async function DramaSeriesPage({ params, searchParams }: { params
           <p className="drama-meta">{e.flow_clip_id && posted.has(e.flow_clip_id) ? (watchable.has(e.flow_clip_id) ? "โพสต์แล้ว · เก็บไฟล์ไว้ดูย้อนหลัง" : <>โพสต์แล้ว · ไฟล์ถูกลบจากระบบแล้ว <RestoreCut clipId={e.flow_clip_id} /></>) : e.review === "REJECTED" ? "เทียบกับเวอร์ชันอื่นได้ที่การ์ดละคร" : e.flow_clip_id && inLibrary.has(e.flow_clip_id) ? <Link href="/drama#library">อยู่ในคลังละคร รอโพสต์ →</Link> : "ไฟล์ถูกลบจากคลังแล้ว"}</p>
         </article>)}</div>}
     </section>
-  </div>;
+  </StudioPage>;
 }

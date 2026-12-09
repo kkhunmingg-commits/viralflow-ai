@@ -25,8 +25,6 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     // Real-media composer: Thai caption font. ffmpeg/ffprobe are traced from their imports (4 Dec: an explicit include doubled
     // them and split the build into more functions than Vercel Hobby allows).
-    "/creative-studio/[id]": ["./assets/fonts/**"],
-    "/video-factory/[id]": ["./assets/fonts/**"],
     // The Windows installer embeds the Flow worker and its setup script.
     "/api/flow-installer": ["./workers/flow-browser/*.mjs", "./workers/flow-browser/installer/setup.ps1"],
     // The installed worker pulls its own files from here (self-update).
@@ -40,6 +38,18 @@ const nextConfig: NextConfig = {
     "/product-clips": ["./assets/fonts/**"],
   },
   poweredByHeader: false,
+  // 9 Dec (Lucky): unused and duplicate pages were removed; old links and bookmarks land on the page that does the job now.
+  async redirects() {
+    const to = (destination: string, ...sources: string[]) => sources.flatMap(source => [
+      { source, destination, permanent: false }, { source: `${source}/:path*`, destination, permanent: false }]);
+    return [
+      ...to("/product-clips/affiliate", "/product-clips/tiktok", "/product-radar", "/recommendations", "/categories", "/commerce"),
+      ...to("/post", "/girl", "/library", "/creative-studio", "/video-factory", "/compliance"),
+      ...to("/auto", "/dashboard", "/auto-mode", "/learning", "/growth", "/operations"),
+      ...to("/profile", "/settings"),
+      ...to("/publishing", "/publisher"),
+    ];
+  },
   async headers() {
     return [{
       source: "/(.*)",

@@ -6,6 +6,7 @@ import { LiveRefresh } from "@/components/live-refresh";
 import { createClient } from "@/lib/supabase/server";
 import "./app-theme.css";
 import "./mobile.css";
+import "./studio.css";
 
 export default async function AppLayout({
   children,

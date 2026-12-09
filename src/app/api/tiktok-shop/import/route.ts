@@ -6,7 +6,7 @@ import { closeShowcaseRead, importTikTokProducts } from "@/features/tiktok-shop/
 import { importSchema } from "@/features/tiktok-shop/items";
 
 /**
- * The ViralFlow Chrome extension posts here from ViralFlow's own /product-clips/tiktok page (same site, so the owner's
+ * The ViralFlow Chrome extension posts here from ViralFlow's own /product-clips/affiliate page (same site, so the owner's
  * sign-in comes with it): the best-sellers it read on TikTok Shop's web pages (shop.tiktok.com) in the owner's Chrome.
  */
 // 4 Dec: no own maxDuration (the project default, 300 s): Vercel Hobby allows 12 functions per deployment and every distinct setting makes another one.

@@ -39,7 +39,6 @@ describe("Phase 11C recovery safety", () => {
     expect(migration).toContain("unique(owner_id,idempotency_key)");
     expect(migration).toContain("idempotency_key_conflict");
     expect(migration).toContain("operations_actions_owner_read");
-    expect(readFileSync("src/app/(app)/operations/actions.ts", "utf8")).toContain("auth.getUser()");
     expect(readFileSync("src/app/api/operations/health/route.ts", "utf8")).toContain("status: 401");
   });
 

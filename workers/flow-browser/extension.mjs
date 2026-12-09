@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.8.0";
+export const EXTENSION_VERSION = "1.8.1";
 export const EXTENSION_DIR = "chrome-extension";
 
 const SHOPEE = ["co.th", "com.my", "sg", "ph", "vn", "co.id", "com", "tw", "com.br"].flatMap(tld => [`https://shopee.${tld}/*`, `https://*.shopee.${tld}/*`]);
@@ -243,7 +243,7 @@ function background({ portal, start }) {
       if (msg.type === "vf-tt-pending") return { pending: ttWaiting.has(tabId) };
       if (msg.type === "vf-tt-items") { const done = ttWaiting.get(tabId); if (done) done(msg.items); return { ok: !!done }; }
       if (msg.type === "vf-tt-manual") {
-        const vf = await chrome.tabs.create({ url: portal + "/product-clips/tiktok?import=1", active: true, openerTabId: tabId });
+        const vf = await chrome.tabs.create({ url: portal + "/product-clips/affiliate?import=1", active: true, openerTabId: tabId });
         await store.set({ ["ttmanual:" + vf.id]: { items: msg.items, at: Date.now() } });
         return { ok: true };
       }
@@ -420,7 +420,7 @@ function viralflowPage() {
     (async () => {
       for (let i = 0; i < 4; i++) {
         const answer = await new Promise(done => chrome.runtime.sendMessage({ type: "vf-tt-hello" }, a => done(a || {})));
-        if (answer.items) { const r = await save(answer.items); location.href = "/product-clips/tiktok?msg=" + encodeURIComponent(r.text); return; }
+        if (answer.items) { const r = await save(answer.items); location.href = "/product-clips/affiliate?msg=" + encodeURIComponent(r.text); return; }
         await new Promise(r => setTimeout(r, 700));
       }
     })();

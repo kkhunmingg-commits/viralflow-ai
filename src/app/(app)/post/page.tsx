@@ -1,24 +1,19 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { listManualClips, type ManualClip } from "@/features/manual-post/services";
-import { LocalPreparation } from "./local-preparation";
-import { ContentStudio } from "./content-studio";
 import { FlowStudio, type StudioAccount } from "./flow-studio";
-import { contentExportConfig } from "@/features/content-export/config";
-import { listContentRuns } from "@/features/content-export/service";
-import { ClipStudioTabs } from "@/components/clip-studio-tabs";
+import Link from "next/link";
+import { StudioHeader, StudioMessage, StudioPage, StudioSteps, StudioBar } from "@/components/studio";
 import "./post.css";
 export const metadata = { title: "สร้างคลิปโปรโมท · Viral Flow AI" };
 export const dynamic = "force-dynamic";
 
-/** Main path is free Google Flow clips (FlowStudio). The paid API path stays below, folded, as a backup only. */
-export default async function ManualPostPage({ searchParams }: { searchParams: Promise<{ account?: string; mode?: string; msg?: string; studio?: string }> }) {
+/** Free Google Flow clips of the channel's AI girl. 9 Dec (Lucky: remove what is not used): the paid backup path is gone. */
+export default async function ManualPostPage({ searchParams }: { searchParams: Promise<{ account?: string; msg?: string; studio?: string }> }) {
   const client = await createClient();
   const { data, error } = await client.auth.getUser();
   if (error || !data.user) redirect("/login?next=/post");
-  const { account, mode, msg, studio } = await searchParams;
+  const { account, msg, studio } = await searchParams;
   // Drama has its own menu now; old links land there.
   if (studio === "drama") redirect(`/drama${msg ? `?msg=${encodeURIComponent(msg.slice(0, 300))}` : ""}`);
   const accountsResult = await client.from("tiktok_accounts").select("id,display_name,username,daily_post_target,effective_mode,is_mock")
@@ -28,18 +23,17 @@ export default async function ManualPostPage({ searchParams }: { searchParams: P
     .filter(a => process.env.NODE_ENV !== "production" || !a.is_mock);
   const accountId = z.uuid().safeParse(account).success && accounts.some(a => a.id === account) ? account : accounts[0]?.id;
   const selected = accounts.find(a => a.id === accountId);
-  const productsResult = await client.from("products").select("id,title").eq("owner_id", data.user.id).eq("status", "available").limit(100);
-  const config = contentExportConfig();
-  const initialRuns = await listContentRuns(client, data.user.id).catch(() => []);
-  let clips: ManualClip[] = [], unavailable = false;
-  try { clips = await listManualClips(client, data.user.id, accountId); } catch { unavailable = true; }
-  return <div className="manual-page">
-    <ClipStudioTabs />
-    <header className="manual-hero"><div><p className="manual-eyebrow">Viral Flow AI · Google Flow · คลิปสาว AI</p><h1>คลิปสาว AI ปั้นช่อง</h1>
-      <p>ไม่เสียเงินต่อคลิป ใช้เครดิตฟรีของบัญชี Google ที่ผูกไว้ หมุนเวียนทุกวัน ระบบสร้างอยู่เบื้องหลังในคอมพิวเตอร์ของคุณ แล้วเก็บคลิปไว้ในคลังรอโพสต์ ทุกคลิปปั้นช่องเป็นสาว AI คนเดียวกัน (คลิปสินค้าจากลิงก์และละครซีรีส์อยู่ในแท็บด้านบน)</p></div>
-      <Link className="manual-back" href="/auto">← กลับหน้าหลัก</Link></header>
-    <ol className="manual-steps" aria-label="ขั้นตอน"><li><span>1</span>ผูกบัญชี Google</li><li><span>2</span>สร้างและเลือกหน้าน้อง</li><li><span>3</span>กดสร้างคลิป</li><li><span>4</span>โพสต์ (ลบไฟล์ให้เอง)</li></ol>
-    {msg && <p className="library-message" role="status">{msg.slice(0, 300)}</p>}
+  return <StudioPage>
+    <StudioHeader kicker="Viral Flow AI · Google Flow · ฟรี ไม่เสียเงินต่อคลิป" title="คลิปสาว AI ปั้นช่อง">
+      ทุกคลิปเป็นน้องคนเดิม คอนเทนต์ใหม่ไม่ซ้ำแนว ใช้เครดิตฟรีของบัญชี Google ที่ผูกไว้ ระบบสร้างเบื้องหลังในคอมของคุณ แล้วเก็บไว้ในคลังรอโพสต์</StudioHeader>
+    <StudioBar owner={data.user.id} back="/post" />
+    <StudioSteps steps={[
+      { href: "#google", title: "ผูกบัญชี Google", hint: "ทำครั้งเดียว ใช้ร่วมทุกหน้า" },
+      { href: "#girl", title: "เลือกหน้าน้อง", hint: "คนเดิมทุกคลิป" },
+      { href: "#make", title: "กดสร้างคลิป", hint: "ระบบทำเบื้องหลัง" },
+      { href: "#library", title: "โพสต์จากคลัง", hint: "ลบไฟล์ให้เองเมื่อโพสต์" },
+    ]} />
+    <StudioMessage msg={msg} />
 
     {accounts.length === 0 ? <section className="manual-panel"><div className="manual-empty"><h3>ยังไม่มีบัญชี TikTok</h3><p>เชื่อมบัญชี TikTok ก่อน แล้วกลับมาผูกบัญชี Google เพื่อสร้างคลิปฟรี</p>
       <Link className="manual-primary" href="/accounts">เชื่อม TikTok →</Link></div></section> : <>
@@ -49,19 +43,5 @@ export default async function ManualPostPage({ searchParams }: { searchParams: P
       {selected && <FlowStudio client={client} owner={data.user.id} account={selected} />}
     </>}
 
-    <details className="manual-panel flow-backup"><summary><strong>ระบบสำรอง (เสียเงินต่อคลิป)</strong><small>ใช้เมื่อเครดิตฟรีไม่พอหรือ Flow ใช้ไม่ได้เท่านั้น · ค่าใช้จ่ายตาม API</small></summary>
-      <ContentStudio accounts={accounts.map(a => ({ id: a.id, display_name: a.display_name, username: a.username }))} products={productsResult.data ?? []}
-        configured={config.enabled && Boolean(config.key) && config.allowedOwners.includes(data.user.id)} initialRuns={initialRuns} initialAccount={accountId} initialMode={mode} />
-      <details className="manual-panel"><summary>ใช้ MP4 ที่มีอยู่แล้ว</summary><LocalPreparation accounts={accounts.map(a => ({ name: a.username ? a.display_name + " · @" + a.username.replace(/^@/, "") : a.display_name }))} /></details>
-      <section aria-labelledby="saved-title"><h2 id="saved-title">คลิปจากระบบเดิมที่บันทึกไว้</h2>
-        {unavailable ? <p className="manual-warning">ยังอ่านรายการคลิปไม่ได้ กรุณาลองอีกครั้ง</p>
-          : clips.length === 0 ? <p className="manual-muted">ไม่มีคลิปจากระบบเดิม</p>
-          : <div className="manual-saved-list">{clips.map(clip => <article className="manual-saved-clip" key={clip.id}>
-            <div><h3>{clip.name}</h3><p>{clip.accountName}</p>{clip.caption && <p className="manual-caption">{clip.caption}</p>}</div>
-            {clip.ready ? <a className="manual-primary" href={`/api/post/clips/${clip.id}/download`} download>ดาวน์โหลดไปโพสต์</a>
-              : <span className="manual-warning">ยังไม่ผ่านการตรวจครบ</span>}
-          </article>)}</div>}
-      </section>
-    </details>
-  </div>;
+  </StudioPage>;
 }

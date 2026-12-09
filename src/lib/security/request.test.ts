@@ -87,12 +87,8 @@ describe("Phase 11A request security", () => {
       "src/app/(app)/accounts/actions.ts",
       "src/app/(app)/accounts/tiktok-actions.ts",
       "src/app/(app)/publishing/actions.ts",
-      "src/app/(app)/creative-studio/actions.ts",
-      "src/app/(app)/video-factory/actions.ts",
       "src/app/(app)/auto/actions.ts",
-      "src/app/(app)/recommendations/actions.ts",
-      "src/app/(app)/categories/actions.ts",
-      "src/app/(app)/product-radar/actions.ts",
+      "src/app/(app)/product-clips/affiliate/actions.ts",
     ]) {
       expect(readFileSync(path, "utf8"), path).toContain("enforceOwnerMutationRateLimit");
     }

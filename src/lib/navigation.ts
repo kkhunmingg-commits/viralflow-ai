@@ -6,12 +6,12 @@ export interface NavigationEntry extends NavigationItem { also?: readonly string
 /** 16 Nov owner: the AI girl replaces the old warm-up clips on the clip page; product-link clips and drama keep their own pages. */
 /** 9 Dec (Lucky): the one-button affiliate flow (find commission products → clips → library → post) comes first. */
 export const AFFILIATE_HREF = "/product-clips/affiliate";
-export const clipStudioTabs: readonly NavigationItem[] = [
-  { href: AFFILIATE_HREF, label: "Affiliate ออโต้", short: "★" },
-  { href: "/post", label: "คลิปสาว AI", short: "💃" },
-  { href: "/product-clips", label: "คลิปสินค้า Shopee/Lazada", short: "🛒" },
-  { href: "/product-clips/tiktok", label: "สินค้าขายดี TikTok", short: "♪" },
-  { href: "/drama", label: "ละครซีรีส์", short: "🎬" },
+/** 9 Dec (Lucky: merge pages that overlap): the TikTok best-seller tab lives inside Affiliate ออโต้ now. */
+export const clipStudioTabs: ReadonlyArray<NavigationItem & { note: string }> = [
+  { href: AFFILIATE_HREF, label: "Affiliate ออโต้", short: "★", note: "TikTok ค่าคอม · ปุ่มเดียว" },
+  { href: "/product-clips", label: "คลิปสินค้า", short: "🛒", note: "วางลิงก์ Shopee/Lazada" },
+  { href: "/post", label: "คลิปสาว AI", short: "💃", note: "ปั้นช่อง · น้องคนเดิม" },
+  { href: "/drama", label: "หนัง/ละครซีรีส์", short: "🎬", note: "ซีรีส์ตอนต่อตอน" },
 ];
 /** Everyday destinations, in the order an owner works through a day. Other feature routes remain reachable. */
 export const navigationGroups: ReadonlyArray<{ label: string; items: readonly NavigationEntry[] }> = [
