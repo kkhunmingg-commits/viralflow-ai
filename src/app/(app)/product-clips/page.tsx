@@ -13,6 +13,7 @@ import { canRecut, listProductClips, tickProductClips, type ProductClipView } fr
 import { SOCIAL_LABEL, SOCIAL_PLATFORMS, socialReadiness } from "@/features/social-publish/config";
 import { postErrorLabel } from "@/features/social-publish/publishers";
 import { ClipPhoneActions } from "../post/clip-phone-actions";
+import { ClipEngineChoice } from "../post/clip-engine";
 import { ProductLinkForm } from "./link-form";
 import { CaptureButton } from "./capture-button";
 import { ExtensionPostingStatus } from "./extension-status";
@@ -76,6 +77,7 @@ export default async function ProductClipsPage({ searchParams }: { searchParams:
     <p className={online ? "flow-worker online" : "flow-worker"} role="status"><span aria-hidden="true">●</span>
       {online ? "เครื่องสร้างคลิปออนไลน์ ช็อตที่เข้าคิวจะเริ่มทำเอง" : <>เครื่องสร้างคลิปไม่ได้ทำงาน{lastSeen ? ` (เห็นล่าสุด ${bangkokTime(lastSeen)})` : ""} เปิดคอมที่ติดตั้งไว้ หรือติดตั้งที่ <Link href="/post">หน้าคลิปโปรโมท</Link></>}</p>
 
+    <ClipEngineChoice owner={owner} back="/product-clips" />
     <GoogleAccounts accounts={google} />
 
     <section className="manual-panel" aria-labelledby="pl-new">

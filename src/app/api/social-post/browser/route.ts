@@ -1,4 +1,4 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { after, NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -29,8 +29,16 @@ export async function GET(request: NextRequest) {
   const owner = await signedIn();
   if (!owner) return NextResponse.json({ ok: false, signedIn: false }, { status: 401, headers: noStore });
   try {
-    const task = await nextBrowserPost(createAdminClient(), owner);
-    return NextResponse.json({ ok: true, signedIn: true, task }, { headers: noStore });
+    const admin = createAdminClient();
+    const task = await nextBrowserPost(admin, owner);
+    // 9 Dec (Lucky): the same check hands an idle extension (?meta=1) its next clip to make on Meta AI, so Meta AI
+    // adds no calls of its own. An older extension never asks and gets nothing.
+    let meta = null;
+    if (request.nextUrl.searchParams.get("meta") === "1") {
+      const { claimMetaClip } = await import("@/features/flow-farm/meta-ai");
+      meta = await claimMetaClip(admin, owner).catch(error => { console.error("[social-post/browser] meta claim failed", error); return null; });
+    }
+    return NextResponse.json({ ok: true, signedIn: true, task, meta }, { headers: noStore });
   } catch (error) {
     console.error("[social-post/browser] next failed", error);
     return NextResponse.json({ ok: false, signedIn: true, task: null }, { status: 500, headers: noStore });
@@ -48,7 +56,9 @@ export async function POST(request: NextRequest) {
   if (!allowedOrigin(request)) return NextResponse.json({ ok: false }, { status: 403, headers: noStore });
   const owner = await signedIn();
   if (!owner) return NextResponse.json({ ok: false }, { status: 401, headers: noStore });
-  const parsed = reportSchema.safeParse(await request.json().catch(() => null));
+  const body = await request.json().catch(() => null) as { meta?: unknown } | null;
+  if (body && typeof body === "object" && "meta" in body) return metaReport(owner, body.meta);
+  const parsed = reportSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ ok: false }, { status: 400, headers: noStore });
   try {
     const saved = await reportBrowserPost(createAdminClient(), owner, parsed.data.jobId, parsed.data);
@@ -56,5 +66,40 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error("[social-post/browser] report failed", error);
     return NextResponse.json({ ok: false }, { status: 500, headers: noStore });
+  }
+}
+
+/** The extension's steps for a clip it makes on Meta AI: an upload slot, the finished file, a failure, or the sign-in it saw. */
+async function metaReport(owner: string, input: unknown) {
+  const { metaReportSchema } = await import("@/features/flow-farm/meta-ai-contracts");
+  const parsed = metaReportSchema.safeParse(input);
+  if (!parsed.success) return NextResponse.json({ ok: false, error: "invalid_request" }, { status: 400, headers: noStore });
+  const report = parsed.data, admin = createAdminClient();
+  const meta = await import("@/features/flow-farm/meta-ai");
+  const farm = await import("@/features/flow-farm/service");
+  try {
+    if (report.action === "login") {
+      await meta.setMetaLogin(admin, owner, { state: report.state, note: report.note ?? null });
+      return NextResponse.json({ ok: true }, { headers: noStore });
+    }
+    await meta.assertMetaClip(admin, owner, report.clipId);
+    if (report.action === "upload-url") return NextResponse.json({ ok: true, ...await farm.clipUploadUrl(admin, owner, report.clipId) }, { headers: noStore });
+    if (report.action === "complete") {
+      const done = await farm.completeClip(admin, owner, report);
+      // A finished drama shot, product take or presenter take moves its series/clip/presenter on, as after Flow.
+      after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, owner)).catch(() => {}));
+      after(() => import("@/features/product-links/service").then(m => m.tickProductClips(admin, owner)).catch(() => {}));
+      after(() => import("@/features/ai-live/presenter-service").then(m => m.tickPresenters(admin, owner)).catch(() => {}));
+      return NextResponse.json({ ok: true, ...done }, { headers: noStore });
+    }
+    await farm.failClip(admin, owner, { clipId: report.clipId, reason: report.reason, notStarted: report.notStarted });
+    // Signed out of Meta AI, or the account cannot make videos yet: stop claiming until the owner presses "ลองใหม่".
+    if (/^META_(LOGIN|NO_VIDEO)/.test(report.reason)) await meta.setMetaLogin(admin, owner, { state: "FAILED", note: report.reason });
+    return NextResponse.json({ ok: true }, { headers: noStore });
+  } catch (error) {
+    const code = error instanceof Error ? error.message : "server_error";
+    if (/^[A-Z_]+$/.test(code)) return NextResponse.json({ ok: false, error: code }, { status: 409, headers: noStore });
+    console.error("[social-post/browser] meta report failed", error);
+    return NextResponse.json({ ok: false, error: "server_error" }, { status: 500, headers: noStore });
   }
 }

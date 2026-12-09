@@ -6,6 +6,8 @@ import { ClipLibrary } from "../post/clip-library";
 import { DramaHome } from "./drama-home";
 import { ClipStudioTabs } from "@/components/clip-studio-tabs";
 import "../post/post.css";
+import "../post/flow-studio.css";
+import { ClipEngineChoice } from "../post/clip-engine";
 export const metadata = { title: "ละครซีรีส์ · Viral Flow AI" };
 export const dynamic = "force-dynamic";
 
@@ -47,6 +49,7 @@ export default async function DramaPage({ searchParams }: { searchParams: Promis
       {online ? "เครื่องสร้างคลิปออนไลน์ กำลังรอ/ทำงานเบื้องหลัง"
         : lastSeen ? `เครื่องสร้างคลิปไม่ได้ทำงาน (เห็นล่าสุด ${bangkokTime(lastSeen)}) เปิดคอมเครื่องที่ติดตั้งไว้`
           : <>ยังไม่ได้ติดตั้งเครื่องสร้างคลิป ติดตั้งได้ที่ <Link href="/post">สร้างคลิปโปรโมท</Link></>}</p>
+    <ClipEngineChoice owner={owner} back="/drama" />
     <DramaHome client={client} owner={owner} libraryCount={library.length} library={<ClipLibrary library={library} now={now} studio="drama" publishable={publishable}
       eyebrow="ขั้นที่ 5 · โพสต์" title="คลังละคร" empty="ตอนที่คุณกด “ผ่าน” ในขั้นที่ 4 จะมารอโพสต์ตรงนี้" />} />
   </div>;

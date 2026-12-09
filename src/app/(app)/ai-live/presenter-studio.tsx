@@ -97,6 +97,7 @@ export async function PresenterStudio({ owner, hasTikTok, message }: { owner: st
           const state = googleState(f);
           return <li key={f.id} className={state.tone}><span>{i + 1}. {f.label}</span><span>{state.text}</span></li>;
         })}</ol> : <p className="ai-live-context-note">ยังไม่ได้ผูกบัญชี Google ผูกได้ที่หน้าคลิป</p>}
+        <small className="ai-live-context-note">ทำคลิปพรีเซนเตอร์ด้วย Meta AI ได้ด้วย: เลือก “ทำคลิปด้วย” ที่<a href="/post">หน้าคลิป</a> (Meta AI ไม่ใช้เครดิต Google)</small>
         <small className="ai-live-context-note">ระบบใช้บัญชีบนสุดจนเครดิตหมดแล้วย้ายบัญชีถัดไปเอง{capacity < needed ? " · เครดิตวันนี้อาจไม่พอ ที่เหลือจะสร้างต่อพรุ่งนี้อัตโนมัติ" : ""}</small>
       </div>
     </div>

@@ -8,6 +8,7 @@ import { addFlowAccountAction, flowAccountAction, startBatchAction } from "./flo
 import type { DraftReceipt } from "./tiktok-draft-button";
 import { GirlStudio } from "../girl/girl-studio";
 import { ClipLibrary } from "./clip-library";
+import { ClipEngineChoice } from "./clip-engine";
 
 /** Lucky, 10 Nov: one short line per Google account, like the product-clips page (credits left today on the right). */
 function accountState(f: { active: boolean; loginState: string | null; exhaustedToday: boolean; remainingEstimate: number; clipsToday: number; clipsPerDayEstimate: number }) {
@@ -95,6 +96,8 @@ export async function FlowStudio({ client, owner, account }: { client: SupabaseC
         </ol>{installer}
         <p className="manual-muted">ไฟล์นี้ผูกกับบัญชีเว็บที่ล็อกอินอยู่ ให้เพื่อนล็อกอินเว็บด้วยบัญชีของตัวเองแล้วดาวน์โหลดเอง ถอนการติดตั้งได้ที่ Settings &gt; Apps</p>
       </section>}
+
+    <ClipEngineChoice owner={owner} back="/post" />
 
     <section className="manual-panel" aria-labelledby="google-title">
       <div className="manual-section-head"><div><p className="manual-eyebrow">ขั้นที่ 1 · ฟรี ไม่มีค่าใช้จ่ายต่อคลิป</p>

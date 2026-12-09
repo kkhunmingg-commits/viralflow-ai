@@ -49,7 +49,10 @@ export async function GET(request: Request, context: { params: Promise<{ action:
   after(() => import("@/features/ai-live/presenter-service").then(m => m.tickPresenters(admin, auth.owner)).catch(() => {}));
   // And the channel's AI girl: keep finished candidate faces as pictures, retry failed ones.
   after(() => import("@/features/channel-girl/service").then(m => m.tickGirl(admin, auth.owner)).catch(() => {}));
-  return reply({ accounts: await workerAccounts(admin, auth.owner) });
+  // 9 Dec (Lucky): while Meta AI alone makes the clips (Chrome extension), the PC's Flow worker gets no Google account.
+  const { clipEngine, googleMakesClips } = await import("@/features/flow-farm/meta-ai");
+  const accounts = await workerAccounts(admin, auth.owner);
+  return reply({ accounts: googleMakesClips((await clipEngine(admin, auth.owner)).engine) ? accounts : [] });
 }
 
 export async function POST(request: Request, context: { params: Promise<{ action: string }> }) {
@@ -90,7 +93,12 @@ export async function POST(request: Request, context: { params: Promise<{ action
       case "login": await setLoginState(admin, owner, loginStateSchema.parse(body)); return reply({ ok: true });
       case "reopen": await reopenMissedClip(admin, owner, clipRefSchema.parse(body).clipId); return reply({ ok: true });
       case "progress": await reportProgress(admin, owner, progressSchema.parse(body)); return reply({ ok: true });
-      case "finish": return reply(await finishWithoutCredits(admin, owner));
+      case "finish": {
+        // Google is out of credits for today, but Meta AI (no credit limit) still makes the queued clips: skip nothing.
+        const { clipEngine, skipWhenGoogleIsOut } = await import("@/features/flow-farm/meta-ai");
+        if (!skipWhenGoogleIsOut((await clipEngine(admin, owner)).engine)) return reply({ skipped: 0 });
+        return reply(await finishWithoutCredits(admin, owner));
+      }
       case "product-lookup": {
         const { lookupResultSchema } = await import("@/features/product-links/browser-lookup");
         const { finishProductLookup } = await import("@/features/product-links/service");

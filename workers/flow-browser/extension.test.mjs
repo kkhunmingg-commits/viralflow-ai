@@ -16,11 +16,13 @@ test("runs on the ViralFlow pages, Shopee/Lazada, and the three posting sites on
   assert.deepEqual(manifest.content_scripts[3].matches, ["https://shop.tiktok.com/*"]);
   assert.deepEqual(manifest.content_scripts[3].exclude_matches, ["https://shop.tiktok.com/streamer/*"]);
   assert.deepEqual(manifest.content_scripts[4].matches, ["https://shop.tiktok.com/streamer/*"]);
-  assert.ok(manifest.host_permissions.every(h => /^https:\/\/(viralflow\.example|(\*\.)?(shopee|lazada)\.[a-z.]+|(www|web)\.facebook\.com|www\.instagram\.com|studio\.youtube\.com|shop\.tiktok\.com)\/\*$/.test(h)));
+  // 9 Dec: Meta AI clips are made on meta.ai; its videos come from Facebook's CDN (fbcdn.net).
+  assert.deepEqual(manifest.content_scripts[5].matches, ["https://www.meta.ai/*"]);
+  assert.ok(manifest.host_permissions.every(h => /^https:\/\/(viralflow\.example|(\*\.)?(shopee|lazada)\.[a-z.]+|(www|web)\.facebook\.com|www\.instagram\.com|studio\.youtube\.com|shop\.tiktok\.com|www\.meta\.ai|\*\.fbcdn\.net)\/\*$/.test(h)));
 });
 
 test("ships scripts that parse and carry the ViralFlow origin", () => {
-  for (const name of ["background.js", "viralflow.js", "shop.js", "social.js", "tiktok.js", "live-manager.js"]) assert.doesNotThrow(() => new Function(files[name]));
+  for (const name of ["background.js", "viralflow.js", "shop.js", "social.js", "tiktok.js", "live-manager.js", "meta.js"]) assert.doesNotThrow(() => new Function(files[name]));
   assert.ok(files["background.js"].includes('"portal":"https://viralflow.example"'));
   assert.ok(files["background.js"].includes("/api/social-post/browser"));
   assert.ok(files["viralflow.js"].includes("/api/product-capture/auto"));
@@ -34,4 +36,8 @@ test("ships scripts that parse and carry the ViralFlow origin", () => {
   // The posting script only acts in a tab the extension opened for a post, and never touches sign-ins.
   assert.match(files["social.js"], /vf-task/);
   assert.doesNotMatch(files["social.js"], /document\.cookie|localStorage|password/i);
+  // Meta AI: only in a tab the extension opened for a clip; the claim rides on the regular post check (?meta=1).
+  assert.match(files["meta.js"], /vf-meta-task/);
+  assert.doesNotMatch(files["meta.js"], /document\.cookie|localStorage|password/i);
+  assert.ok(files["background.js"].includes('"?meta=1"'));
 });

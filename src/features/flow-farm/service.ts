@@ -277,7 +277,12 @@ export async function claimClip(admin: SupabaseClient, owner: string, flowAccoun
   if ((await flowLogins(admin, owner))[flowAccountId]?.state !== "READY") throw new Error("FLOW_ACCOUNT_UNAVAILABLE");
   const result = await admin.rpc("claim_flow_clip", { p_owner: owner, p_flow_account: flowAccountId, p_lease_seconds: 1200 });
   if (result.error) throw new Error(result.error.message.includes("FLOW_ACCOUNT_UNAVAILABLE") ? "FLOW_ACCOUNT_UNAVAILABLE" : "claim_failed");
-  const clip = (result.data as Array<{ id: string; title: string; prompt: string; reference_image_path: string | null; kind: string; batch_id: string | null }> | null)?.[0];
+  return claimedClipTask(admin, owner, (result.data as ClaimedClip[] | null)?.[0]);
+}
+
+export type ClaimedClip = { id: string; title: string; prompt: string; reference_image_path: string | null; kind: string; batch_id: string | null };
+/** What the clip maker (the PC's Flow worker, or the Chrome extension for Meta AI) needs for a clip it just claimed. */
+export async function claimedClipTask(admin: SupabaseClient, owner: string, clip: ClaimedClip | undefined) {
   if (!clip) return null;
   if (clip.kind === "DRAMA_SHOT" && !(await dramaShotStillWanted(admin, owner, clip.id))) return null;
   let imageUrl: string | null = null;

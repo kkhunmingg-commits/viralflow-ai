@@ -115,6 +115,12 @@ export function decodeProgress(note: string | null | undefined): FlowProgress | 
 export function flowErrorLabel(error: string | null | undefined) {
   if (!error) return null;
   const known: Array<[RegExp, string]> = [
+    // 9 Dec: clips made on Meta AI by the Chrome extension.
+    [/^META_LOGIN/, "Meta AI ยังไม่ได้ล็อกอินใน Chrome (ล็อกอิน meta.ai แล้วกด “ลองใหม่” ที่ตัวเลือกเครื่องทำคลิป)"],
+    [/^META_NO_VIDEO/, "บัญชี Meta AI นี้ยังสร้างวิดีโอไม่ได้ (ต้องใช้บัญชีที่สมัครสมาชิก)"],
+    [/^META_LIMIT/, "Meta AI แจ้งให้รอก่อนสร้างต่อ (จำกัดชั่วคราว)"], [/^META_PROMPT_BOX/, "หาช่องพิมพ์คำสั่งใน Meta AI ไม่เจอ (หน้าเว็บอาจเปลี่ยน)"],
+    [/^META_REFUSED/, "Meta AI ไม่ยอมสร้างคลิปนี้ (อาจติดนโยบายเนื้อหา)"], [/^META_TIMEOUT/, "รอวิดีโอจาก Meta AI นานเกินกำหนด ดูในประวัติแชท meta.ai"],
+    [/^META_DOWNLOAD/, "ดาวน์โหลดวิดีโอจาก Meta AI ไม่สำเร็จ"], [/^META_IMAGE/, "ใส่รูปสินค้าใน Meta AI ไม่สำเร็จ"], [/^META_TAB_CLOSED/, "แท็บ Meta AI ถูกปิดก่อนเสร็จ"],
     [/^NO_CREDIT/, "เครดิต Flow หมด"], [/LOGIN/, "บัญชี Google หลุดล็อกอิน กด “ล็อกอินใหม่”"],
     [/^COST_UNREADABLE/, "อ่านค่าเครดิตใน Flow ไม่ได้ (หน้า Flow อาจเปลี่ยน)"], [/^COST_(\d+)_ABOVE/, "คลิปนี้ใช้เครดิตเกินที่ตั้งไว้ (ตรวจว่าเลือก Veo 3.1 Lite และ x1)"],
     [/PROMPT_BOX/, "หาช่องพิมพ์คำสั่งใน Flow ไม่เจอ (หน้า Flow อาจเปลี่ยน)"], [/GENERATE_BUTTON/, "หาปุ่มสร้างใน Flow ไม่เจอหรือกดไม่ได้"],

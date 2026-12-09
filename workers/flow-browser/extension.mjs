@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.7.0";
+export const EXTENSION_VERSION = "1.8.0";
 export const EXTENSION_DIR = "chrome-extension";
 
 const SHOPEE = ["co.th", "com.my", "sg", "ph", "vn", "co.id", "com", "tw", "com.br"].flatMap(tld => [`https://shopee.${tld}/*`, `https://*.shopee.${tld}/*`]);
@@ -27,6 +27,13 @@ const LIVE_MANAGER = ["https://shop.tiktok.com/streamer/*"];
 const SOCIAL = ["https://www.facebook.com/*", "https://web.facebook.com/*", "https://www.instagram.com/*", "https://studio.youtube.com/*"];
 /** Where each platform's own "new reel / upload" page is. */
 const SOCIAL_START = { FACEBOOK: "https://www.facebook.com/reels/create/", INSTAGRAM: "https://www.instagram.com/", YOUTUBE: "https://studio.youtube.com/" };
+/**
+ * 9 Dec (Lucky): Meta AI makes clips without a limit with a subscription but has no API, so the extension makes them on
+ * meta.ai in the owner's own Chrome (their own Meta sign-in), like Google Flow on the PC. Its videos are served from
+ * Facebook's CDN, which the background downloads before sending the file to the owner's private ViralFlow storage.
+ */
+const META_AI = ["https://www.meta.ai/*"];
+const META_CDN = ["https://*.fbcdn.net/*"];
 
 /* global chrome */
 /**
@@ -53,7 +60,76 @@ function background({ portal, start }) {
     setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), result.ok ? 4000 : 15000);
     setTimeout(poll, 8000);
   }
+  /** Meta AI: one clip at a time, in a background tab of meta.ai that meta.js drives. */
+  const META_LIMIT_MS = 15 * 60_000;
+  async function metaCall(body) {
+    const response = await fetch(api, { method: "POST", credentials: "include", headers: { "content-type": "application/json", "x-viralflow-extension": "1" },
+      body: JSON.stringify({ meta: body }) });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(String(data.error || "HTTP_" + response.status));
+    return data;
+  }
+  async function metaFinish(tabId, result) {
+    const job = await get("metaJob");
+    if (!job || job.tabId !== tabId) return;
+    await store.remove("metaJob");
+    if (!result.ok) {
+      await metaCall({ action: "fail", clipId: job.clip.id, reason: String(result.error || "META_UI").slice(0, 280), notStarted: !!result.notStarted }).catch(() => {});
+      // Meta AI asked to wait: take no clip for 30 minutes.
+      if (/^META_LIMIT/.test(String(result.error))) await store.set({ metaPauseUntil: Date.now() + 30 * 60_000 });
+      if (/^META_(LOGIN|NO_VIDEO)/.test(String(result.error))) await store.remove("metaReady");
+    }
+    setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), result.ok ? 3000 : 20000);
+    if (result.ok) setTimeout(poll, 6000);
+  }
+  async function metaCheck() {
+    const job = await get("metaJob");
+    if (!job) return;
+    // meta.ai sent to a sign-in page (no ViralFlow script there): nothing was made, the clip goes back to the queue.
+    if (!job.started && Date.now() - job.at > 180_000) await metaFinish(job.tabId, { ok: false, error: "META_LOGIN", notStarted: true });
+    else if (Date.now() - job.at > META_LIMIT_MS) await metaFinish(job.tabId, { ok: false, error: "META_TIMEOUT", notStarted: !job.submitted });
+  }
+  async function metaStart(clip) {
+    const tab = await chrome.tabs.create({ url: "https://www.meta.ai/", active: false });
+    chrome.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {});
+    await store.set({ metaJob: { tabId: tab.id, clip, at: Date.now(), started: false, submitted: false } });
+  }
+  const toHex = buffer => Array.prototype.map.call(new Uint8Array(buffer), b => b.toString(16).padStart(2, "0")).join("");
+  async function metaDeliver(tabId, msg) {
+    const job = await get("metaJob");
+    if (!job || job.tabId !== tabId) return { ok: false };
+    let bytes;
+    try {
+      if (msg.base64) bytes = Uint8Array.from(atob(msg.base64), c => c.charCodeAt(0)).buffer;
+      else {
+        if (!/^https:\/\/[^/]+\.(fbcdn\.net|meta\.ai)\//.test(String(msg.src || ""))) throw new Error("source");
+        const response = await fetch(msg.src, { cache: "no-store" });
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        bytes = await response.arrayBuffer();
+      }
+      if (bytes.byteLength < 10_000) throw new Error("small");
+    } catch (error) { await metaFinish(tabId, { ok: false, error: "META_DOWNLOAD: " + String(error && error.message || error).slice(0, 80) }); return { ok: false }; }
+    try {
+      const sha256 = toHex(await crypto.subtle.digest("SHA-256", bytes));
+      const slot = await metaCall({ action: "upload-url", clipId: job.clip.id });
+      const put = await fetch(slot.signedUrl, { method: "PUT", headers: { "content-type": "video/mp4", "x-upsert": "true" }, body: bytes });
+      if (!put.ok) throw new Error("STORAGE_" + put.status);
+      await metaCall({ action: "complete", clipId: job.clip.id, sha256, width: Math.round(msg.width), height: Math.round(msg.height), durationSeconds: Number(msg.duration) || 0 });
+      if (!(await get("metaReady"))) { await metaCall({ action: "login", state: "READY" }).catch(() => {}); await store.set({ metaReady: true }); }
+      await store.remove("metaJob");
+      setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), 3000);
+      setTimeout(poll, 6000);
+      return { ok: true };
+    } catch (error) {
+      // The server already marked the clip (wrong shape, duplicate…) or the upload failed: say so on the clip.
+      await store.remove("metaJob");
+      await metaCall({ action: "fail", clipId: job.clip.id, reason: "UPLOAD_FAILED: " + String(error && error.message || error).slice(0, 100), notStarted: false }).catch(() => {});
+      setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), 20000);
+      return { ok: false, error: String(error && error.message || error) };
+    }
+  }
   async function poll() {
+    await metaCheck();
     const posting = await get("posting");
     if (posting) {
       // A sign-in page (accounts.google.com, …) has no ViralFlow script: a post that never started means "sign in first".
@@ -64,10 +140,13 @@ function background({ portal, start }) {
       return;
     }
     let body;
+    // The same check asks for a Meta AI clip when none is being made (no extra calls to ViralFlow).
+    const metaIdle = !(await get("metaJob")) && !((await get("metaPauseUntil")) > Date.now());
     try {
-      const response = await fetch(api, { credentials: "include", headers: { "x-viralflow-extension": "1" }, cache: "no-store" });
+      const response = await fetch(api + (metaIdle ? "?meta=1" : ""), { credentials: "include", headers: { "x-viralflow-extension": "1" }, cache: "no-store" });
       body = await response.json();
     } catch { return; }
+    if (metaIdle && body && body.meta && body.meta.id) await metaStart(body.meta);
     const task = body && body.task;
     if (!task || !start[task.platform]) return;
     const tab = await chrome.tabs.create({ url: start[task.platform], active: true });
@@ -124,6 +203,8 @@ function background({ portal, start }) {
     } catch { /* no TikTok Shop tab */ }
   });
   chrome.tabs.onRemoved.addListener(async tabId => {
+    const job = await get("metaJob");
+    if (job && job.tabId === tabId) await metaFinish(tabId, { ok: false, error: "META_TAB_CLOSED", notStarted: !job.submitted });
     const posting = await get("posting");
     if (posting && posting.tabId === tabId) await finish(tabId, { ok: false, error: posting.published ? "UNKNOWN" : "STOPPED" });
   });
@@ -226,6 +307,19 @@ function background({ portal, start }) {
         if (posting && posting.tabId === tabId) await store.set({ posting: { ...posting, step: msg.step || null, published: posting.published || !!msg.published } });
         return { ok: true };
       }
+      if (msg.type === "vf-meta-task") {
+        const job = await get("metaJob");
+        if (!job || job.tabId !== tabId) return {};
+        await store.set({ metaJob: { ...job, started: true } });
+        return { clip: job.clip };
+      }
+      if (msg.type === "vf-meta-step") {
+        const job = await get("metaJob");
+        if (job && job.tabId === tabId) await store.set({ metaJob: { ...job, step: String(msg.step || "").slice(0, 120), submitted: job.submitted || !!msg.submitted } });
+        return { ok: true };
+      }
+      if (msg.type === "vf-meta-video") return metaDeliver(tabId, msg);
+      if (msg.type === "vf-meta-fail") { await metaFinish(tabId, { ok: false, error: msg.error, notStarted: !!msg.notStarted }); return { ok: true }; }
       if (msg.type === "vf-posted") { await finish(tabId, msg.result || { ok: false }); return { ok: true }; }
       if (msg.type === "vf-open") {
         const shop = await chrome.tabs.create({ url: msg.link, active: true, openerTabId: tabId });
@@ -1248,6 +1342,184 @@ function socialPage() {
   })();
 }
 
+/**
+ * On meta.ai, only in a tab the extension opened for a clip: type the clip's prompt (with the product photo when there
+ * is one), send it, wait for the new video, and hand it to the background, which sends it to ViralFlow. It sends the
+ * prompt once and never again on its own; it never reads cookies or sign-ins.
+ */
+function metaPage() {
+  const send = msg => new Promise(done => { try { chrome.runtime.sendMessage(msg, answer => done(answer || {})); } catch { done({}); } });
+  const wait = ms => new Promise(done => setTimeout(done, ms));
+  const all = (selector, root) => Array.prototype.slice.call((root || document).querySelectorAll(selector));
+  let overlay = null, stepText = null, stopped = false;
+  class Stop extends Error { constructor(code, notStarted) { super(code); this.notStarted = !!notStarted; } }
+  const fail = (code, notStarted) => { throw new Stop(code, notStarted); };
+  const shown = el => !!el && el.isConnected && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden" && !(overlay && overlay.contains(el));
+  const step = (text, submitted) => { if (stepText) stepText.textContent = text; send({ type: "vf-meta-step", step: text, submitted: !!submitted }); };
+  const pageText = () => (document.body ? document.body.innerText : "");
+  const count = (re, text) => (text.match(new RegExp(re.source, "gi")) || []).length;
+  // What Meta AI says when it will not make the video (English or Thai).
+  const NO_VIDEO = /(can.?t|cannot|unable to) (create|generate|make) videos?( yet| right now)?|video (creation|generation) (isn.?t|is not) available|ยังสร้างวิดีโอไม่ได้|ไม่สามารถสร้างวิดีโอ/;
+  const LIMIT = /(reached|hit) (your|the) (daily |video )?limit|try again (later|tomorrow)|too many requests|ถึงขีดจำกัด|ลองใหม่ภายหลัง/;
+  const REFUSED = /(can.?t|cannot|won.?t) (help with|generate|create) (that|this)|against our (policies|guidelines)|ไม่สามารถช่วย|ขัดต่อนโยบาย/;
+
+  function showOverlay(clip) {
+    overlay = document.createElement("div");
+    overlay.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483646;max-width:360px;padding:14px 18px;border-radius:14px;background:#0b1220;color:#e6fff4;border:1px solid #1ee6a0;box-shadow:0 0 24px rgba(30,230,160,.4);font:600 13px system-ui,sans-serif";
+    const title = document.createElement("div");
+    title.textContent = "ViralFlow กำลังทำคลิปด้วย Meta AI";
+    title.style.cssText = "color:#1ee6a0;font-size:14px;margin-bottom:4px";
+    const what = document.createElement("div");
+    what.textContent = String(clip.title || "").slice(0, 80);
+    what.style.cssText = "font-weight:500;opacity:.85";
+    stepText = document.createElement("div");
+    stepText.style.cssText = "font-weight:500;opacity:.7;margin:6px 0";
+    const stop = document.createElement("button");
+    stop.textContent = "STOP";
+    stop.style.cssText = "padding:6px 16px;border:0;border-radius:8px;background:#ff3b6b;color:#fff;font:700 12px system-ui,sans-serif;cursor:pointer";
+    stop.onclick = () => { stopped = true; stop.disabled = true; stop.textContent = "กำลังหยุด…"; };
+    overlay.append(title, what, stepText, stop);
+    document.documentElement.append(overlay);
+  }
+  async function until(find, timeoutMs, code, notStarted) {
+    const end = Date.now() + timeoutMs;
+    for (;;) {
+      if (stopped) fail("META_STOPPED", notStarted);
+      let found = null;
+      try { found = find(); } catch { found = null; }
+      if (found) return found;
+      if (Date.now() > end) fail(code, notStarted);
+      await wait(1000);
+    }
+  }
+  const disabled = el => el.disabled || el.getAttribute("aria-disabled") === "true";
+  function click(el) {
+    el.scrollIntoView({ block: "center" });
+    const at = el.getBoundingClientRect(), opts = { bubbles: true, cancelable: true, view: window, clientX: at.left + at.width / 2, clientY: at.top + at.height / 2 };
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"]) el.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type, opts));
+    el.click();
+  }
+  /** Meta AI's message box: a textarea, an input ("Ask Meta AI anything…") or a rich-text editor, the lowest one on screen. */
+  function composer() {
+    const list = all('textarea, input[type="text"][aria-label], input[placeholder], [contenteditable="true"][role="textbox"], div[contenteditable="true"]')
+      .filter(el => shown(el) && !el.closest("[aria-hidden=true]") && !/search|ค้นหา/i.test(el.getAttribute("aria-label") || el.getAttribute("placeholder") || ""));
+    return list.sort((a, b) => b.getBoundingClientRect().top - a.getBoundingClientRect().top)[0] || null;
+  }
+  function typeInto(el, text) {
+    el.focus();
+    if (el.tagName === "TEXTAREA" || el.tagName === "INPUT") {
+      const setter = Object.getOwnPropertyDescriptor(el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value").set;
+      setter.call(el, text);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      return;
+    }
+    document.execCommand("selectAll", false);
+    document.execCommand("insertText", false, text.replace(/\n+/g, " "));
+  }
+  const boxText = el => (el.tagName === "TEXTAREA" || el.tagName === "INPUT" ? el.value : el.innerText || "").trim();
+  function sendButton() {
+    const re = /^(send|send message|submit|ส่ง|ส่งข้อความ)$/i;
+    return all('button,[role="button"]').find(el => shown(el) && !disabled(el) && (re.test((el.getAttribute("aria-label") || "").trim()) || re.test((el.innerText || "").trim()))) || null;
+  }
+  async function attachImage(url) {
+    const response = await fetch(url, { cache: "no-store" }).catch(() => null);
+    if (!response || !response.ok) fail("META_IMAGE: download", true);
+    const blob = await response.blob();
+    const file = new File([blob], "product." + (/png/.test(blob.type) ? "png" : /webp/.test(blob.type) ? "webp" : "jpg"), { type: blob.type || "image/jpeg" });
+    let input = all('input[type="file"]').find(i => /image|\*/.test(i.accept || "*"));
+    if (!input) {
+      const add = all('[data-testid="composer-add-attachment-button"], button[aria-label*="ttach" i], button[aria-label*="แนบ"], button[aria-label*="photo" i], button[aria-label*="image" i]').find(shown);
+      if (add) { click(add); await wait(1200); }
+      input = all('input[type="file"]').find(i => /image|\*/.test(i.accept || "*"));
+    }
+    if (!input) fail("META_IMAGE: no file input", true);
+    const before = all("img").length;
+    const data = new DataTransfer();
+    data.items.add(file);
+    input.files = data.files;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await until(() => all("img").length > before, 30_000, "META_IMAGE: preview", true);
+    await wait(1500);
+  }
+  const srcOf = v => v.currentSrc || v.getAttribute("src") || (v.querySelector("source") && v.querySelector("source").getAttribute("src")) || "";
+  function newVideos(known) {
+    return all("video").filter(v => { const src = srcOf(v); return src && !known.has(src); });
+  }
+  async function metadata(video) {
+    if (!(video.readyState >= 1)) {
+      video.muted = true; video.preload = "metadata";
+      try { video.load(); } catch { /* already loading */ }
+      await until(() => video.readyState >= 1, 60_000, "META_DOWNLOAD: no metadata");
+    }
+    return { width: video.videoWidth, height: video.videoHeight, duration: Number.isFinite(video.duration) ? video.duration : 0 };
+  }
+  async function base64Of(src) {
+    const blob = await (await fetch(src)).blob();
+    const buffer = new Uint8Array(await blob.arrayBuffer());
+    let text = "";
+    for (let i = 0; i < buffer.length; i += 0x8000) text += String.fromCharCode.apply(null, buffer.subarray(i, i + 0x8000));
+    return btoa(text);
+  }
+
+  (async () => {
+    // Give the page a moment, then ask whether this tab is one the extension opened for a clip.
+    await wait(1500);
+    const { clip } = await send({ type: "vf-meta-task" });
+    if (!clip) return;
+    showOverlay(clip);
+    try {
+      step("กำลังโหลดหน้า Meta AI…");
+      const box = await until(composer, 45_000, "META_PROMPT_BOX", true);
+      await wait(2500);
+      // Signed out: meta.ai still shows a message box, next to a "Log in" button.
+      if (all('[data-testid="login-button"]').some(shown) || all("button,a").some(el => shown(el) && /^(log in|เข้าสู่ระบบ)$/i.test((el.innerText || "").trim()))) fail("META_LOGIN", true);
+      if (clip.imageUrl) { step("กำลังใส่รูปสินค้า…"); await attachImage(clip.imageUrl); }
+      const prompt = (clip.imageUrl ? "Animate this image into a vertical 9:16 video. " : "Create a vertical 9:16 video. ") + String(clip.prompt || "").replace(/\s+/g, " ").trim();
+      step("กำลังใส่คำสั่ง…");
+      const target = composer() || box;
+      typeInto(target, prompt.slice(0, 2000));
+      await until(() => boxText(target).length > 10, 10_000, "META_PROMPT_BOX", true);
+      const known = new Set(all("video").map(srcOf).filter(Boolean)), before = pageText();
+      const counts = { no: count(NO_VIDEO, before), limit: count(LIMIT, before), refused: count(REFUSED, before) };
+      await wait(800);
+      const go = sendButton();
+      if (go) click(go);
+      else target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true }));
+      step("ส่งคำสั่งแล้ว Meta AI กำลังสร้างวิดีโอ…", true);
+      const started = Date.now();
+      const found = await until(() => {
+        const text = pageText();
+        if (count(NO_VIDEO, text) > counts.no) fail("META_NO_VIDEO", true);
+        if (count(LIMIT, text) > counts.limit) fail("META_LIMIT", true);
+        if (count(REFUSED, text) > counts.refused && Date.now() - started > 8000 && !newVideos(known).length) fail("META_REFUSED");
+        const fresh = newVideos(known);
+        return fresh.length ? fresh : null;
+      }, 12 * 60_000, "META_TIMEOUT");
+      // Meta AI may show several takes: let them finish appearing, then pick the most upright one.
+      await wait(6000);
+      const takes = newVideos(known).length ? newVideos(known) : found;
+      step("ได้วิดีโอแล้ว กำลังส่งเข้าคลัง ViralFlow…", true);
+      let best = null;
+      for (const video of takes.slice(0, 4)) {
+        const meta = await metadata(video).catch(() => null);
+        if (!meta || !meta.width || !meta.height) continue;
+        const off = Math.abs(meta.width / meta.height - 9 / 16);
+        if (!best || off < best.off) best = { video, meta, off };
+      }
+      if (!best) fail("META_DOWNLOAD: no playable video");
+      const src = srcOf(best.video);
+      const payload = { type: "vf-meta-video", width: best.meta.width, height: best.meta.height, duration: best.meta.duration };
+      const answer = await send(/^blob:/.test(src) ? { ...payload, base64: await base64Of(src).catch(() => fail("META_DOWNLOAD: blob")) } : { ...payload, src: new URL(src, location.href).href });
+      step(answer.ok ? "✓ เข้าคลังแล้ว ปิดแท็บนี้ให้เอง" : "✗ ส่งเข้าคลังไม่สำเร็จ: " + (answer.error || ""));
+    } catch (error) {
+      const code = error instanceof Stop ? error.message : "META_UI: " + String(error && error.message || error).slice(0, 120);
+      step("✗ ไม่สำเร็จ: " + code);
+      await send({ type: "vf-meta-fail", error: code, notStarted: error instanceof Stop && error.notStarted });
+    }
+  })();
+}
+
 const run = (fn, arg) => `(${fn.toString()})(${arg === undefined ? "" : JSON.stringify(arg)});\n`;
 
 /** The extension's files for the given ViralFlow origin (the worker's FLOW_PORTAL_URL). */
@@ -1255,9 +1527,9 @@ export function extensionFiles(portal, { icon = false } = {}) {
   const origin = new URL(portal).origin;
   const manifest = {
     manifest_version: 3, name: "ViralFlow", version: EXTENSION_VERSION,
-    description: "ส่งสินค้าจาก Shopee/Lazada และสินค้าขายดีจาก TikTok Shop เข้า ViralFlow, เติมและปักตะกร้าไลฟ์ใน LIVE Manager ให้เอง และโพสต์คลิปที่คุณกดผ่านไป Facebook, Instagram, YouTube ด้วยบัญชีใน Chrome ของคุณ",
+    description: "ส่งสินค้าจาก Shopee/Lazada และสินค้าขายดีจาก TikTok Shop เข้า ViralFlow, เติมและปักตะกร้าไลฟ์ใน LIVE Manager ให้เอง โพสต์คลิปที่คุณกดผ่านไป Facebook, Instagram, YouTube และทำคลิปด้วย Meta AI ด้วยบัญชีใน Chrome ของคุณ",
     permissions: ["storage", "alarms", "scripting"],
-    host_permissions: [`${origin}/*`, ...SHOPEE, ...LAZADA, ...SOCIAL, ...TIKTOK_SHOP],
+    host_permissions: [`${origin}/*`, ...SHOPEE, ...LAZADA, ...SOCIAL, ...TIKTOK_SHOP, ...META_AI, ...META_CDN],
     ...(icon ? { icons: { 128: "icon-128.png" }, action: { default_icon: { 128: "icon-128.png" }, default_title: "ViralFlow" } } : {}),
     background: { service_worker: "background.js" },
     content_scripts: [
@@ -1266,6 +1538,7 @@ export function extensionFiles(portal, { icon = false } = {}) {
       { matches: SOCIAL, js: ["social.js"], run_at: "document_idle" },
       { matches: TIKTOK_SHOP, exclude_matches: LIVE_MANAGER, js: ["tiktok.js"], run_at: "document_idle" },
       { matches: LIVE_MANAGER, js: ["live-manager.js"], run_at: "document_idle" },
+      { matches: META_AI, js: ["meta.js"], run_at: "document_idle" },
     ],
   };
   return {
@@ -1276,6 +1549,7 @@ export function extensionFiles(portal, { icon = false } = {}) {
     "social.js": run(socialPage),
     "tiktok.js": run(tiktokPage),
     "live-manager.js": run(liveManagerPage),
+    "meta.js": run(metaPage),
   };
 }
 

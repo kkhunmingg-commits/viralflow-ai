@@ -85,3 +85,5 @@
 .tt-post-field label{display:flex;gap:8px;align-items:center;font-weight:400}.tt-post-field small{color:#94a3b8;font-weight:400;line-height:1.5}
 .tt-post-off{opacity:.45}.tt-post-note{color:#a5b4fc;font-size:13px;margin:0}.tt-post-warn{color:#f4cb93!important;font-size:13px;margin:0}
 .tt-post-consent{font-size:13px;color:#cbd5e1;margin:0}.tt-post-consent a{color:#8fb4ff;text-decoration:underline}.tt-post-status{color:#a5eed9;line-height:1.5}
+.clip-engine-options{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}.clip-engine-options button{min-height:44px;text-align:left}
+.clip-engine form.library-inline{display:inline-flex}
