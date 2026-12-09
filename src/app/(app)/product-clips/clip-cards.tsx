@@ -5,13 +5,22 @@ import { postErrorLabel } from "@/features/social-publish/publishers";
 import { PLATFORM_LABEL } from "@/features/product-links/link";
 import { lookupErrorLabel } from "@/features/product-links/browser-lookup";
 import { ClipPhoneActions } from "../post/clip-phone-actions";
-import { deleteProductClipAction, remakeProductClipAction, reviewProductClipAction } from "./actions";
+import { deleteProductClipAction, markProductClipPostedAction, remakeProductClipAction, reviewProductClipAction } from "./actions";
 
 /** The product clip cards, shared by the Shopee/Lazada tab and the Affiliate ออโต้ page. */
 export const STATUS_TH: Record<ProductClipView["status"], string> = {
   PRODUCING: "กำลังสร้างช็อตใน Flow", ASSEMBLING: "กำลังตัดต่อ", REVIEW: "รอตรวจ", APPROVED: "อนุมัติแล้ว (โพสต์เอง)", PUBLISHING: "กำลังโพสต์",
   PUBLISHED: "โพสต์แล้ว", REJECTED: "ไม่ผ่าน", FAILED: "ไม่สำเร็จ",
 };
+/** Where a card's buttons go back to (the Shopee/Lazada tab by default). */
+type Back = "/product-clips" | "/product-clips/affiliate";
+const BackField = ({ back }: { back?: Back }) => back ? <input type="hidden" name="back" value={back} /> : null;
+/** 9 Dec: where the finished file is kept (the computer's clip library on D:, the cloud copy until it is posted). */
+export function KeptAt({ job }: { job: ProductClipView }) {
+  if (!job.final) return null;
+  return <p className="pl-kept">{job.final.localPath ? <>💾 เก็บในคอมแล้ว: <code>{job.final.localPath}</code></> : "⏳ รอเครื่องสร้างคลิปในคอมเก็บลงคลัง D: (เปิดคอมไว้)"}
+    {!job.final.cloud && " · ลบไฟล์บนคลาวด์แล้ว (ไม่กินพื้นที่ฟรี)"}</p>;
+}
 export const bangkokTime = (iso: string) => new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
 
 const nameOf = (job: ProductClipView) => job.script.shortName ?? job.title;
@@ -28,16 +37,17 @@ function Script({ job }: { job: ProductClipView }) {
   </details>;
 }
 
-export function ReviewCard({ job, ready }: { job: ProductClipView; ready: string[] }) {
+export function ReviewCard({ job, ready, back }: { job: ProductClipView; ready: string[]; back?: Back }) {
   return <article className="library-clip pl-card">
     {job.final_clip_id && <video controls playsInline preload="metadata" src={`/api/library/${job.final_clip_id}/video#t=0.1`} aria-label={job.title} />}
     <div className="library-clip-body">
       <h3>{nameOf(job)}</h3>
       <p className="library-meta">{PLATFORM_LABEL[job.platform]} · {job.length_seconds} วิ · <a href={job.link} target="_blank" rel="noreferrer noopener">เปิดหน้าสินค้า</a></p>
       <p className="manual-muted">ตรวจ: สินค้าในคลิปหน้าตาตรงกับของจริง ตัวหนังสือ/โลโก้ไม่เพี้ยน และเสียงพูดไม่เกินจากหน้าร้าน</p>
+      <KeptAt job={job} />
       <Script job={job} />
       <form action={reviewProductClipAction} className="pl-review">
-        <input type="hidden" name="id" value={job.id} />
+        <input type="hidden" name="id" value={job.id} /><BackField back={back} />
         {job.platform === "TIKTOK"
           ? <p className="manual-muted">สินค้า TikTok Shop: กดผ่านแล้ว คลิปจะอยู่ในประวัติด้านล่าง เปิดในมือถือ กดแชร์ไปแอป TikTok แล้วปักตะกร้าสินค้าตัวนี้ในแอป (TikTok ไม่ให้ระบบภายนอกแนบตะกร้า)</p>
           : <fieldset><legend>โพสต์อัตโนมัติไปที่</legend>{SOCIAL_PLATFORMS.map(p => <label key={p} className="manual-check">
@@ -60,7 +70,7 @@ function LookupLine({ job }: { job: ProductClipView }) {
   return <p className={lookup.state === "LOGIN" ? "manual-warning" : "manual-muted"}>{text} <a href={job.link} target="_blank" rel="noreferrer noopener">{lookup.state === "LOGIN" ? "เปิดหน้าสินค้า ↗" : "ลิงก์"}</a></p>;
 }
 
-export function WorkingCard({ job }: { job: ProductClipView }) {
+export function WorkingCard({ job, back }: { job: ProductClipView; back?: Back }) {
   const lookup = job.script.lookup;
   return <article className="pl-row">
     <div><strong>{nameOf(job)}</strong> · {job.length_seconds} วิ · {lookup ? "กำลังดึงข้อมูลสินค้า" : STATUS_TH[job.status]}
@@ -74,11 +84,11 @@ export function WorkingCard({ job }: { job: ProductClipView }) {
         : p.via === "BROWSER" ? (p.status === "PENDING" ? "รอ Chrome ที่มีส่วนขยาย ViralFlow (เปิด Chrome ทิ้งไว้)" : "Chrome กำลังโพสต์…") : "กำลังส่ง…"}</li>)}</ul>}
       {job.error && lookup?.state !== "LOGIN" && <p className="manual-warning">{job.error}</p>}
     </div>
-    {job.status === "PRODUCING" && <form action={deleteProductClipAction}><input type="hidden" name="id" value={job.id} /><button className="library-link danger" type="submit">ยกเลิก</button></form>}
+    {job.status === "PRODUCING" && <form action={deleteProductClipAction}><input type="hidden" name="id" value={job.id} /><BackField back={back} /><button className="library-link danger" type="submit">ยกเลิก</button></form>}
   </article>;
 }
 
-export function DoneCard({ job }: { job: ProductClipView }) {
+export function DoneCard({ job, back }: { job: ProductClipView; back?: Back }) {
   const caption = job.script.caption;
   return <article className="pl-row">
     <div><strong>{nameOf(job)}</strong> · {job.length_seconds} วิ · {STATUS_TH[job.status]}{job.published_at ? ` · ${bangkokTime(job.published_at)}` : ""}
@@ -86,13 +96,16 @@ export function DoneCard({ job }: { job: ProductClipView }) {
         ? <>{p.url ? <a href={p.url} target="_blank" rel="noreferrer noopener">✓ ดูโพสต์</a> : "✓ โพสต์แล้ว"}{p.via === "BROWSER" ? " · ลิงก์สินค้าอยู่ในแคปชัน" : p.commented ? " · คอมเมนต์ลิงก์แล้ว" : ` · ${postErrorLabel(p.error) ?? "ยังไม่ได้คอมเมนต์ลิงก์"}`}</>
         : `✗ ${postErrorLabel(p.error)}`}</li>)}</ul>}
       {job.error && <p className="manual-warning">{job.error}</p>}
-      {job.final_clip_id && (job.status === "APPROVED" || job.status === "PUBLISHED") && <div className="pl-tiktok"><p className="manual-muted">TikTok / Shopee Video: เปิดหน้านี้ในมือถือ กดแชร์ แล้วเลือกแอป TikTok หรือ Shopee (ไม่มีให้เลือก กด “บันทึกวิดีโอ” แล้วอัปในแอป Shopee) แคปชันคัดลอกให้แล้ว วางได้เลย แล้วปักตะกร้า/เพิ่มสินค้าในแอป</p>
+      <KeptAt job={job} />
+      {job.final_clip_id && job.final?.cloud !== false && (job.status === "APPROVED" || job.status === "PUBLISHED") && <div className="pl-tiktok"><p className="manual-muted">TikTok / Shopee Video: เปิดหน้านี้ในมือถือ กดแชร์ แล้วเลือกแอป TikTok หรือ Shopee (ไม่มีให้เลือก กด “บันทึกวิดีโอ” แล้วอัปในแอป Shopee) แคปชันคัดลอกให้แล้ว วางได้เลย แล้วปักตะกร้า/เพิ่มสินค้าในแอป</p>
         <ClipPhoneActions clipId={job.final_clip_id} caption={caption} />
         <a className="manual-secondary" href={`/api/library/${job.final_clip_id}/video?download=1`}>ดาวน์โหลด MP4</a></div>}
     </div>
     <div className="library-inline">
-      <form action={remakeProductClipAction}><input type="hidden" name="id" value={job.id} /><button className="manual-secondary" type="submit">{canRecut(job) ? "ตัดต่อใหม่ (ไม่เสียเครดิต)" : job.image_paths.length ? "ทำใหม่ (ฉากใหม่)" : "ลองดึงข้อมูลใหม่"}</button></form>
-      <form action={deleteProductClipAction}><input type="hidden" name="id" value={job.id} /><button className="library-link danger" type="submit">ลบ</button></form>
+      {job.status === "APPROVED" && <form action={markProductClipPostedAction}><input type="hidden" name="id" value={job.id} /><BackField back={back} />
+        <button className="manual-primary" type="submit" title="กดหลังโพสต์จากมือถือแล้ว ระบบจะลบไฟล์บนคลาวด์ (คลิปยังอยู่ใน D:)">✓ โพสต์แล้ว</button></form>}
+      <form action={remakeProductClipAction}><input type="hidden" name="id" value={job.id} /><BackField back={back} /><button className="manual-secondary" type="submit">{canRecut(job) ? "ตัดต่อใหม่ (ไม่เสียเครดิต)" : job.image_paths.length ? "ทำใหม่ (ฉากใหม่)" : "ลองดึงข้อมูลใหม่"}</button></form>
+      <form action={deleteProductClipAction}><input type="hidden" name="id" value={job.id} /><BackField back={back} /><button className="library-link danger" type="submit">ลบ</button></form>
     </div>
   </article>;
 }

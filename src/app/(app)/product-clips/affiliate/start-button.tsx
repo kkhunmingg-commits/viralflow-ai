@@ -35,7 +35,10 @@ export function StartButton({ formId, lastPull }: { formId: string; lastPull: st
     }
     submit();
   };
-  return <button type="button" className="manual-primary aff-start" onClick={start} disabled={busy}>
-    {busy ? "กำลังทำงาน… (อ่านโชว์เคสประมาณ 3 นาที อย่าปิดหน้านี้)" : "▶ เริ่ม"}
-  </button>;
+  return <>
+    <button type="button" className={busy ? "aff-go busy" : "aff-go"} onClick={start} disabled={busy} aria-live="polite">
+      <span aria-hidden="true">{busy ? "" : "▶"}</span><span>{busy ? "กำลังทำงาน" : "เริ่ม"}</span>
+    </button>
+    {busy && <p className="aff-muted">กำลังอ่านสินค้าและเข้าคิวทำคลิป อย่าปิดหน้านี้</p>}
+  </>;
 }

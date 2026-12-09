@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { enforceOwnerMutationRateLimit } from "@/lib/security/rate-limit";
 import { linkErrorLabel, parseProductLink } from "@/features/product-links/link";
 import { factCandidates, lookupProduct, type ProductDetails } from "@/features/product-links/source";
-import { autoFacts, createProductClip, deleteProductClip, queueProductLookup, remakeProductClip, reviewProductClip } from "@/features/product-links/service";
+import { autoFacts, createProductClip, deleteProductClip, markProductClipPosted, queueProductLookup, remakeProductClip, reviewProductClip } from "@/features/product-links/service";
 import { SOCIAL_LABEL, SOCIAL_PLATFORMS, type SocialPlatform } from "@/features/social-publish/config";
 
 const HOME = "/product-clips";
@@ -17,16 +17,20 @@ async function owner() {
   await enforceOwnerMutationRateLimit("product-clips", data.user.id);
   return data.user.id;
 }
-function done(message: string): never {
+/** 9 Dec: the clip cards are also on the Affiliate ออโต้ page; a card's forms say where to go back to. */
+const AFFILIATE = "/product-clips/affiliate";
+const backOf = (formData: FormData) => formData.get("back") === AFFILIATE ? AFFILIATE : HOME;
+function done(message: string, back: string = HOME): never {
   revalidatePath(HOME);
-  redirect(`${HOME}?msg=${encodeURIComponent(message)}`);
+  revalidatePath(AFFILIATE);
+  redirect(`${back}?msg=${encodeURIComponent(message)}`);
 }
 const KNOWN: Record<string, string> = {
   ...linkErrorLabel,
   account_not_found: "ไม่พบบัญชี TikTok นี้",
   NO_USABLE_IMAGE: "ไม่มีรูปสินค้าที่ใช้ได้ เลือกรูปจากหน้าร้าน หรืออัปโหลดรูป JPG/PNG/WebP อย่างน้อย 1 รูป",
   SCRIPT_REJECTED: "ข้อความมีคำกล่าวอ้างที่ห้ามใช้ ลบข้อมูลที่อ้างสรรพคุณ/การรักษา/รับประกันผลออกแล้วลองใหม่",
-  NOT_WAITING_FOR_REVIEW: "คลิปนี้ไม่ได้รอตรวจแล้ว", PRODUCT_CLIP_NOT_FOUND: "ไม่พบคลิปนี้", STILL_IN_PROGRESS: "คลิปนี้กำลังทำงานอยู่ รอให้เสร็จก่อน",
+  NOT_WAITING_FOR_REVIEW: "คลิปนี้ไม่ได้รอตรวจแล้ว", PRODUCT_CLIP_NOT_FOUND: "ไม่พบคลิปนี้", STILL_IN_PROGRESS: "คลิปนี้กำลังทำงานอยู่ รอให้เสร็จก่อน", NOT_APPROVED: "คลิปนี้ยังไม่ได้กดผ่าน",
   product_clip_not_saved: "บันทึกไม่ได้ (ฐานข้อมูลอาจยังไม่ได้เพิ่มตาราง product_link_clips)", flow_clips_not_queued: "เข้าคิว Flow ไม่ได้ (ฐานข้อมูลอาจยังไม่อัปเดต)",
 };
 const label = (error: unknown) => { const code = error instanceof Error ? error.message : ""; return KNOWN[code] ?? null; };
@@ -125,40 +129,52 @@ export async function startProductClipAction(formData: FormData) {
 
 const reviewSchema = z.object({ id: z.uuid(), decision: z.enum(["APPROVE", "REJECT"]) });
 export async function reviewProductClipAction(formData: FormData) {
+  const back = backOf(formData);
   const parsed = reviewSchema.safeParse({ id: formData.get("id"), decision: formData.get("decision") });
-  if (!parsed.success) done("คำขอไม่ถูกต้อง");
+  if (!parsed.success) done("คำขอไม่ถูกต้อง", back);
   const ownerId = await owner();
   const targets = formData.getAll("target").map(String).filter((t): t is SocialPlatform => (SOCIAL_PLATFORMS as string[]).includes(t));
   try {
     // 10 Nov (owner): "ไม่ผ่าน" deletes the clip and its files outright; nothing is remade (the owner starts a new one).
     if (parsed.data.decision === "REJECT") {
       await deleteProductClip(createAdminClient(), ownerId, parsed.data.id);
-      done("ไม่ผ่าน: ลบคลิปนี้ทิ้งแล้ว ไม่มีการสร้างใหม่ วางลิงก์ใหม่เมื่อต้องการทำอีกครั้ง");
+      done("ไม่ผ่าน: ลบคลิปนี้ทิ้งแล้ว ไม่มีการสร้างใหม่ วางลิงก์ใหม่เมื่อต้องการทำอีกครั้ง", back);
     }
     const { posting, browser } = await reviewProductClip(createAdminClient(), ownerId, parsed.data.id, { approved: parsed.data.decision === "APPROVE", targets });
     done(posting.length ? `อนุมัติแล้ว กำลังโพสต์ไป ${posting.map(p => SOCIAL_LABEL[p]).join(", ")}${browser.length
       ? " · ส่วนขยาย ViralFlow ใน Chrome จะเปิดแท็บโพสต์ให้เอง (เปิด Chrome ทิ้งไว้ อย่าปิดแท็บที่มันเปิด)" : " พร้อมคอมเมนต์ลิงก์ (ใช้เวลา 1–5 นาที)"}`
-      : "อนุมัติแล้ว ไม่ได้เลือกแพลตฟอร์ม ดาวน์โหลดหรือแชร์ไปโพสต์เองได้");
-  } catch (error) { const message = label(error); if (message) done(message); throw error; }
+      : "อนุมัติแล้ว ไม่ได้เลือกแพลตฟอร์ม ดาวน์โหลดหรือแชร์ไปโพสต์เองได้", back);
+  } catch (error) { const message = label(error); if (message) done(message, back); throw error; }
 }
 
 const refSchema = z.object({ id: z.uuid() });
 export async function remakeProductClipAction(formData: FormData) {
+  const back = backOf(formData);
   const parsed = refSchema.safeParse({ id: formData.get("id") });
-  if (!parsed.success) done("คำขอไม่ถูกต้อง");
+  if (!parsed.success) done("คำขอไม่ถูกต้อง", back);
   const ownerId = await owner();
   try {
     const made = await remakeProductClip(createAdminClient(), ownerId, parsed.data.id);
     const { script } = made;
-    if ("recut" in made) done("กำลังตัดต่อใหม่จากช็อตเดิม (ไม่ใช้เครดิต Flow) รอ 1–3 นาที");
-    done(script ? `ทำใหม่แล้ว ${script.shots.length} ช็อต ฉาก “${script.setTh}”` : "ส่งให้เครื่องสร้างคลิปเปิดหน้าสินค้าอีกครั้งแล้ว");
+    if ("recut" in made) done("กำลังตัดต่อใหม่จากช็อตเดิม (ไม่ใช้เครดิต Flow) รอ 1–3 นาที", back);
+    done(script ? `ทำใหม่แล้ว ${script.shots.length} ช็อต ฉาก “${script.setTh}”` : "ส่งให้เครื่องสร้างคลิปเปิดหน้าสินค้าอีกครั้งแล้ว", back);
   }
-  catch (error) { const message = label(error); if (message) done(message); throw error; }
+  catch (error) { const message = label(error); if (message) done(message, back); throw error; }
 }
 export async function deleteProductClipAction(formData: FormData) {
+  const back = backOf(formData);
   const parsed = refSchema.safeParse({ id: formData.get("id") });
-  if (!parsed.success) done("คำขอไม่ถูกต้อง");
+  if (!parsed.success) done("คำขอไม่ถูกต้อง", back);
   const ownerId = await owner();
-  try { await deleteProductClip(createAdminClient(), ownerId, parsed.data.id); done("ลบแล้ว"); }
-  catch (error) { const message = label(error); if (message) done(message); throw error; }
+  try { await deleteProductClip(createAdminClient(), ownerId, parsed.data.id); done("ลบแล้ว", back); }
+  catch (error) { const message = label(error); if (message) done(message, back); throw error; }
+}
+/** 9 Dec: the owner posted an approved clip from the phone (TikTok basket / Shopee Video): the cloud copy can go. */
+export async function markProductClipPostedAction(formData: FormData) {
+  const back = backOf(formData);
+  const parsed = refSchema.safeParse({ id: formData.get("id") });
+  if (!parsed.success) done("คำขอไม่ถูกต้อง", back);
+  const ownerId = await owner();
+  try { await markProductClipPosted(createAdminClient(), ownerId, parsed.data.id); done("บันทึกว่าโพสต์แล้ว คลิปยังอยู่ในคลังในคอม (D:) ไฟล์บนคลาวด์จะลบเองเพื่อไม่ให้พื้นที่เต็ม", back); }
+  catch (error) { const message = label(error); if (message) done(message, back); throw error; }
 }

@@ -13,7 +13,7 @@
  * FLOW_WINDOW (offscreen | headless | visible), FLOW_CHROME_CHANNEL (e.g. chrome), FLOW_MAX_CREDITS_PER_CLIP (10),
  * FLOW_URL (https://flow.google.com/), FLOW_WATCH_SECONDS (60).
  */
-import { access, appendFile, mkdir, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, appendFile, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
@@ -80,6 +80,9 @@ export function portalApi({ portal, token }, fetchImpl = fetch) {
     /** Shopee/Lazada pages the server could not read; an older server answers 404 and there is simply nothing to do. */
     productLookups: async () => (await call("product-lookups").catch(() => ({ lookups: [] }))).lookups ?? [],
     productLookup: result => call("product-lookup", result),
+    /** 9 Dec: finished product clips for the clip library on this computer; an older server answers 404: nothing to save. */
+    library: async () => (await call("library").catch(() => ({ clips: [] }))).clips ?? [],
+    librarySaved: body => call("library-saved", body),
     /** Live step for the web page. Never stops the work: an older server without the endpoint just ignores it. */
     progress: (clipId, stage, detail) => call("progress", { ...(clipId ? { clipId } : {}), stage, ...(detail ? { detail: String(detail).slice(0, 120) } : {}) }).catch(() => {}),
     async upload(clip, result) {
@@ -164,7 +167,6 @@ async function selfUpdate(settings, current) {
     await writeFile(staged(name), bundle.files[name], "utf8");
     if (spawnSync(process.execPath, ["--check", staged(name)]).status !== 0) throw new Error(`UPDATE_SYNTAX_${name}`);
   }
-  const { rename } = await import("node:fs/promises");
   for (const name of WORKER_FILES) await rename(staged(name), join(here, name));
   stamp(`อัปเดตตัวเองจากเว็บ ${current} → ${bundle.version} เริ่มใหม่ในอีก 1 นาที`);
   return true;
@@ -202,6 +204,42 @@ async function lookupPass(settings) {
   }
   return lookups.length;
 }
+/**
+ * 9 Dec (Lucky: the clip library must never fill the server or cost money): every finished product clip is saved to
+ * D:\ViralFlowAI\clip-library\<yyyy-mm>\ with its caption next to it. The site then drops its cloud copy once the clip is
+ * posted (or a week later). Runs every 10 minutes from --watch, so it adds almost nothing to the site's free quota.
+ */
+export const libraryDir = () => resolve(process.env.FLOW_LIBRARY_DIR || (process.platform === "win32" ? "D:\\ViralFlowAI\\clip-library" : join(root, "clip-library")));
+async function libraryPass(settings) {
+  const api = portalApi(settings);
+  const clips = await api.library();
+  let saved = 0;
+  for (const clip of clips) {
+    if (!/^[0-9a-f-]{36}$/i.test(clip.clipId ?? "") || !/^\d{4}-\d{2}$/.test(clip.folder ?? "")) continue;
+    const name = String(clip.fileName ?? `${clip.clipId}.mp4`).replace(/[\\/:*?"<>|]+/g, " ").slice(0, 120);
+    const folder = join(libraryDir(), clip.folder), path = join(folder, name), part = `${path}.part`;
+    try {
+      await mkdir(folder, { recursive: true });
+      const response = await fetch(clip.url);
+      if (!response.ok) throw new Error(`HTTP_${response.status}`);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      if (clip.sha256 && sha256 !== clip.sha256) throw new Error("CHECKSUM_MISMATCH");
+      await writeFile(part, bytes);
+      await rm(path, { force: true });
+      await rename(part, path);
+      if (clip.caption) await writeFile(path.replace(/\.mp4$/i, ".txt"), String(clip.caption), "utf8");
+      await api.librarySaved({ clipId: clip.clipId, path, sha256 });
+      saved++;
+      stamp(`  เก็บคลิปลงคลังในคอม: ${path}`);
+    } catch (error) {
+      await rm(part, { force: true }).catch(() => {});
+      stamp(`  เก็บคลิป ${String(clip.clipId).slice(0, 8)} ลงคอมไม่สำเร็จ: ${message(error)}`);
+    }
+  }
+  return saved;
+}
+
 async function lookupLoop(settings) {
   while (lookupsRunning) {
     let busy = 0;
@@ -291,6 +329,7 @@ async function main() {
     if (command === "--dry-run") return void await pass(settings, true);
     if (command === "--once") { await lookupPass(settings); return void await pass(settings, false); }
     if (command === "--lookup") return void await lookupPass(settings);
+    if (command === "--library") return void stamp(`เก็บคลิปลงคอมแล้ว ${await libraryPass(settings)} คลิป (${libraryDir()})`);
     if (command !== "--watch") throw new Error("USAGE: --login <id> | --probe [id] | --dry-run | --once | --watch");
     // Which files this process really loaded: on 2 Nov a worker kept behaving like the 31 Oct copy after the 1 Nov update.
     const version = await ownVersion();
@@ -306,6 +345,7 @@ async function main() {
       if (Date.now() - checkedAt >= 10 * 60_000) {
         checkedAt = Date.now();
         try { if (await selfUpdate(settings, version)) return; } catch (error) { stamp(`อัปเดตตัวเองไม่สำเร็จ: ${message(error)}`); }
+        try { await libraryPass(settings); } catch (error) { stamp(`คลังคลิปในคอม: ${message(error)}`); }
       }
       try { await pass(settings, false); } catch (error) { stamp(`รอบนี้ผิดพลาด: ${message(error)}`); }
       await new Promise(done => setTimeout(done, settings.watchSeconds * 1000));

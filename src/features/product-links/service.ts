@@ -268,7 +268,13 @@ export async function listProductClips(client: SupabaseClient, owner: string) {
   const ids = jobs.flatMap(j => j.status === "PRODUCING" ? j.shot_clip_ids : []);
   const shots = ids.length ? (check(await client.from("flow_clips").select("id,status,error").eq("owner_id", owner).in("id", ids), "flow_clips_unavailable") as ShotState[]) : [];
   const byId = new Map(shots.map(s => [s.id, s]));
-  return jobs.map(job => ({ ...job, shots: job.shot_clip_ids.map(id => byId.get(id) ?? null) }));
+  // 9 Dec: where each finished clip is kept (cloud copy still there? saved in the computer's clip library?).
+  const finals = jobs.map(j => j.final_clip_id).filter((v): v is string => !!v);
+  const finalRows = finals.length ? ((await client.from("flow_clips").select("id,storage_path,file_deleted_at,local_path,local_saved_at").eq("owner_id", owner).in("id", finals)).data as
+    Array<{ id: string; storage_path: string | null; file_deleted_at: string | null; local_path?: string | null; local_saved_at?: string | null }> | null) ?? [] : [];
+  const finalById = new Map(finalRows.map(f => [f.id, { cloud: !!f.storage_path && !f.file_deleted_at, localPath: f.local_saved_at ? f.local_path ?? null : null }]));
+  return jobs.map(job => ({ ...job, shots: job.shot_clip_ids.map(id => byId.get(id) ?? null),
+    final: job.final_clip_id ? finalById.get(job.final_clip_id) ?? { cloud: true, localPath: null } : null }));
 }
 export type ProductClipView = Awaited<ReturnType<typeof listProductClips>>[number];
 
@@ -474,6 +480,13 @@ export async function reviewProductClip(admin: SupabaseClient, owner: string, id
     updated_at: new Date(now.getTime() - LOCK_MS).toISOString() });
   await discardFiles(admin, owner, job, false);
   return { posting: targets, browser: targets.filter(t => !ready.includes(t)) };
+}
+
+/** 9 Dec: an approved clip the owner posted from the phone (TikTok basket, Shopee Video). */
+export async function markProductClipPosted(admin: SupabaseClient, owner: string, id: string, now = new Date()) {
+  const job = await loadJob(admin, owner, id);
+  if (job.status !== "APPROVED") throw new Error("NOT_APPROVED");
+  await save(admin, owner, id, { status: "PUBLISHED", published_at: now.toISOString(), updated_at: now.toISOString() });
 }
 
 /** Shot MP4s are no longer needed once the cut is reviewed; a rejected cut goes too. */

@@ -27,6 +27,13 @@ export async function GET(request: Request, context: { params: Promise<{ action:
     const { claimProductLookups } = await import("@/features/product-links/service");
     return reply({ lookups: await claimProductLookups(createAdminClient(), auth.owner) });
   }
+  if (action === "library") {
+    // 9 Dec: finished product clips for the computer's clip library (D:), and cloud copies that are no longer needed go.
+    const { freeCloudCopies, pendingLocalClips } = await import("@/features/affiliate/library");
+    const admin = createAdminClient();
+    after(() => freeCloudCopies(admin, auth.owner).catch(() => {}));
+    return reply({ clips: await pendingLocalClips(admin, auth.owner) });
+  }
   if (action === "presenters") {
     // The owner's computer turns a ready AI LIVE presenter into a lip-sync bundle: ?id= gives its takes' links.
     const service = await import("@/features/ai-live/presenter-service");
@@ -103,6 +110,12 @@ export async function POST(request: Request, context: { params: Promise<{ action
         const { lookupResultSchema } = await import("@/features/product-links/browser-lookup");
         const { finishProductLookup } = await import("@/features/product-links/service");
         return reply(await finishProductLookup(admin, owner, lookupResultSchema.parse(body)));
+      }
+      case "library-saved": {
+        const { freeCloudCopies, markSavedLocally, savedLocallySchema } = await import("@/features/affiliate/library");
+        const done = await markSavedLocally(admin, owner, savedLocallySchema.parse(body));
+        after(() => freeCloudCopies(admin, owner).catch(() => {}));
+        return reply(done);
       }
       default: return reply({ error: "not_found" }, 404);
     }
