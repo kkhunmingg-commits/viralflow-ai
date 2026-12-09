@@ -14,7 +14,8 @@ import { socialReadiness } from "@/features/social-publish/config";
 import { discountPct } from "@/features/tiktok-shop/best-picks";
 import { fmtCount } from "@/features/tiktok-shop/items";
 import { clipEngineAction } from "../../post/clip-engine-actions";
-import { bangkokTime, DoneCard, ReviewCard, STATUS_TH } from "../clip-cards";
+import { bangkokTime, STATUS_TH } from "../clip-cards";
+import { AffiliateClipCard } from "./clip-card";
 import { deleteProductClipAction } from "../actions";
 import { StartButton } from "./start-button";
 import { startAffiliateAction } from "./actions";
@@ -166,7 +167,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
     <section className="aff-section" id="aff-library" aria-labelledby="aff-library-title">
       <header className="aff-section-head"><div><p className="aff-kicker">ขั้นที่ 3 · คลังคลิป · ไม่มีอะไรโพสต์จนกว่าจะกดผ่าน</p><h2 id="aff-library-title">คลิปรอตรวจ</h2></div>
         <p className="aff-muted">ทุกคลิปถูกเก็บลง <code>D:\ViralFlowAI\clip-library</code> ในคอมอัตโนมัติ</p></header>
-      {review.length ? <div className="aff-clips">{review.map(job => <ReviewCard key={job.id} job={job} ready={readiness.ready} back={BACK} />)}</div>
+      {review.length ? <div className="aff-clip-list">{review.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} />)}</div>
         : <Empty icon="🗂️" text="คลิปที่ตัดต่อเสร็จจะมารอตรวจตรงนี้" />}
     </section>
 
@@ -177,13 +178,13 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
         <li><b>2 · Shopee Video</b><span>บันทึกวิดีโอแล้วอัปในแอป Shopee พร้อมเพิ่มสินค้า</span></li>
         <li><b>3 · Reels · YouTube</b><span>โพสต์ออโต้ผ่าน Chrome พร้อมลิงก์สินค้า</span></li>
       </ol>
-      {ready.length ? <div className="pl-cards">{ready.map(job => <DoneCard key={job.id} job={job} back={BACK} />)}</div>
+      {ready.length ? <div className="aff-clip-list">{ready.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} />)}</div>
         : <Empty icon="🚀" text="คลิปที่กดผ่านแล้วจะมาอยู่ตรงนี้ เปิดหน้านี้ในมือถือเพื่อแชร์ไปแอปได้เลย" />}
     </section>
 
     {history.length > 0 && <details className="aff-section aff-history">
       <summary><span className="aff-kicker">ประวัติ</span> โพสต์แล้ว / ไม่ผ่าน ({history.length})</summary>
-      <div className="pl-cards">{history.map(job => <DoneCard key={job.id} job={job} back={BACK} />)}</div>
+      <div className="aff-clip-list">{history.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} />)}</div>
     </details>}
   </div>;
 }

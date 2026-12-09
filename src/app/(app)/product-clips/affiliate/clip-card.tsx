@@ -1,0 +1,96 @@
+import type { ProductClipView } from "@/features/product-links/service";
+import { PLATFORM_LABEL } from "@/features/product-links/link";
+import { SOCIAL_LABEL, SOCIAL_PLATFORMS } from "@/features/social-publish/config";
+import { postErrorLabel } from "@/features/social-publish/publishers";
+import { ClipPhoneActions } from "../../post/clip-phone-actions";
+import { deleteProductClipAction, markProductClipPostedAction, remakeProductClipAction, reviewProductClipAction } from "../actions";
+import { bangkokTime, STATUS_TH } from "../clip-cards";
+
+/**
+ * 9 Dec (Lucky: "the product part is still off — make it beautiful, professional, every menu there"): one clip card for
+ * the Affiliate page. Video on the left, everything else on the right in a fixed order: title + status, facts, where
+ * the file is kept, the scenes, then one action bar for the clip's stage (review / post / history).
+ */
+const BACK = "/product-clips/affiliate";
+const TONE: Record<string, string> = { REVIEW: "review", APPROVED: "ready", PUBLISHED: "done", PUBLISHING: "work", REJECTED: "muted", FAILED: "muted" };
+const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+
+export function AffiliateClipCard({ job, ready }: { job: ProductClipView; ready: string[] }) {
+  const name = job.script.shortName ?? job.title;
+  const shots = job.script.shots ?? [];
+  const cloud = job.final?.cloud !== false && !!job.final_clip_id;
+  const tiktok = job.platform === "TIKTOK";
+  return <article className="aff-clip">
+    <div className="aff-clip-media">
+      {cloud ? <video controls playsInline preload="metadata" src={`/api/library/${job.final_clip_id}/video#t=0.1`} aria-label={name} />
+        : <div className="aff-clip-gone"><span aria-hidden="true">💾</span><p>ไฟล์อยู่ในคอม D:<br />(ลบบนคลาวด์แล้ว)</p></div>}
+    </div>
+    <div className="aff-clip-body">
+      <header className="aff-clip-head">
+        <h3 title={job.title}>{name}</h3>
+        <span className={`aff-chip ${TONE[job.status] ?? "work"}`}>{STATUS_TH[job.status]}</span>
+      </header>
+      <ul className="aff-facts">
+        <li>{PLATFORM_LABEL[job.platform]}</li>
+        <li>{job.length_seconds} วิ · {shots.length} ซีน</li>
+        {job.ready_at && <li>เสร็จ {bangkokTime(job.ready_at)}</li>}
+        <li><a href={job.link} target="_blank" rel="noreferrer noopener">เปิดหน้าสินค้า ↗</a></li>
+      </ul>
+
+      <p className="aff-kept">{job.final?.localPath
+        ? <><span className="aff-dot ok" aria-hidden="true" />เก็บในคอมแล้ว · <span title={job.final.localPath}>{fileName(job.final.localPath)}</span></>
+        : <><span className="aff-dot" aria-hidden="true" />รอเครื่องในคอมเก็บลง D: (เปิดคอมไว้)</>}</p>
+
+      {shots.length > 0 && <ol className="aff-scenes-list">{shots.map(s => <li key={s.position}>
+        <span className="aff-scene-n">{s.position + 1}</span><span><b>{s.roleTh}</b> “{s.narration}”</span></li>)}</ol>}
+
+      {job.posts.length > 0 && <ul className="aff-facts">{job.posts.map(p => <li key={p.platform}>{SOCIAL_LABEL[p.platform]}: {p.status === "DONE"
+        ? (p.url ? <a href={p.url} target="_blank" rel="noreferrer noopener">✓ ดูโพสต์</a> : "✓ โพสต์แล้ว") : p.status === "FAILED" ? `✗ ${postErrorLabel(p.error)}` : "กำลังโพสต์…"}</li>)}</ul>}
+      {job.error && <p className="aff-warn">{job.error}</p>}
+
+      <details className="aff-caption">
+        <summary>แคปชันและแฮชแท็ก</summary>
+        <textarea readOnly rows={6} defaultValue={job.script.caption} aria-label="แคปชัน" />
+        {job.script.compliance?.issues.length > 0 && <p className="aff-warn">ตรวจกฎ: {job.script.compliance.issues.join(" · ")}</p>}
+      </details>
+
+      {job.status === "REVIEW" && <form action={reviewProductClipAction} className="aff-actions">
+        <input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
+        <p className="aff-hint">ดูให้แน่ใจว่าสินค้าในคลิปตรงกับของจริง ตัวหนังสือ/โลโก้ไม่เพี้ยน และเสียงพูดไม่เกินจากหน้าร้าน</p>
+        {!tiktok && <fieldset className="aff-targets"><legend>โพสต์ออโต้ไปที่</legend>{SOCIAL_PLATFORMS.map(p => <label key={p} className="aff-toggle">
+          <input type="checkbox" name="target" value={p} defaultChecked /><span>{SOCIAL_LABEL[p]}{ready.includes(p) ? "" : " · Chrome"}</span></label>)}</fieldset>}
+        <div className="aff-buttons">
+          <button className="aff-btn primary" name="decision" value="APPROVE" type="submit">✓ ผ่าน{tiktok ? "" : " · โพสต์"}</button>
+          <button className="aff-btn ghost danger" name="decision" value="REJECT" type="submit">✗ ไม่ผ่าน · ลบทิ้ง</button>
+        </div>
+      </form>}
+
+      {job.status === "APPROVED" && <div className="aff-actions">
+        <p className="aff-hint">เปิดหน้านี้ในมือถือ กด “แชร์” แล้วเลือกแอป TikTok (แคปชันคัดลอกให้แล้ว) จากนั้นปักตะกร้าสินค้าตัวเดียวกัน · Shopee Video: บันทึกวิดีโอแล้วอัปในแอป Shopee</p>
+        {cloud && job.final_clip_id && <ClipPhoneActions clipId={job.final_clip_id} caption={job.script.caption} />}
+        <div className="aff-buttons">
+          <form action={markProductClipPostedAction}><input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
+            <button className="aff-btn primary" type="submit">✓ โพสต์แล้ว</button></form>
+          {cloud && <a className="aff-btn ghost" href={`/api/library/${job.final_clip_id}/video?download=1`}>⬇ ดาวน์โหลด MP4</a>}
+          <Remake job={job} />
+          <Delete job={job} />
+        </div>
+      </div>}
+
+      {["PUBLISHED", "REJECTED", "FAILED"].includes(job.status) && <div className="aff-actions"><div className="aff-buttons">
+        {job.published_at && <span className="aff-hint">โพสต์เมื่อ {bangkokTime(job.published_at)}</span>}
+        <Remake job={job} />
+        <Delete job={job} />
+      </div></div>}
+    </div>
+  </article>;
+}
+
+function Remake({ job }: { job: ProductClipView }) {
+  return <form action={remakeProductClipAction}><input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
+    <button className="aff-btn ghost" type="submit">↻ ทำคลิปใหม่</button></form>;
+}
+function Delete({ job }: { job: ProductClipView }) {
+  return <form action={deleteProductClipAction}><input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
+    <button className="aff-btn ghost danger" type="submit">ลบ</button></form>;
+}
