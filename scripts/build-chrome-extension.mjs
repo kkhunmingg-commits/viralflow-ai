@@ -7,7 +7,7 @@ import { crc32 } from "node:zlib";
 import { extensionFiles } from "../workers/flow-browser/extension.mjs";
 
 const args = process.argv.slice(2), zip = args[0] === "--zip";
-const [out = zip ? "public/downloads/viralflow-chrome-extension.zip" : "dist/chrome-extension", origin = "https://viralflow-ai-blond.vercel.app"] = zip ? args.slice(1) : args;
+const [out = zip ? "public/downloads/viralflow-chrome-extension.zip" : "dist/chrome-extension", origin = "https://viralflow-ai-ivory.vercel.app"] = zip ? args.slice(1) : args;
 const files = Object.entries(extensionFiles(origin, { icon: true })).map(([name, text]) => [name, Buffer.from(text, "utf8")]);
 files.push(["icon-128.png", await readFile(resolve("public/icons/vf-icon-128.png"))]);
 

@@ -34,7 +34,7 @@ from local_agent.stream_credentials import StreamCredentialStore  # noqa: E402
 from local_agent.components import BootstrapManager  # noqa: E402
 from local_agent.managed_runtime import ManagedRuntimeWorker  # noqa: E402
 
-WEB_ORIGIN = "https://viralflow-ai-blond.vercel.app"
+WEB_ORIGIN = "https://viralflow-ai-ivory.vercel.app"
 
 
 def packaged_config() -> dict[str, object]:

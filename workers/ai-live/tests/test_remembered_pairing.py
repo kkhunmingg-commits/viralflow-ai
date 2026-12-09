@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from local_agent.security import PairingStore, RememberedPairings, SecurityError  # noqa: E402
 
-ORIGIN = "https://viralflow-ai-blond.vercel.app"
+ORIGIN = "https://viralflow-ai-ivory.vercel.app"
 OTHER = "http://localhost:3000"
 
 

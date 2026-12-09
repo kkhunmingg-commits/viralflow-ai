@@ -26,7 +26,7 @@ from local_agent.updater import SafeUpdater
 from test_delivery import bundle
 
 ORIGIN = "https://releases.example.test"
-CUSTOMER = "https://viralflow-ai-blond.vercel.app"
+CUSTOMER = "https://viralflow-ai-ivory.vercel.app"
 
 class Response:
     def __init__(self, data: bytes, *, status: int = 200, headers: dict | None = None):

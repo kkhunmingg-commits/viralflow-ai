@@ -38,7 +38,7 @@ Run from `D:\ViralFlowAI`. Every wrapper invocation configures its own process a
 .\scripts\dev-d.ps1 node --test workers/flow-browser/core.test.mjs
 .\scripts\dev-d.ps1 node --test workers/flow-browser/media.test.mjs
 .\scripts\dev-d.ps1 node --test workers/flow-browser/portal.browser-test.mjs
-$env:FLOW_PORTAL_URL='https://viralflow-ai-blond.vercel.app'
+$env:FLOW_PORTAL_URL='https://viralflow-ai-ivory.vercel.app'
 .\scripts\dev-d.ps1 node workers/flow-browser/worker.mjs --login
 .\scripts\dev-d.ps1 node workers/flow-browser/worker.mjs --inspect
 .\scripts\dev-d.ps1 node workers/flow-browser/worker.mjs --dry-run
