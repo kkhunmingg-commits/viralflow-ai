@@ -6,7 +6,10 @@ import "server-only";
  */
 export type SocialPlatform = "FACEBOOK" | "INSTAGRAM" | "YOUTUBE";
 export const SOCIAL_PLATFORMS: SocialPlatform[] = ["FACEBOOK", "INSTAGRAM", "YOUTUBE"];
-export const SOCIAL_LABEL: Record<SocialPlatform, string> = { FACEBOOK: "Facebook Reels", INSTAGRAM: "Instagram Reels", YOUTUBE: "YouTube Shorts" };
+/** 10 Dec (Lucky: pin the basket automatically when posting): TikTok is posted only from the owner's Chrome (TikTok Studio), with the clip's product attached. */
+export type PostPlatform = SocialPlatform | "TIKTOK";
+export const POST_PLATFORMS: PostPlatform[] = [...SOCIAL_PLATFORMS, "TIKTOK"];
+export const SOCIAL_LABEL: Record<PostPlatform, string> = { FACEBOOK: "Facebook Reels", INSTAGRAM: "Instagram Reels", YOUTUBE: "YouTube Shorts", TIKTOK: "TikTok + ปักตะกร้า" };
 
 const value = (key: string) => process.env[key]?.trim() || null;
 

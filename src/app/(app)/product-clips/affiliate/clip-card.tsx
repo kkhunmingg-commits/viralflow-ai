@@ -3,7 +3,7 @@ import { PLATFORM_LABEL } from "@/features/product-links/link";
 import { SOCIAL_LABEL, SOCIAL_PLATFORMS } from "@/features/social-publish/config";
 import { postErrorLabel } from "@/features/social-publish/publishers";
 import { ClipPhoneActions } from "../../post/clip-phone-actions";
-import { deleteProductClipAction, markProductClipPostedAction, remakeProductClipAction, reviewProductClipAction } from "../actions";
+import { deleteProductClipAction, markProductClipPostedAction, postTikTokAction, remakeProductClipAction, reviewProductClipAction } from "../actions";
 import { bangkokTime, STATUS_TH } from "../clip-cards";
 
 /**
@@ -69,6 +69,8 @@ export function AffiliateClipCard({ job, ready }: { job: ProductClipView; ready:
         <p className="aff-hint">เปิดหน้านี้ในมือถือ กด “แชร์” แล้วเลือกแอป TikTok (แคปชันคัดลอกให้แล้ว) จากนั้นปักตะกร้าสินค้าตัวเดียวกัน · Shopee Video: บันทึกวิดีโอแล้วอัปในแอป Shopee</p>
         {cloud && job.final_clip_id && <ClipPhoneActions clipId={job.final_clip_id} caption={job.script.caption} />}
         <div className="aff-buttons">
+          {tiktok && cloud && job.external_id && <form action={postTikTokAction}><input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
+            <button className="aff-btn primary" type="submit">▶ โพสต์ TikTok + ปักตะกร้าออโต้</button></form>}
           <form action={markProductClipPostedAction}><input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
             <button className="aff-btn primary" type="submit">✓ โพสต์แล้ว</button></form>
           {cloud && <a className="aff-btn ghost" href={`/api/library/${job.final_clip_id}/video?download=1`}>⬇ ดาวน์โหลด MP4</a>}

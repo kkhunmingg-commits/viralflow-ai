@@ -2,7 +2,7 @@ import { after, NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
-import { SOCIAL_PLATFORMS, type SocialPlatform } from "@/features/social-publish/config";
+import { POST_PLATFORMS, type PostPlatform } from "@/features/social-publish/config";
 import { nextBrowserPost, reportBrowserPost } from "@/features/product-links/service";
 
 /**
@@ -47,7 +47,7 @@ export async function GET(request: NextRequest) {
 
 const reportSchema = z.object({
   jobId: z.uuid(),
-  platform: z.enum(SOCIAL_PLATFORMS as [SocialPlatform, ...SocialPlatform[]]),
+  platform: z.enum(POST_PLATFORMS as [PostPlatform, ...PostPlatform[]]),
   ok: z.boolean(),
   url: z.string().max(500).nullish(),
   error: z.string().max(300).regex(/^[A-Z_]+(:[\s\S]*)?$/).nullish(),

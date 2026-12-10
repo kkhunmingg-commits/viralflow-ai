@@ -1,4 +1,4 @@
-import type { SocialPlatform } from "./config";
+import type { PostPlatform } from "./config";
 import type { PlatformPost } from "./publishers";
 
 /**
@@ -37,12 +37,12 @@ export function claimBrowserPost(posts: PlatformPost[], now = new Date()) {
   return { platform: claimed.platform, posts: posts.map((p, i) => i === index ? claimed : p) };
 }
 
-export interface BrowserResult { platform: SocialPlatform; ok: boolean; url?: string | null; error?: string | null }
+export interface BrowserResult { platform: PostPlatform; ok: boolean; url?: string | null; error?: string | null }
 /** Records what Chrome reported for a claimed post. Returns null when that post was not waiting for a report. */
 export function finishBrowserPost(posts: PlatformPost[], result: BrowserResult, now = new Date()): PlatformPost[] | null {
   const index = posts.findIndex(p => isBrowserPost(p) && p.platform === result.platform && p.status === "PROCESSING");
   if (index < 0) return null;
-  const url = result.url && /^https:\/\/([a-z0-9-]+\.)*(facebook\.com|instagram\.com|youtube\.com|youtu\.be)\//i.test(result.url) ? result.url.slice(0, 500) : null;
+  const url = result.url && /^https:\/\/([a-z0-9-]+\.)*(facebook\.com|instagram\.com|youtube\.com|youtu\.be|tiktok\.com)\//i.test(result.url) ? result.url.slice(0, 500) : null;
   const error = result.ok ? null : `BROWSER_${(result.error ?? "UI").replace(/^BROWSER_/, "")}`.slice(0, 300);
   // The product link goes in the caption/description (a browser cannot reliably leave the first comment).
   const done: PlatformPost = { ...posts[index], status: result.ok ? "DONE" : "FAILED", url, commented: result.ok, error, updatedAt: now.toISOString() };

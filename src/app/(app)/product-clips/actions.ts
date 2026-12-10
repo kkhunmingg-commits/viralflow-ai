@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { enforceOwnerMutationRateLimit } from "@/lib/security/rate-limit";
 import { linkErrorLabel, parseProductLink } from "@/features/product-links/link";
 import { factCandidates, lookupProduct, type ProductDetails } from "@/features/product-links/source";
-import { autoFacts, createProductClip, deleteProductClip, markProductClipPosted, queueProductLookup, remakeProductClip, reviewProductClip } from "@/features/product-links/service";
+import { autoFacts, createProductClip, deleteProductClip, markProductClipPosted, postProductClipToTikTok, queueProductLookup, remakeProductClip, reviewProductClip } from "@/features/product-links/service";
 import { SOCIAL_LABEL, SOCIAL_PLATFORMS, type SocialPlatform } from "@/features/social-publish/config";
 
 const HOME = "/product-clips/affiliate";
@@ -30,6 +30,7 @@ const KNOWN: Record<string, string> = {
   account_not_found: "ไม่พบบัญชี TikTok นี้",
   NO_USABLE_IMAGE: "ไม่มีรูปสินค้าที่ใช้ได้ เลือกรูปจากหน้าร้าน หรืออัปโหลดรูป JPG/PNG/WebP อย่างน้อย 1 รูป",
   SCRIPT_REJECTED: "ข้อความมีคำกล่าวอ้างที่ห้ามใช้ ลบข้อมูลที่อ้างสรรพคุณ/การรักษา/รับประกันผลออกแล้วลองใหม่",
+  NOT_TIKTOK_PRODUCT: "คลิปนี้ไม่ได้มาจากสินค้าในโชว์เคส TikTok จึงปักตะกร้าออโต้ไม่ได้", CLIP_FILE_GONE: "ไฟล์คลิปบนคลาวด์ถูกลบไปแล้ว ใช้ไฟล์ในคอม (D:) โพสต์จากมือถือแทน",
   NOT_WAITING_FOR_REVIEW: "คลิปนี้ไม่ได้รอตรวจแล้ว", PRODUCT_CLIP_NOT_FOUND: "ไม่พบคลิปนี้", STILL_IN_PROGRESS: "คลิปนี้กำลังทำงานอยู่ รอให้เสร็จก่อน", NOT_APPROVED: "คลิปนี้ยังไม่ได้กดผ่าน",
   product_clip_not_saved: "บันทึกไม่ได้ (ฐานข้อมูลอาจยังไม่ได้เพิ่มตาราง product_link_clips)", flow_clips_not_queued: "เข้าคิว Flow ไม่ได้ (ฐานข้อมูลอาจยังไม่อัปเดต)",
 };
@@ -168,6 +169,17 @@ export async function deleteProductClipAction(formData: FormData) {
   const ownerId = await owner();
   try { await deleteProductClip(createAdminClient(), ownerId, parsed.data.id); done("ลบแล้ว", back); }
   catch (error) { const message = label(error); if (message) done(message, back); throw error; }
+}
+/** 10 Dec (Lucky): post an approved TikTok Shop clip from the owner's Chrome with the same product pinned as the basket. */
+export async function postTikTokAction(formData: FormData) {
+  const back = backOf(formData);
+  const parsed = refSchema.safeParse({ id: formData.get("id") });
+  if (!parsed.success) done("คำขอไม่ถูกต้อง", back);
+  const ownerId = await owner();
+  try {
+    await postProductClipToTikTok(createAdminClient(), ownerId, parsed.data.id);
+    done("เข้าคิวโพสต์ TikTok แล้ว ภายใน 2 นาที Chrome ที่มีส่วนขยาย ViralFlow จะเปิดแท็บ TikTok Studio อัปโหลดคลิป ปักตะกร้าสินค้าตัวนี้ แล้วกดโพสต์ให้ (ต้องล็อกอิน TikTok ใน Chrome นั้น อย่าปิดแท็บ)", back);
+  } catch (error) { const message = label(error); if (message) done(message, back); throw error; }
 }
 /** 9 Dec: the owner posted an approved clip from the phone (TikTok basket / Shopee Video): the cloud copy can go. */
 export async function markProductClipPostedAction(formData: FormData) {

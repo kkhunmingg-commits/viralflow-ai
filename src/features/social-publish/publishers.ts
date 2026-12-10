@@ -1,4 +1,4 @@
-import type { MetaConfig, SocialPlatform, YouTubeConfig } from "./config";
+import type { MetaConfig, PostPlatform, SocialPlatform, YouTubeConfig } from "./config";
 import { browserErrorLabel } from "./browser-labels";
 
 /**
@@ -9,7 +9,7 @@ import { browserErrorLabel } from "./browser-labels";
  */
 export type PostStatus = "PENDING" | "PROCESSING" | "POSTED" | "DONE" | "FAILED";
 export interface PlatformPost {
-  platform: SocialPlatform; status: PostStatus;
+  platform: PostPlatform; status: PostStatus;
   /** Facebook video id / Instagram media id / YouTube video id. */
   remoteId: string | null;
   /** Instagram media container (before publishing). */
@@ -34,7 +34,7 @@ export interface PostContext {
 }
 
 export const MAX_TICKS = 40;
-export function newPost(platform: SocialPlatform, now = new Date(), via: PostVia = "API"): PlatformPost {
+export function newPost(platform: PostPlatform, now = new Date(), via: PostVia = "API"): PlatformPost {
   return { platform, status: "PENDING", remoteId: null, containerId: null, url: null, commented: false, error: null, attempts: 0, updatedAt: now.toISOString(), via };
 }
 
@@ -151,7 +151,7 @@ const RUNNERS: Record<SocialPlatform, (post: PlatformPost, ctx: PostContext, fet
 export async function advancePost(post: PlatformPost, ctx: PostContext): Promise<PlatformPost> {
   if (post.status === "DONE" || post.status === "FAILED") return post;
   // The extension in the user's Chrome moves these on (see ./browser.ts); the server never posts them.
-  if (post.via === "BROWSER") return post;
+  if (post.via === "BROWSER" || post.platform === "TIKTOK") return post;
   const now = (ctx.now ?? new Date()).toISOString(), fetcher = ctx.fetcher ?? fetch;
   const attempts = post.attempts + 1;
   try {

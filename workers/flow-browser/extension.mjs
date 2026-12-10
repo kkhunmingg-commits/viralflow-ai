@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.8.1";
+export const EXTENSION_VERSION = "1.9.0";
 export const EXTENSION_DIR = "chrome-extension";
 
 const SHOPEE = ["co.th", "com.my", "sg", "ph", "vn", "co.id", "com", "tw", "com.br"].flatMap(tld => [`https://shopee.${tld}/*`, `https://*.shopee.${tld}/*`]);
@@ -24,9 +24,10 @@ const TIKTOK_SHOP = ["https://shop.tiktok.com/*"];
 /** TikTok Shop's LIVE Manager (LIVE console) on the web: where the live basket is filled and products are pinned. */
 const LIVE_MANAGER = ["https://shop.tiktok.com/streamer/*"];
 /** 19 Nov (Lucky): where the extension posts finished clips, signed in as the user (no API keys). */
-const SOCIAL = ["https://www.facebook.com/*", "https://web.facebook.com/*", "https://www.instagram.com/*", "https://studio.youtube.com/*"];
+const SOCIAL = ["https://www.facebook.com/*", "https://web.facebook.com/*", "https://www.instagram.com/*", "https://studio.youtube.com/*", "https://www.tiktok.com/tiktokstudio/*"];
 /** Where each platform's own "new reel / upload" page is. */
-const SOCIAL_START = { FACEBOOK: "https://www.facebook.com/reels/create/", INSTAGRAM: "https://www.instagram.com/", YOUTUBE: "https://studio.youtube.com/" };
+const SOCIAL_START = { FACEBOOK: "https://www.facebook.com/reels/create/", INSTAGRAM: "https://www.instagram.com/", YOUTUBE: "https://studio.youtube.com/",
+  TIKTOK: "https://www.tiktok.com/tiktokstudio/upload" };
 /**
  * 9 Dec (Lucky): Meta AI makes clips without a limit with a subscription but has no API, so the extension makes them on
  * meta.ai in the owner's own Chrome (their own Meta sign-in), like Google Flow on the PC. Its videos are served from
@@ -1111,7 +1112,7 @@ function socialPage() {
   const send = msg => new Promise(done => { try { chrome.runtime.sendMessage(msg, answer => done(answer || {})); } catch { done({}); } });
   const wait = ms => new Promise(done => setTimeout(done, ms));
   const host = location.hostname;
-  const platform = /facebook\.com$/.test(host) ? "FACEBOOK" : /instagram\.com$/.test(host) ? "INSTAGRAM" : /youtube\.com$/.test(host) ? "YOUTUBE" : null;
+  const platform = /facebook\.com$/.test(host) ? "FACEBOOK" : /instagram\.com$/.test(host) ? "INSTAGRAM" : /youtube\.com$/.test(host) ? "YOUTUBE" : /tiktok\.com$/.test(host) ? "TIKTOK" : null;
   if (!platform) return;
   let stopped = false, overlay = null, stepText = null;
   class Stop extends Error {}
@@ -1328,6 +1329,105 @@ function socialPage() {
     return { ok: true, url: link };
   }
 
+
+  // ------------------------------------------------------------ TikTok (TikTok Studio upload, with the clip's product as its basket)
+  // 10 Dec (Lucky: pin the basket to this clip's product when posting). Never posts without the product attached.
+  async function tiktok(task) {
+    if (!task.productId) fail("TIKTOK_NO_PRODUCT: no product id");
+    const file = await video(task);
+    step("กำลังเปิดหน้าอัปโหลด TikTok…");
+    const input = await until(() => videoInput(), 90_000, "LOGIN");
+    step("กำลังอัปโหลดคลิปไป TikTok…");
+    setFile(input, file);
+    const editor = await until(() => all('.public-DraftEditor-content, [contenteditable="true"]').find(shown), 5 * 60_000, "UI: no caption box");
+    await until(() => pageSays(/Uploaded|อัปโหลดแล้ว|อัปโหลดเสร็จ/i), 15 * 60_000, "TIMEOUT");
+    step("กำลังใส่แคปชัน…");
+    await wait(1500);
+    // TikTok's caption box (Draft.js) breaks the page on typed edits: replace its text with one paste, as a person would.
+    editor.focus();
+    const range = document.createRange(); range.selectNodeContents(editor);
+    const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+    await wait(300);
+    const pasted = new DataTransfer(); pasted.setData("text/plain", task.caption.slice(0, 2200));
+    editor.dispatchEvent(new ClipboardEvent("paste", { clipboardData: pasted, bubbles: true, cancelable: true }));
+    await wait(1500);
+    if (pageSays(/Something went wrong/i)) fail("UI: caption box");
+
+    step("กำลังปักตะกร้าสินค้า…");
+    const words = (el) => (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+    const leaf = re => all("div,span,p,label,h1,h2,h3").find(el => shown(el) && el.children.length === 0 && re.test(words(el)));
+    const ADD = ["Add", "เพิ่ม"], NEXT = ["Next", "ถัดไป"], CANCEL = ["Cancel", "ยกเลิก"];
+    /** The innermost visible box that holds every one of these. */
+    const boxWith = (...finders) => { let found = null; for (const el of all("div")) { if (shown(el) && finders.every(f => f(el))) found = el; } return found; };
+    const linkRow = () => {
+      const label = leaf(/^(Add link|เพิ่มลิงก์)$/i);
+      for (let el = label, i = 0; el && i < 5; el = el.parentElement, i++) { const b = button(ADD, el); if (b) return b; }
+      return null;
+    };
+    const typeStep = () => boxWith(el => !!leaf(/^(Link type|ประเภทลิงก์)$/i) && el.contains(leaf(/^(Link type|ประเภทลิงก์)$/i)), el => !!button(NEXT, el));
+    const picker = () => boxWith(el => !!all("table", el).find(shown), el => !!all('input[type="text"],input:not([type])', el).find(shown), el => !!button(NEXT, el, { enabled: false }));
+    click(await until(linkRow, 60_000, "TIKTOK_NO_LINK"));
+    // TikTok may first ask to turn on automatic checks: answer no, the owner's settings stay as they are.
+    for (let i = 0; i < 20 && !typeStep() && !picker(); i++) {
+      await wait(800);
+      if (pageSays(/automatic content checks|ตรวจสอบเนื้อหาอัตโนมัติ/i)) { const no = button(CANCEL); if (no) { click(no); await wait(1200); } }
+      if (i === 8 && !typeStep() && !picker()) { const again = linkRow(); if (again) click(again); }
+    }
+    if (!picker()) click(button(NEXT, await until(typeStep, 20_000, "TIKTOK_NO_LINK")));
+    const list = await until(picker, 30_000, "TIKTOK_NO_LINK");
+    const search = all('input[type="text"],input:not([type])', list).find(shown);
+    await wait(1200);
+    typeInto(search, String(task.productId), true);
+    for (const type of ["keydown", "keypress", "keyup"]) search.dispatchEvent(new KeyboardEvent(type, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+    const row = () => all("tr", picker() || document).find(tr => shown(tr) && words(tr).includes(String(task.productId)));
+    let found = null;
+    for (let i = 0; i < 25 && !found; i++) {
+      if (stopped) fail("STOPPED");
+      await wait(800);
+      found = row();
+      // Enter did not search: press the magnifier next to the box.
+      if (!found && i === 6) { const icon = search.parentElement && search.parentElement.parentElement && all("svg,button", search.parentElement.parentElement).find(shown); if (icon) click(icon); }
+    }
+    if (!found) fail("TIKTOK_NO_PRODUCT: " + task.productId);
+    const radio = found.querySelector('input[type="radio"]') || found.querySelector("label");
+    if (!radio) fail("UI: no product choice");
+    radio.click();
+    click(await until(() => { const box = picker(); return box && button(NEXT, box); }, 20_000, "UI: product not selectable"));
+    // Last step: the short product name shown on the video (TikTok fills it in).
+    const confirm = await until(() => { const box = boxWith(el => !!button(CANCEL, el), el => !!button(ADD, el), el => !all("table", el).find(shown)); return box && button(ADD, box); }, 20_000, "UI: no Add button");
+    await wait(800);
+    click(confirm);
+    await until(() => !picker() && !boxWith(el => !!button(CANCEL, el), el => !!button(ADD, el)), 20_000, "UI: product not added");
+    await wait(1500);
+
+    // AI-made footage: turn on TikTok's "AI-generated content" label where the page offers it (best effort).
+    try {
+      const more = leaf(/^(Show more|แสดงเพิ่มเติม)$/i);
+      if (more) { more.click(); await wait(1000); }
+      const ai = leaf(/^(AI-generated content|เนื้อหาที่สร้างโดย AI|เนื้อหาที่ AI สร้าง)$/i);
+      let toggle = null;
+      // The label's own row holds exactly one switch.
+      for (let el = ai, i = 0; el && i < 6 && !toggle; el = el.parentElement, i++) { const found = all('[role="switch"]', el); if (found.length === 1) toggle = found[0]; }
+      if (toggle && !(toggle.checked || toggle.getAttribute("aria-checked") === "true")) {
+        toggle.click(); await wait(1500);
+        const yes = button(["Turn on", "เปิด"]); if (yes) { click(yes); await wait(1000); }
+      }
+    } catch { /* the label is optional */ }
+
+    const post = await until(() => { const b = document.querySelector('[data-e2e="post_video_button"]') || button(["Post", "โพสต์"]); return b && shown(b) && !disabled(b) && b.getAttribute("data-loading") !== "true" ? b : null; },
+      10 * 60_000, "UI: no Post button");
+    step("กำลังโพสต์…", true);
+    click(post);
+    // Posted: Studio moves on to the posts list (or says so). A last question ("post now?") is answered yes.
+    await until(() => {
+      if (/\/tiktokstudio\/content/.test(location.pathname) || pageSays(/Your video has been (uploaded|published)|Video published|โพสต์วิดีโอ(ของคุณ)?แล้ว|เผยแพร่วิดีโอแล้ว/i)) return true;
+      const now = button(["Post now", "โพสต์เลย", "โพสต์ทันที"]); if (now) click(now);
+      return false;
+    }, 10 * 60_000, "TIMEOUT");
+    await wait(2000);
+    return { ok: true, url: null };
+  }
+
   (async () => {
     // Pages load in steps (and Studio can redirect): ask a few times whether this tab was opened to post.
     let answer = {};
@@ -1338,7 +1438,7 @@ function socialPage() {
     let result;
     try {
       await wait(2500);
-      result = await (platform === "FACEBOOK" ? facebook : platform === "INSTAGRAM" ? instagram : youtube)(task);
+      result = await (platform === "FACEBOOK" ? facebook : platform === "INSTAGRAM" ? instagram : platform === "TIKTOK" ? tiktok : youtube)(task);
       step("✓ โพสต์แล้ว ปิดแท็บนี้ให้เองใน 4 วินาที");
     } catch (error) {
       const code = error instanceof Stop ? error.message : "UI: " + String(error && error.message || error).slice(0, 120);

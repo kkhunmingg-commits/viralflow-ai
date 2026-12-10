@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { bangkokDate } from "@/features/flow-farm/contracts";
 import { clipStoragePath } from "@/features/flow-farm/service";
-import { metaConfig, SOCIAL_PLATFORMS, socialReadiness, youtubeConfig, type SocialPlatform } from "@/features/social-publish/config";
+import { metaConfig, SOCIAL_PLATFORMS, socialReadiness, youtubeConfig, type PostPlatform, type SocialPlatform } from "@/features/social-publish/config";
 import { advancePost, newPost, type PlatformPost } from "@/features/social-publish/publishers";
 import { browserCaption, claimBrowserPost, expireBrowserPosts, finishBrowserPost, isBrowserPost, type BrowserResult } from "@/features/social-publish/browser";
 import { PLATFORM_LABEL, productIdFromUrl, type ProductPlatform } from "./link";
@@ -30,7 +30,7 @@ export interface ProductClipJob {
   external_id: string | null; title: string; facts: string[]; image_paths: string[]; length_seconds: ClipLength;
   /** A clip still waiting for the owner's computer to read the product page has only `lookup` (no shots yet). */
   script: ProductClipScript & { lookup?: LookupState };
-  status: JobStatus; shot_clip_ids: string[]; shot_attempts: number[]; final_clip_id: string | null; targets: SocialPlatform[]; posts: PlatformPost[];
+  status: JobStatus; shot_clip_ids: string[]; shot_attempts: number[]; final_clip_id: string | null; targets: PostPlatform[]; posts: PlatformPost[];
   assemble_attempts: number; error: string | null; ready_at: string | null; reviewed_at: string | null; published_at: string | null; created_at: string; updated_at: string;
 }
 
@@ -418,12 +418,16 @@ async function publishStep(admin: SupabaseClient, owner: string, job: ProductCli
 }
 function publishPatch(posts: PlatformPost[], now: Date) {
   const finished = posts.every(p => p.status === "DONE" || p.status === "FAILED");
+  // A TikTok post that did not go up leaves the clip ready to post again (from Chrome or from the phone).
+  if (finished && posts.some(p => p.platform === "TIKTOK" && p.status === "FAILED")) return { posts, status: "APPROVED", published_at: null, updated_at: now.toISOString() };
   return { posts, status: finished ? "PUBLISHED" : "PUBLISHING", published_at: finished ? now.toISOString() : null, updated_at: now.toISOString() };
 }
 
 // ---------------------------------------------------------------- Posting from the user's Chrome (ViralFlow extension)
 
-export interface BrowserPostTask { jobId: string; platform: SocialPlatform; videoUrl: string; caption: string; title: string; name: string }
+export interface BrowserPostTask { jobId: string; platform: PostPlatform; videoUrl: string; caption: string; title: string; name: string;
+  /** TikTok: the showcase product to attach as the basket (TikTok Shop product id). */
+  productId?: string }
 /** Hands the next waiting browser post of this user to their Chrome (one at a time), or null. */
 export async function nextBrowserPost(admin: SupabaseClient, owner: string, now = new Date()): Promise<BrowserPostTask | null> {
   const jobs = check(await admin.from("product_link_clips").select(COLUMNS).eq("owner_id", owner).eq("status", "PUBLISHING")
@@ -440,7 +444,10 @@ export async function nextBrowserPost(admin: SupabaseClient, owner: string, now 
     const saved = check(await admin.from("product_link_clips").update(publishPatch(claim.posts, now)).eq("owner_id", owner).eq("id", job.id)
       .eq("updated_at", job.updated_at).select("id"), "product_clip_not_saved") as unknown[] | null;
     if (!saved?.length) continue;
-    return { jobId: job.id, platform: claim.platform, videoUrl: signed.data.signedUrl, caption: browserCaption(job.script.caption, job.script.comment),
+    // TikTok carries the product as its basket, never as a link in the caption.
+    return { jobId: job.id, platform: claim.platform, videoUrl: signed.data.signedUrl,
+      caption: claim.platform === "TIKTOK" ? job.script.caption.trim() : browserCaption(job.script.caption, job.script.comment),
+      ...(claim.platform === "TIKTOK" && job.external_id ? { productId: job.external_id } : {}),
       title: (job.script.youtubeTitle || job.title).slice(0, 100), name: (job.script.shortName ?? job.title).slice(0, 120) };
   }
   return null;
@@ -482,6 +489,19 @@ export async function reviewProductClip(admin: SupabaseClient, owner: string, id
     updated_at: new Date(now.getTime() - LOCK_MS).toISOString() });
   await discardFiles(admin, owner, job, false);
   return { posting: targets, browser: targets.filter(t => !ready.includes(t)) };
+}
+
+/**
+ * 10 Dec (Lucky: pin the basket to this clip's product when posting): an approved TikTok Shop clip is handed to the
+ * owner's Chrome, which uploads it in TikTok Studio and attaches the same showcase product before posting.
+ */
+export async function postProductClipToTikTok(admin: SupabaseClient, owner: string, id: string, now = new Date()) {
+  const job = await loadJob(admin, owner, id);
+  if (job.status !== "APPROVED") throw new Error("NOT_APPROVED");
+  if (job.platform !== "TIKTOK" || !job.external_id) throw new Error("NOT_TIKTOK_PRODUCT");
+  const clip = job.final_clip_id ? (await admin.from("flow_clips").select("storage_path").eq("owner_id", owner).eq("id", job.final_clip_id).maybeSingle()).data as { storage_path: string | null } | null : null;
+  if (!clip?.storage_path) throw new Error("CLIP_FILE_GONE");
+  await save(admin, owner, id, { status: "PUBLISHING", targets: ["TIKTOK"], posts: [newPost("TIKTOK", now, "BROWSER")], updated_at: new Date(now.getTime() - LOCK_MS).toISOString() });
 }
 
 /** 9 Dec: an approved clip the owner posted from the phone (TikTok basket, Shopee Video). */
