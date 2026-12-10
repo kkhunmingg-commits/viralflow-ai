@@ -119,6 +119,33 @@ export function sceneFor(family: CategoryFamily, seed: number) {
   const own = (SETS[family] ?? SETS.GENERAL).filter(s => !STUDIO_SETS.has(s.id));
   return pick([...own, ...WORKSPACES], seed);
 }
+
+/**
+ * 10 Dec (Lucky: "ทุกซีนไม่จำเป็นต้องฉากเดียวกัน ตัดไปฉากทดลองสินค้า หรือพรีเซนต์คนละจุดได้ แต่ไม่หลุดห่างกันไปไกล"): the
+ * takes of one clip may move to other spots, but only within the same place (the same home, office or street), so the
+ * clip still reads as one shoot. Shot 1 is the main spot; the other takes move round the spots of that place.
+ */
+type Zone = "HOME" | "OFFICE" | "OUT";
+const ZONE: Record<string, Zone> = { "office-desk": "OFFICE", "dark-desk-neon": "OFFICE", "cafe-work": "OUT", "concrete-street": "OUT", "street-concrete": "OUT", "picnic-blanket": "OUT" };
+const zoneOf = (id: string): Zone => ZONE[id] ?? "HOME";
+const EXTRA_SPOTS: SetStyle[] = [
+  { id: "office-lounge", nameTh: "มุมพักออฟฟิศ", set: "a bright office lounge corner with a low sofa and a big window, desks far out of focus behind", props: "a small side table with a plant and a coffee cup",
+    lighting: "bright even office daylight from large windows", palette: "white, light grey and wood with a touch of green", hands: "natural hands with short clean nails", mood: "clean, practical, everyday" },
+  { id: "office-pantry", nameTh: "แพนทรีออฟฟิศ", set: "a clean office pantry counter with a coffee machine softly out of focus", props: "a glass of water, a paper cup",
+    lighting: "bright even office daylight", palette: "white, light wood and soft grey", hands: "natural hands with short clean nails", mood: "casual, everyday" },
+  { id: "cafe-window", nameTh: "ที่นั่งริมกระจกคาเฟ่", set: "a window seat in a bright city cafe, street softly out of focus outside", props: "an iced drink and a small plate",
+    lighting: "bright soft daylight through the glass", palette: "warm wood, cream and green", hands: "natural hands with short clean nails", mood: "relaxed, everyday" },
+];
+const ALL_SPOTS = [...Object.values(SETS).flat(), ...WORKSPACES, ...EXTRA_SPOTS].filter((s): s is SetStyle => !!s && !STUDIO_SETS.has(s.id));
+/** The spot of each take: the main spot first, then other spots of the same place, those that suit the product first. */
+export function spotsFor(main: SetStyle, family: CategoryFamily, total: number, seed: number) {
+  const zone = zoneOf(main.id), own = new Set((SETS[family] ?? SETS.GENERAL).map(s => s.id));
+  const same = ALL_SPOTS.filter((s, i, all) => s.id !== main.id && zoneOf(s.id) === zone && all.findIndex(x => x.id === s.id) === i);
+  const fit = [...same.filter(s => own.has(s.id)), ...same.filter(s => !own.has(s.id))];
+  const start = fit.length ? seed % Math.max(1, fit.length) : 0;
+  const others = [...fit.slice(start), ...fit.slice(0, start)];
+  return Array.from({ length: total }, (_, i) => i === 0 || !others.length ? main : others[(i - 1) % others.length]);
+}
 /** Where and how the person uses the product: real home life, a different pose each clip (sofa, bed, window seat, desk). */
 const LIFESTYLE_POSES = [
   "sitting cross-legged on a soft beige sofa with a cushion on the lap, using the product naturally and glancing at it with a small satisfied smile",
@@ -341,7 +368,7 @@ export function shotPrompt(input: { title: string; style: SetStyle; role: ShotRo
     ...(first && input.trend && !person ? [`OPENING (first second, made to stop the scroll on Reels/Shorts/TikTok): ${input.trend.opening}. Never start on a still frame.`] : []),
     ...(first && person ? ["OPENING (first second, made to stop the scroll): the presenter is already talking straight into the lens with eye contact and lively expression, product coming up beside the face. Never start on a still frame."] : []),
     ...(last && input.total > 1 ? ["LOOP: the final frame mirrors the composition of the advert's first frame, so the clip loops seamlessly when it replays."] : []),
-    ...(input.total > 1 ? [`ADVERT EDIT: this is shot ${input.position + 1} of ${input.total} of one fast, smoothly edited product advert. Each shot is a clearly different camera set-up (shot size and angle change at every cut: selfie medium close-up, macro of the hands, lifestyle wide), while the place, light, palette${input.presenter ? ", the presenter" : ""} and the same hands stay the same, so the cuts feel like one shoot of one person. Motion carries across the cut: START: ${shot.start}. END: ${shot.end}${input.nextRole && !last ? `, still in gentle motion so the cut to the next shot flows` : ""}. Speech is finished by second ${speechEnd}, because the edit cuts each shot at about second ${cutAt}.`] : []),
+    ...(input.total > 1 ? [`ADVERT EDIT: this is shot ${input.position + 1} of ${input.total} of one fast, smoothly edited product advert. Each shot is a clearly different camera set-up (shot size and angle change at every cut: selfie medium close-up, macro of the hands, lifestyle wide), while ${input.presenter ? "the presenter, " : ""}the same hands and the light stay the same; the spot may change to another corner of the same place, so the cuts feel like one shoot of one person. Motion carries across the cut: START: ${shot.start}. END: ${shot.end}${input.nextRole && !last ? `, still in gentle motion so the cut to the next shot flows` : ""}. Speech is finished by second ${speechEnd}, because the edit cuts each shot at about second ${cutAt}.`] : []),
     ...(person ? [`PRESENTER (identical in every shot): ${input.presenter}. A real person filmed on a phone: natural skin texture, real expressions, relaxed and genuine like a friend recommending something, not a model posing.`] : []),
     `SET: ${s.set}; props: ${s.props}${input.setTouch ? `; ${input.setTouch}` : ""}. Styled like a premium product advert, uncluttered.`,
     `SHOT: ${shot.framing}${input.role === "LIFESTYLE" ? "; a lived-in corner of the same home, real and tidy" : ""}.`,
@@ -378,7 +405,7 @@ export function metaShotPrompt(input: { title: string; style: SetStyle; role: Sh
     ...(person ? [`PERSON: ${input.presenter}; a real person with natural skin and genuine expressions, not a model.`] : []),
     `PLACE: ${s.set}; ${s.props}. ${s.lighting}; ${s.palette}. A real, lived-in place, not a studio backdrop.`,
     `SHOT: ${shot.framing}. ${input.role === "LIFESTYLE" && input.pose ? `The presenter is ${input.pose}.` : person ? ACTIONS[shot.action].en.replace(/^a hand|^two hands|^one hand/i, "The presenter's hand") + "." : `${ACTIONS[shot.action].en}. Hands only, no face: natural hands, short clean nails.`} Camera: ${shot.camera}. Moving from the first frame${first ? "; the very first second grabs attention" : ""}.`,
-    ...(input.total > 1 ? [`Part ${input.position + 1} of ${input.total} of one advert: the same person, clothes, place and light as the other parts${last ? "; end on a calm smile with the product facing the camera" : ""}.`] : []),
+    ...(input.total > 1 ? [`Part ${input.position + 1} of ${input.total} of one advert: the same person and clothes, another spot in the same place (not far away)${last ? "; end on a calm smile with the product facing the camera" : ""}.`] : []),
     "AVOID: captions, subtitles or any on-screen text, watermarks, price tags, a second product or person, changes to the product, extra accessories, distorted hands.",
   ];
   let text = parts.join("\n");
@@ -402,6 +429,7 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   const handsOnly = family === "HEALTH_SUPPLEMENT" || (ownPresenter === null && (input.variant ?? 0) % 4 === 3);
   const shotSeconds: ShotSeconds = input.shotSeconds === 10 && input.lengthSeconds % 10 === 0 ? 10 : 8;
   const roles = (handsOnly ? HANDS_ROLES : ROLES)[scenesFor(input.lengthSeconds, shotSeconds)];
+  const spots = spotsFor(style, family, roles.length, hash(`spots${input.sceneSeed ?? seed}`));
   let slot = 0;
   const presenterIndex = handsOnly ? null : ownPresenter ?? ((((seed >> 2) % PRESENTERS.length) + PRESENTERS.length) % PRESENTERS.length);
   const presenter = presenterIndex === null ? undefined : PRESENTERS[presenterIndex], pose = pick(LIFESTYLE_POSES, seed >> 4);
@@ -413,13 +441,14 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
     // 10 Dec: the last take always says where to buy, also in plans that end on a fact (3 takes).
     if (position === roles.length - 1 && !/พิกัด/.test(line)) line = `${fitParts([line], (shotSeconds === 10 ? 80 : 64) - chars(CTA_SHORT) - 1)} ${CTA_SHORT}`;
     const narration = ctaFor(input.platform, line);
+    const spot = spots[position];
     const shot = ROLE_SHOT[role];
     // The watch family shows the product worn for the use-angle take; the face is never shown.
     const action: HandAction = role === "IN_USE" && family === "WATCH_ACCESSORY" ? "WRIST_GLANCE" : shot.action;
     return { position, role, roleTh: ROLE_TH[role], action, camera: shot.camera, narration,
       // One photo for every take (10 Nov: a different listing photo per take showed a puff, a pink case, a white case).
       imageIndex: 0,
-      prompt: shotPrompt({ title: mainProductTitle(input.title).slice(0, 200), style, role, position, total: roles.length, narration, trend: trend.format, setTouch: moment?.setTouch || undefined,
+      prompt: shotPrompt({ title: mainProductTitle(input.title).slice(0, 200), style: spot, role, position, total: roles.length, narration, trend: trend.format, setTouch: moment?.setTouch || undefined,
         presenter, pose, nextRole: roles[position + 1], shotSeconds }) };
   });
   const store = PLATFORM_LABEL[input.platform], tiktok = input.platform === "TIKTOK", tag = store.replace(/\s+/g, "");

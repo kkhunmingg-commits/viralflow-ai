@@ -58,7 +58,7 @@ describe("product clip script", () => {
     expect(supplement.family).toBe("HEALTH_SUPPLEMENT");
     expect(supplement.shots.map(s => s.narration).join(" ")).not.toContain("30 เม็ด");
   });
-  it.each([[8, 1], [16, 2], [24, 3], [32, 4], [40, 5]] as const)("%i seconds is %i takes with different framing, one photo, one set", (length, takes) => {
+  it.each([[8, 1], [16, 2], [24, 3], [32, 4], [40, 5]] as const)("%i seconds is %i takes with different framing, one photo, one place", (length, takes) => {
     const script = writeProductClip({ ...base, lengthSeconds: length });
     expect(script.shots).toHaveLength(takes);
     // Every take changes the framing; the hand action repeats only once there are more takes than actions.
@@ -68,8 +68,8 @@ describe("product clip script", () => {
       // The same main photo in every take, so the product looks the same throughout.
       expect(new Set(script.shots.map(s => s.imageIndex))).toEqual(new Set([0]));
       for (const shot of script.shots) expect(shot.prompt).toContain(`of ${takes} of one fast, smoothly edited product advert`);
-      // Same set line in every take: continuity.
-      expect(new Set(script.shots.map(s => s.prompt.split("\n").find(l => l.startsWith("SET:")))).size).toBe(1);
+      // 10 Dec: takes may move to other spots, but every take says it is the same place.
+      for (const shot of script.shots) expect(shot.prompt).toContain("another corner of the same place");
     }
     expect(script.compliance.status).toBe("PASS");
     expect(script.caption).toContain(base.link);
@@ -274,6 +274,17 @@ describe("affiliate auto lengths (9 Dec)", () => {
     const sets = new Set(Array.from({ length: 30 }, (_, seed) => writeProductClip({ ...input, lengthSeconds: 10, shotSeconds: 10, sceneSeed: seed }).setId));
     expect(sets.size).toBeGreaterThan(2);
     expect([...sets].some(id => /desk|office/.test(id))).toBe(true);
+  });
+  it("moves takes to other spots of the same place (10 Dec), never a studio backdrop", () => {
+    let moved = 0;
+    for (let seed = 0; seed < 20; seed++) {
+      const script = writeProductClip({ ...input, lengthSeconds: 40, shotSeconds: 10, sceneSeed: seed });
+      const places = script.shots.map(s => s.prompt.match(/PLACE: ([^;]+);/)?.[1]);
+      expect(places.every(Boolean)).toBe(true);
+      if (new Set(places).size > 1) moved++;
+      expect(script.shots.map(s => s.prompt).join(" ")).not.toMatch(/paper sweep|podium|single-colour paper/);
+    }
+    expect(moved).toBeGreaterThan(15);
   });
   it("keeps Google Flow at 8-second takes (40 s = 5 scenes)", () => {
     const script = writeProductClip({ ...input, lengthSeconds: 40 });
