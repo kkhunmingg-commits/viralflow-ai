@@ -18,6 +18,7 @@ import { AffiliateClipCard } from "./clip-card";
 import { deleteProductClipAction } from "../actions";
 import { StartButton } from "./start-button";
 import { RefreshButton } from "./refresh-button";
+import { LinkTools } from "./link-tools";
 import { startAffiliateAction } from "./actions";
 import { ManualPick, type PickFilter } from "./manual-pick";
 import { TIKTOK_PULL_URLS } from "@/features/tiktok-shop/categories";
@@ -131,6 +132,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
       </> : <Empty icon="🔎" text="ยังไม่มีสินค้าที่ได้ค่าคอม กด “เริ่ม” ใน Chrome ที่มีส่วนขยาย ViralFlow ระบบจะอ่านโชว์เคสของคุณให้" />}
     </section>
 
+    <LinkTools owner={owner} accounts={accounts.map(a => ({ id: a.id, name: a.display_name }))} initialAccount={accounts[0]?.id ?? ""} working={working} />
     <ManualPick client={client} owner={owner} filter={filter} accounts={accounts} lengths={lengths} />
 
     <section className="aff-section" id="aff-working" aria-labelledby="aff-working-title">

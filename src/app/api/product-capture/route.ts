@@ -14,7 +14,7 @@ import { captureProductPage, imageType } from "@/features/product-links/service"
  */
 // 4 Dec: no own maxDuration (the project default, 300 s): Vercel Hobby allows 12 functions per deployment and every distinct setting makes another one.
 
-const HOME = "/product-clips";
+const HOME = "/product-clips/affiliate";
 const MAX_BODY = 4_400_000;
 
 function page(title: string, body: string, status = 200) {

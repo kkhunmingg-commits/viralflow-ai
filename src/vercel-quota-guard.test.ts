@@ -26,7 +26,8 @@ describe("Vercel Hobby quota guard", () => {
     expect(fast).toBeGreaterThanOrEqual(30_000);
   });
   it("keeps the extension's background alarms at 1 minute or slower", () => {
-    const periods = [...read("workers/flow-browser/extension.mjs").matchAll(/periodInMinutes: ([\d.]+)/g)].map(m => Number(m[1]));
+    // Alarms are created through ensureAlarm(name, minutes) since 1.8.1; a literal period still counts.
+    const periods = [...read("workers/flow-browser/extension.mjs").matchAll(/(?:periodInMinutes: |ensureAlarm\("[^"]+", )([\d.]+)/g)].map(m => Number(m[1]));
     expect(periods.length).toBeGreaterThan(0);
     expect(Math.min(...periods)).toBeGreaterThanOrEqual(1);
   });

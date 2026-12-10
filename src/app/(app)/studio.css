@@ -8,7 +8,7 @@
 .studio .studio-kicker{margin:0 0 6px;color:#a99bf7;font-size:.72rem;font-weight:800;letter-spacing:.14em;text-transform:uppercase}
 
 /* Tabs: one row of four, each with a one-line note */
-.studio-tabbar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:0 0 18px;padding:6px;border:1px solid #262f42;border-radius:18px;background:rgba(14,18,28,.9)}
+.studio-tabbar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0 0 18px;padding:6px;border:1px solid #262f42;border-radius:18px;background:rgba(14,18,28,.9)}
 .studio-tab{display:flex;align-items:center;gap:12px;min-height:58px;padding:8px 14px;border-radius:13px;color:#a7b2c6;text-decoration:none;transition:background .15s,color .15s}
 .studio-tab:hover{background:rgba(255,255,255,.045);color:#fff}
 .studio-tab-icon{flex:0 0 auto;display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:#1d2435;font-size:1.05rem}

@@ -32,6 +32,6 @@ export default async function ProductFetchPage({ searchParams }: { searchParams:
     {title && <p>{title}</p>}
     <p id="vf-status" role="status">{jobId && !link ? "คลิปนี้ไม่ได้รอข้อมูลสินค้าแล้ว" : "กำลังเริ่ม…"}</p>
     {(link || !jobId) && <ExtensionCheck />}
-    <p><Link href="/product-clips">กลับไปหน้าคลิปสินค้า</Link></p>
+    <p><Link href="/product-clips/affiliate">กลับไปหน้า Affiliate ออโต้</Link></p>
   </main>;
 }

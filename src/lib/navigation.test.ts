@@ -14,7 +14,7 @@ describe("application navigation", () => {
 
   it("keeps one clip entry; the AI girl and the clip library are tabs inside the page", () => {
     const clip = navigationGroups[0].items.find((item) => item.label === "สร้างคลิป")!;
-    expect(clipStudioTabs.map((tab) => [tab.href, tab.label])).toEqual([["/product-clips/affiliate", "Affiliate ออโต้"], ["/product-clips", "คลิปสินค้า"], ["/post", "คลิปสาว AI"], ["/drama", "หนัง/ละครซีรีส์"]]);
+    expect(clipStudioTabs.map((tab) => [tab.href, tab.label])).toEqual([["/product-clips/affiliate", "Affiliate ออโต้"], ["/post", "คลิปสาว AI"], ["/drama", "หนัง/ละครซีรีส์"]]);
     for (const path of ["/girl", "/post", "/drama", "/drama/abc"]) expect(isNavActive(path, clip)).toBe(true);
     expect(isNavActive("/postx", clip)).toBe(false);
     expect(isNavActive("/drama", navigation[0])).toBe(false);
@@ -22,7 +22,6 @@ describe("application navigation", () => {
     const affiliate = navigation[0];
     expect(isNavActive("/product-clips/affiliate", affiliate)).toBe(true);
     expect(isNavActive("/product-clips/affiliate", clip)).toBe(false);
-    expect(isNavActive("/product-clips", clip)).toBe(true);
   });
 
   it("keeps one AI LIVE entry; its Lite presenter page stays under it", () => {

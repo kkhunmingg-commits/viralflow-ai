@@ -10,7 +10,7 @@ import { factCandidates, lookupProduct, type ProductDetails } from "@/features/p
 import { autoFacts, createProductClip, deleteProductClip, markProductClipPosted, queueProductLookup, remakeProductClip, reviewProductClip } from "@/features/product-links/service";
 import { SOCIAL_LABEL, SOCIAL_PLATFORMS, type SocialPlatform } from "@/features/social-publish/config";
 
-const HOME = "/product-clips";
+const HOME = "/product-clips/affiliate";
 async function owner() {
   const client = await createClient(), { data, error } = await client.auth.getUser();
   if (error || !data.user) redirect(`/login?next=${HOME}`);

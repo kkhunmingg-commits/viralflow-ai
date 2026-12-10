@@ -471,7 +471,7 @@ function viralflowPage() {
       const answer = await send({ type: "vf-hello" });
       if (answer.capture) {
         const result = await post(null, answer.capture);
-        location.href = "/product-clips?msg=" + encodeURIComponent(result.text);
+        location.href = "/product-clips/affiliate?msg=" + encodeURIComponent(result.text);
         return;
       }
       await wait(800);

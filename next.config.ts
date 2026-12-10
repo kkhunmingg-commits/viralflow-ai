@@ -35,7 +35,7 @@ const nextConfig: NextConfig = {
     "/post": ["./assets/fonts/**"],
     "/drama/[id]": ["./assets/fonts/**"],
     // Product clips from a pasted link: opening the tab may cut a finished clip in the background.
-    "/product-clips": ["./assets/fonts/**"],
+    "/product-clips/affiliate": ["./assets/fonts/**"],
   },
   poweredByHeader: false,
   // 9 Dec (Lucky): unused and duplicate pages were removed; old links and bookmarks land on the page that does the job now.
@@ -43,6 +43,7 @@ const nextConfig: NextConfig = {
     const to = (destination: string, ...sources: string[]) => sources.flatMap(source => [
       { source, destination, permanent: false }, { source: `${source}/:path*`, destination, permanent: false }]);
     return [
+      { source: "/product-clips", destination: "/product-clips/affiliate", permanent: false },
       ...to("/product-clips/affiliate", "/product-clips/tiktok", "/product-radar", "/recommendations", "/categories", "/commerce"),
       ...to("/post", "/girl", "/library", "/creative-studio", "/video-factory", "/compliance"),
       ...to("/auto", "/dashboard", "/auto-mode", "/learning", "/growth", "/operations"),

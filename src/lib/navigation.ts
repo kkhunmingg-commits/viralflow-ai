@@ -8,8 +8,7 @@ export interface NavigationEntry extends NavigationItem { also?: readonly string
 export const AFFILIATE_HREF = "/product-clips/affiliate";
 /** 9 Dec (Lucky: merge pages that overlap): the TikTok best-seller tab lives inside Affiliate ออโต้ now. */
 export const clipStudioTabs: ReadonlyArray<NavigationItem & { note: string }> = [
-  { href: AFFILIATE_HREF, label: "Affiliate ออโต้", short: "★", note: "TikTok ค่าคอม · ปุ่มเดียว" },
-  { href: "/product-clips", label: "คลิปสินค้า", short: "🛒", note: "วางลิงก์ Shopee/Lazada" },
+  { href: AFFILIATE_HREF, label: "Affiliate ออโต้", short: "★", note: "คลิปสินค้าทั้งหมด · ปุ่มเดียว" },
   { href: "/post", label: "คลิปสาว AI", short: "💃", note: "ปั้นช่อง · น้องคนเดิม" },
   { href: "/drama", label: "หนัง/ละครซีรีส์", short: "🎬", note: "ซีรีส์ตอนต่อตอน" },
 ];
