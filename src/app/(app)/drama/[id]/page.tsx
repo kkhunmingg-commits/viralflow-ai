@@ -374,11 +374,11 @@ export default async function DramaSeriesPage({ params, searchParams }: { params
     <section className="manual-panel" id="manage" aria-labelledby="manage-title">
       <h2 id="manage-title">ตั้งค่าเรื่อง</h2>
       <p className="manual-muted">{dramaGenreLabels[series.genre]} · ตอนละ {series.shots_per_episode} ช็อต · ซีนละ {seconds} วิ · {series.episodes_per_day} ตอน/วัน · ตัวเขียนบท {series.writer}
-        {mainLabel ? ` · บัญชีหลัก ${mainLabel}` : ""}{series.auto_next && series.flow_account_id ? " · จบแล้วเริ่มเรื่องใหม่แนวเดิมให้เอง" : ""}</p>
+        {mainLabel && engineState.engine !== "META" ? ` · บัญชีหลัก ${mainLabel}` : ""}{series.auto_next && series.flow_account_id ? " · จบแล้วเริ่มเรื่องใหม่แนวเดิมให้เอง" : ""}</p>
       <div className="drama-controls">
         {series.status === "COMPLETED" && <form action={newStoryAction}><input type="hidden" name="id" value={series.id} />
           <button className="manual-primary" type="submit">สร้างเรื่องใหม่ (แนวเดิม)</button></form>}
-        {series.status !== "ARCHIVED" && series.status !== "COMPLETED" && <form action={shotSecondsAction} className="drama-seconds"><input type="hidden" name="id" value={series.id} />
+        {engineState.engine !== "META" && series.status !== "ARCHIVED" && series.status !== "COMPLETED" && <form action={shotSecondsAction} className="drama-seconds"><input type="hidden" name="id" value={series.id} />
           <label className="manual-filter">ความยาวต่อซีน<select name="seconds" defaultValue={String(seconds)}>
             <option value="10">ซีนละ 10 วิ</option><option value="8">ซีนละ 8 วิ (Veo 720p)</option></select></label>
           <button className="manual-secondary" type="submit">บันทึก (ใช้ตอนถัดไป)</button></form>}

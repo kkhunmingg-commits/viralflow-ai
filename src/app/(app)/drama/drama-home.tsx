@@ -13,7 +13,9 @@ import { repairShotsLeft } from "@/features/drama/engine";
 import { bangkokDate } from "@/features/flow-farm/contracts";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { flowLogins } from "@/features/flow-farm/service";
-import { createSeriesAction, newStoryAction, reviewEpisodeAction, takeAction } from "./actions";
+import { createSeriesAction, deleteAllSeriesAction, newStoryAction, reviewEpisodeAction, takeAction } from "./actions";
+import { clipEngine } from "@/features/flow-farm/meta-ai";
+import { DEFAULT_CLIP_ENGINE } from "@/features/flow-farm/meta-ai-contracts";
 import "../post/flow-studio.css";
 import "./drama.css";
 
@@ -59,6 +61,9 @@ export async function DramaHome({ client, owner, library, libraryCount = 0 }: { 
     return `เหลือ ${perDay - used}/${perDay} คลิปวันนี้`;
   };
   const today = bangkokDate();
+  // Lucky, 11 Dec: with Meta AI making the clips, the Google accounts are only clutter here.
+  const { engine, metaLogin } = await clipEngine(createAdminClient(), owner).catch(() => ({ engine: DEFAULT_CLIP_ENGINE, metaLogin: null }));
+  const metaOnly = engine === "META";
   // One cover picture per series (episode 1's key still: the cast in the opening scene).
   const admin = createAdminClient();
   const covers = new Map(await Promise.all(series.map(async item => [item.series.id, await signedImage(admin, item.series.key_still_path).catch(() => null)] as const)));
@@ -69,9 +74,9 @@ export async function DramaHome({ client, owner, library, libraryCount = 0 }: { 
   const reviewing = series.filter(item => item.takes.length > 0);
   const waiting = reviewing.filter(item => item.takes.some(t => t.review === "PENDING")).length;
   const producing = series.filter(item => item.series.status === "ACTIVE").length;
-  const ready = accounts.length > 0 && google.length > 0;
+  const ready = accounts.length > 0 && (metaOnly || google.length > 0);
   const steps = [
-    { href: "#step-accounts", title: "เตรียมบัญชี", note: ready ? `บัญชีกองกลาง ${google.length}` : "ต้องทำก่อน", todo: !ready },
+    { href: "#step-accounts", title: "เตรียมบัญชี", note: !ready ? "ต้องทำก่อน" : metaOnly ? "ใช้ Meta AI" : `บัญชีกองกลาง ${google.length}`, todo: !ready },
     { href: "#step-new", title: "เริ่มเรื่องใหม่", note: `ระบบเลือกบัญชีให้เอง`, todo: false },
     { href: "#step-production", title: "ติดตามการผลิต", note: `${producing} เรื่องกำลังผลิต`, todo: false },
     { href: "#step-review", title: "ตรวจตอนที่เสร็จ", note: waiting > 0 ? `รอคุณตรวจ ${waiting} ตอน` : "ยังไม่มีตอนรอตรวจ", todo: waiting > 0 },
@@ -85,7 +90,12 @@ export async function DramaHome({ client, owner, library, libraryCount = 0 }: { 
     <StudioSteps label="ขั้นตอนทำละคร" steps={steps.map(step => ({ href: step.href, title: step.title, hint: step.note, on: step.todo }))} />
 
     <section className="manual-panel drama-step" id="step-accounts" aria-labelledby="accounts-title">
-      {stepHead(1, "accounts-title", "เตรียมบัญชี", "ไม่ล็อกบัญชีกับเรื่องแล้ว ทุกบัญชีเป็นกองกลาง ตอนใหม่ใช้บัญชีที่เหลือเต็ม 5/5 ช็อตที่ต้องซ่อมใช้บัญชีที่เหลือไม่เต็ม ระบบเลือกให้เอง")}
+      {stepHead(1, "accounts-title", "เตรียมบัญชี", metaOnly ? "ใช้ Meta AI ทำทุกช็อต แค่เปิด Chrome ที่ล็อกอิน meta.ai และมีส่วนขยาย ViralFlow ไว้" : "ไม่ล็อกบัญชีกับเรื่องแล้ว ทุกบัญชีเป็นกองกลาง ตอนใหม่ใช้บัญชีที่เหลือเต็ม 5/5 ช็อตที่ต้องซ่อมใช้บัญชีที่เหลือไม่เต็ม ระบบเลือกให้เอง")}
+      {metaOnly ? <>
+        <p className="drama-meta"><strong>ทำช็อตด้วย Meta AI</strong> · ส่วนขยาย ViralFlow ใน Chrome ทำทุกช็อตบน meta.ai ไม่ใช้บัญชีหรือเครดิต Google{metaLogin?.state === "FAILED" ? " · ⚠ Meta AI หยุดไว้ ล็อกอิน meta.ai แล้วกดลองใหม่ที่แถบด้านบน" : ""}</p>
+        {accounts.length === 0 && <p className="manual-muted">เชื่อมบัญชี TikTok ก่อน <Link href="/accounts">ไปหน้าบัญชี</Link></p>}
+        <p className="manual-muted drama-note">อยากใช้บัญชี Google ด้วย เลือก “Google Flow” หรือ “ใช้ทั้งคู่” ที่แถบ “ทำคลิปด้วย” ด้านบน</p>
+      </> : <>
       <h3>บัญชี Google กองกลาง ({google.length})</h3>
       {accounts.length === 0 ? <p className="manual-muted">เชื่อมบัญชี TikTok ก่อน <Link href="/accounts">ไปหน้าบัญชี</Link></p>
         : google.length === 0 ? <p className="manual-muted">ยังไม่มีบัญชี Google <Link href="/post">ไปผูกบัญชีในแท็บสร้างคลิปโปรโมท</Link></p>
@@ -94,13 +104,14 @@ export async function DramaHome({ client, owner, library, libraryCount = 0 }: { 
         </li>)}</ol>}
       {google.length > 0 && <p className="manual-muted drama-note">เพิ่มหรือแก้บัญชีได้ที่ <Link href="/post">แท็บสร้างคลิปโปรโมท</Link></p>}
       {pool.length > 0 && <p className="drama-pool"><strong>{poolLeft > 0 ? `วันนี้ซ่อมได้อีก ${poolLeft} จาก ${poolTotal} ช็อต` : `เครดิตหมดทุกบัญชีแล้ว (${poolTotal} ช็อต)`}</strong> · ช็อตที่ต้องซ่อมใช้บัญชีกองกลางเดียวกัน บัญชีไหนหมดระบบข้ามไปบัญชีถัดไปเอง</p>}
+      </>}
     </section>
 
     <section className="manual-panel drama-step" id="step-new" aria-labelledby="new-title">
       {stepHead(2, "new-title", "เริ่มละครเรื่องใหม่", "เลือกแนว ช่อง และบัญชีหลัก แล้ว AI เขียนทั้งซีซันและเริ่มถ่ายทำวันละตอนเอง")}
       <details className="drama-step-body" open={series.length === 0}><summary>{series.length === 0 ? "ตั้งค่าเรื่องแรก" : "เปิดฟอร์มเริ่มเรื่องใหม่"}</summary>
       {accounts.length === 0 ? <p className="manual-muted">เชื่อมบัญชี TikTok ก่อน <Link href="/accounts">ไปหน้าบัญชี</Link></p>
-      : google.length === 0 ? <p className="manual-muted">ยังไม่มีบัญชี Google ผูกบัญชีในแท็บ “สร้างคลิปโปรโมท” ก่อน <Link href="/post">ไปผูกบัญชี</Link></p>
+      : !metaOnly && google.length === 0 ? <p className="manual-muted">ยังไม่มีบัญชี Google ผูกบัญชีในแท็บ “สร้างคลิปโปรโมท” ก่อน <Link href="/post">ไปผูกบัญชี</Link></p>
       : <form action={createSeriesAction} className="drama-form">
         <fieldset className="drama-genres"><legend>แนวละคร</legend>
           {DRAMA_GENRES.map((genre, i) => {
@@ -119,15 +130,15 @@ export async function DramaHome({ client, owner, library, libraryCount = 0 }: { 
             {accounts.map(a => <option key={a.id} value={a.id}>{a.display_name}</option>)}</select></label>
           <label className="manual-filter">จำนวนตอนทั้งซีซัน<select name="totalEpisodes" defaultValue="30">
             {[6, 10, 15, 20, 30].map(n => <option key={n} value={n}>{n} ตอน</option>)}</select></label>
-          <label className="manual-filter">ความยาวต่อซีน<select name="shotSeconds" defaultValue="10">
-            <option value="10">ซีนละ 10 วิ (Omni 360p)</option><option value="8">ซีนละ 8 วิ (Veo 720p ชัดกว่า)</option></select></label>
+          {metaOnly ? <input type="hidden" name="shotSeconds" value="10" /> : <label className="manual-filter">ความยาวต่อซีน<select name="shotSeconds" defaultValue="10">
+            <option value="10">ซีนละ 10 วิ (Omni 360p)</option><option value="8">ซีนละ 8 วิ (Veo 720p ชัดกว่า)</option></select></label>}
           <label className="manual-filter">ช็อตต่อตอน<select name="shotsPerEpisode" defaultValue="5">
             {[3, 4, 5, 6].map(n => <option key={n} value={n}>{n} ช็อต ≈ {n * 8}–{n * 10} วิ</option>)}</select></label>
           <label className="manual-filter">ตอนต่อวัน<select name="episodesPerDay" defaultValue="1">
             {[1, 2].map(n => <option key={n} value={n}>{n} ตอน/วัน</option>)}</select></label>
         </div>
-        <p className="manual-muted drama-note">ใช้เครดิตฟรีของบัญชี Google เท่านั้น ไม่โพสต์ TikTok เอง · ระบบเลือกบัญชีเอง: ตอนใหม่ใช้บัญชีที่เหลือเต็ม (เช่น 5/5) ช็อตที่ต้องซ่อมใช้บัญชีที่เหลือไม่เต็ม (เช่น 3/5, 4/5)</p>
-        <button className="manual-primary" type="submit" disabled={all.filter(g => g.active).length === 0}>ให้ AI เขียนซีซันและเริ่มผลิต</button>
+        <p className="manual-muted drama-note">{metaOnly ? "ทำทุกช็อตด้วย Meta AI ซีนละ 10 วิ ไม่ใช้เครดิต Google · ไม่โพสต์ TikTok เอง" : "ใช้เครดิตฟรีของบัญชี Google เท่านั้น ไม่โพสต์ TikTok เอง · ระบบเลือกบัญชีเอง: ตอนใหม่ใช้บัญชีที่เหลือเต็ม (เช่น 5/5) ช็อตที่ต้องซ่อมใช้บัญชีที่เหลือไม่เต็ม (เช่น 3/5, 4/5)"}</p>
+        <button className="manual-primary" type="submit" disabled={!metaOnly && all.filter(g => g.active).length === 0}>ให้ AI เขียนซีซันและเริ่มผลิต</button>
       </form>}
       </details>
     </section>
@@ -145,7 +156,7 @@ export async function DramaHome({ client, owner, library, libraryCount = 0 }: { 
             <p className="drama-logline">{s.logline}</p>
             <div className="drama-progress" role="img" aria-label={`สำเร็จ ${item.readyEpisodes} จาก ${s.total_episodes} ตอน`}><span style={{ width: `${percent}%` }} /></div>
             <p className="drama-meta">สำเร็จ {item.readyEpisodes}/{s.total_episodes} ตอน{item.current ? ` · ${episodeStatusLabels[item.current.status]}` : ""}</p>
-            {main && <p className="drama-meta">บัญชีหลัก {main} · {poolText}</p>}
+            {main && !metaOnly && <p className="drama-meta">บัญชีหลัก {main} · {poolText}</p>}
             <p className="drama-next">{nextStep(item, today)}</p>
             {covers.get(s.id) && <Link href={`/drama/${s.id}`} className="drama-cover"><img src={covers.get(s.id)!} alt={`ภาพปกตัวอย่างของ ${s.title}`} /></Link>}
             {item.shotsOf && item.shots.length > 0 && <Link className="drama-more" href={`/drama/${s.id}`}>ช็อตของตอนที่ {item.shotsOf.number}: เสร็จ {item.shotsDone}/{item.shotsTotal} · ดูทีละช็อตและสั่งทำใหม่ →</Link>}
@@ -156,6 +167,10 @@ export async function DramaHome({ client, owner, library, libraryCount = 0 }: { 
             <Link className="manual-primary drama-board-open" href={`/drama/${s.id}`}>🎬 เปิดบอร์ดถ่ายทำ →</Link>
           </article>;
         })}</div>}
+      {series.length > 0 && <details className="drama-clear"><summary>ลบละครทั้งหมด ({series.length} เรื่อง)</summary>
+        <form action={deleteAllSeriesAction} className="drama-delete">
+          <label className="manual-muted"><input type="checkbox" name="confirm" value="yes" required /> ยืนยันลบทุกเรื่อง ทุกตอน และไฟล์ทั้งหมด (กู้คืนไม่ได้ · คลิปที่โพสต์ลง TikTok แล้วยังอยู่บน TikTok)</label>
+          <button className="manual-secondary" type="submit">ลบละครทั้งหมด</button></form></details>}
     </section>
 
     <section className="manual-panel drama-step" id="step-review" aria-labelledby="review-title">

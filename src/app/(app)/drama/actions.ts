@@ -80,6 +80,16 @@ export async function deleteSeriesAction(formData: FormData) {
   done(HOME, "ลบเรื่องนี้และไฟล์ทั้งหมดแล้ว");
 }
 
+/** Owner (Lucky, 11 Dec: clear every old story): delete every series and its files for good (confirm box ticked). */
+export async function deleteAllSeriesAction(formData: FormData) {
+  if (formData.get("confirm") !== "yes") done(HOME, "ติ๊กช่องยืนยันก่อนลบ");
+  const ownerId = await owner(), admin = createAdminClient();
+  const rows = ((await admin.from("drama_series").select("id").eq("owner_id", ownerId)).data ?? []) as Array<{ id: string }>;
+  let deleted = 0;
+  for (const row of rows) { try { await deleteSeries(admin, ownerId, row.id); deleted++; } catch (error) { console.error("[drama] delete all", row.id, error); } }
+  done(HOME, deleted === rows.length ? `ลบละครทั้งหมด ${deleted} เรื่องและไฟล์แล้ว` : `ลบได้ ${deleted} จาก ${rows.length} เรื่อง ที่เหลือลองกดลบอีกครั้ง`);
+}
+
 /** Owner: start the next episode (or continue the open one) now. */
 export async function startNextEpisodeAction(formData: FormData) {
   const parsed = seriesRefSchema.safeParse(Object.fromEntries(formData));

@@ -93,3 +93,4 @@
 @media (max-width:760px){.drama-steps{grid-template-columns:repeat(2,minmax(0,1fr))}.drama-steps li:last-child{grid-column:1/-1}}
 
 .drama-board-open{display:inline-flex;justify-content:center;margin-top:10px;text-decoration:none;text-align:center}
+.drama-clear{margin-top:16px}.drama-clear form{margin-top:10px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}

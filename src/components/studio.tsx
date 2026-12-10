@@ -100,11 +100,15 @@ export async function StudioBar({ owner, back }: { owner: string; back: StudioBa
         <span>Meta AI หยุดไว้: {flowErrorLabel(metaLogin.note) ?? "ล็อกอินไม่สำเร็จ"}</span>
         <button className="studio-link" type="submit" name="retry" value="1">ล็อกอิน meta.ai แล้ว ลองใหม่</button></form>}
     </div>
-    <div className={active.length === 0 ? "studio-bar-item warn" : shots > 0 ? "studio-bar-item ok" : "studio-bar-item"}>
+    {engine === "META" ? <div className={metaLogin?.state === "FAILED" ? "studio-bar-item warn" : "studio-bar-item ok"}>
+      <span className="studio-dot" aria-hidden="true" />
+      <div><span className="studio-bar-label">Meta AI</span>
+        <strong>{metaLogin?.state === "FAILED" ? "หยุดไว้ ล็อกอิน meta.ai แล้วกดลองใหม่" : "ไม่ใช้เครดิต · ทำผ่าน Chrome"}</strong></div>
+    </div> : <div className={active.length === 0 ? "studio-bar-item warn" : shots > 0 ? "studio-bar-item ok" : "studio-bar-item"}>
       <span className="studio-dot" aria-hidden="true" />
       <div><span className="studio-bar-label">เครดิต Google Flow วันนี้</span>
         <strong>{active.length === 0 ? "ยังไม่ได้ผูกบัญชี Google" : shots > 0 ? `เหลือ ~${shots} ซีน` : "หมดแล้ว รีเซ็ตพรุ่งนี้"}</strong>
         <Link href="/post#google" className="studio-bar-link">{active.length ? `${signedIn}/${active.length} บัญชีพร้อม · จัดการ` : "ผูกบัญชี →"}</Link></div>
-    </div>
+    </div>}
   </div>;
 }
