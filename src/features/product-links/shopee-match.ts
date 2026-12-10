@@ -1,0 +1,43 @@
+import { z } from "zod";
+
+/**
+ * 10 Dec (Lucky: "one product on every platform, but the Shopee commission must be real"): a TikTok Shop clip's product
+ * found again in Shopee Affiliate by the owner's Chrome. Only an offer that shows a commission rate, whose name and
+ * price are close to the TikTok product, is kept; its short commission link goes on Facebook / Instagram / YouTube.
+ */
+export const SHOPEE_MIN_NAME = 45, SHOPEE_MIN_PRICE = 60;
+export const shopeeMatchSchema = z.object({
+  itemId: z.string().regex(/^\d{4,24}$/),
+  title: z.string().trim().min(2).max(200),
+  price: z.number().positive().max(10_000_000).nullable(),
+  rate: z.number().positive().max(100),
+  link: z.string().regex(/^https:\/\/s\.shopee\.co\.th\/[A-Za-z0-9_-]{4,40}$/),
+  image: z.string().regex(/^https:\/\/[a-z0-9.-]+\.susercontent\.com\/[\w./-]{4,300}$/).nullable().optional(),
+  sold: z.string().max(40).nullable().optional(),
+  nameMatch: z.number().int().min(SHOPEE_MIN_NAME).max(100),
+  priceMatch: z.number().int().min(SHOPEE_MIN_PRICE).max(100).nullable(),
+});
+export type ShopeeMatch = z.infer<typeof shopeeMatchSchema> & { at: string };
+
+/** What to type in Shopee's search: the start of the product name without brackets, emoji or promo words. */
+export function shopeeQuery(title: string) {
+  const plain = title.replace(/[\[【(（][^\]】)）]{0,40}[\]】)）]/g, " ").replace(/[^\p{L}\p{M}\p{N}.+\- ]+/gu, " ")
+    .replace(/(ส่งฟรี|พร้อมส่ง|ของแท้|ลดราคา|ราคาถูก|แถมฟรี|flash\s*sale)/gi, " ").replace(/\s+/g, " ").trim();
+  if (plain.length <= 48) return plain;
+  const cut = plain.slice(0, 48), space = cut.lastIndexOf(" ");
+  return (space > 20 ? cut.slice(0, space) : cut).trim();
+}
+
+const TIKTOK_ONLY = /ตะกร้า|TikTok\s*Shop/i;
+/** The caption and first comment of a TikTok Shop clip when it goes to Facebook / Instagram / YouTube with the Shopee link. */
+export function shopeeSocialText(caption: string, match: Pick<ShopeeMatch, "link">) {
+  const lines = caption.split("\n").filter(line => !TIKTOK_ONLY.test(line) || /^#/.test(line.trim()));
+  const tags = lines.findIndex(line => /^#/.test(line.trim()));
+  const body = (tags < 0 ? lines : lines.slice(0, tags)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  const hashtags = tags < 0 ? "" : lines.slice(tags).join(" ").split(/\s+/).filter(tag => tag && !/^#TikTokShop/i.test(tag)).concat("#ShopeeTH").filter((t, i, all) => all.indexOf(t) === i).join(" ");
+  return {
+    caption: [body, "", `🛒 ดูสินค้าใน Shopee: ${match.link}`, "ราคาและโปรโมชันดูที่ลิงก์ (อาจเปลี่ยนตามร้าน)", "คลิปนี้สร้างด้วย AI จากภาพสินค้า · มีลิงก์ affiliate (อาจได้ค่าคอมมิชชัน)", hashtags]
+      .filter((line, i) => line || i === 1).join("\n").slice(0, 2000),
+    comment: `🛒 ลิงก์สินค้า (Shopee): ${match.link}`,
+  };
+}

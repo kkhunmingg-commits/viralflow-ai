@@ -12,6 +12,7 @@ import { detailsFromBrowser, LOOKUP_MAX_ATTEMPTS, lookupErrorLabel, type LookupR
 import { factCandidates } from "./source";
 import { accountPresenter } from "./presenter-choice";
 import { writeProductClip, type ClipLength, type ProductClipScript, type ShotSeconds } from "./script";
+import { shopeeSocialText, type ShopeeMatch } from "./shopee-match";
 import { buildProductSubtitles } from "./subtitles";
 
 const BUCKET = "video-assets";
@@ -401,7 +402,8 @@ async function publishStep(admin: SupabaseClient, owner: string, job: ProductCli
     const signed = await admin.storage.from(BUCKET).createSignedUrl(clip.storage_path, 3600);
     if (signed.error || !signed.data) throw new Error("SIGNED_URL_UNAVAILABLE");
     let bytes: Uint8Array | null = null;
-    const ctx = { videoUrl: signed.data.signedUrl, caption: job.script.caption, comment: job.script.comment, youtubeTitle: job.script.youtubeTitle,
+    const text = socialText(job);
+    const ctx = { videoUrl: signed.data.signedUrl, caption: text.caption, comment: text.comment, youtubeTitle: job.script.youtubeTitle,
       meta: metaConfig(), youtube: youtubeConfig(), now,
       videoBytes: async () => {
         if (bytes) return bytes;
@@ -415,6 +417,10 @@ async function publishStep(admin: SupabaseClient, owner: string, job: ProductCli
   } else if (posts === job.posts) return;
   // Saved only if Chrome did not claim or finish a browser post meanwhile (the lock set updated_at to `now`).
   check(await admin.from("product_link_clips").update(publishPatch(posts, now)).eq("owner_id", owner).eq("id", job.id).eq("updated_at", now.toISOString()), "product_clip_not_saved");
+}
+/** Facebook / Instagram / YouTube text: a TikTok Shop clip carries its Shopee commission link there instead of the basket. */
+function socialText(job: Pick<ProductClipJob, "platform" | "script">) {
+  return job.platform === "TIKTOK" && job.script.shopee ? shopeeSocialText(job.script.caption, job.script.shopee) : { caption: job.script.caption, comment: job.script.comment };
 }
 function publishPatch(posts: PlatformPost[], now: Date) {
   const finished = posts.every(p => p.status === "DONE" || p.status === "FAILED");
@@ -446,7 +452,7 @@ export async function nextBrowserPost(admin: SupabaseClient, owner: string, now 
     if (!saved?.length) continue;
     // TikTok carries the product as its basket, never as a link in the caption.
     return { jobId: job.id, platform: claim.platform, videoUrl: signed.data.signedUrl,
-      caption: claim.platform === "TIKTOK" ? job.script.caption.trim() : browserCaption(job.script.caption, job.script.comment),
+      caption: claim.platform === "TIKTOK" ? job.script.caption.trim() : browserCaption(socialText(job).caption, socialText(job).comment),
       ...(claim.platform === "TIKTOK" && job.external_id ? { productId: job.external_id } : {}),
       title: (job.script.youtubeTitle || job.title).slice(0, 100), name: (job.script.shortName ?? job.title).slice(0, 120) };
   }
@@ -495,13 +501,31 @@ export async function reviewProductClip(admin: SupabaseClient, owner: string, id
  * 10 Dec (Lucky: pin the basket to this clip's product when posting): an approved TikTok Shop clip is handed to the
  * owner's Chrome, which uploads it in TikTok Studio and attaches the same showcase product before posting.
  */
-export async function postProductClipToTikTok(admin: SupabaseClient, owner: string, id: string, now = new Date()) {
+export async function postProductClipToTikTok(admin: SupabaseClient, owner: string, id: string, socials: SocialPlatform[] = [], now = new Date()) {
   const job = await loadJob(admin, owner, id);
   if (job.status !== "APPROVED") throw new Error("NOT_APPROVED");
   if (job.platform !== "TIKTOK" || !job.external_id) throw new Error("NOT_TIKTOK_PRODUCT");
   const clip = job.final_clip_id ? (await admin.from("flow_clips").select("storage_path").eq("owner_id", owner).eq("id", job.final_clip_id).maybeSingle()).data as { storage_path: string | null } | null : null;
   if (!clip?.storage_path) throw new Error("CLIP_FILE_GONE");
-  await save(admin, owner, id, { status: "PUBLISHING", targets: ["TIKTOK"], posts: [newPost("TIKTOK", now, "BROWSER")], updated_at: new Date(now.getTime() - LOCK_MS).toISOString() });
+  // Facebook / Instagram / YouTube only with a checked Shopee commission link: without one there is nothing to earn from there.
+  const extra = job.script.shopee ? [...new Set(socials)].filter(t => (SOCIAL_PLATFORMS as string[]).includes(t)) : [];
+  if (socials.length && !job.script.shopee) throw new Error("NO_SHOPEE_MATCH");
+  const ready = socialReadiness(owner).ready, targets: PostPlatform[] = ["TIKTOK", ...extra];
+  // A place that already has this clip (an earlier try where only TikTok failed) is not posted to twice.
+  const posts = targets.map(t => job.posts.find(p => p.platform === t && p.status === "DONE") ?? newPost(t, now, t !== "TIKTOK" && ready.includes(t) ? "API" : "BROWSER"));
+  if (posts.every(p => p.status === "DONE")) throw new Error("ALREADY_POSTED");
+  await save(admin, owner, id, { status: "PUBLISHING", targets, posts, updated_at: new Date(now.getTime() - LOCK_MS).toISOString() });
+  return { targets };
+}
+
+/** 10 Dec: keeps (or clears) the Shopee Affiliate offer the owner's Chrome matched to a TikTok Shop clip's product. */
+export async function saveShopeeMatch(admin: SupabaseClient, owner: string, id: string, match: Omit<ShopeeMatch, "at"> | null, now = new Date()) {
+  const job = await loadJob(admin, owner, id);
+  if (!["REVIEW", "APPROVED"].includes(job.status)) throw new Error("NOT_APPROVED");
+  if (job.platform !== "TIKTOK") throw new Error("NOT_TIKTOK_PRODUCT");
+  const { shopee: _old, ...rest } = job.script;
+  void _old;
+  await save(admin, owner, id, { script: match ? { ...rest, shopee: { ...match, at: now.toISOString() } } : rest, updated_at: now.toISOString() });
 }
 
 /** 9 Dec: an approved clip the owner posted from the phone (TikTok basket, Shopee Video). */

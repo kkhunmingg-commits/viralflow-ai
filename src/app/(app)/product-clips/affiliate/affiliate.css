@@ -215,3 +215,11 @@
 @media (max-width:640px){.aff-pick-list{grid-template-columns:1fr}.aff-fold>:not(summary){margin-left:14px;margin-right:14px}}
 .aff-refresh{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:14px}
 .aff-resting{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px}.aff-resting li{display:flex;justify-content:space-between;gap:16px;padding:10px 14px;border-radius:12px;background:var(--aff-card);border:1px solid var(--aff-line);font-size:.88rem}.aff-resting span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.aff-resting small{flex:0 0 auto;color:var(--aff-muted)}
+
+/* 10 Dec: the Shopee commission link matched to a TikTok Shop clip */
+.aff-shopee { border: 1px solid var(--line, rgba(0,0,0,.12)); border-radius: 12px; padding: 12px; display: grid; gap: 8px; }
+.aff-shopee > header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; font-size: 13px; }
+.aff-shopee-match { display: flex; gap: 12px; align-items: flex-start; }
+.aff-shopee-match img { border-radius: 8px; object-fit: cover; flex: none; }
+.aff-shopee-title { margin: 0 0 4px; font-weight: 600; font-size: 14px; }
+.aff-postall { display: grid; gap: 8px; }

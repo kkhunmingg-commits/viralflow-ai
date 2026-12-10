@@ -71,6 +71,10 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
   const review = clips.filter(j => j.status === "REVIEW");
   const ready = clips.filter(j => j.status === "APPROVED");
   const history = clips.filter(j => ["PUBLISHED", "FAILED", "REJECTED"].includes(j.status)).slice(0, 12);
+  // TikTok's price of each ready clip's product: the Shopee match is checked against it.
+  const readyIds = ready.map(j => j.external_id).filter((id): id is string => !!id);
+  const priceRows = readyIds.length ? ((await client.from("tiktok_shop_products").select("product_id,price").eq("owner_id", owner).in("product_id", readyIds)).data ?? []) as Array<{ product_id: string; price: number | null }> : [];
+  const priceOf = new Map(priceRows.map(r => [r.product_id, r.price === null ? null : Number(r.price)]));
   const savedOnPc = clips.filter(j => j.final?.localPath).length;
   const readiness = socialReadiness(owner);
   const full = storage !== null && storage > CLOUD_STOP_BYTES;
@@ -160,7 +164,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
         <li><b>2 · Shopee Video</b><span>บันทึกวิดีโอแล้วอัปในแอป Shopee พร้อมเพิ่มสินค้า</span></li>
         <li><b>3 · Reels · YouTube</b><span>โพสต์ออโต้ผ่าน Chrome พร้อมลิงก์สินค้า</span></li>
       </ol>
-      {ready.length ? <div className="aff-clip-list">{ready.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} />)}</div>
+      {ready.length ? <div className="aff-clip-list">{ready.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} price={job.external_id ? priceOf.get(job.external_id) ?? null : null} />)}</div>
         : <Empty icon="🚀" text="คลิปที่กดผ่านแล้วจะมาอยู่ตรงนี้ เปิดหน้านี้ในมือถือเพื่อแชร์ไปแอปได้เลย" />}
     </section>
 

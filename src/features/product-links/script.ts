@@ -1,5 +1,6 @@
 import { categoryPlaybook, type AdFormat, type CategoryFamily } from "@/features/creative/category-insight";
 import { shoppingMoment, trendFormatsFor, type TrendFormat } from "@/features/creative/trend-playbook";
+import type { ShopeeMatch } from "./shopee-match";
 import { claimIssues } from "@/features/creative/claims";
 import { ACTIONS, SETS, type HandAction, type SetStyle } from "@/features/creative/flow-native";
 import { checkProductTruth } from "@/features/compliance/compliance";
@@ -59,6 +60,8 @@ export interface ProductClipScript {
   format?: AdFormat; formatTh?: string; hookText?: string; moment?: string | null;
   /** The presenter used (index into PRESENTERS), when the clip has one. */
   presenterIndex?: number | null;
+  /** 10 Dec: the same product found in Shopee Affiliate with a commission (TikTok Shop clips): its link goes on Facebook / Instagram / YouTube. */
+  shopee?: ShopeeMatch;
 }
 export interface ScriptInput {
   platform: ProductPlatform; link: string; title: string; facts: string[]; imageCount: number; lengthSeconds: ClipLength;

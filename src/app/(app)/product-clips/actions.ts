@@ -7,7 +7,8 @@ import { createClient } from "@/lib/supabase/server";
 import { enforceOwnerMutationRateLimit } from "@/lib/security/rate-limit";
 import { linkErrorLabel, parseProductLink } from "@/features/product-links/link";
 import { factCandidates, lookupProduct, type ProductDetails } from "@/features/product-links/source";
-import { autoFacts, createProductClip, deleteProductClip, markProductClipPosted, postProductClipToTikTok, queueProductLookup, remakeProductClip, reviewProductClip } from "@/features/product-links/service";
+import { autoFacts, createProductClip, deleteProductClip, markProductClipPosted, postProductClipToTikTok, queueProductLookup, remakeProductClip, reviewProductClip, saveShopeeMatch } from "@/features/product-links/service";
+import { shopeeMatchSchema } from "@/features/product-links/shopee-match";
 import { SOCIAL_LABEL, SOCIAL_PLATFORMS, type SocialPlatform } from "@/features/social-publish/config";
 
 const HOME = "/product-clips/affiliate";
@@ -31,6 +32,7 @@ const KNOWN: Record<string, string> = {
   NO_USABLE_IMAGE: "ไม่มีรูปสินค้าที่ใช้ได้ เลือกรูปจากหน้าร้าน หรืออัปโหลดรูป JPG/PNG/WebP อย่างน้อย 1 รูป",
   SCRIPT_REJECTED: "ข้อความมีคำกล่าวอ้างที่ห้ามใช้ ลบข้อมูลที่อ้างสรรพคุณ/การรักษา/รับประกันผลออกแล้วลองใหม่",
   NOT_TIKTOK_PRODUCT: "คลิปนี้ไม่ได้มาจากสินค้าในโชว์เคส TikTok จึงปักตะกร้าออโต้ไม่ได้", CLIP_FILE_GONE: "ไฟล์คลิปบนคลาวด์ถูกลบไปแล้ว ใช้ไฟล์ในคอม (D:) โพสต์จากมือถือแทน",
+  NO_SHOPEE_MATCH: "คลิปนี้ยังไม่มีลิงก์ค่าคอม Shopee กด “หาใน Shopee” ก่อน แล้วค่อยโพสต์ Facebook / Instagram / YouTube", ALREADY_POSTED: "คลิปนี้โพสต์ครบทุกที่ที่เลือกแล้ว",
   NOT_WAITING_FOR_REVIEW: "คลิปนี้ไม่ได้รอตรวจแล้ว", PRODUCT_CLIP_NOT_FOUND: "ไม่พบคลิปนี้", STILL_IN_PROGRESS: "คลิปนี้กำลังทำงานอยู่ รอให้เสร็จก่อน", NOT_APPROVED: "คลิปนี้ยังไม่ได้กดผ่าน",
   product_clip_not_saved: "บันทึกไม่ได้ (ฐานข้อมูลอาจยังไม่ได้เพิ่มตาราง product_link_clips)", flow_clips_not_queued: "เข้าคิว Flow ไม่ได้ (ฐานข้อมูลอาจยังไม่อัปเดต)",
 };
@@ -176,10 +178,24 @@ export async function postTikTokAction(formData: FormData) {
   const parsed = refSchema.safeParse({ id: formData.get("id") });
   if (!parsed.success) done("คำขอไม่ถูกต้อง", back);
   const ownerId = await owner();
+  const socials = formData.getAll("target").map(String).filter((t): t is SocialPlatform => (SOCIAL_PLATFORMS as string[]).includes(t));
   try {
-    await postProductClipToTikTok(createAdminClient(), ownerId, parsed.data.id);
-    done("เข้าคิวโพสต์ TikTok แล้ว ภายใน 2 นาที Chrome ที่มีส่วนขยาย ViralFlow จะเปิดแท็บ TikTok Studio อัปโหลดคลิป ปักตะกร้าสินค้าตัวนี้ แล้วกดโพสต์ให้ (ต้องล็อกอิน TikTok ใน Chrome นั้น อย่าปิดแท็บ)", back);
+    const { targets } = await postProductClipToTikTok(createAdminClient(), ownerId, parsed.data.id, socials);
+    const also = targets.filter(t => t !== "TIKTOK").map(t => SOCIAL_LABEL[t]).join(" · ");
+    done(`เข้าคิวโพสต์ TikTok แล้ว ภายใน 2 นาที Chrome ที่มีส่วนขยาย ViralFlow จะเปิดแท็บ TikTok Studio อัปโหลดคลิป ปักตะกร้าสินค้าตัวนี้ แล้วกดโพสต์ให้ (ต้องล็อกอิน TikTok ใน Chrome นั้น อย่าปิดแท็บ)${
+      also ? ` จากนั้นโพสต์ ${also} ต่อด้วยลิงก์ค่าคอม Shopee ทีละที่` : ""}`, back);
   } catch (error) { const message = label(error); if (message) done(message, back); throw error; }
+}
+/** 10 Dec (Lucky): the owner's Chrome found the clip's product in Shopee Affiliate; keep the offer only if it passes every check. */
+export async function saveShopeeMatchAction(id: string, match: unknown): Promise<{ ok: boolean; message: string }> {
+  const ref = refSchema.safeParse({ id }), parsed = shopeeMatchSchema.safeParse(match);
+  if (!ref.success) return { ok: false, message: "คำขอไม่ถูกต้อง" };
+  const ownerId = await owner();
+  if (!parsed.success) return { ok: false, message: "ผลจาก Shopee ไม่ผ่านการตรวจ (ต้องมีค่าคอม ชื่อและราคาใกล้กัน และเป็นลิงก์สั้นของ Shopee) จึงไม่บันทึก" };
+  try { await saveShopeeMatch(createAdminClient(), ownerId, ref.data.id, parsed.data); }
+  catch (error) { const message = label(error); if (message) return { ok: false, message }; throw error; }
+  revalidatePath(AFFILIATE);
+  return { ok: true, message: "บันทึกลิงก์ค่าคอม Shopee แล้ว" };
 }
 /** 9 Dec: the owner posted an approved clip from the phone (TikTok basket / Shopee Video): the cloud copy can go. */
 export async function markProductClipPostedAction(formData: FormData) {
