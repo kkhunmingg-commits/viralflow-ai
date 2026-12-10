@@ -6,6 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { enforceOwnerMutationRateLimit } from "@/lib/security/rate-limit";
 import { clipEngine } from "@/features/flow-farm/meta-ai";
+import { DEFAULT_CLIP_ENGINE } from "@/features/flow-farm/meta-ai-contracts";
 import { MAX_PER_RUN, startAffiliateRun } from "@/features/affiliate/auto";
 import { CLOUD_STOP_BYTES, storageUsedBytes } from "@/features/affiliate/library";
 import { CLIP_LENGTHS, lengthsFor, PRESENTERS, SHOT_SECONDS, type ClipLength } from "@/features/product-links/script";
@@ -42,7 +43,7 @@ export async function startAffiliateAction(formData: FormData) {
   // 10 Dec (Lucky): the account's own presenter (or random), remembered for every later clip of the account.
   if (parsed.data.presenter !== undefined) await setAccountPresenter(admin, data.user.id, parsed.data.tiktokAccountId,
     parsed.data.presenter === "RANDOM" ? null : parsed.data.presenter).catch(() => {});
-  const { engine } = await clipEngine(admin, data.user.id).catch(() => ({ engine: "GOOGLE" as const }));
+  const { engine } = await clipEngine(admin, data.user.id).catch(() => ({ engine: DEFAULT_CLIP_ENGINE }));
   const shotSeconds = engine === "META" ? SHOT_SECONDS.META : SHOT_SECONDS.GOOGLE;
   const lengths = lengthsFor(shotSeconds);
   // The maker changed since the page loaded: take the nearest length it can make.

@@ -5,7 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { StudioBar, StudioHeader, StudioPage, StudioSteps } from "@/components/studio";
 import { clipEngine } from "@/features/flow-farm/meta-ai";
-import type { ClipEngine } from "@/features/flow-farm/meta-ai-contracts";
+import { DEFAULT_CLIP_ENGINE, type ClipEngine } from "@/features/flow-farm/meta-ai-contracts";
 import { affiliateBoard, MAX_PER_RUN, needsClip, REST_DAYS, type RankedProduct, type RestingProduct } from "@/features/affiliate/auto";
 import { CLOUD_LIMIT_BYTES, CLOUD_STOP_BYTES, storageUsedBytes } from "@/features/affiliate/library";
 import { listProductClips, tickProductClips, type ProductClipView } from "@/features/product-links/service";
@@ -53,7 +53,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
   const [board, clips, engineState, accountsResult, lastPullResult, storage, presenters] = await Promise.all([
     affiliateBoard(admin, owner).catch(() => ({ ranking: [] as RankedProduct[], resting: [] as RestingProduct[] })),
     listProductClips(client, owner).catch(() => [] as ProductClipView[]),
-    clipEngine(admin, owner).catch(() => ({ engine: "GOOGLE" as ClipEngine, metaLogin: null })),
+    clipEngine(admin, owner).catch(() => ({ engine: DEFAULT_CLIP_ENGINE as ClipEngine, metaLogin: null })),
     client.from("tiktok_accounts").select("id,display_name,username,is_mock").eq("owner_id", owner).is("hidden_at", null).order("created_at", { ascending: true }),
     client.from("tiktok_shop_products").select("showcase_seen_at").eq("owner_id", owner).eq("in_showcase", true).order("showcase_seen_at", { ascending: false, nullsFirst: false }).limit(1).maybeSingle(),
     storageUsedBytes(admin).catch(() => null),

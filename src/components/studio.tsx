@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { clipEngine } from "@/features/flow-farm/meta-ai";
-import { CLIP_ENGINES, type ClipEngine } from "@/features/flow-farm/meta-ai-contracts";
+import { CLIP_ENGINES, DEFAULT_CLIP_ENGINE, type ClipEngine } from "@/features/flow-farm/meta-ai-contracts";
 import { flowErrorLabel } from "@/features/flow-farm/contracts";
 import { flowLogins, listFlowAccounts, workerLastSeen } from "@/features/flow-farm/service";
 import { clipEngineAction } from "@/app/(app)/post/clip-engine-actions";
@@ -70,7 +70,7 @@ const bangkokTime = (iso: string) => new Intl.DateTimeFormat("th-TH", { timeZone
 async function loadBar(owner: string) {
   const client = await createClient(), admin = createAdminClient();
   const [{ engine, metaLogin }, lastSeen, google] = await Promise.all([
-    clipEngine(admin, owner).catch(() => ({ engine: "GOOGLE" as ClipEngine, metaLogin: null })),
+    clipEngine(admin, owner).catch(() => ({ engine: DEFAULT_CLIP_ENGINE as ClipEngine, metaLogin: null })),
     workerLastSeen(client, owner).catch(() => null),
     flowLogins(admin, owner).then(logins => listFlowAccounts(client, owner, new Date(), logins)).catch(() => []),
   ]);

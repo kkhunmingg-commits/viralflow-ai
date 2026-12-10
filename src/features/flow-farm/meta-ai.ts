@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { FACE_PICTURE_MARK } from "@/features/channel-girl/marks";
 import { claimedClipTask, expireStaleGenerating, readStateFile, saveStateFile, type ClaimedClip } from "./service";
-import { CLIP_ENGINES, type ClipEngine, type MetaLogin } from "./meta-ai-contracts";
+import { CLIP_ENGINES, DEFAULT_CLIP_ENGINE, type ClipEngine, type MetaLogin } from "./meta-ai-contracts";
 
 /**
  * 9 Dec 2026 (Lucky): Meta AI makes clips too. It has no API, but a subscription makes videos without a limit, so the
@@ -20,7 +20,7 @@ const enginePath = (owner: string) => {
 
 async function engineFile(admin: SupabaseClient, owner: string): Promise<EngineFile> {
   const file = await readStateFile<EngineFile>(admin, enginePath(owner)).catch(() => null);
-  return { engine: file && CLIP_ENGINES.includes(file.engine) ? file.engine : "GOOGLE", ...(file?.metaLogin ? { metaLogin: file.metaLogin } : {}) };
+  return { engine: file && CLIP_ENGINES.includes(file.engine) ? file.engine : DEFAULT_CLIP_ENGINE, ...(file?.metaLogin ? { metaLogin: file.metaLogin } : {}) };
 }
 export async function clipEngine(admin: SupabaseClient, owner: string) {
   const file = await engineFile(admin, owner);

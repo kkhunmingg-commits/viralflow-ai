@@ -1,7 +1,9 @@
 import { z } from "zod";
 
 /** Which tool makes the queued clips: Google Flow on the PC worker, Meta AI through the Chrome extension, or both. */
-export const CLIP_ENGINES = ["GOOGLE", "META", "BOTH"] as const;
+export const CLIP_ENGINES = ["META", "GOOGLE", "BOTH"] as const;
+/** 10 Dec (Lucky): Meta AI is the main clip maker for everyone who has not picked one. */
+export const DEFAULT_CLIP_ENGINE = "META" as const;
 export type ClipEngine = (typeof CLIP_ENGINES)[number];
 export const clipEngineLabels: Record<ClipEngine, string> = {
   GOOGLE: "Google Flow อย่างเดียว (เครื่องสร้างคลิปในคอม)",
