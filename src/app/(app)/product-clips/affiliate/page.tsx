@@ -6,7 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { StudioBar, StudioHeader, StudioPage, StudioSteps } from "@/components/studio";
 import { clipEngine } from "@/features/flow-farm/meta-ai";
 import type { ClipEngine } from "@/features/flow-farm/meta-ai-contracts";
-import { affiliateRanking, MAX_PER_RUN, needsClip, type RankedProduct } from "@/features/affiliate/auto";
+import { affiliateBoard, MAX_PER_RUN, needsClip, REST_DAYS, type RankedProduct, type RestingProduct } from "@/features/affiliate/auto";
 import { CLOUD_LIMIT_BYTES, CLOUD_STOP_BYTES, storageUsedBytes } from "@/features/affiliate/library";
 import { listProductClips, tickProductClips, type ProductClipView } from "@/features/product-links/service";
 import { lengthsFor, scenesFor, SHOT_SECONDS } from "@/features/product-links/script";
@@ -48,14 +48,15 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
   const owner = data.user.id, { msg, ...filter } = await searchParams;
   const admin = createAdminClient();
   after(() => tickProductClips(admin, owner).catch(() => {}));
-  const [ranking, clips, engineState, accountsResult, lastPullResult, storage] = await Promise.all([
-    affiliateRanking(admin, owner).catch(() => [] as RankedProduct[]),
+  const [board, clips, engineState, accountsResult, lastPullResult, storage] = await Promise.all([
+    affiliateBoard(admin, owner).catch(() => ({ ranking: [] as RankedProduct[], resting: [] as RestingProduct[] })),
     listProductClips(client, owner).catch(() => [] as ProductClipView[]),
     clipEngine(admin, owner).catch(() => ({ engine: "GOOGLE" as ClipEngine, metaLogin: null })),
     client.from("tiktok_accounts").select("id,display_name,username,is_mock").eq("owner_id", owner).is("hidden_at", null).order("created_at", { ascending: true }),
     client.from("tiktok_shop_products").select("showcase_seen_at").eq("owner_id", owner).eq("in_showcase", true).order("showcase_seen_at", { ascending: false, nullsFirst: false }).limit(1).maybeSingle(),
     storageUsedBytes(admin).catch(() => null),
   ]);
+  const { ranking, resting } = board;
   const accounts = ((accountsResult.data ?? []) as Array<{ id: string; display_name: string; username: string | null; is_mock: boolean | null }>)
     .filter(a => process.env.NODE_ENV !== "production" || !a.is_mock);
   const lastPull = (lastPullResult.data as { showcase_seen_at: string | null } | null)?.showcase_seen_at ?? null;
@@ -123,13 +124,15 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
     <section className="aff-section" id="aff-rank" aria-labelledby="aff-rank-title">
       <header className="aff-section-head"><div><p className="aff-kicker">ขั้นที่ 1 · ได้ค่าคอมทุกตัว</p>
         <h2 id="aff-rank-title">อันดับสินค้าน่าขาย</h2></div>
-        <p className="aff-muted">จัดจากส่วนลดจริง ยอดขาย ราคาที่ขายง่าย รีวิว และค่าคอมที่สมดุล · ร้านละ 1 ตัว</p></header>
+        <p className="aff-muted">จัดจากส่วนลดจริง ยอดขาย ราคาที่ขายง่าย รีวิว และค่าคอมที่สมดุล · ร้านละ 1 ตัว · ตัวที่คลิปผ่านแล้วพัก {REST_DAYS} วัน</p></header>
       <RefreshButton lastPull={lastPull ? bangkokTime(lastPull) : null} />
       {ranking.length ? <>
         <ol className="aff-grid">{top.map(r => <ProductCard key={r.product.id} r={r} />)}</ol>
         {rest.length > 0 && <details className="aff-more"><summary>ดูอันดับ {top.length + 1}–{ranking.length}</summary>
           <ol className="aff-grid">{rest.map(r => <ProductCard key={r.product.id} r={r} />)}</ol></details>}
       </> : <Empty icon="🔎" text="ยังไม่มีสินค้าที่ได้ค่าคอม กด “เริ่ม” ใน Chrome ที่มีส่วนขยาย ViralFlow ระบบจะอ่านโชว์เคสของคุณให้" />}
+      {resting.length > 0 && <details className="aff-more"><summary>พักอยู่ {resting.length} ตัว (คลิปผ่านแล้ว กลับมาในลิสต์เมื่อครบ {REST_DAYS} วัน)</summary>
+        <ul className="aff-resting">{resting.map(r => <li key={r.id}><span>{r.title}</span><small>กลับมา {bangkokTime(r.backAt)}</small></li>)}</ul></details>}
     </section>
 
     <LinkTools owner={owner} accounts={accounts.map(a => ({ id: a.id, name: a.display_name }))} initialAccount={accounts[0]?.id ?? ""} working={working} />

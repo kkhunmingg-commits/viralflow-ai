@@ -19,13 +19,33 @@ const RETRY_STATUSES = new Set(["FAILED", "REJECTED"]);
 
 export interface RankedProduct extends BestPick { rank: number; clipStatus: string | null }
 
-export async function affiliateRanking(admin: SupabaseClient, owner: string): Promise<RankedProduct[]> {
+/** 10 Dec (Lucky: the ranking kept showing the same products): a product whose clip was passed rests this long, then comes back. */
+export const REST_DAYS = 7;
+const PASSED = ["APPROVED", "PUBLISHING", "PUBLISHED"];
+
+export interface RestingProduct { id: string; title: string; backAt: string }
+
+/** The ranking without the products that rest, plus the resting ones (soonest back first). */
+export async function affiliateBoard(admin: SupabaseClient, owner: string, now = new Date()): Promise<{ ranking: RankedProduct[]; resting: RestingProduct[] }> {
   const products = await sellableShowcase(admin, owner);
-  const picks = chooseBest(products, RANK_SIZE, "smart");
+  const since = new Date(now.getTime() - REST_DAYS * 86_400_000).toISOString();
+  const passed = await admin.from("product_link_clips").select("id,external_id,reviewed_at").eq("owner_id", owner).in("status", PASSED).gte("reviewed_at", since).limit(2000);
+  const rows = (passed.data ?? []) as Array<{ id: string; external_id: string | null; reviewed_at: string }>;
+  const byClip = new Map(rows.map(r => [r.id, r.reviewed_at])), byProduct = new Map(rows.filter(r => r.external_id).map(r => [r.external_id!, r.reviewed_at]));
+  const passedAt = (p: { clip_id: string | null; product_id: string }) => (p.clip_id ? byClip.get(p.clip_id) : undefined) ?? byProduct.get(p.product_id);
+  const resting = products.filter(p => passedAt(p)).map(p => ({ id: p.id, title: p.title, backAt: new Date(Date.parse(passedAt(p)!) + REST_DAYS * 86_400_000).toISOString() }))
+    .sort((a, b) => a.backAt.localeCompare(b.backAt));
+  const picks = chooseBest(products.filter(p => !passedAt(p)), RANK_SIZE, "smart");
   const clipIds = picks.map(p => p.product.clip_id).filter((v): v is string => !!v);
   const clips = clipIds.length ? await admin.from("product_link_clips").select("id,status").eq("owner_id", owner).in("id", clipIds) : { data: [] };
   const status = new Map(((clips.data ?? []) as Array<{ id: string; status: string }>).map(c => [c.id, c.status]));
-  return picks.map((p, i) => ({ ...p, rank: i + 1, clipStatus: p.product.clip_id ? status.get(p.product.clip_id) ?? null : null }));
+  // A clip passed more than REST_DAYS ago is history: the product is back and may get a new clip.
+  const clipStatus = (id: string | null) => { const value = id ? status.get(id) ?? null : null; return value && PASSED.includes(value) ? null : value; };
+  return { ranking: picks.map((p, i) => ({ ...p, rank: i + 1, clipStatus: clipStatus(p.product.clip_id) })), resting };
+}
+
+export async function affiliateRanking(admin: SupabaseClient, owner: string, now = new Date()): Promise<RankedProduct[]> {
+  return (await affiliateBoard(admin, owner, now)).ranking;
 }
 
 export const needsClip = (p: RankedProduct) => !p.clipStatus || RETRY_STATUSES.has(p.clipStatus);
@@ -33,7 +53,7 @@ export const needsClip = (p: RankedProduct) => !p.clipStatus || RETRY_STATUSES.h
 /** Queues clips for the best-ranked products without one, from rank 1 down. */
 export async function startAffiliateRun(admin: SupabaseClient, owner: string,
   input: { tiktokAccountId: string; count: number; lengthSeconds: ClipLength; shotSeconds: ShotSeconds }, now = new Date()) {
-  const ranking = await affiliateRanking(admin, owner);
+  const ranking = await affiliateRanking(admin, owner, now);
   const todo = ranking.filter(needsClip).slice(0, Math.max(1, Math.min(MAX_PER_RUN, input.count)));
   let made = 0; const failed: string[] = []; const titles: string[] = [];
   for (const pick of todo) {
