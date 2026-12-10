@@ -52,6 +52,18 @@ describe("setup.ps1", () => {
     const { script } = await installerSources();
     expect(script).not.toMatch(/[\u201C\u201D\u2018\u2019]/);
   });
+
+  it("one file does it all: keeps an existing folder, else installs off C:, installs Chrome, makes the shortcut, logs", async () => {
+    const { script } = await installerSources();
+    expect(script).toContain("if (Test-Path -LiteralPath (Join-Path $oldDir 'app')) { $dir = $oldDir }");
+    expect(script).toContain("ViralFlowAI\\ViralFlowClipMaker");
+    expect(script).toContain("winget.exe install --id Google.Chrome");
+    expect(script).toContain("'ViralFlow.url'");
+    expect(script).toContain("setup.log");
+    // the uninstaller removes the folder it sits in, wherever the install went
+    expect(script).toContain("$dir = $PSScriptRoot");
+    expect(script).not.toContain("$dir = Join-Path $env:LOCALAPPDATA 'ViralFlowClipMaker'");
+  });
 });
 
 describe("worker self-update", () => {

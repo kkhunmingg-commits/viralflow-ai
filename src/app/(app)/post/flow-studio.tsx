@@ -74,14 +74,15 @@ export async function FlowStudio({ client, owner, account }: { client: SupabaseC
   const back = <input type="hidden" name="back" value={account.id} />;
   // Each web account downloads its own installer; the file carries a token that serves only this account.
   const installer = <form method="post" action="/api/flow-installer" className="library-start">
-    <button className={online ? "manual-secondary" : "manual-primary"} type="submit">ดาวน์โหลดตัวติดตั้ง (Windows)</button></form>;
+    <button className={online ? "manual-secondary" : "manual-primary"} type="submit">ดาวน์โหลดตัวติดตั้ง (Windows)</button>
+    <p className="manual-muted">ไฟล์เดียวจบ: ลง Chrome (ถ้ายังไม่มี), เครื่องสร้างคลิป, ส่วนขยาย Chrome และทางลัด ViralFlow ให้ครบ ลงไดรฟ์ D: ถ้ามี</p></form>;
 
   return <>
     {unavailable && <p className="manual-warning">ยังอ่านข้อมูลระบบ Flow ไม่ได้ (ฐานข้อมูลยังไม่ได้เพิ่มตาราง flow_clips) ปุ่มด้านล่างจะใช้ได้หลังอัปเดตฐานข้อมูล</p>}
     {online ? <details className="manual-panel" id="setup"><summary>ติดตั้งในคอมเครื่องอื่น / อัปเดตตัวสร้างคลิป<small>เครื่องนี้ออนไลน์อยู่แล้ว ไม่ต้องทำอะไร</small></summary>
       <p className="manual-muted">ใช้ได้ทีละเครื่องต่อบัญชีเว็บ ดาวน์โหลดใหม่แล้วเครื่องเดิมจะหยุดทำงาน</p>{installer}</details>
       : <section className="manual-panel" id="setup" aria-labelledby="install-title">
-        <div className="manual-section-head"><div><p className="manual-eyebrow">ครั้งเดียว · Windows · ต้องมี Google Chrome</p>
+        <div className="manual-section-head"><div><p className="manual-eyebrow">ครั้งเดียว · Windows · ไฟล์เดียวจบ</p>
           <h2 id="install-title">ติดตั้งเครื่องสร้างคลิปในคอมพิวเตอร์</h2></div></div>
         <ol className="manual-muted">
           <li>กดดาวน์โหลด แล้วเปิดไฟล์ <code>ViralFlow-Setup.zip</code> ที่ได้ แล้วดับเบิลคลิก <code>ViralFlow-Setup.cmd</code> ข้างใน (ถ้า Windows ถามหรือขึ้นหน้าจอเตือนสีน้ำเงิน กด “เรียกใช้” หรือ “ข้อมูลเพิ่มเติม” แล้ว “เรียกใช้”)</li>

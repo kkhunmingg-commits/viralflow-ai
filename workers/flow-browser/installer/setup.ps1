@@ -8,16 +8,30 @@ try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
 Add-Type -AssemblyName System.Windows.Forms
 $title = 'ViralFlow สร้างคลิป'
 function Box([string]$text, [string]$icon = 'Information') { [void][Windows.Forms.MessageBox]::Show($text, $title, 'OK', $icon) }
-function Say([string]$text) { Write-Host $text }
-
 $portal = '__PORTAL__'
 $token = '__TOKEN__'
 $version = '__VERSION__'
 $files = @{
 __FILES__
 }
-$dir = Join-Path $env:LOCALAPPDATA 'ViralFlowClipMaker'
+# Where to install (10 Dec, Lucky: keep C: free). A computer that already has the clip maker keeps its folder, so an
+# update never moves it. A new install goes to D:\ViralFlowAI, else the other fixed drive with the most free space,
+# else %LOCALAPPDATA% on C:. The folder keeps the name ViralFlowClipMaker: Stop-Worker and the uninstaller find it by it.
+$oldDir = Join-Path $env:LOCALAPPDATA 'ViralFlowClipMaker'
+$onC = $false
+if (Test-Path -LiteralPath (Join-Path $oldDir 'app')) { $dir = $oldDir }
+else {
+  $drives = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction SilentlyContinue | Where-Object { $_.DeviceID -ne 'C:' -and $_.FreeSpace -gt 2GB })
+  $pick = $drives | Where-Object DeviceID -eq 'D:' | Select-Object -First 1
+  if (-not $pick) { $pick = $drives | Sort-Object FreeSpace -Descending | Select-Object -First 1 }
+  if ($pick) { $dir = Join-Path ($pick.DeviceID + '\') 'ViralFlowAI\ViralFlowClipMaker' } else { $dir = $oldDir; $onC = $true }
+}
 $app = Join-Path $dir 'app'
+$setupLog = Join-Path $dir 'setup.log'
+function Say([string]$text) {
+  Write-Host $text
+  try { Add-Content -LiteralPath $setupLog -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $text) -Encoding UTF8 } catch {}
+}
 $log = Join-Path $dir 'worker.log'
 # On the owner's own computer, keep using the repo worker's signed-in Google profiles instead of signing in again.
 $repoWorkspace = 'D:\ViralFlowAI\workers\flow-browser\workspace'
@@ -42,10 +56,22 @@ function Read-Log {
   } catch { return '' }
 }
 
-try {
-  Say 'กำลังติดตั้งเครื่องสร้างคลิป ViralFlow ... (ใช้เวลา 2-5 นาที อย่าปิดหน้าต่างนี้)'
-  $chrome = @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA) | Where-Object { $_ } |
+function Find-Chrome {
+  @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA) | Where-Object { $_ } |
     ForEach-Object { Join-Path $_ 'Google\Chrome\Application\chrome.exe' } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+}
+
+try {
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  Say 'กำลังติดตั้ง ViralFlow (เครื่องสร้างคลิป + ส่วนขยาย Chrome + ทางลัด) ... ใช้เวลา 2-5 นาที อย่าปิดหน้าต่างนี้'
+  Say "ติดตั้งที่: $dir"
+  if ($onC) { Say 'หมายเหตุ: เครื่องนี้ไม่มีไดรฟ์อื่นนอกจาก C: จึงติดตั้งลง C: (ใช้พื้นที่ประมาณ 0.3 GB)' }
+  $chrome = Find-Chrome
+  if (-not $chrome -and (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+    Say '0/3 ยังไม่มี Google Chrome กำลังติดตั้งให้ (ถ้ามีหน้าต่างขออนุญาต กด ใช่/Yes) ...'
+    try { & winget.exe install --id Google.Chrome --exact --silent --accept-package-agreements --accept-source-agreements | Out-Host } catch {}
+    $chrome = Find-Chrome
+  }
   if (-not $chrome) {
     Start-Process 'https://www.google.com/chrome/'
     Box "ต้องมี Google Chrome ในเครื่องก่อน`nติดตั้ง Chrome จากหน้าที่เปิดให้ แล้วดับเบิลคลิกไฟล์ติดตั้งนี้อีกครั้ง" 'Warning'
@@ -117,11 +143,16 @@ try {
   ) -join "`r`n"), [Text.Encoding]::Unicode)
   $startup = 'wscript.exe "' + $vbs + '"'
   Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'ViralFlowClipMaker' -Value $startup
+  # Desktop shortcut to the website (rewritten each run, so it always points at this site).
+  try {
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    if ($desktop) { [IO.File]::WriteAllText((Join-Path $desktop 'ViralFlow.url'), "[InternetShortcut]`r`nURL=$portal/`r`n", [Text.Encoding]::ASCII) }
+  } catch { Say 'สร้างทางลัด ViralFlow บนเดสก์ท็อปไม่สำเร็จ (ข้ามได้)' }
 
   $uninstallPs1 = Join-Path $dir 'uninstall.ps1'
   [IO.File]::WriteAllText($uninstallPs1, (@'
 Add-Type -AssemblyName System.Windows.Forms
-$dir = Join-Path $env:LOCALAPPDATA 'ViralFlowClipMaker'
+$dir = $PSScriptRoot
 $answer = [Windows.Forms.MessageBox]::Show("ถอนการติดตั้งเครื่องสร้างคลิป ViralFlow?`nบัญชี Google ที่ล็อกอินไว้ในเครื่องนี้จะถูกลบด้วย (คลิปในเว็บไม่หาย)", 'ViralFlow สร้างคลิป', 'YesNo', 'Question')
 if ($answer -ne 'Yes') { exit }
 Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'ViralFlowClipMaker' -ErrorAction SilentlyContinue
@@ -178,9 +209,11 @@ Start-Process cmd.exe -ArgumentList ('/c timeout /t 2 /nobreak >nul & rmdir /s /
     Start-Process explorer.exe -ArgumentList ('"' + $extension + '"')
     $extensionNote = "อีกขั้นเดียว (ครั้งเดียว) ติดตั้งส่วนขยาย ViralFlow ใน Chrome ที่เปิดให้:`n1. เปิดสวิตช์ 'โหมดนักพัฒนาซอฟต์แวร์' มุมขวาบน`n2. กด 'โหลดส่วนขยายที่แยกไว้'`n3. กด Ctrl+V ที่ช่องที่อยู่ (คัดลอกให้แล้ว) แล้วกด 'เลือกโฟลเดอร์'`n`nโฟลเดอร์: $extension`nต่อไปส่วนขยายอัปเดตเอง ไม่ต้องติดตั้งซ้ำ"
   }
-  Box "ติดตั้งเสร็จแล้ว เครื่องสร้างคลิปทำงานเบื้องหลังและจะเปิดเองทุกครั้งที่เปิดคอม`n`n$extensionNote`n`nขั้นต่อไป: ในหน้าเว็บ (สร้างคลิปฟรี) กด + ผูกบัญชี Google`nภายใน 1 นาที Chrome จะเปิดหน้าล็อกอิน Google ให้ ล็อกอินเสร็จแล้วปิดหน้าต่างนั้นได้เลย`n`nถอนการติดตั้ง: Settings > Apps > ViralFlow สร้างคลิป"
+  Say 'ติดตั้งเสร็จแล้ว'
+  Box "ติดตั้งเสร็จแล้ว เครื่องสร้างคลิปทำงานเบื้องหลังและจะเปิดเองทุกครั้งที่เปิดคอม`nทางลัด ViralFlow อยู่บนเดสก์ท็อป`n`n$extensionNote`n`nขั้นต่อไป: ในหน้าเว็บ (สร้างคลิปฟรี) กด + ผูกบัญชี Google`nภายใน 1 นาที Chrome จะเปิดหน้าล็อกอิน Google ให้ ล็อกอินเสร็จแล้วปิดหน้าต่างนั้นได้เลย`n`nถอนการติดตั้ง: Settings > Apps > ViralFlow สร้างคลิป"
   exit 0
 } catch {
-  Box ("ติดตั้งไม่สำเร็จ`n`n" + $_.Exception.Message + "`n`nบันทึก: $log") 'Error'
+  Say ('ติดตั้งไม่สำเร็จ: ' + $_.Exception.Message)
+  Box ("ติดตั้งไม่สำเร็จ`n`n" + $_.Exception.Message + "`n`nบันทึก: $setupLog`n$log`nดับเบิลคลิกไฟล์ติดตั้งอีกครั้งได้ ขั้นที่เสร็จแล้วจะข้ามไป") 'Error'
   exit 1
 }
