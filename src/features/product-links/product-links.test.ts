@@ -246,7 +246,34 @@ describe("affiliate auto lengths (9 Dec)", () => {
     expect(script.shots).toHaveLength(6);
     expect(script.shotSeconds).toBe(10);
     expect(script.shots[0].prompt).toContain("10 seconds");
-    expect(script.shots[1].prompt).toContain("second 9");
+    expect(script.shots[1].prompt).toContain("by second 8");
+  });
+  it("gives Meta AI a short prompt with the Thai line near the top (10 Dec: the cut-off prompt made it speak English)", () => {
+    for (const length of [10, 30, 60] as const) {
+      const script = writeProductClip({ ...input, title: "YOOLE 5 in 1 High-Speed Air Styler ไดร์เป่าผม หวีไดร์ ม้วนผม ลมแรง ".repeat(3), lengthSeconds: length, shotSeconds: 10 });
+      for (const shot of script.shots) {
+        expect(shot.prompt.length).toBeLessThanOrEqual(1900);
+        expect(shot.prompt).toContain(`"${shot.narration}"`);
+        expect(shot.prompt).toMatch(/THAI ONLY/);
+        expect(shot.prompt.indexOf(shot.narration)).toBeLessThan(900);
+      }
+    }
+  });
+  it("one 10-second clip is a whole mini review: hook, a fact and where to buy", () => {
+    const script = writeProductClip({ ...input, lengthSeconds: 10, shotSeconds: 10 });
+    expect(script.shots).toHaveLength(1);
+    expect(script.shots[0].narration).toMatch(/ตะกร้า/);
+  });
+  it("never uses a studio backdrop and keeps one place for every take; an account's own presenter is used every time", () => {
+    for (let seed = 0; seed < 40; seed++) {
+      const script = writeProductClip({ ...input, lengthSeconds: 30, shotSeconds: 10, sceneSeed: seed, presenterIndex: 4, variant: 3 });
+      expect(["studio-paper", "pastel-podium", "color-backdrop"]).not.toContain(script.setId);
+      expect(script.presenterIndex).toBe(4);
+      expect(script.shots[0].prompt).toContain("glasses");
+    }
+    const sets = new Set(Array.from({ length: 30 }, (_, seed) => writeProductClip({ ...input, lengthSeconds: 10, shotSeconds: 10, sceneSeed: seed }).setId));
+    expect(sets.size).toBeGreaterThan(2);
+    expect([...sets].some(id => /desk|office/.test(id))).toBe(true);
   });
   it("keeps Google Flow at 8-second takes (40 s = 5 scenes)", () => {
     const script = writeProductClip({ ...input, lengthSeconds: 40 });

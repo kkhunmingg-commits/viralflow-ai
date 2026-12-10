@@ -19,7 +19,7 @@ function endFontSize(text: string) {
  * whole clip (platform disclosure), and "link in the comments" over the last seconds. Reels and Shorts start muted,
  * so the words have to be readable.
  */
-export function buildProductSubtitles(input: { lines: string[]; durations: number[]; endCard: string; aiLabel?: string; hookText?: string }) {
+export function buildProductSubtitles(input: { lines: string[]; durations: number[]; endCard?: string; aiLabel?: string; hookText?: string }) {
   const events: string[] = [];
   // Big words at the top for the first seconds: the reason to keep watching, readable with the sound off.
   if (input.hookText?.trim()) events.push(`Dialogue: 3,${assTime(0)},${assTime(Math.min(3, input.durations[0] ?? 3))},Hook,,0,0,0,,{\\fad(0,250)}${wrapLine(input.hookText.trim(), 16)}`);
@@ -34,9 +34,10 @@ export function buildProductSubtitles(input: { lines: string[]; durations: numbe
   if (input.aiLabel?.trim()) events.push(`Dialogue: 0,${assTime(0)},${assTime(total)},Label,,0,0,0,,${assClean(input.aiLabel)}`);
   // The end card: one line (never broken inside a Thai word) on a rounded brand-pink pill in the lower third,
   // below the product, fading in (10 Nov owner: the old two-line black box split "อยู่" and was hard to read).
-  const endStart = Math.max(0, total - 2.8), endText = assClean(input.endCard);
-  events.push(`Dialogue: 2,${assTime(endStart)},${assTime(total)},Pill,,0,0,0,,{\\an5\\pos(360,1120)\\fad(250,0)\\p1}${pill(600, 108)}{\\p0}`);
-  events.push(`Dialogue: 3,${assTime(endStart)},${assTime(total)},End,,0,0,0,,{\\an5\\pos(360,1120)\\fad(250,0)\\fs${endFontSize(endText)}}${endText}`);
+  // 10 Dec (Lucky): product clips no longer carry the end card ("ข้อความด้านล่างไม่สวย"); the presenter says it instead.
+  const endStart = Math.max(0, total - 2.8), endText = assClean(input.endCard ?? "");
+  if (endText) events.push(`Dialogue: 2,${assTime(endStart)},${assTime(total)},Pill,,0,0,0,,{\\an5\\pos(360,1120)\\fad(250,0)\\p1}${pill(600, 108)}{\\p0}`);
+  if (endText) events.push(`Dialogue: 3,${assTime(endStart)},${assTime(total)},End,,0,0,0,,{\\an5\\pos(360,1120)\\fad(250,0)\\fs${endFontSize(endText)}}${endText}`);
   return [
     "[Script Info]", "ScriptType: v4.00+", "PlayResX: 720", "PlayResY: 1280", "WrapStyle: 2", "ScaledBorderAndShadow: yes", "",
     "[V4+ Styles]",

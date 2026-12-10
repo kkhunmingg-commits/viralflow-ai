@@ -17,6 +17,8 @@ import { bangkokTime, STATUS_TH } from "../clip-cards";
 import { AffiliateClipCard } from "./clip-card";
 import { deleteProductClipAction } from "../actions";
 import { StartButton } from "./start-button";
+import { AccountPresenterFields } from "./account-presenter";
+import { accountPresenters } from "@/features/product-links/presenter-choice";
 import { RefreshButton } from "./refresh-button";
 import { LinkTools } from "./link-tools";
 import { startAffiliateAction } from "./actions";
@@ -48,13 +50,14 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
   const owner = data.user.id, { msg, ...filter } = await searchParams;
   const admin = createAdminClient();
   after(() => tickProductClips(admin, owner).catch(() => {}));
-  const [board, clips, engineState, accountsResult, lastPullResult, storage] = await Promise.all([
+  const [board, clips, engineState, accountsResult, lastPullResult, storage, presenters] = await Promise.all([
     affiliateBoard(admin, owner).catch(() => ({ ranking: [] as RankedProduct[], resting: [] as RestingProduct[] })),
     listProductClips(client, owner).catch(() => [] as ProductClipView[]),
     clipEngine(admin, owner).catch(() => ({ engine: "GOOGLE" as ClipEngine, metaLogin: null })),
     client.from("tiktok_accounts").select("id,display_name,username,is_mock").eq("owner_id", owner).is("hidden_at", null).order("created_at", { ascending: true }),
     client.from("tiktok_shop_products").select("showcase_seen_at").eq("owner_id", owner).eq("in_showcase", true).order("showcase_seen_at", { ascending: false, nullsFirst: false }).limit(1).maybeSingle(),
     storageUsedBytes(admin).catch(() => null),
+    accountPresenters(admin, owner).catch(() => ({} as Record<string, number>)),
   ]);
   const { ranking, resting } = board;
   const accounts = ((accountsResult.data ?? []) as Array<{ id: string; display_name: string; username: string | null; is_mock: boolean | null }>)
@@ -105,8 +108,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
         <p id="vf-tt-status" className="aff-toast" role="status" hidden />
 
         {accounts.length ? <form id="aff-form" action={startAffiliateAction} className="aff-settings">
-          <label className="aff-select"><span className="aff-label">บัญชี TikTok</span><select name="tiktokAccountId" defaultValue={accounts[0].id}>
-            {accounts.map(a => <option key={a.id} value={a.id}>{a.username ? `@${a.username}` : a.display_name}</option>)}</select></label>
+          <AccountPresenterFields accounts={accounts.map(a => ({ id: a.id, label: a.username ? `@${a.username}` : a.display_name }))} saved={presenters} />
           <label className="aff-select"><span className="aff-label">ความยาวคลิป</span><select name="lengthSeconds" defaultValue={String(lengths[lengths.length - 1])}>
             {lengths.map(l => <option key={l} value={l}>{l} วิ · {scenesFor(l, shotSeconds)} ซีน</option>)}</select></label>
           <label className="aff-select"><span className="aff-label">ทำครั้งละ</span><select name="count" defaultValue="3">

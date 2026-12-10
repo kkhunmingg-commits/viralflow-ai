@@ -8,7 +8,8 @@ import { enforceOwnerMutationRateLimit } from "@/lib/security/rate-limit";
 import { clipEngine } from "@/features/flow-farm/meta-ai";
 import { MAX_PER_RUN, startAffiliateRun } from "@/features/affiliate/auto";
 import { CLOUD_STOP_BYTES, storageUsedBytes } from "@/features/affiliate/library";
-import { CLIP_LENGTHS, lengthsFor, SHOT_SECONDS, type ClipLength } from "@/features/product-links/script";
+import { CLIP_LENGTHS, lengthsFor, PRESENTERS, SHOT_SECONDS, type ClipLength } from "@/features/product-links/script";
+import { setAccountPresenter } from "@/features/product-links/presenter-choice";
 import { pickTikTokProducts, setTikTokLive } from "@/features/tiktok-shop/catalog";
 
 const HOME = "/product-clips/affiliate";
@@ -23,11 +24,13 @@ const schema = z.object({
   tiktokAccountId: z.uuid(),
   count: z.coerce.number().int().min(1).max(MAX_PER_RUN),
   lengthSeconds: z.coerce.number().int(),
+  presenter: z.union([z.literal("RANDOM"), z.coerce.number().int().min(0).max(PRESENTERS.length - 1)]).optional(),
 });
 
 /** 9 Dec (Lucky): "เริ่ม" — rank the commission products and queue clips from the best down. */
 export async function startAffiliateAction(formData: FormData) {
-  const parsed = schema.safeParse({ tiktokAccountId: formData.get("tiktokAccountId"), count: formData.get("count"), lengthSeconds: formData.get("lengthSeconds") });
+  const parsed = schema.safeParse({ tiktokAccountId: formData.get("tiktokAccountId"), count: formData.get("count"), lengthSeconds: formData.get("lengthSeconds"),
+    presenter: formData.get("presenter") ?? undefined });
   if (!parsed.success) done("ต้องเลือกบัญชี TikTok จำนวนคลิป และความยาวคลิป");
   const client = await createClient(), { data, error } = await client.auth.getUser();
   if (error || !data.user) redirect(`/login?next=${HOME}`);
@@ -36,6 +39,9 @@ export async function startAffiliateAction(formData: FormData) {
   // Supabase Free has 1 GB of files: never queue clips that could fill it.
   const used = await storageUsedBytes(admin);
   if (used !== null && used > CLOUD_STOP_BYTES) done(`พื้นที่คลาวด์ใช้ไป ${Math.round(used / 1e6)} MB จาก 1,000 MB (ฟรี) ระบบหยุดทำคลิปใหม่ไว้ก่อน เปิดคอมให้เครื่องสร้างคลิปเก็บคลิปลง D: แล้วกด “โพสต์แล้ว” หรือ “ไม่ผ่าน” ที่คลิปเก่า พื้นที่จะคืนเอง`);
+  // 10 Dec (Lucky): the account's own presenter (or random), remembered for every later clip of the account.
+  if (parsed.data.presenter !== undefined) await setAccountPresenter(admin, data.user.id, parsed.data.tiktokAccountId,
+    parsed.data.presenter === "RANDOM" ? null : parsed.data.presenter).catch(() => {});
   const { engine } = await clipEngine(admin, data.user.id).catch(() => ({ engine: "GOOGLE" as const }));
   const shotSeconds = engine === "META" ? SHOT_SECONDS.META : SHOT_SECONDS.GOOGLE;
   const lengths = lengthsFor(shotSeconds);

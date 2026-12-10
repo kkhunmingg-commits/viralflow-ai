@@ -12,7 +12,7 @@ import { PLATFORM_LABEL, type ProductPlatform } from "./link";
  * shares one set, light and pair of hands (continuity), while the framing, the hand action and the listing photo
  * used as reference change from take to take, so the product is seen from different sides.
  */
-export const PRODUCT_SCRIPT_VERSION = "product-link-script-v3";
+export const PRODUCT_SCRIPT_VERSION = "product-link-script-v4";
 /**
  * 9 Dec (Lucky): Google Flow makes 8-second takes (1–5 takes: 8–40 s); Meta AI makes 10-second takes (1–6 takes: 10–60 s).
  * A clip's length is its takes × the take length of the maker it was planned for.
@@ -57,6 +57,8 @@ export interface ProductClipScript {
   disclosure: string;
   /** The short-video format the clip is built around (trend playbook), its big on-screen opening line, and the shopping moment. */
   format?: AdFormat; formatTh?: string; hookText?: string; moment?: string | null;
+  /** The presenter used (index into PRESENTERS), when the clip has one. */
+  presenterIndex?: number | null;
 }
 export interface ScriptInput {
   platform: ProductPlatform; link: string; title: string; facts: string[]; imageCount: number; lengthSeconds: ClipLength;
@@ -66,6 +68,10 @@ export interface ScriptInput {
   variant?: number;
   /** For the seasonal / payday shopping moment (Bangkok date). */
   now?: Date;
+  /** 10 Dec (Lucky): the account's own recurring presenter (index into PRESENTERS); unset = a different person per product. */
+  presenterIndex?: number | null;
+  /** Picks the scene (a desk/workspace or a room that suits the product); random per clip, so clips of one product differ. */
+  sceneSeed?: number;
 }
 
 const ROLE_TH: Record<ShotRole, string> = { HERO: "โชว์สินค้า", HOOK: "เปิดเรื่อง", DETAIL: "ซูมรายละเอียด", IN_USE: "มุมใช้งาน", OVERVIEW: "มุมกว้างอีกด้าน", CLOSE: "ปิดท้าย + ลิงก์",
@@ -90,13 +96,29 @@ export const HANDS_ROLES: Record<number, ShotRole[]> = {
 };
 const PERSON_ROLES: ShotRole[] = ["PRESENTER", "LIFESTYLE", "PRESENTER_CLOSE"];
 
-/** The one person who appears in every person take of a clip, described the same way word for word so Flow keeps them. */
-export const PRESENTERS = [
-  "a Thai woman in her late twenties, natural everyday beauty, straight black hair just past the shoulders with soft see-through bangs, light natural makeup, wearing a cream ribbed knit top",
-  "a Thai woman around thirty, warm friendly face, dark brown hair tied in a loose low ponytail, minimal makeup, wearing a pale blue linen shirt",
-  "a Thai woman in her mid twenties, bright smile, long wavy dark hair, dewy natural makeup, wearing a white cotton camisole under an open beige cardigan",
-  "a Thai man in his late twenties, clean short black hair, friendly relaxed face, wearing a plain heather-grey crew-neck t-shirt",
+export { PRESENTERS, PRESENTER_LABELS, presenterIndexOk } from "./presenters";
+import { PRESENTERS, presenterIndexOk } from "./presenters";
+
+/**
+ * 10 Dec (Lucky: "ฉากหลังสุ่มเป็นโต๊ะทำงาน หรือฉากที่เข้ากับสินค้า"): real places only, never a studio paper or podium
+ * backdrop (the pink podium set looked fake). Every clip gets a work desk or a room that suits the product, picked at
+ * random per clip; every take of one clip keeps that same place.
+ */
+const WORKSPACES: SetStyle[] = [
+  { id: "home-office", nameTh: "โต๊ะทำงานที่บ้าน", set: "a tidy home-office desk by a window, a laptop and a small desk lamp softly out of focus behind", props: "a ceramic mug, a small potted plant, a closed notebook",
+    lighting: "soft natural window daylight from the side with a warm fill", palette: "warm wood, white and soft green", hands: "natural hands with short clean nails", mood: "real, calm, everyday" },
+  { id: "creator-desk", nameTh: "โต๊ะครีเอเตอร์", set: "a content creator's desk in a cosy bedroom studio, shelves with books and plants out of focus behind", props: "a desk mat, a small speaker, a warm table lamp",
+    lighting: "soft key light from the front with a warm practical lamp glow in the background", palette: "warm beige, wood and muted teal", hands: "natural hands with short clean nails", mood: "friendly, personal, like a TikTok review" },
+  { id: "office-desk", nameTh: "โต๊ะออฟฟิศ", set: "a bright modern office desk with a monitor and colleagues' desks far out of focus behind", props: "a keyboard edge, a water bottle, a few sticky notes",
+    lighting: "bright even office daylight from large windows", palette: "white, light grey and wood with a touch of green", hands: "natural hands with short clean nails", mood: "clean, practical, everyday" },
+  { id: "condo-living", nameTh: "ห้องนั่งเล่นคอนโด", set: "a bright modern condo living room, a sofa and a big window with city view softly out of focus behind", props: "a coffee table with a small plant and a magazine",
+    lighting: "soft afternoon daylight from the window", palette: "warm white, light wood and soft grey", hands: "natural hands with short clean nails", mood: "relaxed, homey" },
 ];
+const STUDIO_SETS = new Set(["studio-paper", "pastel-podium", "color-backdrop"]);
+export function sceneFor(family: CategoryFamily, seed: number) {
+  const own = (SETS[family] ?? SETS.GENERAL).filter(s => !STUDIO_SETS.has(s.id));
+  return pick([...own, ...WORKSPACES], seed);
+}
 /** Where and how the person uses the product: real home life, a different pose each clip (sofa, bed, window seat, desk). */
 const LIFESTYLE_POSES = [
   "sitting cross-legged on a soft beige sofa with a cushion on the lap, using the product naturally and glancing at it with a small satisfied smile",
@@ -257,20 +279,41 @@ export const ctaFor = (platform: ProductPlatform, narration: string) =>
   platform === "TIKTOK" ? TIKTOK_CTA.reduce((text, [from, to]) => text.replace(from, to), narration) : narration;
 
 /** The Thai line spoken in each take, from the product name and the kept facts only. */
-export function narrationFor(role: ShotRole, name: string, facts: string[], seed: number, family: CategoryFamily, total = 1, trendHook?: string, slot?: number) {
+/** Joins whole phrases while they fit (a Thai line is never cut in the middle of a word); the first always stays. */
+function fitParts(parts: Array<string | undefined>, max: number) {
+  let out = "";
+  for (const part of parts) {
+    const p = part?.trim();
+    if (!p) continue;
+    if (!out) { out = p; continue; }
+    if (chars(`${out} ${p}`) <= max) out = `${out} ${p}`;
+  }
+  return chars(out) <= max ? out : shorten(out, max);
+}
+/** Little spoken links so the facts of a long clip sound like one person talking, not a list. */
+const LINKS = ["จุดเด่นคือ", "แล้วก็", "อีกอย่างคือ", "ที่ชอบมากคือ", "แถมยัง"];
+
+/**
+ * The Thai line spoken in each take, from the product name and the kept facts only.
+ * 10 Dec (Lucky: the script must suit one clip or several joined): a one-take clip is a complete mini review (hook, one
+ * fact, where to buy); a longer clip opens with the hook, gives one fact per middle take joined like speech, and closes
+ * on where to buy. Meta AI takes are 10 s, so their lines may be a little longer than Flow's 8 s takes.
+ */
+export function narrationFor(role: ShotRole, name: string, facts: string[], seed: number, family: CategoryFamily, total = 1, trendHook?: string, slot?: number, take: ShotSeconds = 8) {
   // Supplements: the name and the link only. A spoken benefit is a health claim on every platform.
   const usable = family === "HEALTH_SUPPLEMENT" ? [] : facts;
+  const long = take === 10, mid = long ? 60 : 50;
   // 9 Dec (Lucky: a different topic in every scene): the takes between the opening and the close each get the next fact.
   if (slot !== undefined && MIDDLE_ROLES.includes(role) && total > 2) {
     const fact = usable[slot];
-    if (fact) return shorten(role === "HERO" ? `${name} ${fact}` : fact, 50);
-    return shorten(FALLBACK[role] ?? "ดูกันชัด ๆ อีกมุม", 50);
+    if (fact) return fitParts([role === "HERO" ? name : LINKS[slot % LINKS.length], fact], mid);
+    return shorten(FALLBACK[role] ?? "ดูกันชัด ๆ อีกมุม", mid);
   }
   const hook = trendHook || pick(HOOKS, seed).replace("{n}", name);
   switch (role) {
-    case "PRESENTER": if (total > 1) return shorten(hook, 64);
-    // falls through: an 8-second clip's presenter take carries the name, a fact and the link like the hero take.
-    case "HERO": return shorten(usable[0] ? `${name} ${usable[0]} ${CTA_SHORT}` : `${hook} ${CTA_SHORT}`, 70);
+    case "PRESENTER": if (total > 1) return shorten(hook, long ? 80 : 64);
+    // falls through: a one-take clip carries the hook, a fact and where to buy, like a short review.
+    case "HERO": return `${fitParts([total === 1 ? hook : name, usable[0], long ? usable[1] : undefined], (long ? 95 : 70) - chars(CTA_SHORT) - 1)} ${CTA_SHORT}`;
     case "HOOK": return shorten(hook, 64);
     case "DETAIL": return shorten(usable[0] ?? "ดูรายละเอียดตรงนี้กันชัด ๆ", 50);
     case "IN_USE": return shorten(usable[1] ?? usable[0] ?? "มุมนี้ให้เห็นทรงกับขนาดชัด ๆ", 50);
@@ -278,7 +321,7 @@ export function narrationFor(role: ShotRole, name: string, facts: string[], seed
     case "OVERVIEW": return shorten(usable[2] ?? "อีกมุม ให้เห็นทรงเต็ม ๆ", 50);
     // In a 16-second clip the closing take is the only one left to carry a fact; in 32 seconds the facts came earlier.
     case "PRESENTER_CLOSE":
-    case "CLOSE": return shorten(total === 2 && usable[0] ? `${usable[0]} ${CTA_SHORT}` : CTA_LONG, 70);
+    case "CLOSE": return total === 2 && usable[0] ? `${fitParts([usable[0]], (long ? 80 : 70) - chars(CTA_SHORT) - 1)} ${CTA_SHORT}` : CTA_LONG;
   }
 }
 
@@ -289,6 +332,7 @@ const FALLBACK: Partial<Record<ShotRole, string>> = { HERO: "ตัวจริ�
 export function shotPrompt(input: { title: string; style: SetStyle; role: ShotRole; position: number; total: number; narration: string; trend?: TrendFormat; setTouch?: string;
   presenter?: string; pose?: string; nextRole?: ShotRole; shotSeconds?: ShotSeconds }) {
   const take = input.shotSeconds ?? 8, speechEnd = take - 2, cutAt = take - 1;
+  if (take === 10) return metaShotPrompt(input);
   const shot = ROLE_SHOT[input.role], s = input.style, first = input.position === 0, last = input.position === input.total - 1;
   const person = PERSON_ROLES.includes(input.role) && input.presenter;
   return [
@@ -314,26 +358,61 @@ export function shotPrompt(input: { title: string; style: SetStyle; role: ShotRo
   ].join("\n");
 }
 
+/** Meta AI's composer takes about 2,000 characters (the extension cuts there). */
+export const META_PROMPT_MAX = 1900;
+/**
+ * 10 Dec (Lucky: "คลิปพูดเป็นภาษาอังกฤษ"): the Flow prompt is over 4,000 characters and the extension sends Meta AI only
+ * the first 2,000, so the Thai line and the "speak Thai" rule at the end were cut off and Meta AI made the presenter
+ * talk English. Meta AI gets its own short prompt with the spoken Thai line near the top, well under the limit.
+ */
+export function metaShotPrompt(input: { title: string; style: SetStyle; role: ShotRole; position: number; total: number; narration: string; presenter?: string; pose?: string; nextRole?: ShotRole }) {
+  const shot = ROLE_SHOT[input.role], s = input.style, first = input.position === 0, last = input.position === input.total - 1;
+  const person = PERSON_ROLES.includes(input.role) && input.presenter;
+  const talking = person && input.role !== "LIFESTYLE";
+  const voice = /\bman\b/.test(input.presenter ?? "") ? "male" : "female";
+  const parts = [
+    `Real-looking vertical 9:16 video, 10 seconds, one continuous take, filmed on a phone like a genuine TikTok product review. The attached image is only a reference for the product (${shorten(input.title, 80)}): show that exact product with the same shape, colours, logo and printed text, never the photo itself or its background or text.`,
+    talking
+      ? `SPEECH, THAI ONLY: the presenter talks to the camera in Thai (ภาษาไทย), lip-synced, natural ${voice} voice with a native Bangkok Thai accent, warm and casual like a friend. The presenter says exactly this Thai line and nothing else: "${input.narration}". Never English or any other language. Speech ends by second 8. No music.`
+      : `VOICE-OVER, THAI ONLY: a natural ${voice} Thai voice (ภาษาไทย, native Bangkok accent) says exactly this Thai line and nothing else: "${input.narration}". Never English or any other language.${person ? " The person's mouth stays closed." : ""} Speech ends by second 8. Soft room sound, no music.`,
+    ...(person ? [`PERSON: ${input.presenter}; a real person with natural skin and genuine expressions, not a model.`] : []),
+    `PLACE: ${s.set}; ${s.props}. ${s.lighting}; ${s.palette}. A real, lived-in place, not a studio backdrop.`,
+    `SHOT: ${shot.framing}. ${input.role === "LIFESTYLE" && input.pose ? `The presenter is ${input.pose}.` : person ? ACTIONS[shot.action].en.replace(/^a hand|^two hands|^one hand/i, "The presenter's hand") + "." : `${ACTIONS[shot.action].en}. Hands only, no face: natural hands, short clean nails.`} Camera: ${shot.camera}. Moving from the first frame${first ? "; the very first second grabs attention" : ""}.`,
+    ...(input.total > 1 ? [`Part ${input.position + 1} of ${input.total} of one advert: the same person, clothes, place and light as the other parts${last ? "; end on a calm smile with the product facing the camera" : ""}.`] : []),
+    "AVOID: captions, subtitles or any on-screen text, watermarks, price tags, a second product or person, changes to the product, extra accessories, distorted hands.",
+  ];
+  let text = parts.join("\n");
+  // Long product titles or set notes: drop the least important parts first, never the spoken line.
+  if (text.length > META_PROMPT_MAX) text = parts.filter((_, i) => i !== parts.length - 1).join("\n");
+  return text.length > META_PROMPT_MAX ? text.slice(0, META_PROMPT_MAX) : text;
+}
+
 export function writeProductClip(input: ScriptInput): ProductClipScript {
   const family = categoryPlaybook("", input.title).family;
   const seed = hash(input.title) + (input.variant ?? 0);
-  const sets = SETS[family] ?? SETS.GENERAL, style = pick(sets, seed);
+  const style = sceneFor(family, input.sceneSeed ?? seed);
   // Beauty, supplements, food, baby and pet names often carry an effect claim ("หน้าใส"): it is not spoken.
   const name = EFFECT_FAMILIES.includes(family)
     ? shorten(mainProductTitle(input.title).split(" ").filter(w => !EFFECT.test(w)).join(" "), 34) || shortProductName(input.title) : shortProductName(mainProductTitle(input.title));
   const { kept, dropped } = screenFacts(input.facts, family);
   // Supplements stay hands only; every other family gets the presenter plan, and one variant in four keeps the
   // hands-only look so a product's remakes do not all look alike.
-  const handsOnly = family === "HEALTH_SUPPLEMENT" || (input.variant ?? 0) % 4 === 3;
+  // An account with its own presenter (10 Dec, single-presenter channels) always shows that person.
+  const ownPresenter = presenterIndexOk(input.presenterIndex) ? input.presenterIndex : null;
+  const handsOnly = family === "HEALTH_SUPPLEMENT" || (ownPresenter === null && (input.variant ?? 0) % 4 === 3);
   const shotSeconds: ShotSeconds = input.shotSeconds === 10 && input.lengthSeconds % 10 === 0 ? 10 : 8;
   const roles = (handsOnly ? HANDS_ROLES : ROLES)[scenesFor(input.lengthSeconds, shotSeconds)];
   let slot = 0;
-  const presenter = handsOnly ? undefined : pick(PRESENTERS, seed >> 2), pose = pick(LIFESTYLE_POSES, seed >> 4);
+  const presenterIndex = handsOnly ? null : ownPresenter ?? ((((seed >> 2) % PRESENTERS.length) + PRESENTERS.length) % PRESENTERS.length);
+  const presenter = presenterIndex === null ? undefined : PRESENTERS[presenterIndex], pose = pick(LIFESTYLE_POSES, seed >> 4);
   const trend = pickTrend(input.title, family, name, kept, seed);
   const moment = shoppingMoment(input.now ?? new Date());
   const shots: ProductShot[] = roles.map((role, position) => {
     const middle = roles.length > 2 && MIDDLE_ROLES.includes(role);
-    const narration = ctaFor(input.platform, narrationFor(role, name, kept, seed, family, roles.length, trend.spoken, middle ? slot++ : undefined));
+    let line = narrationFor(role, name, kept, seed, family, roles.length, trend.spoken, middle ? slot++ : undefined, shotSeconds);
+    // 10 Dec: the last take always says where to buy, also in plans that end on a fact (3 takes).
+    if (position === roles.length - 1 && !/พิกัด/.test(line)) line = `${fitParts([line], (shotSeconds === 10 ? 80 : 64) - chars(CTA_SHORT) - 1)} ${CTA_SHORT}`;
+    const narration = ctaFor(input.platform, line);
     const shot = ROLE_SHOT[role];
     // The watch family shows the product worn for the use-angle take; the face is never shown.
     const action: HandAction = role === "IN_USE" && family === "WATCH_ACCESSORY" ? "WRIST_GLANCE" : shot.action;
@@ -371,5 +450,5 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   const status = truth.status === "REJECT" ? "REJECT" : truth.status === "REVIEW" || claims.length ? "REVIEW" : "PASS";
   return { version: PRODUCT_SCRIPT_VERSION, lengthSeconds: input.lengthSeconds, shotSeconds, family, setId: style.id, setTh: style.nameTh, shortName: name, facts: kept, dropped,
     shots, caption, hashtags, comment, youtubeTitle, compliance: { status, issues }, disclosure,
-    format: trend.format.format, formatTh: trend.format.nameTh, hookText: trend.hookText, moment: moment?.key ?? null };
+    format: trend.format.format, formatTh: trend.format.nameTh, hookText: trend.hookText, moment: moment?.key ?? null, presenterIndex };
 }

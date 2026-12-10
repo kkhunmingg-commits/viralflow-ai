@@ -10,6 +10,7 @@ import { PLATFORM_LABEL, productIdFromUrl, type ProductPlatform } from "./link";
 import type { ProductCapture } from "./capture";
 import { detailsFromBrowser, LOOKUP_MAX_ATTEMPTS, lookupErrorLabel, type LookupResult, type LookupState } from "./browser-lookup";
 import { factCandidates } from "./source";
+import { accountPresenter } from "./presenter-choice";
 import { writeProductClip, type ClipLength, type ProductClipScript, type ShotSeconds } from "./script";
 import { buildProductSubtitles } from "./subtitles";
 
@@ -96,8 +97,9 @@ async function prepare(admin: SupabaseClient, owner: string, id: string, input: 
     paths = await saveImages(admin, owner, id, [...input.uploads, ...fetched].slice(0, MAX_IMAGES));
   }
   if (!paths.length) throw new Error("NO_USABLE_IMAGE");
+  const presenterIndex = await accountPresenter(admin, owner, input.tiktokAccountId).catch(() => null);
   const script = writeProductClip({ platform: input.platform, link: input.link, title: input.title, facts: input.facts, imageCount: paths.length,
-    lengthSeconds: input.lengthSeconds, variant: input.variant, shotSeconds: input.shotSeconds ?? (input.lengthSeconds % 8 === 0 ? 8 : 10) });
+    lengthSeconds: input.lengthSeconds, variant: input.variant, presenterIndex, sceneSeed: crypto.getRandomValues(new Uint32Array(1))[0], shotSeconds: input.shotSeconds ?? (input.lengthSeconds % 8 === 0 ? 8 : 10) });
   if (script.compliance.status === "REJECT") throw new Error("SCRIPT_REJECTED");
   return { paths, script };
 }
@@ -370,8 +372,8 @@ async function assemble(admin: SupabaseClient, owner: string, job: ProductClipJo
     }
     const { assembleEpisode } = await import("@/features/drama/media");
     const video = await assembleEpisode({ shots: inputs, transitionSeconds: SHOT_DISSOLVE, ass: durations => buildProductSubtitles({ lines: [], durations,
-      // 10 Nov (owner): no subtitles or headline on the video; only the AI disclosure and the end "link" card stay.
-      endCard: "พิกัดในเม้นเลย" }) });
+      // 10 Nov (owner): no subtitles or headline on the video. 10 Dec (Lucky): the end "link" card is gone too.
+    }) });
     const sha256 = createHash("sha256").update(video.bytes).digest("hex");
     const upload = await admin.storage.from(BUCKET).upload(path, video.bytes, { contentType: "video/mp4", upsert: true });
     if (upload.error) throw new Error("CLIP_NOT_SAVED");
