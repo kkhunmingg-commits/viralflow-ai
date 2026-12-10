@@ -213,3 +213,4 @@
 .aff-good{color:var(--aff-lime)}
 .aff-pick-submit{position:sticky;bottom:0;padding:12px 0 0;background:linear-gradient(transparent,var(--aff-card) 30%)}
 @media (max-width:640px){.aff-pick-list{grid-template-columns:1fr}.aff-fold>:not(summary){margin-left:14px;margin-right:14px}}
+.aff-refresh{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:14px}
