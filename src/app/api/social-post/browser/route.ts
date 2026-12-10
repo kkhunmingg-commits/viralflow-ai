@@ -37,6 +37,9 @@ export async function GET(request: NextRequest) {
     if (request.nextUrl.searchParams.get("meta") === "1") {
       const { claimMetaClip } = await import("@/features/flow-farm/meta-ai");
       meta = await claimMetaClip(admin, owner).catch(error => { console.error("[social-post/browser] meta claim failed", error); return null; });
+      // 11 Dec: with Meta AI as the main maker the PC worker may be off, so an idle extension's regular check also moves
+      // drama series on (queues their next shot). Same request, no extra calls.
+      if (!meta) after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, owner)).catch(() => {}));
     }
     return NextResponse.json({ ok: true, signedIn: true, task, meta }, { headers: noStore });
   } catch (error) {
@@ -93,6 +96,7 @@ async function metaReport(owner: string, input: unknown) {
       return NextResponse.json({ ok: true, ...done }, { headers: noStore });
     }
     await farm.failClip(admin, owner, { clipId: report.clipId, reason: report.reason, notStarted: report.notStarted });
+    after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, owner)).catch(() => {}));
     // Signed out of Meta AI, or the account cannot make videos yet: stop claiming until the owner presses "ลองใหม่".
     if (/^META_(LOGIN|NO_VIDEO)/.test(report.reason)) await meta.setMetaLogin(admin, owner, { state: "FAILED", note: report.reason });
     return NextResponse.json({ ok: true }, { headers: noStore });

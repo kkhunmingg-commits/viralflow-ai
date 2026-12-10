@@ -2,6 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { bangkokDate } from "@/features/flow-farm/contracts";
+import { DEFAULT_CLIP_ENGINE } from "@/features/flow-farm/meta-ai-contracts";
 import { REFUSED_ASIDE_MS, MAX_ASSEMBLE_ATTEMPTS, emptyStoryState, type DramaGenre, type EpisodeStatus, type SeriesBible, type SeriesStatus,
   type ShotStatus, type StoryState, type ShotSeconds, shotSecondsOf } from "./contracts";
 import { ASSEMBLY_STALE_MS, clipVerdict, failureKind, episodeShotsFinished, mayStartEpisode, nextBangkokMorning, nextShotToQueue, pickEpisodeAccount, planRetry, promptFor, referencePath,
@@ -636,7 +637,11 @@ async function startEpisode(admin: SupabaseClient, owner: string, series: Series
 async function queueShot(admin: SupabaseClient, owner: string, series: SeriesRow, episode: EpisodeRow, shot: DramaShotRow, shots: DramaShotRow[], now: Date) {
   // The owner's rule: one version of an episode may spend at most 100 credits (10 Flow clips at 10 credits each).
   // Past that it stops and waits for the owner instead of spending more.
-  const spent = await admin.from("flow_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("batch_id", episode.id)
+  // 11 Dec (Lucky): Meta AI is the main maker. It has no credits, so a shot made there needs no Google account and no
+  // credit budget; "both" still prefers a Google account with room and hands the shot to Meta AI when none has.
+  const { clipEngine } = await import("@/features/flow-farm/meta-ai");
+  const engine = (await clipEngine(admin, owner).catch(() => ({ engine: DEFAULT_CLIP_ENGINE }))).engine;
+  const spent = engine === "META" ? { error: null, count: 0 } : await admin.from("flow_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("batch_id", episode.id)
     .eq("kind", "DRAMA_SHOT").in("status", SPENDING_STATUSES);
   if (spent.error) throw new Error("flow_clips_unavailable");
   if ((spent.count ?? 0) * CREDITS_PER_SHOT >= TAKE_CREDIT_BUDGET) {
@@ -649,9 +654,9 @@ async function queueShot(admin: SupabaseClient, owner: string, series: SeriesRow
   // for every shot left, else the main account, else the repair account with the most shots left, and only an account
   // with room for all of them. If none has, the episode waits for new credits instead of starting half-way somewhere.
   const needed = shots.filter(s => s.status !== "DONE" && s.status !== "SKIPPED").length;
-  const accounts = await episodeAccounts(admin, owner, series.flow_account_id, now);
-  const picked = pickEpisodeAccount(accounts, needed, { sticky: await episodeAccountSoFar(admin, owner, episode.id), reserved: await reservedShots(admin, owner, episode.id) });
-  if (!picked) {
+  const accounts = engine === "META" ? [] : await episodeAccounts(admin, owner, series.flow_account_id, now);
+  const picked = engine === "META" ? null : pickEpisodeAccount(accounts, needed, { sticky: await episodeAccountSoFar(admin, owner, episode.id), reserved: await reservedShots(admin, owner, episode.id) });
+  if (!picked && engine === "GOOGLE") {
     // Accounts only set aside (refused, or could not start) come back soon: wait for the first of them that would have
     // room; when every account is short of credits, wait for the next day's credits.
     const aside = await accountsSetAside(admin, owner, now);
@@ -662,7 +667,8 @@ async function queueShot(admin: SupabaseClient, owner: string, series: SeriesRow
         : `ยังไม่มีบัญชีไหนเหลือเครดิตพอทำครบ ${needed} ช็อตของตอนนี้ในบัญชีเดียว รอเครดิตรอบใหม่`).slice(0, 400) }, now, null);
     return;
   }
-  const account = picked.id;
+  // No Google account on the clip: the Chrome extension makes it on Meta AI.
+  const account = picked?.id ?? null;
   shot = { ...shot, route: shot.attempts > 0 ? "REPAIR" : "PRIMARY" };
   const claimed = await admin.from("drama_shots").update({ status: "QUEUED", route: shot.route ?? "PRIMARY", retry_after: null, updated_at: now.toISOString() })
     .eq("owner_id", owner).eq("id", shot.id).eq("status", "PLANNED").is("flow_clip_id", null).select("id");
@@ -686,7 +692,7 @@ async function queueShot(admin: SupabaseClient, owner: string, series: SeriesRow
 
 /** Flow clips that reached Flow's Generate button and so may have cost credits (a refused-for-credit clip did not). */
 const SPENDING_STATUSES = ["GENERATING", "READY", "SCHEDULED", "POSTED", "FAILED", "DISCARDED"];
-const CREDITS_PER_SHOT = 10;
+export const CREDITS_PER_SHOT = 10;
 export const TAKE_CREDIT_BUDGET = 100;
 
 /** Checks the finished take; a good one becomes part of the episode, a bad one is thrown away. Returns why it was bad. */
