@@ -133,7 +133,7 @@ export async function DramaHome({ client, owner, library, libraryCount = 0 }: { 
     </section>
 
     <section className="manual-panel drama-step" id="step-production" aria-labelledby="series-title">
-      {stepHead(3, "series-title", "ติดตามการผลิต", "ดูว่าแต่ละเรื่องถึงตอนไหน ช็อตไหนเสร็จแล้ว ระบบถ่ายทำ ซ่อม และตัดต่อเองทั้งหมด")}
+      {stepHead(3, "series-title", "ติดตามการผลิต", "กด “เปิดบอร์ดถ่ายทำ” ที่เรื่อง เพื่อดูทุกช็อต ทุกเทค ผ่าน/ตกเพราะอะไร บันทึกผู้กำกับ AI และไทม์ไลน์ของตอน")}
       {series.length === 0 ? <p className="manual-muted">ยังไม่มีละคร เริ่มเรื่องแรกได้ที่ขั้นที่ 2</p>
         : <div className="drama-series-list">{series.map(item => {
           const s = item.series, percent = Math.round(item.readyEpisodes / s.total_episodes * 100);
@@ -153,7 +153,7 @@ export async function DramaHome({ client, owner, library, libraryCount = 0 }: { 
             {s.status === "COMPLETED" && (item.hasNextStory ? <p className="drama-meta">สร้างเรื่องใหม่ต่อจากเรื่องนี้แล้ว</p>
               : <form action={newStoryAction}><input type="hidden" name="id" value={s.id} />
                 <button className="manual-primary" type="submit">สร้างเรื่องใหม่ ({dramaGenreLabels[s.genre]})</button></form>)}
-            <Link className="drama-more" href={`/drama/${s.id}`}>ดูรายละเอียดเรื่อง →</Link>
+            <Link className="manual-primary drama-board-open" href={`/drama/${s.id}`}>🎬 เปิดบอร์ดถ่ายทำ →</Link>
           </article>;
         })}</div>}
     </section>

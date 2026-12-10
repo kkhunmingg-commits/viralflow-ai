@@ -91,3 +91,5 @@
 .drama-review-series+.drama-review-series{margin-top:22px;padding-top:18px;border-top:1px solid #2b3549}
 .drama-review-series h3 a{color:inherit}
 @media (max-width:760px){.drama-steps{grid-template-columns:repeat(2,minmax(0,1fr))}.drama-steps li:last-child{grid-column:1/-1}}
+
+.drama-board-open{display:inline-flex;justify-content:center;margin-top:10px;text-decoration:none;text-align:center}
