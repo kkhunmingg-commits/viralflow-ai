@@ -5,12 +5,14 @@ import { sellableShowcase } from "@/features/tiktok-shop/catalog";
 import { factsFromTitle } from "@/features/tiktok-shop/items";
 import { createProductClip } from "@/features/product-links/service";
 import { scenesFor, type ClipLength, type ShotSeconds } from "@/features/product-links/script";
+import { daySeed, riskyKind, spreadKinds } from "./variety";
 
 /**
  * 9 Dec (Lucky): the one-button affiliate flow. "เริ่ม" ranks the products that pay the owner a commission (TikTok Shop
  * showcase, read by the extension) from the best down, and queues a clip for the best ones that have no clip yet.
  * Ranking is the live's "smart" ranking (real discount, repeat-purchase type, price, units sold, rating, balanced
  * commission), one product per shop.
+ * 11 Dec: supplements and skincare left out, at most a few products of one kind, and a small daily shift (variety.ts).
  */
 export const RANK_SIZE = 30;
 export const MAX_PER_RUN = 10;
@@ -35,7 +37,10 @@ export async function affiliateBoard(admin: SupabaseClient, owner: string, now =
   const passedAt = (p: { clip_id: string | null; product_id: string }) => (p.clip_id ? byClip.get(p.clip_id) : undefined) ?? byProduct.get(p.product_id);
   const resting = products.filter(p => passedAt(p)).map(p => ({ id: p.id, title: p.title, backAt: new Date(Date.parse(passedAt(p)!) + REST_DAYS * 86_400_000).toISOString() }))
     .sort((a, b) => a.backAt.localeCompare(b.backAt));
-  const picks = chooseBest(products.filter(p => !passedAt(p)), RANK_SIZE, "smart");
+  // 11 Dec (Lucky): no supplements or skincare (violation risk), varied kinds, a slightly different order each day.
+  const open = products.filter(p => !passedAt(p)), safe = open.filter(p => !riskyKind(p.title));
+  const picks = spreadKinds(chooseBest(safe.length >= RANK_SIZE ? safe : open, RANK_SIZE * 8, "smart", { seed: daySeed(now) }), RANK_SIZE)
+    .map(p => ({ ...p, reason: p.reason.replace(" · ของใช้ซื้อซ้ำ (เดาจากชื่อ)", "") }));
   const clipIds = picks.map(p => p.product.clip_id).filter((v): v is string => !!v);
   const clips = clipIds.length ? await admin.from("product_link_clips").select("id,status").eq("owner_id", owner).in("id", clipIds) : { data: [] };
   const status = new Map(((clips.data ?? []) as Array<{ id: string; status: string }>).map(c => [c.id, c.status]));
