@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.10.0";
+export const EXTENSION_VERSION = "1.11.0";
 export const EXTENSION_DIR = "chrome-extension";
 
 const SHOPEE = ["co.th", "com.my", "sg", "ph", "vn", "co.id", "com", "tw", "com.br"].flatMap(tld => [`https://shopee.${tld}/*`, `https://*.shopee.${tld}/*`]);
@@ -225,6 +225,9 @@ function background({ portal, start }) {
   async function ttPull(vfTab, urls) {
     if (ttRunning) return;
     ttRunning = true;
+    // 11 Dec: Chrome stops an idle service worker after ~30 s and its timers with it, which left the ViralFlow tab waiting
+    // for ever; an extension call every 20 s keeps it awake while a read runs.
+    const awake = setInterval(() => { chrome.runtime.getPlatformInfo().catch(() => {}); }, 20_000);
     try {
       for (let i = 0; i < urls.length; i++) {
         let tab = null;
@@ -241,7 +244,7 @@ function background({ portal, start }) {
         try { await chrome.tabs.sendMessage(vfTab, { type: "vf-tt-batch", items, done: i + 1, total: urls.length }); } catch { return; }
         await new Promise(r => setTimeout(r, 1500));
       }
-    } finally { ttRunning = false; }
+    } finally { ttRunning = false; clearInterval(awake); }
   }
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     const tabId = sender.tab && sender.tab.id;
@@ -451,7 +454,13 @@ function viralflowPage() {
       showcase.onclick = () => {
         showcase.disabled = true; total = 0;
         status("กำลังอ่านโชว์เคสของคุณใน LIVE Manager (แท็บเบื้องหลัง ประมาณ 3 นาที อย่าปิดแท็บนั้น)… ต้องล็อกอิน TikTok ใน Chrome นี้");
-        chrome.runtime.sendMessage({ type: "vf-tt-pull", urls: [showcase.dataset.url] });
+        // 11 Dec: a read already running, or a page left from before the extension updated itself, used to say nothing.
+        try {
+          chrome.runtime.sendMessage({ type: "vf-tt-pull", urls: [showcase.dataset.url] }, answer => {
+            if (chrome.runtime.lastError || !answer) { status("ส่วนขยายเพิ่งอัปเดต รีเฟรชหน้านี้แล้วกดอีกครั้ง"); showcase.disabled = false; return; }
+            if (answer.busy) status("กำลังอ่านโชว์เคสอยู่แล้วจากรอบก่อน เสร็จแล้วหน้าจะโหลดใหม่เอง");
+          });
+        } catch { status("ส่วนขยายเพิ่งอัปเดต รีเฟรชหน้านี้แล้วกดอีกครั้ง"); showcase.disabled = false; }
       };
     }
     (async () => {

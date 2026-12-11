@@ -131,7 +131,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
       <header className="aff-section-head"><div><p className="aff-kicker">ขั้นที่ 1 · ได้ค่าคอมทุกตัว</p>
         <h2 id="aff-rank-title">อันดับสินค้าน่าขาย</h2></div>
         <p className="aff-muted">จัดจากส่วนลดจริง ยอดขาย ราคาที่ขายง่าย รีวิว และค่าคอมที่สมดุล · ร้านละ 1 ตัว · ตัวที่คลิปผ่านแล้วพัก {REST_DAYS} วัน</p></header>
-      <RefreshButton lastPull={lastPull ? bangkokTime(lastPull) : null} />
+      <RefreshButton lastPull={lastPull ? bangkokTime(lastPull) : null} lastPullAt={lastPull} />
       {ranking.length ? <>
         <ol className="aff-grid">{top.map(r => <ProductCard key={r.product.id} r={r} />)}</ol>
         {rest.length > 0 && <details className="aff-more"><summary>ดูอันดับ {top.length + 1}–{ranking.length}</summary>
