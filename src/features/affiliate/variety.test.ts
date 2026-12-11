@@ -9,12 +9,14 @@ describe("Affiliate ranking variety", () => {
     expect(riskyKind("DR.NAME X Perfect Plant เซตดูแลสิวออร์แกนิค")).toBe("SKINCARE");
     expect(riskyKind("เซ็ตคู่ RAD True Radiance Angelic Skin + RAD 4D Air Cushion")).toBe("SKINCARE");
     expect(riskyKind("PURI AURA PRO 4D เครื่องนวดดูแลผิวหน้า")).toBe("SKINCARE");
+    expect(riskyKind("Parin Skin Glow อุปกรณ์ดูแลความงามบนใบหน้า")).toBe("SKINCARE");
     expect(riskyKind("คุชชั่นเสกผิว KAGE VELVET CLOUD CUSHION SPF50")).toBe("SKINCARE");
   });
   it("keeps everyday products, also a cream-coloured bag", () => {
     expect(riskyKind("YOOLE 5 in 1 High-Speed Air Styler ไดร์เป่าผม")).toBeNull();
     expect(riskyKind("MAPLE'S ผ้าปู รุ่นCooling Satin-Silk 990เส้น")).toBeNull();
     expect(riskyKind("กระเป๋าสะพาย สีครีม หนังนิ่ม")).toBeNull();
+    expect(riskyKind("ผ้าปูที่นอน ผิวสัมผัสนุ่มเย็น")).toBeNull();
     expect(riskyKind("AUTOBOT Scrubbot หุ่นยนต์ขัดห้องน้ำ")).toBeNull();
   });
   it("lets no kind fill the ranking", () => {
