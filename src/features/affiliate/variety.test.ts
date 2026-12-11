@@ -21,11 +21,11 @@ describe("Affiliate ranking variety", () => {
   });
   it("lets no kind fill the ranking", () => {
     const pick = (title: string) => ({ product: { title }, score: 1, reason: "" }) as unknown as BestPick;
-    const ranked = [...Array.from({ length: 8 }, (_, i) => pick(`คีย์บอร์ด รุ่น ${i}`)), pick("ผ้าปูที่นอน"), pick("รองเท้าผ้าใบ")];
-    const out = spreadKinds(ranked, 6);
+    const ranked = [...Array.from({ length: 8 }, (_, i) => pick(`คีย์บอร์ด รุ่น ${i}`)), pick("ผ้าปูที่นอน"), pick("รองเท้าผ้าใบ"), pick("ของเล่นเด็ก")];
+    const out = spreadKinds(ranked, MAX_PER_KIND + 3);
     expect(out.filter(p => kindOf(p.product.title) === "ไอที/เกม")).toHaveLength(MAX_PER_KIND);
     expect(out.map(p => p.product.title)).toContain("ผ้าปูที่นอน");
-    expect(spreadKinds(ranked, 10)).toHaveLength(10);
+    expect(spreadKinds(ranked, 11)).toHaveLength(11);
   });
   it("shifts by Bangkok day", () => {
     expect(daySeed(new Date("2026-12-11T18:00:00Z"))).toBe("2026-12-12");
