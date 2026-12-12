@@ -304,7 +304,8 @@ const HOOKS = ["เจอ{n}ตัวนี้มา ขอโชว์ให้
 const CTA_SHORT = "พิกัดอยู่ในเม้นเลย";
 const CTA_LONG = "ใครเล็งอยู่ ไปส่องพิกัดในเม้นได้เลย";
 /** TikTok Shop clips: the product is in the orange basket of the post (attached in the TikTok app), not a link in the comments. */
-const TIKTOK_CTA: Array<[string, string]> = [[CTA_LONG, "ใครเล็งอยู่ กดตะกร้าด้านล่างได้เลย"], [CTA_SHORT, "กดตะกร้าด้านล่างเลย"]];
+// 12 Dec (Lucky: close the sale at the end, relaxed): an easy invitation, not a hard push.
+const TIKTOK_CTA: Array<[string, string]> = [[CTA_LONG, "ใครสนใจ ลองไปดูในตะกร้าด้านล่างได้เลยนะ"], [CTA_SHORT, "ใครสนใจ ดูในตะกร้าด้านล่างได้เลยนะ"]];
 export const ctaFor = (platform: ProductPlatform, narration: string) =>
   platform === "TIKTOK" ? TIKTOK_CTA.reduce((text, [from, to]) => text.replace(from, to), narration) : narration;
 
@@ -355,6 +356,29 @@ export function narrationFor(role: ShotRole, name: string, facts: string[], seed
   }
 }
 
+/**
+ * 12 Dec (Lucky: "พูดสั้นไป ทำให้ไปขำท้ายคลิป"): a line too short for its take leaves seconds of silence that Meta AI
+ * fills with laughing. Lucky's own good clips talk from the first second to about 9.7 s of 10. Each line is filled to
+ * about 2.7 Thai syllables a second (roughly 100-125 characters for 10 s, 78-95 for 8 s) with the next facts not yet
+ * spoken, then easy-going filler, and always keeps its ending (the call to the basket) last.
+ */
+export const FILLERS = ["ส่วนตัวชอบตัวนี้เลยนะ", "ดูใกล้ ๆ ให้ชัด ๆ อีกทีนะ", "หน้าตาจริงก็ตามนี้เลย", "บอกต่อไว้ก่อน เผื่อใครหาอยู่", "ถือแล้วกำลังดี ไม่เทอะทะ", "อันนี้แหละที่อยากให้ดู", "เดี๋ยวให้ดูอีกมุมนะ", "เก็บไว้ใกล้ตัวหยิบง่ายดี", "ดูแล้วชอบเลยต้องมาบอกต่อ", "ลองดูกันก่อนได้เลย",
+  "งานดีกว่าที่คิดไว้เยอะเลย", "ใช้แล้วติดใจจริง ๆ นะ", "ดูตรงนี้ด้วยนะ ชอบมาก", "เป็นตัวที่หยิบใช้บ่อยสุดเลย", "ใครยังไม่รู้จัก ลองดูไว้ได้นะ",
+  "เดี๋ยวขอโชว์อีกนิดนึง", "รายละเอียดเล็ก ๆ แต่ชอบมาก", "ตัวจริงสวยกว่าในรูปอีก", "แอบชอบตรงนี้เป็นพิเศษ", "ใช้คู่กันทุกวันเลย"];
+export const lineTarget = (take: ShotSeconds) => take === 10 ? { min: 100, max: 125 } : { min: 78, max: 95 };
+export function fillLine(line: string, take: ShotSeconds, extras: string[], ending = "") {
+  const { min, max } = lineTarget(take);
+  let body = ending && line.endsWith(ending) ? line.slice(0, -ending.length).trim() : line.trim();
+  const tail = ending && line.endsWith(ending) ? ending : "";
+  const size = () => chars(tail ? `${body} ${tail}` : body);
+  for (const extra of extras) {
+    if (size() >= min) break;
+    if (!extra || body.includes(extra)) continue;
+    if (chars(`${body} ${extra}${tail ? ` ${tail}` : ""}`) <= max) body = `${body} ${extra}`;
+  }
+  return (tail ? `${body} ${tail}` : body).trim();
+}
+
 const MIDDLE_ROLES: ShotRole[] = ["HERO", "DETAIL", "IN_USE", "LIFESTYLE", "OVERVIEW"];
 const FALLBACK: Partial<Record<ShotRole, string>> = { HERO: "ตัวจริงหน้าตาแบบนี้เลย", DETAIL: "ดูรายละเอียดตรงนี้กันชัด ๆ", IN_USE: "มุมนี้ให้เห็นทรงกับขนาดชัด ๆ",
   LIFESTYLE: "ใช้จริงทุกวัน หยิบง่าย ใช้ง่าย", OVERVIEW: "อีกมุม ให้เห็นทรงเต็ม ๆ" };
@@ -403,8 +427,8 @@ export function metaShotPrompt(input: { title: string; style: SetStyle; role: Sh
   const parts = [
     `Real-looking vertical 9:16 video, 10 seconds, one continuous take, filmed on a phone like a genuine TikTok product review. The attached image is only a reference for the product (${shorten(input.title, 80)}): show that exact product with the same shape, colours, logo and printed text, never the photo itself or its background or text.`,
     talking
-      ? `SPEECH, THAI ONLY: the presenter talks to the camera in Thai (ภาษาไทย), lip-synced, natural ${voice} voice with a native Bangkok Thai accent, warm and casual like a friend. The presenter says exactly this Thai line and nothing else: "${input.narration}". Never English or any other language. Speech ends by second 8. No music.`
-      : `VOICE-OVER, THAI ONLY: a natural ${voice} Thai voice (ภาษาไทย, native Bangkok accent) says exactly this Thai line and nothing else: "${input.narration}". Never English or any other language.${person ? " The person's mouth stays closed." : ""} Speech ends by second 8. Soft room sound, no music.`,
+      ? `SPEECH, THAI ONLY: the presenter talks to the camera in Thai (ภาษาไทย), lip-synced, natural ${voice} voice with a native Bangkok Thai accent, warm and casual like a friend. The presenter says exactly this Thai line and nothing else: "${input.narration}". Never English or any other language. Speak at a relaxed, steady pace from the first second to about second 9.5, filling the whole clip: no long pause, no silence and no laughing at the end. No music.`
+      : `VOICE-OVER, THAI ONLY: a natural ${voice} Thai voice (ภาษาไทย, native Bangkok accent) says exactly this Thai line and nothing else: "${input.narration}". Never English or any other language.${person ? " The person's mouth stays closed." : ""} The voice talks at a relaxed, steady pace from the first second to about second 9.5: no long pause, no silence and no laughing at the end. Soft room sound, no music.`,
     ...(person ? [`PERSON: ${input.presenter}; a real person with natural skin and genuine expressions, not a model.`] : []),
     `PLACE: ${s.set}; ${s.props}. ${s.lighting}; ${s.palette}. A real, lived-in place, not a studio backdrop.`,
     `SHOT: ${shot.framing}. ${input.role === "LIFESTYLE" && input.pose ? `The presenter is ${input.pose}.` : person ? ACTIONS[shot.action].en.replace(/^a hand|^two hands|^one hand/i, "The presenter's hand") + "." : `${ACTIONS[shot.action].en}. Hands only, no face: natural hands, short clean nails.`} Camera: ${shot.camera}. Moving from the first frame${first ? "; the very first second grabs attention" : ""}.`,
@@ -438,12 +462,22 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   const presenter = presenterIndex === null ? undefined : PRESENTERS[presenterIndex], pose = pick(LIFESTYLE_POSES, seed >> 4);
   const trend = pickTrend(input.title, family, name, kept, seed);
   const moment = shoppingMoment(input.now ?? new Date());
+  const saidAlready = new Set<string>();
   const shots: ProductShot[] = roles.map((role, position) => {
     const middle = roles.length > 2 && MIDDLE_ROLES.includes(role);
     let line = narrationFor(role, name, kept, seed, family, roles.length, trend.spoken, middle ? slot++ : undefined, shotSeconds);
     // 10 Dec: the last take always says where to buy, also in plans that end on a fact (3 takes).
     if (position === roles.length - 1 && !/พิกัด/.test(line)) line = `${fitParts([line], (shotSeconds === 10 ? 80 : 64) - chars(CTA_SHORT) - 1)} ${CTA_SHORT}`;
-    const narration = ctaFor(input.platform, line);
+    // 12 Dec (Lucky: say the brand and model): the opening take names the product if its line does not already.
+    if (position === 0 && !line.includes(name)) line = `ตัวนี้คือ ${name} ${line}`;
+    const ending = position === roles.length - 1 ? ctaFor(input.platform, line.includes(CTA_LONG) ? CTA_LONG : CTA_SHORT) : "";
+    // Supplements never get their facts spoken (a benefit is a health claim); the easy-going fillers rotate so no take repeats another.
+    const facts = family === "HEALTH_SUPPLEMENT" ? [] : kept;
+    // The facts the later middle takes will speak are kept for them, so no take repeats the next one.
+    const laterFacts = kept.slice(slot, roles.filter(r => roles.length > 2 && MIDDLE_ROLES.includes(r)).length);
+    const fillers = FILLERS.map((_, i) => FILLERS[(i + position * 3 + seed) % FILLERS.length]);
+    const narration = fillLine(ctaFor(input.platform, line), shotSeconds, [...facts.filter(t => !laterFacts.includes(t)), ...fillers].filter(t => !saidAlready.has(t)), ending);
+    for (const t of [...facts, ...FILLERS]) if (narration.includes(t)) saidAlready.add(t);
     const spot = spots[position];
     const shot = ROLE_SHOT[role];
     // The watch family shows the product worn for the use-angle take; the face is never shown.

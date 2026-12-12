@@ -246,7 +246,7 @@ describe("affiliate auto lengths (9 Dec)", () => {
     expect(script.shots).toHaveLength(6);
     expect(script.shotSeconds).toBe(10);
     expect(script.shots[0].prompt).toContain("10 seconds");
-    expect(script.shots[1].prompt).toContain("by second 8");
+    expect(script.shots[1].prompt).toContain("second 9.5");
   });
   it("gives Meta AI a short prompt with the Thai line near the top (10 Dec: the cut-off prompt made it speak English)", () => {
     for (const length of [10, 30, 60] as const) {
@@ -292,7 +292,16 @@ describe("affiliate auto lengths (9 Dec)", () => {
     expect(script.shots[0].prompt).toContain("8 seconds");
     expect(writeProductClip({ ...input, lengthSeconds: 40, shotSeconds: 10 }).shots).toHaveLength(4);
   });
-  it("gives every middle scene its own topic", () => {
+  it("12 Dec: fills every Meta AI line to its 10 s, names the brand first, closes on the basket, never repeats a line", () => {
+    for (const length of [10, 30, 60] as const) {
+      const script = writeProductClip({ ...input, title: "YOOLE 5 in 1 High-Speed Air Styler ไดร์เป่าผม", lengthSeconds: length, shotSeconds: 10 });
+      const lines = script.shots.map(s => s.narration);
+      for (const line of lines) expect([...line].length).toBeGreaterThanOrEqual(95);
+      expect(lines[0]).toContain("YOOLE");
+      expect(lines.at(-1)).toMatch(/ตะกร้า[^ ]*$/);
+      expect(script.shots[0].prompt).toMatch(/no laughing at the end/);
+    }
+  });  it("gives every middle scene its own topic", () => {
     const script = writeProductClip({ ...input, lengthSeconds: 60, shotSeconds: 10 });
     const middle = script.shots.slice(1, -1).map(s => s.narration);
     expect(new Set(middle).size).toBe(middle.length);

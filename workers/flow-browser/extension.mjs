@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.5";
+export const EXTENSION_VERSION = "1.11.6";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -1669,11 +1669,11 @@ function metaPage() {
       if (clip.imageUrl) { step("กำลังใส่รูปสินค้า…"); await attachImage(clip.imageUrl); }
       // 12 Dec: the short plain prompt (no brand, no "real-looking", no speech) for Meta accounts that refuse the full one.
       // Lucky: the short one must still speak Thai: the Thai sales line from the full prompt goes in as it is.
-      // Lucky: no hard-sell ending ("กดตะกร้า...") in the short one; relaxed, like chatting with a friend, not an ad.
+      // Lucky: relaxed, like chatting with a friend, not an ad. 12 Dec: the same full Thai line (brand and model, a relaxed close to the basket on the last take) and talk until the end, or Meta fills the silence with laughing.
       // Lucky: the same presenter as the full prompt (an account's own presenter keeps the same face and clothes), the
       // same place, and hands only with a voice-over when the full prompt has no person.
       const full = String(clip.prompt || "");
-      const line = ((full.match(/Thai line[^"]*"([^"]{2,200})"/) || [])[1] || "").replace(/\s*(กด|จิ้ม)ตะกร้า.*$/, "").trim();
+      const line = ((full.match(/Thai line[^"]*"([^"]{2,240})"/) || [])[1] || "").trim();
       const person = ((full.match(/^PERSON: ([^;\n]{5,220})/m) || [])[1] || "").trim();
       const place = ((full.match(/^PLACE: ([^;.\n]{5,140})/m) || [])[1] || "").trim();
       const talking = /^SPEECH, THAI ONLY/m.test(full) || !/^VOICE-OVER/m.test(full) && !!person;
@@ -1682,8 +1682,8 @@ function metaPage() {
       const said = line ? `: "${line}"` : ".";
       const prompt = short
         ? (talking
-          ? `${start} of ${person || "a young Thai woman"}${where}, relaxed and natural, casually chatting to the camera like talking to a friend while holding ${clip.imageUrl ? "this" : "a"} product. Same person, face and clothes throughout. She speaks Thai, warm and casual${said}`
-          : `${start} of hands casually using ${clip.imageUrl ? "this" : "a"} product${where}, relaxed and natural, no face. A warm, casual Thai voice-over${said}`).slice(0, 700)
+          ? `${start} of ${person || "a young Thai woman"}${where}, relaxed and natural, casually chatting to the camera like talking to a friend while holding ${clip.imageUrl ? "this" : "a"} product. Same person, face and clothes throughout. She speaks Thai, warm and casual${said} She talks steadily from the first second to the very end, no pause and no laughing at the end.`
+          : `${start} of hands casually using ${clip.imageUrl ? "this" : "a"} product${where}, relaxed and natural, no face. A warm, casual Thai voice-over${said} The voice talks steadily from the first second to the very end, no silence at the end.`).slice(0, 900)
         : (clip.imageUrl ? "Animate this image into a vertical 9:16 video. " : "Create a vertical 9:16 video. ") + String(clip.prompt || "").replace(/\s+/g, " ").trim();
       step("กำลังใส่คำสั่ง…");
       const target = composer() || box;
