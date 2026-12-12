@@ -1669,12 +1669,21 @@ function metaPage() {
       if (clip.imageUrl) { step("กำลังใส่รูปสินค้า…"); await attachImage(clip.imageUrl); }
       // 12 Dec: the short plain prompt (no brand, no "real-looking", no speech) for Meta accounts that refuse the full one.
       // Lucky: the short one must still speak Thai: the Thai sales line from the full prompt goes in as it is.
-      // Lucky: no hard-sell ending ("กดตะกร้า...") in the short one, it should sound like sharing, not an ad.
-      const line = ((String(clip.prompt || "").match(/Thai line[^"]*"([^"]{2,200})"/) || [])[1] || "").replace(/\s*(กด|จิ้ม)ตะกร้า.*$/, "").trim();
-      // Lucky: relaxed, like chatting with a friend at home, not a hard sell.
-      const speech = line ? ` She says in Thai, warm and casual: "${line}"` : " She chats in Thai, warm and casual.";
+      // Lucky: no hard-sell ending ("กดตะกร้า...") in the short one; relaxed, like chatting with a friend, not an ad.
+      // Lucky: the same presenter as the full prompt (an account's own presenter keeps the same face and clothes), the
+      // same place, and hands only with a voice-over when the full prompt has no person.
+      const full = String(clip.prompt || "");
+      const line = ((full.match(/Thai line[^"]*"([^"]{2,200})"/) || [])[1] || "").replace(/\s*(กด|จิ้ม)ตะกร้า.*$/, "").trim();
+      const person = ((full.match(/^PERSON: ([^;\n]{5,220})/m) || [])[1] || "").trim();
+      const place = ((full.match(/^PLACE: ([^;.\n]{5,140})/m) || [])[1] || "").trim();
+      const talking = /^SPEECH, THAI ONLY/m.test(full) || !/^VOICE-OVER/m.test(full) && !!person;
+      const start = clip.imageUrl ? "Animate this image into a vertical 9:16 video" : "Create a vertical 9:16 video";
+      const where = place ? ` in ${place}` : " at home";
+      const said = line ? `: "${line}"` : ".";
       const prompt = short
-        ? (clip.imageUrl ? "Animate this image into a vertical 9:16 video of a young Thai woman at home, relaxed and natural, casually chatting to the camera like talking to a friend while holding this product." : "Create a vertical 9:16 video of a young Thai woman at home, relaxed and natural, casually chatting to the camera like talking to a friend while holding a product.") + speech
+        ? (talking
+          ? `${start} of ${person || "a young Thai woman"}${where}, relaxed and natural, casually chatting to the camera like talking to a friend while holding ${clip.imageUrl ? "this" : "a"} product. Same person, face and clothes throughout. She speaks Thai, warm and casual${said}`
+          : `${start} of hands casually using ${clip.imageUrl ? "this" : "a"} product${where}, relaxed and natural, no face. A warm, casual Thai voice-over${said}`).slice(0, 700)
         : (clip.imageUrl ? "Animate this image into a vertical 9:16 video. " : "Create a vertical 9:16 video. ") + String(clip.prompt || "").replace(/\s+/g, " ").trim();
       step("กำลังใส่คำสั่ง…");
       const target = composer() || box;
