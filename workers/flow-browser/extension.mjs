@@ -480,7 +480,7 @@ function viralflowPage() {
     }
     (async () => {
       for (let i = 0; i < 4; i++) {
-        const answer = await new Promise(done => chrome.runtime.sendMessage({ type: "vf-tt-hello" }, a => done(a || {})));
+        const answer = await new Promise(done => { try { chrome.runtime.sendMessage({ type: "vf-tt-hello" }, a => done(a || {})); } catch { done({}); } });
         if (answer.items) { const r = await save(answer.items); location.href = "/product-clips/affiliate?msg=" + encodeURIComponent(r.text); return; }
         await new Promise(r => setTimeout(r, 700));
       }
@@ -490,7 +490,7 @@ function viralflowPage() {
   const root = document.getElementById("vf-fetch");
   if (!root) return;
   const say = text => { const el = document.getElementById("vf-status"); if (el) el.textContent = text; };
-  const send = msg => new Promise(done => chrome.runtime.sendMessage(msg, answer => done(answer || {})));
+  const send = msg => new Promise(done => { try { chrome.runtime.sendMessage(msg, answer => done(answer || {})); } catch { done({}); } });
   const wait = ms => new Promise(done => setTimeout(done, ms));
   async function post(job, capture, error) {
     say("กำลังส่งข้อมูลสินค้าเข้า ViralFlow…");
