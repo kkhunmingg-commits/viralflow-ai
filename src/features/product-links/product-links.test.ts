@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseProductLink, sameMarketplace } from "./link";
 import { factCandidates, followLink, readProductPage } from "./source";
-import { screenFacts, shortProductName, writeProductClip } from "./script";
+import { screenFacts, shortProductName, speakableName, speechSeconds, speechSyllables, writeProductClip } from "./script";
 import { buildProductSubtitles } from "./subtitles";
 import { detailsFromBrowser } from "./browser-lookup";
 
@@ -292,14 +292,37 @@ describe("affiliate auto lengths (9 Dec)", () => {
     expect(script.shots[0].prompt).toContain("8 seconds");
     expect(writeProductClip({ ...input, lengthSeconds: 40, shotSeconds: 10 }).shots).toHaveLength(4);
   });
+  it("12 Dec: Lucky's clips talk ~4.6 syllables a second", () => {
+    expect(speechSyllables("ส่วนตัวชอบตัวนี้เลยนะ")).toBeCloseTo(7, 0);
+    expect(speechSyllables("ใครสนใจ ดูในตะกร้าด้านล่างได้เลยนะ")).toBeCloseTo(12, 0);
+    expect(speechSyllables("YOOLE 5 in 1 High-Speed Air")).toBeGreaterThanOrEqual(7);
+  });
   it("12 Dec: fills every Meta AI line to its 10 s, names the brand first, closes on the basket, never repeats a line", () => {
     for (const length of [10, 30, 60] as const) {
       const script = writeProductClip({ ...input, title: "YOOLE 5 in 1 High-Speed Air Styler ไดร์เป่าผม", lengthSeconds: length, shotSeconds: 10 });
       const lines = script.shots.map(s => s.narration);
-      for (const line of lines) expect([...line].length).toBeGreaterThanOrEqual(95);
+      for (const line of lines) { expect(speechSeconds(line)).toBeGreaterThanOrEqual(9.0); expect(speechSeconds(line)).toBeLessThanOrEqual(9.5); }
       expect(lines[0]).toContain("YOOLE");
       expect(lines.at(-1)).toMatch(/ตะกร้า[^ ]*$/);
       expect(script.shots[0].prompt).toMatch(/no laughing at the end/);
+    }
+  });  it("12 Dec: every product (real titles) fits 9.0-9.5 s per 10 s take and names a short brand and model", () => {
+    const titles = [
+      "[12.12 ดีลสุดพิเศษ]Cheerlux C26 1080P HD 900ANSI โปรเจคเตอร์ 16W HiFi 4K การถอดรหัส โฟกัสอัตโนมัติ Android 13 MONOMAX Whale OS Projector ประกัน 1 ปี",
+      "[รับประกัน 3 ปี] Tpartner Pro II กระเป๋าเดินทางฝาเปิดหน้า Front Open Carry On ใส่ Laptop 14 นิ้ว ซิปขยาย TSA Lock ล้อ Hinomoto 360° 18/20/24/29 นิ้ว",
+      "【CCC】Disney Power bank 20000mAh ลิขสิทธิ์แท้ รุ่นVP20-05PD PRO (XHD-G99) มีสายในตัว【รับประกัน 2 ปี】",
+      "Solomon โซฟาเบด ปรับนอนได้ รุ่น Lume นั่งเพลิน นอนสบาย ใช้งานได้หลายแบบ",
+      "คุชชั่นเสกผิว KAGE VELVET CLOUD CUSHION | ตลับจริงพร้อมสปาตูล่า SPF50 PA+++ บางเบา",
+      "หมอนหนุนเพื่อสุขภาพ เมมโมรี่โฟมแท้ นุ่มสบาย รองรับต้นคอ ✨🔥 ส่งฟรี",
+    ];
+    for (const title of titles) for (const length of [10, 30, 60] as const) for (const presenterIndex of [0, undefined]) {
+      const script = writeProductClip({ ...input, title, lengthSeconds: length, shotSeconds: 10, presenterIndex });
+      for (const shot of script.shots) {
+        expect(speechSeconds(shot.narration), `${title} ${length}: ${shot.narration}`).toBeGreaterThanOrEqual(9.0);
+        expect(speechSeconds(shot.narration), `${title} ${length}: ${shot.narration}`).toBeLessThanOrEqual(9.5);
+      }
+      expect(speechSeconds(speakableName(script.shortName))).toBeLessThanOrEqual(2.4);
+      expect(script.shots.at(-1)!.narration).toMatch(/ตะกร้า[^ ]*$/);
     }
   });  it("gives every middle scene its own topic", () => {
     const script = writeProductClip({ ...input, lengthSeconds: 60, shotSeconds: 10 });

@@ -358,25 +358,70 @@ export function narrationFor(role: ShotRole, name: string, facts: string[], seed
 
 /**
  * 12 Dec (Lucky: "พูดสั้นไป ทำให้ไปขำท้ายคลิป"): a line too short for its take leaves seconds of silence that Meta AI
- * fills with laughing. Lucky's own good clips talk from the first second to about 9.7 s of 10. Each line is filled to
- * about 2.7 Thai syllables a second (roughly 100-125 characters for 10 s, 78-95 for 8 s) with the next facts not yet
- * spoken, then easy-going filler, and always keeps its ending (the call to the basket) last.
+ * fills with laughing. Lucky's own good clips talk from the first second to about 9.7 s of 10. Each line is fitted to
+ * its take by the estimated speaking time below (speechSeconds), with the next facts not yet spoken, then easy-going
+ * filler, and always keeps its ending (the call to the basket) last.
  */
 export const FILLERS = ["ส่วนตัวชอบตัวนี้เลยนะ", "ดูใกล้ ๆ ให้ชัด ๆ อีกทีนะ", "หน้าตาจริงก็ตามนี้เลย", "บอกต่อไว้ก่อน เผื่อใครหาอยู่", "ถือแล้วกำลังดี ไม่เทอะทะ", "อันนี้แหละที่อยากให้ดู", "เดี๋ยวให้ดูอีกมุมนะ", "เก็บไว้ใกล้ตัวหยิบง่ายดี", "ดูแล้วชอบเลยต้องมาบอกต่อ", "ลองดูกันก่อนได้เลย",
   "งานดีกว่าที่คิดไว้เยอะเลย", "ใช้แล้วติดใจจริง ๆ นะ", "ดูตรงนี้ด้วยนะ ชอบมาก", "เป็นตัวที่หยิบใช้บ่อยสุดเลย", "ใครยังไม่รู้จัก ลองดูไว้ได้นะ",
-  "เดี๋ยวขอโชว์อีกนิดนึง", "รายละเอียดเล็ก ๆ แต่ชอบมาก", "ตัวจริงสวยกว่าในรูปอีก", "แอบชอบตรงนี้เป็นพิเศษ", "ใช้คู่กันทุกวันเลย"];
-export const lineTarget = (take: ShotSeconds) => take === 10 ? { min: 100, max: 125 } : { min: 78, max: 95 };
-export function fillLine(line: string, take: ShotSeconds, extras: string[], ending = "") {
-  const { min, max } = lineTarget(take);
-  let body = ending && line.endsWith(ending) ? line.slice(0, -ending.length).trim() : line.trim();
-  const tail = ending && line.endsWith(ending) ? ending : "";
-  const size = () => chars(tail ? `${body} ${tail}` : body);
-  for (const extra of extras) {
-    if (size() >= min) break;
-    if (!extra || body.includes(extra)) continue;
-    if (chars(`${body} ${extra}${tail ? ` ${tail}` : ""}`) <= max) body = `${body} ${extra}`;
+  "เดี๋ยวขอโชว์อีกนิดนึง", "รายละเอียดเล็ก ๆ แต่ชอบมาก", "ตัวจริงสวยกว่าในรูปอีก", "แอบชอบตรงนี้เป็นพิเศษ", "ใช้ทุกวันเลยตอนนี้",
+  "บอกเลยว่าคุ้มมาก", "ใครเห็นก็ถามว่าซื้อที่ไหน", "ดูดี ๆ นะ ตรงนี้แหละ", "ตอนแรกก็ไม่คิดว่าจะชอบขนาดนี้", "เพื่อนเห็นยังอยากได้เลย",
+  "ใช้ไปเรื่อย ๆ ยิ่งชอบ", "เป็นของที่หยิบบ่อยมาก", "ชอบความเรียบง่ายของมัน", "อยากให้ลองดูจริง ๆ", "ตัวนี้แหละที่พูดถึง"];
+/** Short easy words for the last fraction of a second, so a line can land inside its window. */
+const TOPUPS = ["ชอบมาก", "ดีเลย", "จริง ๆ นะ", "เลยนะ", "นะ"];
+
+/**
+ * 12 Dec (Lucky: "คำนวณให้พอดีกับ 10 วิ"): about how long a relaxed presenter takes to say a line. Measured on Lucky's
+ * three good Meta AI clips: 36-50 syllables in 9.0-9.7 s of speech, about 4.6 syllables a second, with a few short
+ * pauses. Thai syllables are counted from the base letters (consonants, leading vowels, ะ า ำ; tone marks and vowels
+ * written above or below are part of the same syllable), about 2.35 base letters to a syllable; ๆ repeats a word; an
+ * English word counts its vowel groups; a number is read in Thai (about 1.5 syllables a digit).
+ */
+export const SYLLABLES_PER_SECOND = 4.6;
+export function speechSyllables(text: string) {
+  let syllables = 0;
+  for (const word of text.normalize("NFC").split(/\s+/).filter(Boolean)) {
+    const thai = (word.match(/[ก-ะาำเ-ๆ]/g) ?? []).filter(c => c !== "ๆ").length;
+    syllables += thai / 2.35 + (word.match(/ๆ/g)?.length ?? 0) * 1.5;
+    for (const latin of word.match(/[a-z]+/gi) ?? []) syllables += Math.max(1, latin.toLowerCase().replace(/e$/, "").match(/[aeiouy]+/g)?.length ?? 1);
+    for (const digits of word.match(/\d+/g) ?? []) syllables += digits.length * 1.5;
   }
-  return (tail ? `${body} ${tail}` : body).trim();
+  return syllables;
+}
+export const speechSeconds = (text: string) =>
+  speechSyllables(text) / SYLLABLES_PER_SECOND + Math.max(0, text.trim().split(/\s+(?!ๆ)/).length - 1) * 0.06;
+/** The brand and model as spoken: whole words from the start of the short name while they fit about 2.4 s. */
+export function speakableName(name: string, seconds = 2.4) {
+  const words = name.replace(/[^\p{L}\p{M}\p{N}\s.+-]/gu, " ").split(/\s+/).filter(Boolean);
+  let out = words[0] ?? name;
+  while (speechSeconds(out) > seconds && [...out].length > 4) out = [...out].slice(0, -1).join("");
+  for (const w of words.slice(1)) { if (speechSeconds(`${out} ${w}`) > seconds) break; out = `${out} ${w}`; }
+  return out.trim() || name;
+}
+/** A 10 s Meta AI take talks for 9.0-9.5 s (Lucky's clips end speech at 9.2-9.8 s); Google Flow's 8 s takes finish by second 6. */
+export const lineTarget = (take: ShotSeconds) => take === 10 ? { min: 9.0, max: 9.5 } : { min: 5.3, max: 6.0 };
+/**
+ * Fits a line to its take: too long, the phrases after the protected start (the brand and model) are dropped from the
+ * end; too short, the extras (unspoken facts, then easy-going lines, then short top-ups) are added. The ending (the
+ * relaxed call to the basket) always stays last.
+ */
+export function fillLine(line: string, take: ShotSeconds, extras: string[], ending = "", keep = "") {
+  const { min, max } = lineTarget(take);
+  const tail = ending && line.endsWith(ending) ? ending : "";
+  let body = (tail ? line.slice(0, -tail.length) : line).trim();
+  const head = keep && body.startsWith(keep) ? keep : "";
+  let parts = body.slice(head.length).trim().split(/\s+(?!ๆ)/).filter(Boolean);
+  const join = (p: string[]) => [head, ...p, tail].filter(Boolean).join(" ");
+  while (parts.length > 1 && speechSeconds(join(parts)) > max) parts = parts.slice(0, -1);
+  body = join(parts);
+  for (const extra of [...extras, ...TOPUPS]) {
+    if (speechSeconds(body) >= min) break;
+    // A short top-up ("นะ") may already sit inside a word; only the same whole phrase twice is skipped.
+    if (!extra || parts.includes(extra) || (!TOPUPS.includes(extra) && body.includes(extra))) continue;
+    const next = [head, ...parts, extra, tail].filter(Boolean).join(" ");
+    if (speechSeconds(next) <= max) { parts = [...parts, extra]; body = next; }
+  }
+  return body.trim();
 }
 
 const MIDDLE_ROLES: ShotRole[] = ["HERO", "DETAIL", "IN_USE", "LIFESTYLE", "OVERVIEW"];
@@ -448,6 +493,8 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   // Beauty, supplements, food, baby and pet names often carry an effect claim ("หน้าใส"): it is not spoken.
   const name = EFFECT_FAMILIES.includes(family)
     ? shorten(mainProductTitle(input.title).split(" ").filter(w => !EFFECT.test(w)).join(" "), 34) || shortProductName(input.title) : shortProductName(mainProductTitle(input.title));
+  // 12 Dec (Lucky: every product must fit its 10 s): the spoken name is the brand and model, at most about 2.4 s.
+  const said = speakableName(name);
   const { kept, dropped } = screenFacts(input.facts, family);
   // Supplements stay hands only; every other family gets the presenter plan, and one variant in four keeps the
   // hands-only look so a product's remakes do not all look alike.
@@ -460,23 +507,24 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   let slot = 0;
   const presenterIndex = handsOnly ? null : ownPresenter ?? ((((seed >> 2) % PRESENTERS.length) + PRESENTERS.length) % PRESENTERS.length);
   const presenter = presenterIndex === null ? undefined : PRESENTERS[presenterIndex], pose = pick(LIFESTYLE_POSES, seed >> 4);
-  const trend = pickTrend(input.title, family, name, kept, seed);
+  const trend = pickTrend(input.title, family, said, kept, seed);
   const moment = shoppingMoment(input.now ?? new Date());
   const saidAlready = new Set<string>();
   const shots: ProductShot[] = roles.map((role, position) => {
     const middle = roles.length > 2 && MIDDLE_ROLES.includes(role);
-    let line = narrationFor(role, name, kept, seed, family, roles.length, trend.spoken, middle ? slot++ : undefined, shotSeconds);
+    let line = narrationFor(role, said, kept, seed, family, roles.length, trend.spoken, middle ? slot++ : undefined, shotSeconds);
     // 10 Dec: the last take always says where to buy, also in plans that end on a fact (3 takes).
     if (position === roles.length - 1 && !/พิกัด/.test(line)) line = `${fitParts([line], (shotSeconds === 10 ? 80 : 64) - chars(CTA_SHORT) - 1)} ${CTA_SHORT}`;
     // 12 Dec (Lucky: say the brand and model): the opening take names the product if its line does not already.
-    if (position === 0 && !line.includes(name)) line = `ตัวนี้คือ ${name} ${line}`;
+    if (position === 0 && !line.includes(said)) line = `ตัวนี้คือ ${said} ${line}`;
+    const keep = position === 0 && line.includes(said) ? line.slice(0, line.indexOf(said) + said.length) : "";
     const ending = position === roles.length - 1 ? ctaFor(input.platform, line.includes(CTA_LONG) ? CTA_LONG : CTA_SHORT) : "";
     // Supplements never get their facts spoken (a benefit is a health claim); the easy-going fillers rotate so no take repeats another.
     const facts = family === "HEALTH_SUPPLEMENT" ? [] : kept;
     // The facts the later middle takes will speak are kept for them, so no take repeats the next one.
     const laterFacts = kept.slice(slot, roles.filter(r => roles.length > 2 && MIDDLE_ROLES.includes(r)).length);
     const fillers = FILLERS.map((_, i) => FILLERS[(i + position * 3 + seed) % FILLERS.length]);
-    const narration = fillLine(ctaFor(input.platform, line), shotSeconds, [...facts.filter(t => !laterFacts.includes(t)), ...fillers].filter(t => !saidAlready.has(t)), ending);
+    const narration = fillLine(ctaFor(input.platform, line), shotSeconds, [...[...facts.filter(t => !laterFacts.includes(t)), ...fillers].filter(t => !saidAlready.has(t)), ...fillers], ending, keep);
     for (const t of [...facts, ...FILLERS]) if (narration.includes(t)) saidAlready.add(t);
     const spot = spots[position];
     const shot = ROLE_SHOT[role];
