@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.7";
+export const EXTENSION_VERSION = "1.11.6";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -100,17 +100,12 @@ function background({ portal, start }) {
       }
       if (/^META_(LOGIN|NO_VIDEO)/.test(String(result.error))) await store.remove("metaReady");
     }
-    await metaRest();
-    setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), 20000);
-  }
-  /**
-   * 12 Dec: clips go to Meta AI one at a time with a rest of 1-2 minutes between them, never back to back. The time is
-   * kept in storage, so it holds when Chrome puts this worker to sleep; the 2-minute "vf-post" alarm takes the next clip.
-   * (The rest used to be set on failures only: a clip that finished fine let the next one start 6 seconds later.)
-   */
-  async function metaRest() {
+    if (result.ok) await store.remove("metaBusyStreak");
+    // 12 Dec: clips go to Meta AI one at a time with a rest of 1-2 minutes between them, never back to back.
     const rest = Date.now() + (60 + Math.floor(Math.random() * 60)) * 1000;
     if (!((await get("metaPauseUntil")) > rest)) await store.set({ metaPauseUntil: rest });
+    setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), result.ok ? 3000 : 20000);
+    if (result.ok) setTimeout(poll, 6000);
   }
   async function metaCheck() {
     const job = await get("metaJob");
@@ -151,9 +146,8 @@ function background({ portal, start }) {
       await metaCall({ action: "complete", clipId: job.clip.id, sha256, width: Math.round(msg.width), height: Math.round(msg.height), durationSeconds: Number(msg.duration) || 0 });
       if (!(await get("metaReady"))) { await metaCall({ action: "login", state: "READY" }).catch(() => {}); await store.set({ metaReady: true }); }
       await store.remove("metaJob");
-      await store.remove("metaBusyStreak");
-      await metaRest();
       setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), 3000);
+      setTimeout(poll, 6000);
       return { ok: true };
     } catch (error) {
       // The server already marked the clip (wrong shape, duplicate…) or the upload failed: say so on the clip.
