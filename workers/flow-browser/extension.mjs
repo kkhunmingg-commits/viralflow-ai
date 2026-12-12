@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.1";
+export const EXTENSION_VERSION = "1.11.2";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -83,8 +83,18 @@ function background({ portal, start }) {
       await metaCall({ action: "fail", clipId: job.clip.id, reason: String(result.error || "META_UI").slice(0, 280), notStarted: !!result.notStarted }).catch(() => {});
       // Meta AI asked to wait: take no clip for 30 minutes.
       if (/^META_LIMIT/.test(String(result.error))) await store.set({ metaPauseUntil: Date.now() + 30 * 60_000 });
+      // 12 Dec: "Something went wrong" right after sending (a new Meta account given 5 clips in a row): rest 5, then 15,
+      // then 30 minutes before the next clip; the clip itself goes back to the queue once, then stops (failClip).
+      if (/^META_BUSY/.test(String(result.error))) {
+        const streak = ((await get("metaBusyStreak")) || 0) + 1;
+        await store.set({ metaBusyStreak: streak, metaPauseUntil: Date.now() + [5, 15, 30][Math.min(streak, 3) - 1] * 60_000 });
+      }
       if (/^META_(LOGIN|NO_VIDEO)/.test(String(result.error))) await store.remove("metaReady");
     }
+    if (result.ok) await store.remove("metaBusyStreak");
+    // 12 Dec: clips go to Meta AI one at a time with a rest of 1-2 minutes between them, never back to back.
+    const rest = Date.now() + (60 + Math.floor(Math.random() * 60)) * 1000;
+    if (!((await get("metaPauseUntil")) > rest)) await store.set({ metaPauseUntil: rest });
     setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), result.ok ? 3000 : 20000);
     if (result.ok) setTimeout(poll, 6000);
   }
@@ -1511,6 +1521,7 @@ function metaPage() {
   // What Meta AI says when it will not make the video (English or Thai).
   const NO_VIDEO = /(can.?t|cannot|unable to) (create|generate|make) videos?( yet| right now)?|video (creation|generation) (isn.?t|is not) available|ยังสร้างวิดีโอไม่ได้|ไม่สามารถสร้างวิดีโอ/;
   const LIMIT = /(reached|hit) (your|the) (daily |video )?limit|try again (later|tomorrow)|too many requests|ถึงขีดจำกัด|ลองใหม่ภายหลัง/;
+  const BUSY = /something went wrong|please try again|เกิดข้อผิดพลาดบางอย่าง/i;
   const REFUSED = /(can.?t|cannot|won.?t) (help with|generate|create) (that|this)|against our (policies|guidelines)|ไม่สามารถช่วย|ขัดต่อนโยบาย/;
 
   function showOverlay(clip) {
@@ -1645,7 +1656,7 @@ function metaPage() {
       await typeVerified(target, prompt.slice(0, 2000));
       await until(() => boxText(target).length > 10, 10_000, "META_PROMPT_BOX", true);
       const known = new Set(all("video").map(srcOf).filter(Boolean)), before = pageText();
-      const counts = { no: count(NO_VIDEO, before), limit: count(LIMIT, before), refused: count(REFUSED, before) };
+      const counts = { no: count(NO_VIDEO, before), limit: count(LIMIT, before), refused: count(REFUSED, before), busy: count(BUSY, before) };
       await wait(800);
       const go = sendButton();
       if (go) click(go);
@@ -1656,6 +1667,7 @@ function metaPage() {
         const text = pageText();
         if (count(NO_VIDEO, text) > counts.no) fail("META_NO_VIDEO", true);
         if (count(LIMIT, text) > counts.limit) fail("META_LIMIT", true);
+        if (count(BUSY, text) > counts.busy && !newVideos(known).length) fail("META_BUSY", true);
         if (count(REFUSED, text) > counts.refused && Date.now() - started > 8000 && !newVideos(known).length) fail("META_REFUSED");
         const fresh = newVideos(known);
         return fresh.length ? fresh : null;
