@@ -50,4 +50,7 @@ test("ships scripts that parse and carry the ViralFlow origin", () => {
   assert.match(files["meta.js"], /vf-meta-task/);
   assert.doesNotMatch(files["meta.js"], /document\.cookie|localStorage|password/i);
   assert.ok(files["background.js"].includes('"?meta=1"'));
+  // 12 Dec: a clip that finished fine also rests 1-2 minutes before the next (it used to start 6 seconds later).
+  const done = files["background.js"].split('action: "complete"')[1].split('return { ok: true }')[0];
+  assert.ok(done.includes("await metaRest()") && !done.includes("setTimeout(poll"));
 });
