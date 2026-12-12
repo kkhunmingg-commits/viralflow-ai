@@ -410,16 +410,20 @@ export function fillLine(line: string, take: ShotSeconds, extras: string[], endi
   const tail = ending && line.endsWith(ending) ? ending : "";
   let body = (tail ? line.slice(0, -tail.length) : line).trim();
   const head = keep && body.startsWith(keep) ? keep : "";
-  let parts = body.slice(head.length).trim().split(/\s+(?!ๆ)/).filter(Boolean);
+  // 12 Dec (Lucky): no phrase is said twice in one take, also not one that is already part of the product name.
+  const split = (text: string) => text.trim().split(/\s+(?!ๆ)/).filter(Boolean);
+  const said = new Set(split(head));
+  let parts = split(body.slice(head.length)).filter(p => !said.has(p) && (said.add(p), true));
   const join = (p: string[]) => [head, ...p, tail].filter(Boolean).join(" ");
   while (parts.length > 1 && speechSeconds(join(parts)) > max) parts = parts.slice(0, -1);
   body = join(parts);
+  const spoken = () => new Set([...split(head), ...parts, ...split(tail)]);
   for (const extra of [...extras, ...TOPUPS]) {
     if (speechSeconds(body) >= min) break;
     // A short top-up ("นะ") may already sit inside a word; only the same whole phrase twice is skipped.
-    if (!extra || parts.includes(extra) || (!TOPUPS.includes(extra) && body.includes(extra))) continue;
+    if (!extra || split(extra).some(p => spoken().has(p)) || (!TOPUPS.includes(extra) && body.includes(extra))) continue;
     const next = [head, ...parts, extra, tail].filter(Boolean).join(" ");
-    if (speechSeconds(next) <= max) { parts = [...parts, extra]; body = next; }
+    if (speechSeconds(next) <= max) { parts = [...parts, ...split(extra)]; body = next; }
   }
   return body.trim();
 }

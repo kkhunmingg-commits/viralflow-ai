@@ -318,12 +318,18 @@ describe("affiliate auto lengths (9 Dec)", () => {
     for (const title of titles) for (const length of [10, 30, 60] as const) for (const presenterIndex of [0, undefined]) {
       const script = writeProductClip({ ...input, title, lengthSeconds: length, shotSeconds: 10, presenterIndex });
       for (const shot of script.shots) {
+        const phrases = shot.narration.split(/\s+(?!ๆ)/);
+        expect(new Set(phrases).size, `repeats in: ${shot.narration}`).toBe(phrases.length);
         expect(speechSeconds(shot.narration), `${title} ${length}: ${shot.narration}`).toBeGreaterThanOrEqual(9.0);
         expect(speechSeconds(shot.narration), `${title} ${length}: ${shot.narration}`).toBeLessThanOrEqual(9.5);
       }
       expect(speechSeconds(speakableName(script.shortName))).toBeLessThanOrEqual(2.4);
       expect(script.shots.at(-1)!.narration).toMatch(/ตะกร้า[^ ]*$/);
     }
+    // A fact that is also part of the name is not said again.
+    const sofa = writeProductClip({ ...input, title: titles[3], facts: ["ปรับนอนได้", "ใช้งานได้หลายแบบ"], lengthSeconds: 10, shotSeconds: 10, presenterIndex: 0 });
+    expect(sofa.shots[0].narration.split("ปรับนอนได้").length - 1).toBeLessThanOrEqual(1);
+    expect(speechSeconds(sofa.shots[0].narration)).toBeGreaterThanOrEqual(9.0);
   });  it("gives every middle scene its own topic", () => {
     const script = writeProductClip({ ...input, lengthSeconds: 60, shotSeconds: 10 });
     const middle = script.shots.slice(1, -1).map(s => s.narration);
