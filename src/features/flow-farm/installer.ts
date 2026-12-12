@@ -23,14 +23,25 @@ export function buildInstaller(input: { portal: string; token: string; script: s
   const script = input.script.replace(/\r?\n/g, "\r\n")
     .replace("__PORTAL__", literal(input.portal)).replace("__TOKEN__", literal(input.token))
     .replace("__VERSION__", INSTALLER_VERSION).replace("__FILES__", () => files);
+  // 12 Dec: on a new PC the window showed red text and closed at once, so nobody could read why. Any error that the
+  // script itself does not catch is now written to %TEMP%\ViralFlow-setup-error.txt (with PowerShell's language mode,
+  // since a locked-down PowerShell refuses .NET calls), and the window stays open until a key is pressed.
   const header = [
     "@echo off",
+    "chcp 65001 >nul",
     "title ViralFlow",
     "echo Installing ViralFlow clip maker. Please wait 2-5 minutes...",
     'set "VF_SELF=%~f0"',
     // The marker is split in the command so only the real one below is found.
-    `powershell -NoProfile -ExecutionPolicy Bypass -Command "$t=[IO.File]::ReadAllText($env:VF_SELF,[Text.Encoding]::UTF8); iex $t.Substring($t.IndexOf('${MARKER.slice(0, 4)}'+'${MARKER.slice(4)}')+${MARKER.length})"`,
-    "exit /b %errorlevel%",
+    `powershell -NoProfile -ExecutionPolicy Bypass -Command "$e=Join-Path $env:TEMP 'ViralFlow-setup-error.txt'; try { $t=Get-Content -LiteralPath $env:VF_SELF -Raw -Encoding UTF8; iex $t.Substring($t.IndexOf('${MARKER.slice(0, 4)}'+'${MARKER.slice(4)}')+${MARKER.length}) } catch { $m=($_ | Out-String)+'LanguageMode: '+$ExecutionContext.SessionState.LanguageMode; Set-Content -LiteralPath $e -Value $m -Encoding UTF8; Write-Host $m -ForegroundColor Red; exit 1 }"`,
+    "if errorlevel 1 goto failed",
+    "exit /b 0",
+    ":failed",
+    "echo.",
+    "echo Setup did not finish. Details were saved to %TEMP%\\ViralFlow-setup-error.txt",
+    "echo Please take a photo of this window and send it to ViralFlow support.",
+    "pause",
+    "exit /b 1",
     MARKER,
   ].join("\r\n");
   return `${header}\r\n${script}`;

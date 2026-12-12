@@ -214,6 +214,8 @@ Start-Process cmd.exe -ArgumentList ('/c timeout /t 2 /nobreak >nul & rmdir /s /
   exit 0
 } catch {
   Say ('ติดตั้งไม่สำเร็จ: ' + $_.Exception.Message)
+  Write-Host ('ติดตั้งไม่สำเร็จ: ' + $_.Exception.Message) -ForegroundColor Red
+  try { Set-Content -LiteralPath (Join-Path $env:TEMP 'ViralFlow-setup-error.txt') -Value ($_ | Out-String) -Encoding UTF8 } catch {}
   Box ("ติดตั้งไม่สำเร็จ`n`n" + $_.Exception.Message + "`n`nบันทึก: $setupLog`n$log`nดับเบิลคลิกไฟล์ติดตั้งอีกครั้งได้ ขั้นที่เสร็จแล้วจะข้ามไป") 'Error'
   exit 1
 }
