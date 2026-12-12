@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseProductLink, sameMarketplace } from "./link";
 import { factCandidates, followLink, readProductPage } from "./source";
-import { productSize, screenFacts, shortProductName, speakableName, speechSeconds, speechSyllables, writeProductClip } from "./script";
+import { productSize, screenFacts, sizeToSay, shortProductName, speakableName, speechSeconds, speechSyllables, writeProductClip } from "./script";
 import { buildProductSubtitles } from "./subtitles";
 import { detailsFromBrowser } from "./browser-lookup";
 
@@ -350,6 +350,26 @@ describe("affiliate auto lengths (9 Dec)", () => {
         expect(script.shots[0].narration).not.toMatch(/ถือ|หยิบ/);
       }
     }
+  });  it("12 Dec (TikTok rules): a large product says its rough size from real numbers only, never a guess", () => {
+    expect(sizeToSay("Thames รุ่น BEDDY Sofa Bed โซฟาเบด โซฟาปรับนอนได้ แถมฟรี! หมอน2ใบ")).toBe("ขนาดดูในรายละเอียดสินค้าได้เลย");
+    expect(sizeToSay("Tpartner Pro II กระเป๋าเดินทาง ใส่ Laptop 14 นิ้ว ซิปขยาย TSA Lock ล้อ Hinomoto 360° 18/20/24/29 นิ้ว")).toBe("มีขนาด 18 ถึง 29 นิ้ว");
+    expect(sizeToSay("โซฟา 3 ที่นั่ง ขนาด 180x80x75 ซม.")).toBe("ขนาดประมาณ 180 คูณ 80 คูณ 75 เซนติเมตร");
+    expect(sizeToSay("ที่นอนยางพารา 5 ฟุต")).toBe("ขนาด 5 ฟุต");
+    expect(sizeToSay("Xiaomi Smart TV A 55 นิ้ว 4K")).toBe("ขนาด 55 นิ้ว");
+    expect(sizeToSay("เครื่องฟอกอากาศ PM2.5 เหมาะสำหรับพื้นที่ไม่เกิน 67 ตร.ม.")).toBe("ขนาดดูในรายละเอียดสินค้าได้เลย");
+    const titles = ["Thames รุ่น BEDDY Sofa Bed โซฟาเบด โซฟาปรับนอนได้ แถมฟรี! หมอน2ใบ เหมาะกับคนที่มีพื้นที่จำกัด",
+      "Solomon โซฟาเบด ปรับนอนได้ รุ่น Lume นั่งเพลิน นอนสบาย ใช้งานได้หลายแบบ",
+      "[รับประกัน 3 ปี] Tpartner Pro II กระเป๋าเดินทางฝาเปิดหน้า Front Open Carry On ใส่ Laptop 14 นิ้ว ซิปขยาย TSA Lock ล้อ Hinomoto 360° 18/20/24/29 นิ้ว",
+      "เครื่องสั่นสลายไขมัน Vibration Plate เครื่องออกกำลังกาย แบบยืน", "Xiaomi Smart TV A 55 นิ้ว 4K Google TV"];
+    for (const title of titles) for (const length of [10, 30] as const) {
+      const script = writeProductClip({ ...input, title, facts: [], lengthSeconds: length, shotSeconds: 10, presenterIndex: 0 });
+      expect(script.shots[0].narration, title).toMatch(/ขนาด|55 นิ้ว/);
+      for (const shot of script.shots) expect(speechSeconds(shot.narration), shot.narration).toBeGreaterThanOrEqual(9.0);
+      for (const shot of script.shots) expect(speechSeconds(shot.narration), shot.narration).toBeLessThanOrEqual(9.5);
+      expect(script.shots.at(-1)!.narration).toMatch(/ตะกร้า[^ ]*$/);
+    }
+    // A backpack is not large and never calls the laptop it holds its size.
+    expect(writeProductClip({ ...input, title: "SAMSONITE รุ่น BLAKCE ECO กระเป๋าเป้สะพายหลัง ใส่แล็ปท้อป 15.6 นิ้ว", facts: [], lengthSeconds: 10, shotSeconds: 10 }).shots[0].narration).not.toMatch(/ขนาด 15/);
   });  it("gives every middle scene its own topic", () => {
     const script = writeProductClip({ ...input, lengthSeconds: 60, shotSeconds: 10 });
     const middle = script.shots.slice(1, -1).map(s => s.narration);

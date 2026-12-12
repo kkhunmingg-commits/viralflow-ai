@@ -479,6 +479,30 @@ export type ProductSize = "SMALL" | "MEDIUM" | "LARGE";
 const LARGE_ITEM = /ทีวี|โทรทัศน์|\btv\b|smart\s*tv|มอนิเตอร์|monitor|ตู้เย็น|เครื่องซักผ้า|เครื่องอบผ้า|โซฟา|sofa|เตียง|ที่นอน|mattress|ฟูก|โต๊ะ|\bdesk\b|เก้าอี้|chair|ตู้|ชั้นวาง|shelf|ลู่วิ่ง|treadmill|จักรยาน|bicycle|\bbike\b|เครื่องสั่น|vibration|เครื่องออกกำลัง|แอร์|เครื่องปรับอากาศ|พัดลมตั้งพื้น|พัดลมไอเย็น|เครื่องฟอกอากาศ|air\s*purifier|หุ่นยนต์|robot|กระเป๋าเดินทาง|luggage|suitcase|carry\s*on|เครื่องชั่งน้ำหนัก|body\s*scale|รถเข็น|stroller|ราวตากผ้า|บันได|ladder|\b(3[2-9]|[4-9]\d)\s*(นิ้ว|inch|")/i;
 const SMALL_ITEM = /ลิป|lip|หวี|\bcomb\b|แปรง|brush|หูฟัง|earbud|earphone|power\s*bank|พาวเวอร์แบงค์|ครีม|cream|เซรั่ม|serum|คุชชั่น|cushion|มาสคาร่า|mascara|น้ำหอม|perfume|นาฬิกา|watch|แหวน|\bring\b|สร้อย|ต่างหู|เคสโทรศัพท์|phone\s*case|สายชาร์จ|cable|ปากกา|\bpen\b|ไฟฉาย|พวงกุญแจ|แว่น|glasses|สบู่|soap|ขวด|bottle|มือถือ|smartphone|เมาส์|mouse/i;
 export const productSize = (title: string): ProductSize => LARGE_ITEM.test(title) ? "LARGE" : SMALL_ITEM.test(title) ? "SMALL" : "MEDIUM";
+/**
+ * 12 Dec (Lucky: TikTok rules, furniture and other large products say their rough size so the clip is not misleading).
+ * Only a number the product name or its facts really give: W×D(×H) with a unit, inch sizes (a list of sizes is said as
+ * a range), feet, metres. A number for something it holds ("ใส่แล็ปท็อป 14 นิ้ว") is not its size. No number: the
+ * line sends people to the product details instead of guessing.
+ */
+const UNIT_TH: Record<string, string> = { "ซม": "เซนติเมตร", "cm": "เซนติเมตร", "เซน": "เซนติเมตร", "เซนติเมตร": "เซนติเมตร", "ม": "เมตร", "m": "เมตร", "เมตร": "เมตร" };
+export function sizeToSay(title: string, facts: string[] = []) {
+  const text = [title, ...facts].join(" ").normalize("NFC");
+  const dims = text.match(/(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)(?:\s*[x×*]\s*(\d+(?:\.\d+)?))?\s*(เซนติเมตร|ซม|cm|เซน|เมตร|ม(?=\.)|m(?![a-z]))/i);
+  if (dims) return `ขนาดประมาณ ${[dims[1], dims[2], dims[3]].filter(Boolean).join(" คูณ ")} ${UNIT_TH[dims[4].toLowerCase()] ?? dims[4]}`;
+  const list = text.match(/(\d+(?:\/\d+)+)\s*(?:นิ้ว|inch)/i);
+  if (list) { const n = list[1].split("/"); return `มีขนาด ${n[0]} ถึง ${n[n.length - 1]} นิ้ว`; }
+  for (const m of text.matchAll(/(\d+(?:\.\d+)?)\s*(?:นิ้ว|inch|")/gi)) {
+    if (/ใส่|laptop|แล็ปท็อป|แล็ปท้อป|โน้ตบุ๊ก|notebook/i.test(text.slice(Math.max(0, m.index! - 14), m.index))) continue;
+    return `ขนาด ${m[1]} นิ้ว`;
+  }
+  const feet = text.match(/(\d+(?:\.\d+)?)\s*ฟุต/);
+  if (feet) return `ขนาด ${feet[1]} ฟุต`;
+  const metres = text.match(/(\d+(?:\.\d+)?)\s*(?:เมตร|ม\.(?!\S*ม))/);
+  if (metres) return `ขนาดประมาณ ${metres[1]} เมตร`;
+  return "ขนาดดูในรายละเอียดสินค้าได้เลย";
+}
+
 /** The first line after the opening, so a long prompt never loses it. The short Meta AI prompt reads its first word. */
 export function sizeLine(size: ProductSize, person: boolean) {
   if (size === "LARGE") return `SIZE: LARGE. The product is shown at real-life scale${person ? " next to the presenter" : ""}, standing where it belongs (on the floor or its stand); ${person ? "the presenter does not hold or lift it, only points at it and touches it" : "nobody holds or lifts it"}. Never shrink it.`;
@@ -525,6 +549,7 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
     ? shorten(mainProductTitle(input.title).split(" ").filter(w => !EFFECT.test(w)).join(" "), 34) || shortProductName(input.title) : shortProductName(mainProductTitle(input.title));
   // 12 Dec (Lucky: every product must fit its 10 s): the spoken name is the brand and model, at most about 2.4 s.
   const said = speakableName(name);
+  const spokenSize = productSize(input.title) === "LARGE" ? sizeToSay(input.title, input.facts) : "";
   const { kept, dropped } = screenFacts(input.facts, family);
   // Supplements stay hands only; every other family gets the presenter plan, and one variant in four keeps the
   // hands-only look so a product's remakes do not all look alike.
@@ -547,7 +572,10 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
     if (position === roles.length - 1 && !/พิกัด/.test(line)) line = `${fitParts([line], (shotSeconds === 10 ? 80 : 64) - chars(CTA_SHORT) - 1)} ${CTA_SHORT}`;
     // 12 Dec (Lucky: say the brand and model): the opening take names the product if its line does not already.
     if (position === 0 && !line.includes(said)) line = `ตัวนี้คือ ${said} ${line}`;
-    const keep = position === 0 && line.includes(said) ? line.slice(0, line.indexOf(said) + said.length) : "";
+    let keep = position === 0 && line.includes(said) ? line.slice(0, line.indexOf(said) + said.length) : "";
+    // 12 Dec (Lucky, TikTok rules): a large product says its rough size right after its name, never cut for length.
+    const sizeNumber = spokenSize.match(/\d[\d.]*/)?.[0];
+    if (keep && spokenSize && !line.includes(spokenSize) && !(sizeNumber && said.includes(sizeNumber))) { line = `${keep} ${spokenSize}${line.slice(keep.length)}`; keep = `${keep} ${spokenSize}`; }
     const ending = position === roles.length - 1 ? ctaFor(input.platform, line.includes(CTA_LONG) ? CTA_LONG : CTA_SHORT) : "";
     // Supplements never get their facts spoken (a benefit is a health claim); the easy-going fillers rotate so no take repeats another.
     const facts = family === "HEALTH_SUPPLEMENT" ? [] : kept;
