@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.6";
+export const EXTENSION_VERSION = "1.11.7";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -1677,13 +1677,18 @@ function metaPage() {
       const person = ((full.match(/^PERSON: ([^;\n]{5,220})/m) || [])[1] || "").trim();
       const place = ((full.match(/^PLACE: ([^;.\n]{5,140})/m) || [])[1] || "").trim();
       const talking = /^SPEECH, THAI ONLY/m.test(full) || !/^VOICE-OVER/m.test(full) && !!person;
+      // 12 Dec (Lucky: real size): a large product stands at real size and is pointed at, never held; a medium one rests on the table.
+      const size = ((full.match(/^SIZE: (LARGE|MEDIUM|SMALL)/m) || [])[1] || "");
+      const it = clip.imageUrl ? "this" : "a";
+      const withIt = size === "LARGE" ? `standing beside ${it} product, which is shown at real-life scale where it belongs (on the floor or its stand); pointing at it and touching it, never holding or lifting it` : size === "MEDIUM" ? `with ${it} product at its real size on the table right beside, touching it` : `holding ${it} product`;
+      const handsWith = size === "LARGE" ? `${it} product standing at real-life scale where it belongs, the camera gliding past it, nobody lifting it` : `hands casually using ${it} product`;
       const start = clip.imageUrl ? "Animate this image into a vertical 9:16 video" : "Create a vertical 9:16 video";
       const where = place ? ` in ${place}` : " at home";
       const said = line ? `: "${line}"` : ".";
       const prompt = short
         ? (talking
-          ? `${start} of ${person || "a young Thai woman"}${where}, relaxed and natural, casually chatting to the camera like talking to a friend while holding ${clip.imageUrl ? "this" : "a"} product. Same person, face and clothes throughout. She speaks Thai, warm and casual${said} She talks steadily from the first second to the very end, no pause and no laughing at the end.`
-          : `${start} of hands casually using ${clip.imageUrl ? "this" : "a"} product${where}, relaxed and natural, no face. A warm, casual Thai voice-over${said} The voice talks steadily from the first second to the very end, no silence at the end.`).slice(0, 900)
+          ? `${start} of ${person || "a young Thai woman"}${where}, relaxed and natural, casually chatting to the camera like talking to a friend ${withIt}. Same person, face and clothes throughout. She speaks Thai, warm and casual${said} She talks steadily from the first second to the very end, no pause and no laughing at the end.`
+          : `${start} of ${handsWith}${where}, relaxed and natural, no face. A warm, casual Thai voice-over${said} The voice talks steadily from the first second to the very end, no silence at the end.`).slice(0, 900)
         : (clip.imageUrl ? "Animate this image into a vertical 9:16 video. " : "Create a vertical 9:16 video. ") + String(clip.prompt || "").replace(/\s+/g, " ").trim();
       step("กำลังใส่คำสั่ง…");
       const target = composer() || box;

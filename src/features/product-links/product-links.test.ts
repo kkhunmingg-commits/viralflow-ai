@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseProductLink, sameMarketplace } from "./link";
 import { factCandidates, followLink, readProductPage } from "./source";
-import { screenFacts, shortProductName, speakableName, speechSeconds, speechSyllables, writeProductClip } from "./script";
+import { productSize, screenFacts, shortProductName, speakableName, speechSeconds, speechSyllables, writeProductClip } from "./script";
 import { buildProductSubtitles } from "./subtitles";
 import { detailsFromBrowser } from "./browser-lookup";
 
@@ -330,6 +330,26 @@ describe("affiliate auto lengths (9 Dec)", () => {
     const sofa = writeProductClip({ ...input, title: titles[3], facts: ["ปรับนอนได้", "ใช้งานได้หลายแบบ"], lengthSeconds: 10, shotSeconds: 10, presenterIndex: 0 });
     expect(sofa.shots[0].narration.split("ปรับนอนได้").length - 1).toBeLessThanOrEqual(1);
     expect(speechSeconds(sofa.shots[0].narration)).toBeGreaterThanOrEqual(9.0);
+  });  it("12 Dec: shows each product at its real size: large ones stand and are pointed at, never held", () => {
+    const cases: Array<[string, string]> = [
+      ["เครื่องสั่นสลายไขมัน Vibration Plate เครื่องออกกำลังกาย แบบยืน", "LARGE"],
+      ["Xiaomi Smart TV A 55 นิ้ว 4K Google TV", "LARGE"],
+      ["Solomon โซฟาเบด ปรับนอนได้ รุ่น Lume", "LARGE"],
+      ["[รับประกัน 3 ปี] Tpartner Pro II กระเป๋าเดินทางฝาเปิดหน้า Front Open Carry On 20 นิ้ว", "LARGE"],
+      ["[12.12 ดีลสุดพิเศษ]Cheerlux C26 1080P HD 900ANSI โปรเจคเตอร์ 16W", "MEDIUM"],
+      ["หวีไฟฟ้าสำหรับนวดหนังศีรษะ", "SMALL"],
+    ];
+    for (const [title, size] of cases) {
+      expect(productSize(title), title).toBe(size);
+      const script = writeProductClip({ ...input, title, lengthSeconds: 10, shotSeconds: 10, presenterIndex: 0 });
+      expect(script.shots[0].prompt).toContain(`SIZE: ${size}.`);
+      if (size === "LARGE") {
+        expect(script.shots[0].prompt).toMatch(/does not hold or lift it/);
+        expect(script.shots[0].prompt).not.toMatch(/lifts the product|held up beside the cheek/);
+        expect(script.shots[0].prompt).toMatch(/SHOT: [^\n]*Moving from the first frame/);
+        expect(script.shots[0].narration).not.toMatch(/ถือ|หยิบ/);
+      }
+    }
   });  it("gives every middle scene its own topic", () => {
     const script = writeProductClip({ ...input, lengthSeconds: 60, shotSeconds: 10 });
     const middle = script.shots.slice(1, -1).map(s => s.narration);

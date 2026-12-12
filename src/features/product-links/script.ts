@@ -440,6 +440,7 @@ export function shotPrompt(input: { title: string; style: SetStyle; role: ShotRo
   const person = PERSON_ROLES.includes(input.role) && input.presenter;
   return [
     `Use the attached reference image as the exact product (${input.title}). The reference may be a shop banner: take only the product from it and ignore its background, badges, colour swatches and any words printed around the product. Show only this product itself: leave out anything else in the reference photo (spatula, spoon, brush, puff, box, cable or other bundled extra). The video never shows the reference photo itself: the very first frame is already the real set in motion. Photoreal vertical 9:16 video, ${take} seconds, one continuous take.`,
+    sizeLine(productSize(input.title), !!person),
     // The first second decides whether people keep watching: open on the format's scroll-stopping beat, already in motion.
     ...(first && input.trend && !person ? [`OPENING (first second, made to stop the scroll on Reels/Shorts/TikTok): ${input.trend.opening}. Never start on a still frame.`] : []),
     ...(first && person ? ["OPENING (first second, made to stop the scroll): the presenter is already talking straight into the lens with eye contact and lively expression, product coming up beside the face. Never start on a still frame."] : []),
@@ -468,25 +469,50 @@ export const META_PROMPT_MAX = 1900;
  * the first 2,000, so the Thai line and the "speak Thai" rule at the end were cut off and Meta AI made the presenter
  * talk English. Meta AI gets its own short prompt with the spoken Thai line near the top, well under the limit.
  */
+/**
+ * 12 Dec (Lucky: "ดูสินค้าขนาดจริง"): a standing vibration plate was held in two hands like a small tray, which is not the
+ * real product. Large things (TV, screens, furniture, beds, exercise machines, floor appliances, big luggage) stand where
+ * they belong at real size and the presenter points at them; small things are held; anything else rests on the table
+ * beside the presenter and may be lifted briefly. Read from the product name; when unsure, the middle (table) size.
+ */
+export type ProductSize = "SMALL" | "MEDIUM" | "LARGE";
+const LARGE_ITEM = /ทีวี|โทรทัศน์|\btv\b|smart\s*tv|มอนิเตอร์|monitor|ตู้เย็น|เครื่องซักผ้า|เครื่องอบผ้า|โซฟา|sofa|เตียง|ที่นอน|mattress|ฟูก|โต๊ะ|\bdesk\b|เก้าอี้|chair|ตู้|ชั้นวาง|shelf|ลู่วิ่ง|treadmill|จักรยาน|bicycle|\bbike\b|เครื่องสั่น|vibration|เครื่องออกกำลัง|แอร์|เครื่องปรับอากาศ|พัดลมตั้งพื้น|พัดลมไอเย็น|เครื่องฟอกอากาศ|air\s*purifier|หุ่นยนต์|robot|กระเป๋าเดินทาง|luggage|suitcase|carry\s*on|เครื่องชั่งน้ำหนัก|body\s*scale|รถเข็น|stroller|ราวตากผ้า|บันได|ladder|\b(3[2-9]|[4-9]\d)\s*(นิ้ว|inch|")/i;
+const SMALL_ITEM = /ลิป|lip|หวี|\bcomb\b|แปรง|brush|หูฟัง|earbud|earphone|power\s*bank|พาวเวอร์แบงค์|ครีม|cream|เซรั่ม|serum|คุชชั่น|cushion|มาสคาร่า|mascara|น้ำหอม|perfume|นาฬิกา|watch|แหวน|\bring\b|สร้อย|ต่างหู|เคสโทรศัพท์|phone\s*case|สายชาร์จ|cable|ปากกา|\bpen\b|ไฟฉาย|พวงกุญแจ|แว่น|glasses|สบู่|soap|ขวด|bottle|มือถือ|smartphone|เมาส์|mouse/i;
+export const productSize = (title: string): ProductSize => LARGE_ITEM.test(title) ? "LARGE" : SMALL_ITEM.test(title) ? "SMALL" : "MEDIUM";
+/** The first line after the opening, so a long prompt never loses it. The short Meta AI prompt reads its first word. */
+export function sizeLine(size: ProductSize, person: boolean) {
+  if (size === "LARGE") return `SIZE: LARGE. The product is shown at real-life scale${person ? " next to the presenter" : ""}, standing where it belongs (on the floor or its stand); ${person ? "the presenter does not hold or lift it, only points at it and touches it" : "nobody holds or lifts it"}. Never shrink it.`;
+  if (size === "SMALL") return `SIZE: SMALL. A small item at its true real-life size, held in ${person ? "the presenter's hand" : "one hand"}.`;
+  return `SIZE: MEDIUM. Shown at its true real-life size; it rests on the table${person ? " beside the presenter, who touches it" : ", a hand touches it"} and may lift it briefly. Never shrink it.`;
+}
+
 export function metaShotPrompt(input: { title: string; style: SetStyle; role: ShotRole; position: number; total: number; narration: string; presenter?: string; pose?: string; nextRole?: ShotRole }) {
   const shot = ROLE_SHOT[input.role], s = input.style, first = input.position === 0, last = input.position === input.total - 1;
   const person = PERSON_ROLES.includes(input.role) && input.presenter;
   const talking = person && input.role !== "LIFESTYLE";
   const voice = /\bman\b/.test(input.presenter ?? "") ? "male" : "female";
+  const size = productSize(input.title);
   const parts = [
     `Real-looking vertical 9:16 video, 10 seconds, one continuous take, filmed on a phone like a genuine TikTok product review. The attached image is only a reference for the product (${shorten(input.title, 80)}): show that exact product with the same shape, colours, logo and printed text, never the photo itself or its background or text.`,
     talking
       ? `SPEECH, THAI ONLY: the presenter talks to the camera in Thai (ภาษาไทย), lip-synced, natural ${voice} voice with a native Bangkok Thai accent, warm and casual like a friend. The presenter says exactly this Thai line and nothing else: "${input.narration}". Never English or any other language. Speak at a relaxed, steady pace from the first second to about second 9.5, filling the whole clip: no long pause, no silence and no laughing at the end. No music.`
       : `VOICE-OVER, THAI ONLY: a natural ${voice} Thai voice (ภาษาไทย, native Bangkok accent) says exactly this Thai line and nothing else: "${input.narration}". Never English or any other language.${person ? " The person's mouth stays closed." : ""} The voice talks at a relaxed, steady pace from the first second to about second 9.5: no long pause, no silence and no laughing at the end. Soft room sound, no music.`,
+    sizeLine(size, !!person),
     ...(person ? [`PERSON: ${input.presenter}; a real person with natural skin and genuine expressions, not a model.`] : []),
-    `PLACE: ${s.set}; ${s.props}. ${s.lighting}; ${s.palette}. A real, lived-in place, not a studio backdrop.`,
-    `SHOT: ${shot.framing}. ${input.role === "LIFESTYLE" && input.pose ? `The presenter is ${input.pose}.` : person ? ACTIONS[shot.action].en.replace(/^a hand|^two hands|^one hand/i, "The presenter's hand") + "." : `${ACTIONS[shot.action].en}. Hands only, no face: natural hands, short clean nails.`} Camera: ${shot.camera}. Moving from the first frame${first ? "; the very first second grabs attention" : ""}.`,
+    `PLACE: ${s.set}; ${s.props}. ${s.lighting}; ${s.palette}. A real, lived-in place, not a studio backdrop.${size === "LARGE" ? " Open floor space where the product stands at its real size." : ""}`,
+    size === "LARGE"
+      ? `SHOT: ${person ? "vertical medium-wide shot, the presenter and the whole product in frame at true scale; the presenter stands or sits beside it, gestures and points toward it while talking to the camera" : "the product standing in its place at full real size, nobody lifting it"}. Camera: a slow, smooth glide past the product at eye level. Moving from the first frame${first ? "; the very first second grabs attention" : ""}.`
+      : `SHOT: ${shot.framing}. ${input.role === "LIFESTYLE" && input.pose ? `The presenter is ${input.pose}.` : person ? ACTIONS[shot.action].en.replace(/^a hand|^two hands|^one hand/i, "The presenter's hand") + "." : `${ACTIONS[shot.action].en}. Hands only, no face: natural hands, short clean nails.`} Camera: ${shot.camera}. Moving from the first frame${first ? "; the very first second grabs attention" : ""}.`,
     ...(input.total > 1 ? [`Part ${input.position + 1} of ${input.total} of one advert: the same person and clothes, another spot in the same place (not far away)${last ? "; end on a calm smile with the product facing the camera" : ""}.`] : []),
     "AVOID: captions, subtitles or any on-screen text, watermarks, price tags, a second product or person, changes to the product, extra accessories, distorted hands.",
   ];
   let text = parts.join("\n");
   // Long product titles or set notes: drop the least important parts first, never the spoken line.
   if (text.length > META_PROMPT_MAX) text = parts.filter((_, i) => i !== parts.length - 1).join("\n");
+  // 12 Dec: then the place keeps only its room (props, light and colours go), so the shot line is never cut off.
+  if (text.length > META_PROMPT_MAX) text = parts.filter((_, i) => i !== parts.length - 1)
+    .map(p => p.startsWith("PLACE: ") ? `PLACE: ${s.set}; a real, lived-in place.${size === "LARGE" ? " Open floor space where the product stands at its real size." : ""}` : p)
+    .map(p => text.length > META_PROMPT_MAX + 40 && p.startsWith("PERSON: ") ? p.replace(/; a real person with natural skin[^.]*\./, ".") : p).join("\n");
   return text.length > META_PROMPT_MAX ? text.slice(0, META_PROMPT_MAX) : text;
 }
 
@@ -527,7 +553,9 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
     const facts = family === "HEALTH_SUPPLEMENT" ? [] : kept;
     // The facts the later middle takes will speak are kept for them, so no take repeats the next one.
     const laterFacts = kept.slice(slot, roles.filter(r => roles.length > 2 && MIDDLE_ROLES.includes(r)).length);
-    const fillers = FILLERS.map((_, i) => FILLERS[(i + position * 3 + seed) % FILLERS.length]);
+    // A large product is never held, so no line says it is handy ("ถือแล้วกำลังดี").
+    const fillers = FILLERS.map((_, i) => FILLERS[(i + position * 3 + seed) % FILLERS.length])
+      .filter(f => productSize(input.title) !== "LARGE" || !/ถือ|หยิบ|ใกล้ตัว/.test(f));
     const narration = fillLine(ctaFor(input.platform, line), shotSeconds, [...[...facts.filter(t => !laterFacts.includes(t)), ...fillers].filter(t => !saidAlready.has(t)), ...fillers], ending, keep);
     for (const t of [...facts, ...FILLERS]) if (narration.includes(t)) saidAlready.add(t);
     const spot = spots[position];
