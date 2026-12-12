@@ -1669,7 +1669,8 @@ function metaPage() {
       if (clip.imageUrl) { step("กำลังใส่รูปสินค้า…"); await attachImage(clip.imageUrl); }
       // 12 Dec: the short plain prompt (no brand, no "real-looking", no speech) for Meta accounts that refuse the full one.
       // Lucky: the short one must still speak Thai: the Thai sales line from the full prompt goes in as it is.
-      const line = (String(clip.prompt || "").match(/Thai line[^"]*"([^"]{2,200})"/) || [])[1];
+      // Lucky: no hard-sell ending ("กดตะกร้า...") in the short one, it should sound like sharing, not an ad.
+      const line = ((String(clip.prompt || "").match(/Thai line[^"]*"([^"]{2,200})"/) || [])[1] || "").replace(/\s*(กด|จิ้ม)ตะกร้า.*$/, "").trim();
       // Lucky: relaxed, like chatting with a friend at home, not a hard sell.
       const speech = line ? ` She says in Thai, warm and casual: "${line}"` : " She chats in Thai, warm and casual.";
       const prompt = short
