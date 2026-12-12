@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.2";
+export const EXTENSION_VERSION = "1.11.3";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -1615,6 +1615,11 @@ function metaPage() {
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
     await until(() => all("img").length > before, 30_000, "META_IMAGE: preview", true);
+    // 12 Dec: the preview shows before Meta AI has finished uploading the photo; sending then gives "Something went wrong"
+    // (a new Meta account uploads slower). Wait at least 5 seconds, then until no upload spinner is left (up to a minute).
+    await wait(5000);
+    const busy = () => all('[role="progressbar"], [aria-busy="true"], progress').some(shown);
+    for (let i = 0; i < 200 && busy(); i++) await wait(300);
     await wait(1500);
   }
   const srcOf = v => v.currentSrc || v.getAttribute("src") || (v.querySelector("source") && v.querySelector("source").getAttribute("src")) || "";
@@ -1658,7 +1663,10 @@ function metaPage() {
       const known = new Set(all("video").map(srcOf).filter(Boolean)), before = pageText();
       const counts = { no: count(NO_VIDEO, before), limit: count(LIMIT, before), refused: count(REFUSED, before), busy: count(BUSY, before) };
       await wait(800);
-      const go = sendButton();
+      // 12 Dec: the send button stays disabled while the photo is still uploading. Pressing Enter then sent the prompt
+      // too early; wait for the button (up to 90 seconds) and only fall back to Enter when the page never shows one.
+      let go = sendButton();
+      for (let i = 0; i < 300 && !go; i++) { await wait(300); go = sendButton(); }
       if (go) click(go);
       else target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true }));
       step("ส่งคำสั่งแล้ว Meta AI กำลังสร้างวิดีโอ…", true);
