@@ -2,6 +2,7 @@ import { signOut } from "@/app/(app)/actions";
 import Image from "next/image";
 import Link from "next/link";
 import { InstallAppButton } from "@/components/pwa/install-app-button";
+import { WindowsInstallerButton } from "@/components/pwa/windows-installer-button";
 import { BrandIcon } from "@/components/brand-icon";
 
 export function Topbar({
@@ -26,6 +27,7 @@ export function Topbar({
       </div>
       <div className="user-menu">
         <InstallAppButton label="ติดตั้งแอป" />
+        <WindowsInstallerButton />
         <Link href="/profile" className="avatar-link" aria-label="โปรไฟล์">
           {avatarUrl ? <Image className="avatar" src={avatarUrl} alt="" width={34} height={34} unoptimized referrerPolicy="no-referrer" /> : <span className="avatar">{initial}</span>}
         </Link>
