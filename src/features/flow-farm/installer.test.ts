@@ -60,6 +60,9 @@ describe("setup.ps1", () => {
     expect(script).toContain("winget.exe install --id Google.Chrome");
     expect(script).toContain("'ViralFlow.url'");
     expect(script).toContain("setup.log");
+    // the extension folder opens with chrome-extension selected (drag it onto chrome://extensions) and has a desktop shortcut
+    expect(script).toContain("'/select,\"' + $extension + '\"'");
+    expect(script).toContain("'ViralFlow ส่วนขยาย Chrome.lnk'");
     // the uninstaller removes the folder it sits in, wherever the install went
     expect(script).toContain("$dir = $PSScriptRoot");
     expect(script).not.toContain("$dir = Join-Path $env:LOCALAPPDATA 'ViralFlowClipMaker'");

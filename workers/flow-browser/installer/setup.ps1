@@ -209,8 +209,18 @@ Start-Process cmd.exe -ArgumentList ('/c timeout /t 2 /nobreak >nul & rmdir /s /
   if ((Test-Path -LiteralPath (Join-Path $extension 'manifest.json')) -and -not $loaded) {
     try { Set-Clipboard -Value $extension } catch {}
     Start-Process $chrome -ArgumentList 'chrome://extensions/'
-    Start-Process explorer.exe -ArgumentList ('"' + $extension + '"')
-    $extensionNote = "อีกขั้นเดียว (ครั้งเดียว) ติดตั้งส่วนขยาย ViralFlow ใน Chrome ที่เปิดให้:`n1. เปิดสวิตช์ 'โหมดนักพัฒนาซอฟต์แวร์' มุมขวาบน`n2. กด 'โหลดส่วนขยายที่แยกไว้'`n3. กด Ctrl+V ที่ช่องที่อยู่ (คัดลอกให้แล้ว) แล้วกด 'เลือกโฟลเดอร์'`n`nโฟลเดอร์: $extension`nต่อไปส่วนขยายอัปเดตเอง ไม่ต้องติดตั้งซ้ำ"
+    # 12 Dec: on a PC with only C: the folder sits deep in hidden AppData and Lucky could not find it in Chrome's picker.
+    # Open the folder ABOVE it with chrome-extension selected, ready to drag onto the Extensions page, and leave a
+    # desktop shortcut that opens the same view again later.
+    Start-Process explorer.exe -ArgumentList ('/select,"' + $extension + '"')
+    try {
+      $desktop = [Environment]::GetFolderPath('Desktop')
+      if ($desktop) {
+        $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desktop 'ViralFlow ส่วนขยาย Chrome.lnk'))
+        $link.TargetPath = 'explorer.exe'; $link.Arguments = '/select,"' + $extension + '"'; $link.Save()
+      }
+    } catch { Say 'สร้างทางลัดโฟลเดอร์ส่วนขยายบนเดสก์ท็อปไม่สำเร็จ (ข้ามได้)' }
+    $extensionNote = "อีกขั้นเดียว (ครั้งเดียว) ติดตั้งส่วนขยาย ViralFlow ใน Chrome ที่เปิดให้:`n1. ในหน้าส่วนขยายของ Chrome เปิดสวิตช์ 'โหมดนักพัฒนาซอฟต์แวร์' มุมขวาบน`n2. ในหน้าต่างโฟลเดอร์ที่เปิดให้ จะมีโฟลเดอร์ chrome-extension ถูกเลือกไว้ ลากโฟลเดอร์นั้นไปปล่อยบนหน้าส่วนขยายของ Chrome`n`nหรือ: กด 'โหลดส่วนขยายที่แยกไว้' แล้วกด Ctrl+V ที่ช่องที่อยู่ (คัดลอกให้แล้ว) แล้วกด 'เลือกโฟลเดอร์'`nเปิดโฟลเดอร์นี้อีกครั้งได้จากทางลัด 'ViralFlow ส่วนขยาย Chrome' บนเดสก์ท็อป`n`nโฟลเดอร์: $extension`nต่อไปส่วนขยายอัปเดตเอง ไม่ต้องติดตั้งซ้ำ"
   }
   Say 'ติดตั้งเสร็จแล้ว'
   Box "ติดตั้งเสร็จแล้ว เครื่องสร้างคลิปทำงานเบื้องหลังและจะเปิดเองทุกครั้งที่เปิดคอม`nทางลัด ViralFlow อยู่บนเดสก์ท็อป`n`n$extensionNote`n`nขั้นต่อไป: ในหน้าเว็บ (สร้างคลิปฟรี) กด + ผูกบัญชี Google`nภายใน 1 นาที Chrome จะเปิดหน้าล็อกอิน Google ให้ ล็อกอินเสร็จแล้วปิดหน้าต่างนั้นได้เลย`n`nถอนการติดตั้ง: Settings > Apps > ViralFlow สร้างคลิป"
