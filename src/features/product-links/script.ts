@@ -440,7 +440,7 @@ export function shotPrompt(input: { title: string; style: SetStyle; role: ShotRo
   const person = PERSON_ROLES.includes(input.role) && input.presenter;
   return [
     `Use the attached reference image as the exact product (${input.title}). The reference may be a shop banner: take only the product from it and ignore its background, badges, colour swatches and any words printed around the product. Show only this product itself: leave out anything else in the reference photo (spatula, spoon, brush, puff, box, cable or other bundled extra). The video never shows the reference photo itself: the very first frame is already the real set in motion. Photoreal vertical 9:16 video, ${take} seconds, one continuous take.`,
-    sizeLine(productSize(input.title), !!person),
+    sizeLine(productSize(input.title), !!person, input.title),
     // The first second decides whether people keep watching: open on the format's scroll-stopping beat, already in motion.
     ...(first && input.trend && !person ? [`OPENING (first second, made to stop the scroll on Reels/Shorts/TikTok): ${input.trend.opening}. Never start on a still frame.`] : []),
     ...(first && person ? ["OPENING (first second, made to stop the scroll): the presenter is already talking straight into the lens with eye contact and lively expression, product coming up beside the face. Never start on a still frame."] : []),
@@ -504,10 +504,51 @@ export function sizeToSay(title: string, facts: string[] = []) {
 }
 
 /** The first line after the opening, so a long prompt never loses it. The short Meta AI prompt reads its first word. */
-export function sizeLine(size: ProductSize, person: boolean) {
-  if (size === "LARGE") return `SIZE: LARGE. The product is shown at real-life scale${person ? " next to the presenter" : ""}, standing where it belongs (on the floor or its stand); ${person ? "the presenter does not hold or lift it, only points at it and touches it" : "nobody holds or lifts it"}. Never shrink it.`;
+export function sizeLine(size: ProductSize, person: boolean, title = "") {
+  const scale = size === "LARGE" ? ` ${scaleFor(title)}` : "";
+  if (size === "LARGE") return `SIZE: LARGE. The product is shown at real-life scale${person ? " next to the presenter" : ""}, standing where it belongs (on the floor or its stand); ${person ? "the presenter does not hold or lift it, only points at it and touches it" : "nobody holds or lifts it"}.${scale} True real-world size, never miniature, never shrunk to fit her hands or a tabletop; a floor item stands on the floor, never on a table.`;
   if (size === "SMALL") return `SIZE: SMALL. A small item at its true real-life size, held in ${person ? "the presenter's hand" : "one hand"}.`;
-  return `SIZE: MEDIUM. Shown at its true real-life size; it rests on the table${person ? " beside the presenter, who touches it" : ", a hand touches it"} and may lift it briefly. Never shrink it.`;
+  return `SIZE: MEDIUM. Shown at its true real-life size; it rests on the table${person ? " beside the presenter, who touches it" : ", a hand touches it"} and may lift it briefly. True real-world size next to her hand, never miniature, never shrunk.`;
+}
+
+/**
+ * 12 Dec (Lucky: still smaller than the real thing): the size said against the presenter's body (she is about 160 cm),
+ * from real numbers in the name when there are any (W×D×H, screen or suitcase inches, feet, metres), otherwise from what
+ * that kind of product usually is. Never a number the product does not give.
+ */
+export function scaleFor(title: string) {
+  const text = title.normalize("NFC");
+  const body = (cm: number) => cm >= 165 ? "longer than she is tall" : cm >= 120 ? "almost as long as she is tall" : cm >= 80 ? "reaching about her waist if stood on end" : cm >= 45 ? "wider than her shoulders" : "about the length of her forearm";
+  const dims = text.match(/(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)(?:\s*[x×*]\s*(\d+(?:\.\d+)?))?\s*(ซม|cm|เซน|เมตร|m(?![a-z]))/i);
+  if (dims) {
+    const toCm = (v: string) => Number(v) * (/เมตร|^m$/i.test(dims[4]) ? 100 : 1);
+    const widest = Math.max(...[dims[1], dims[2], dims[3]].filter(Boolean).map(v => toCm(v!)));
+    return `Its real size is ${[dims[1], dims[2], dims[3]].filter(Boolean).join(" x ")} ${/เมตร|^m$/i.test(dims[4]) ? "m" : "cm"}: ${body(widest)}.`;
+  }
+  const inch = [...text.matchAll(/(\d+(?:\.\d+)?)\s*(?:นิ้ว|inch|")/gi)].filter(m => !/ใส่|laptop|แล็ปท็อป|แล็ปท้อป|โน้ตบุ๊ก|notebook/i.test(text.slice(Math.max(0, m.index! - 14), m.index))).map(m => Number(m[1]));
+  const list = text.match(/(\d+(?:\/\d+)+)\s*(?:นิ้ว|inch)/i);
+  if (/ทีวี|โทรทัศน์|\btv\b|จอ|monitor|มอนิเตอร์/i.test(text) && inch.length) {
+    const wide = Math.round(Math.max(...inch) * 2.54 * 0.87 / 5) * 5;
+    return `The ${Math.max(...inch)}-inch screen is about ${wide} cm wide, ${wide >= 90 ? "far wider than her shoulders" : "wider than her shoulders"}.`;
+  }
+  if (/กระเป๋าเดินทาง|luggage|suitcase|carry\s*on/i.test(text)) {
+    const n = list ? Number(list[1].split("/")[0]) : inch[0];
+    if (n) return `A ${n}-inch suitcase is about ${Math.round(n * 2.54)} cm tall, ${n >= 26 ? "reaching her hip" : n >= 22 ? "reaching her mid-thigh" : "reaching her knee"}, standing on its wheels on the floor.`;
+    return "A wheeled suitcase standing on the floor, reaching about her thigh.";
+  }
+  if (/เครื่องสั่น|vibration|แผ่นสั่น/i.test(text)) return "A floor platform about 70 cm long and only ankle-high; she can stand on it with both feet, it is never a small tray.";
+  if (/โซฟา|sofa/i.test(text)) return "About 180-200 cm long, longer than she is tall, the seat at her knee height.";
+  if (/เตียง|ที่นอน|mattress|ฟูก/i.test(text)) return "About 2 m long, longer than she is tall, lying flat on the floor or a bed frame.";
+  if (/ลู่วิ่ง|treadmill/i.test(text)) return "About 1.5 m long, its handrails at her waist.";
+  if (/จักรยาน|bicycle|\bbike\b/i.test(text)) return "Its handlebars at her waist height.";
+  if (/ตู้เย็น/i.test(text)) return "About as tall as her shoulders or taller.";
+  if (/เครื่องซักผ้า|เครื่องอบผ้า/i.test(text)) return "About waist-high.";
+  if (/เครื่องชั่ง|body\s*scale/i.test(text)) return "A flat floor scale about 30 cm across; she can stand on it.";
+  if (/พัดลม|เครื่องฟอกอากาศ|air\s*purifier/i.test(text)) return "Standing on the floor, about waist-high.";
+  if (/เก้าอี้|chair/i.test(text)) return "Its seat at her knee height.";
+  if (/โต๊ะ|\bdesk\b/i.test(text)) return "Its top at her waist height.";
+  if (/ตู้|ชั้นวาง|shelf/i.test(text)) return "Taller than her waist.";
+  return "Its true size against her body, as it really is.";
 }
 
 export function metaShotPrompt(input: { title: string; style: SetStyle; role: ShotRole; position: number; total: number; narration: string; presenter?: string; pose?: string; nextRole?: ShotRole }) {
@@ -517,11 +558,11 @@ export function metaShotPrompt(input: { title: string; style: SetStyle; role: Sh
   const voice = /\bman\b/.test(input.presenter ?? "") ? "male" : "female";
   const size = productSize(input.title);
   const parts = [
-    `Real-looking vertical 9:16 video, 10 seconds, one continuous take, filmed on a phone like a genuine TikTok product review. The attached image is only a reference for the product (${shorten(input.title, 80)}): show that exact product with the same shape, colours, logo and printed text, never the photo itself or its background or text.`,
+    `Real-looking vertical 9:16 video, 10 seconds, one continuous take, filmed on a phone like a genuine TikTok product review. The attached product photo(s) are only a reference for the product (${shorten(input.title, 80)}): show that exact product (ตรงปก) with the same shape, colours, logo, buttons, printed text and proportions, never the photo itself or its background or text.`,
     talking
       ? `SPEECH, THAI ONLY: the presenter talks to the camera in Thai (ภาษาไทย), lip-synced, natural ${voice} voice with a native Bangkok Thai accent, warm and casual like a friend. The presenter says exactly this Thai line and nothing else: "${input.narration}". Never English or any other language. Speak at a relaxed, steady pace from the first second to about second 9.5, filling the whole clip: no long pause, no silence and no laughing at the end. No music.`
       : `VOICE-OVER, THAI ONLY: a natural ${voice} Thai voice (ภาษาไทย, native Bangkok accent) says exactly this Thai line and nothing else: "${input.narration}". Never English or any other language.${person ? " The person's mouth stays closed." : ""} The voice talks at a relaxed, steady pace from the first second to about second 9.5: no long pause, no silence and no laughing at the end. Soft room sound, no music.`,
-    sizeLine(size, !!person),
+    sizeLine(size, !!person, input.title),
     ...(person ? [`PERSON: ${input.presenter}; a real person with natural skin and genuine expressions, not a model.`] : []),
     `PLACE: ${s.set}; ${s.props}. ${s.lighting}; ${s.palette}. A real, lived-in place, not a studio backdrop.${size === "LARGE" ? " Open floor space where the product stands at its real size." : ""}`,
     size === "LARGE"
@@ -530,13 +571,24 @@ export function metaShotPrompt(input: { title: string; style: SetStyle; role: Sh
     ...(input.total > 1 ? [`Part ${input.position + 1} of ${input.total} of one advert: the same person and clothes, another spot in the same place (not far away)${last ? "; end on a calm smile with the product facing the camera" : ""}.`] : []),
     "AVOID: captions, subtitles or any on-screen text, watermarks, price tags, a second product or person, changes to the product, extra accessories, distorted hands.",
   ];
-  let text = parts.join("\n");
-  // Long product titles or set notes: drop the least important parts first, never the spoken line.
-  if (text.length > META_PROMPT_MAX) text = parts.filter((_, i) => i !== parts.length - 1).join("\n");
-  // 12 Dec: then the place keeps only its room (props, light and colours go), so the shot line is never cut off.
-  if (text.length > META_PROMPT_MAX) text = parts.filter((_, i) => i !== parts.length - 1)
-    .map(p => p.startsWith("PLACE: ") ? `PLACE: ${s.set}; a real, lived-in place.${size === "LARGE" ? " Open floor space where the product stands at its real size." : ""}` : p)
-    .map(p => text.length > META_PROMPT_MAX + 40 && p.startsWith("PERSON: ") ? p.replace(/; a real person with natural skin[^.]*\./, ".") : p).join("\n");
+  // Long product titles, set notes or size lines: the least important parts give way first, one at a time, never the
+  // spoken line, the size or the shot (12 Dec: the shot line was cut off).
+  const cuts: Array<(p: string) => string> = [
+    p => p.startsWith("AVOID: ") ? "" : p,
+    p => p.startsWith("PLACE: ") ? `PLACE: ${s.set}; a real, lived-in place.${size === "LARGE" ? " Open floor space where the product stands at its real size." : ""}` : p,
+    p => p.startsWith("PERSON: ") ? p.replace(/; a real person with natural skin[^.]*\./, ".") : p,
+    p => p.startsWith("PLACE: ") ? `PLACE: ${s.set.split(",")[0]}.` : p,
+    p => p.startsWith("Real-looking") ? p.replace(shorten(input.title, 80), shorten(input.title, 36)).replace(", never the photo itself or its background or text", "") : p,
+    p => p.startsWith("Part ") ? p.replace(": the same person and clothes, another spot in the same place (not far away)", "") : p,
+    p => p.startsWith("Part ") && !last ? "" : p,
+    p => p.startsWith("SHOT: ") ? p.replace("; the very first second grabs attention", "") : p,
+  ];
+  let kept = parts, text = parts.join("\n");
+  for (const cut of cuts) {
+    if (text.length <= META_PROMPT_MAX) break;
+    kept = kept.map(cut).filter(Boolean);
+    text = kept.join("\n");
+  }
   return text.length > META_PROMPT_MAX ? text.slice(0, META_PROMPT_MAX) : text;
 }
 

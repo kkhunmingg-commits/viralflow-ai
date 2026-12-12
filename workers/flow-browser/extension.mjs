@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.7";
+export const EXTENSION_VERSION = "1.11.8";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -82,10 +82,18 @@ function background({ portal, start }) {
     // 12 Dec: some Meta accounts (a new one) answer "Something went wrong" to ViralFlow's full prompt but make the video
     // from a short plain one. Try the same clip once more right away with the short prompt in a new chat, and keep using
     // the short prompt on this computer for 3 days (an account that takes the full prompt never gets here).
+    // 12 Dec (Lucky: a second product photo): an account that refuses two photos tries the same clip again right away
+    // with one photo, and keeps sending one photo on this computer for 3 days.
+    if (!result.ok && /^META_(BUSY|REFUSED|IMAGE)/.test(String(result.error)) && !job.oneImage && (job.clip.imageUrls || []).length > 1) {
+      await store.set({ metaOneImageUntil: Date.now() + 3 * 24 * 60 * 60_000 });
+      setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), 3000);
+      await metaStart(job.clip, job.short, true);
+      return;
+    }
     if (!result.ok && /^META_BUSY/.test(String(result.error)) && !job.short) {
       await store.set({ metaShortUntil: Date.now() + 3 * 24 * 60 * 60_000 });
       setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), 3000);
-      await metaStart(job.clip, true);
+      await metaStart(job.clip, true, job.oneImage);
       return;
     }
     if (!result.ok) {
@@ -114,14 +122,15 @@ function background({ portal, start }) {
     if (!job.started && Date.now() - job.at > 180_000) await metaFinish(job.tabId, { ok: false, error: "META_LOGIN", notStarted: true });
     else if (Date.now() - job.at > META_LIMIT_MS) await metaFinish(job.tabId, { ok: false, error: "META_TIMEOUT", notStarted: !job.submitted });
   }
-  async function metaStart(clip, short) {
+  async function metaStart(clip, short, oneImage) {
     const useShort = short === true || (await get("metaShortUntil")) > Date.now();
+    const useOne = oneImage === true || (await get("metaOneImageUntil")) > Date.now();
     // 9 Dec: Meta AI's message box only takes typing in a tab that has focus, so the tab opens in front for the few
     // seconds it takes to type and send; the tab the owner was on comes back as soon as the prompt is sent.
     const [before] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
     const tab = await chrome.tabs.create({ url: "https://www.meta.ai/", active: true });
     chrome.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {});
-    await store.set({ metaJob: { tabId: tab.id, clip, short: useShort, at: Date.now(), started: false, submitted: false, back: before && before.id !== tab.id ? before.id : null } });
+    await store.set({ metaJob: { tabId: tab.id, clip, short: useShort, oneImage: useOne, at: Date.now(), started: false, submitted: false, back: before && before.id !== tab.id ? before.id : null } });
   }
   const toHex = buffer => Array.prototype.map.call(new Uint8Array(buffer), b => b.toString(16).padStart(2, "0")).join("");
   async function metaDeliver(tabId, msg) {
@@ -364,7 +373,7 @@ function background({ portal, start }) {
         const job = await get("metaJob");
         if (!job || job.tabId !== tabId) return {};
         await store.set({ metaJob: { ...job, started: true } });
-        return { clip: job.clip, short: !!job.short };
+        return { clip: job.clip, short: !!job.short, oneImage: !!job.oneImage };
       }
       if (msg.type === "vf-meta-step") {
         const job = await get("metaJob");
@@ -1608,7 +1617,7 @@ function metaPage() {
     const re = /^(send|send message|submit|ส่ง|ส่งข้อความ)$/i;
     return all('button,[role="button"]').find(el => shown(el) && !disabled(el) && (re.test((el.getAttribute("aria-label") || "").trim()) || re.test((el.innerText || "").trim()))) || null;
   }
-  async function attachImage(url) {
+  async function attachImage(url, more) {
     const response = await fetch(url, { cache: "no-store" }).catch(() => null);
     if (!response || !response.ok) fail("META_IMAGE: download", true);
     const blob = await response.blob();
@@ -1626,7 +1635,7 @@ function metaPage() {
     input.files = data.files;
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
-    await until(() => all("img").length > before, 30_000, "META_IMAGE: preview", true);
+    await until(() => all("img").length > before, more ? 20_000 : 30_000, more ? "META_IMAGE: second photo" : "META_IMAGE: preview", true);
     // 12 Dec: the preview shows before Meta AI has finished uploading the photo; sending then gives "Something went wrong"
     // (a new Meta account uploads slower). Wait at least 5 seconds, then until no upload spinner is left (up to a minute).
     await wait(5000);
@@ -1657,7 +1666,7 @@ function metaPage() {
   (async () => {
     // Give the page a moment, then ask whether this tab is one the extension opened for a clip.
     await wait(1500);
-    const { clip, short } = await send({ type: "vf-meta-task" });
+    const { clip, short, oneImage } = await send({ type: "vf-meta-task" });
     if (!clip) return;
     showOverlay(clip);
     try {
@@ -1667,6 +1676,10 @@ function metaPage() {
       // Signed out: meta.ai still shows a message box, next to a "Log in" button.
       if (all('[data-testid="login-button"]').some(shown) || all("button,a").some(el => shown(el) && /^(log in|เข้าสู่ระบบ)$/i.test((el.innerText || "").trim()))) fail("META_LOGIN", true);
       if (clip.imageUrl) { step("กำลังใส่รูปสินค้า…"); await attachImage(clip.imageUrl); }
+      // 12 Dec (Lucky): a second photo of the same product, so the video matches the listing (ตรงปก). Each photo has
+      // finished uploading before the next step (attachImage waits), and the send button waits for both.
+      const photos = clip.imageUrl && !oneImage && Array.isArray(clip.imageUrls) ? clip.imageUrls.filter(u => u && u !== clip.imageUrl).slice(0, 1) : [];
+      for (const url of photos) { step("กำลังใส่รูปสินค้ารูปที่ 2…"); await attachImage(url, true); }
       // 12 Dec: the short plain prompt (no brand, no "real-looking", no speech) for Meta accounts that refuse the full one.
       // Lucky: the short one must still speak Thai: the Thai sales line from the full prompt goes in as it is.
       // Lucky: relaxed, like chatting with a friend, not an ad. 12 Dec: the same full Thai line (brand and model, a relaxed close to the basket on the last take) and talk until the end, or Meta fills the silence with laughing.
@@ -1680,16 +1693,26 @@ function metaPage() {
       // 12 Dec (Lucky: real size): a large product stands at real size and is pointed at, never held; a medium one rests on the table.
       const size = ((full.match(/^SIZE: (LARGE|MEDIUM|SMALL)/m) || [])[1] || "");
       const it = clip.imageUrl ? "this" : "a";
-      const withIt = size === "LARGE" ? `standing beside ${it} product, which is shown at real-life scale where it belongs (on the floor or its stand); pointing at it and touching it, never holding or lifting it` : size === "MEDIUM" ? `with ${it} product at its real size on the table right beside, touching it` : `holding ${it} product`;
+      const withIt = size === "LARGE" ? `standing beside ${it} product where it really stands, pointing at it and touching it, never holding or lifting it` : size === "MEDIUM" ? `with ${it} product at its real size on the table right beside, touching it` : `holding ${it} product`;
       const handsWith = size === "LARGE" ? `${it} product standing at real-life scale where it belongs, the camera gliding past it, nobody lifting it` : `hands casually using ${it} product`;
-      const start = clip.imageUrl ? "Animate this image into a vertical 9:16 video" : "Create a vertical 9:16 video";
-      const where = place ? ` in ${place}` : " at home";
+      // 12 Dec (Lucky: still smaller than the real thing): a large product does not start on the photo (it fills the
+      // frame and shrinks the product); the photo is only its look. Its size against the presenter comes from the full prompt.
+      const look = photos.length ? "Both photos show this exact product (ตรงปก): same shape, colour, logo, buttons and proportions." : clip.imageUrl ? "Match the product in the photo exactly (ตรงปก): same shape, colour, logo, buttons and proportions." : "";
+      const scale = ((full.match(/^SIZE: LARGE\.[^\n]*?(?:touches it|lifts it)\.\s*([^\n]*?)\s*True real-world/m) || [])[1] || "").trim();
+      const start = !clip.imageUrl ? "Create a vertical 9:16 video" : size === "LARGE" ? "Make a vertical 9:16 video (the photo only shows the product's look)" : "Animate this image into a vertical 9:16 video";
+      const where = place ? ` in ${short ? place.split(",")[0] : place}` : " at home";
       const said = line ? `: "${line}"` : ".";
+      const who = (person || "a young Thai woman").replace(/[.\s]+$/, "");
+      // The spoken line is never cut: the description before it gives way first (about 1,100 characters in all).
+      const speech = talking
+        ? ` Same person, face and clothes throughout. She speaks Thai, warm and casual${said} She talks steadily to the very end, no pause and no laughing at the end.`
+        : ` A warm, casual Thai voice-over${said} The voice talks steadily to the very end, no silence at the end.`;
+      const scene = talking
+        ? `${start} of ${who}${where}, casually chatting to the camera like talking to a friend ${withIt}.${size === "LARGE" ? ` ${scale} True real-world size, never miniature, never on a table.`.replace("  ", " ") : ""} ${look}`
+        : `${start} of ${handsWith}${where}, relaxed and natural, no face. ${look}`;
       const prompt = short
-        ? (talking
-          ? `${start} of ${person || "a young Thai woman"}${where}, relaxed and natural, casually chatting to the camera like talking to a friend ${withIt}. Same person, face and clothes throughout. She speaks Thai, warm and casual${said} She talks steadily from the first second to the very end, no pause and no laughing at the end.`
-          : `${start} of ${handsWith}${where}, relaxed and natural, no face. A warm, casual Thai voice-over${said} The voice talks steadily from the first second to the very end, no silence at the end.`).slice(0, 900)
-        : (clip.imageUrl ? "Animate this image into a vertical 9:16 video. " : "Create a vertical 9:16 video. ") + String(clip.prompt || "").replace(/\s+/g, " ").trim();
+        ? scene.trim().slice(0, Math.max(300, 1100 - speech.length)) + speech
+        : `${start}. ` + String(clip.prompt || "").replace(/\s+/g, " ").trim();
       step("กำลังใส่คำสั่ง…");
       const target = composer() || box;
       await typeVerified(target, prompt.slice(0, 2000));

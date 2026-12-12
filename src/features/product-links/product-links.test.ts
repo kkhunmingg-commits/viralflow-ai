@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseProductLink, sameMarketplace } from "./link";
 import { factCandidates, followLink, readProductPage } from "./source";
-import { productSize, screenFacts, sizeToSay, shortProductName, speakableName, speechSeconds, speechSyllables, writeProductClip } from "./script";
+import { productSize, scaleFor, screenFacts, sizeToSay, shortProductName, speakableName, speechSeconds, speechSyllables, writeProductClip } from "./script";
 import { buildProductSubtitles } from "./subtitles";
 import { detailsFromBrowser } from "./browser-lookup";
 
@@ -370,6 +370,21 @@ describe("affiliate auto lengths (9 Dec)", () => {
     }
     // A backpack is not large and never calls the laptop it holds its size.
     expect(writeProductClip({ ...input, title: "SAMSONITE รุ่น BLAKCE ECO กระเป๋าเป้สะพายหลัง ใส่แล็ปท้อป 15.6 นิ้ว", facts: [], lengthSeconds: 10, shotSeconds: 10 }).shots[0].narration).not.toMatch(/ขนาด 15/);
+  });  it("12 Dec: large products are sized against the presenter's body, from real numbers or the usual size of that kind", () => {
+    expect(scaleFor("Xiaomi Smart TV A 55 นิ้ว 4K")).toBe("The 55-inch screen is about 120 cm wide, far wider than her shoulders.");
+    expect(scaleFor("เครื่องสั่นสลายไขมัน Vibration Plate แบบยืน")).toMatch(/floor platform about 70 cm long.*never a small tray/);
+    expect(scaleFor("Solomon โซฟาเบด ปรับนอนได้")).toMatch(/longer than she is tall/);
+    expect(scaleFor("โซฟา 3 ที่นั่ง ขนาด 180x80x75 ซม.")).toBe("Its real size is 180 x 80 x 75 cm: longer than she is tall.");
+    expect(scaleFor("Tpartner กระเป๋าเดินทาง ใส่ Laptop 14 นิ้ว 18/20/24/29 นิ้ว")).toMatch(/^A 18-inch suitcase is about 46 cm tall, reaching her knee/);
+    for (const title of ["เครื่องสั่นสลายไขมัน Vibration Plate เครื่องออกกำลังกาย แบบยืน", "Xiaomi Smart TV A 55 นิ้ว 4K Google TV", "Solomon โซฟาเบด ปรับนอนได้ รุ่น Lume"]) {
+      const prompt = writeProductClip({ ...input, title, lengthSeconds: 10, shotSeconds: 10, presenterIndex: 0 }).shots[0].prompt;
+      expect(prompt).toContain(scaleFor(title));
+      expect(prompt).toMatch(/never miniature, never shrunk to fit her hands or a tabletop; a floor item stands on the floor, never on a table/);
+      expect(prompt).toMatch(/exact product \(ตรงปก\)/);
+      expect(prompt.length).toBeLessThanOrEqual(1900);
+      expect(prompt).toMatch(/SHOT: [^\n]*Moving from the first frame/);
+    }
+    expect(writeProductClip({ ...input, title: "หวีไฟฟ้าสำหรับนวดหนังศีรษะ BOMIDI", lengthSeconds: 10, shotSeconds: 10, presenterIndex: 0 }).shots[0].prompt).toContain("SIZE: SMALL.");
   });  it("gives every middle scene its own topic", () => {
     const script = writeProductClip({ ...input, lengthSeconds: 60, shotSeconds: 10 });
     const middle = script.shots.slice(1, -1).map(s => s.narration);

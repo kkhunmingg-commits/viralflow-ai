@@ -306,7 +306,18 @@ export async function claimedClipTask(admin: SupabaseClient, owner: string, clip
   const imageAs = clip.kind === "DRAMA_SHOT" && imageUrl && clip.prompt.includes(ANGLE_REFERENCE) ? "INGREDIENT" as const : undefined;
   // 19 Nov (Lucky): a drama shot is 8 or 10 seconds; the prompt says which, and the worker sets Flow's length to match.
   const seconds = clip.kind === "DRAMA_SHOT" ? Number(/one continuous (8|10)-second shot/.exec(clip.prompt)?.[1] ?? 10) : undefined;
-  return { id: clip.id, title: clip.title, prompt: clip.prompt, kind: clip.kind, imageUrl, projectKey, media, ...(imageAs ? { imageAs } : {}), ...(seconds ? { seconds } : {}) };
+  // 12 Dec (Lucky: a second photo of the product so it looks exactly like the listing): a product take also carries one
+  // more of the product's saved photos for Meta AI, when the product has more than one. The Flow worker ignores it.
+  const imageUrls = imageUrl && clip.kind === "PRODUCT_SHOT" && clip.batch_id ? [imageUrl, ...await secondPhoto(admin, owner, clip.batch_id, clip.reference_image_path!)] : undefined;
+  return { id: clip.id, title: clip.title, prompt: clip.prompt, kind: clip.kind, imageUrl, projectKey, media, ...(imageAs ? { imageAs } : {}), ...(seconds ? { seconds } : {}), ...(imageUrls && imageUrls.length > 1 ? { imageUrls } : {}) };
+}
+
+async function secondPhoto(admin: SupabaseClient, owner: string, jobId: string, used: string): Promise<string[]> {
+  const job = await admin.from("product_link_clips").select("image_paths").eq("owner_id", owner).eq("id", jobId).maybeSingle();
+  const other = ((job.data?.image_paths ?? []) as string[]).find(p => p !== used && p.startsWith(`owner/${owner}/`));
+  if (!other) return [];
+  const signed = await admin.storage.from(BUCKET).createSignedUrl(other, 900);
+  return signed.data?.signedUrl ? [signed.data.signedUrl] : [];
 }
 
 /**
