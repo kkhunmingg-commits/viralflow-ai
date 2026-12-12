@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.4";
+export const EXTENSION_VERSION = "1.11.5";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -79,6 +79,15 @@ function background({ portal, start }) {
     const job = await get("metaJob");
     if (!job || job.tabId !== tabId) return;
     await store.remove("metaJob");
+    // 12 Dec: some Meta accounts (a new one) answer "Something went wrong" to ViralFlow's full prompt but make the video
+    // from a short plain one. Try the same clip once more right away with the short prompt in a new chat, and keep using
+    // the short prompt on this computer for 3 days (an account that takes the full prompt never gets here).
+    if (!result.ok && /^META_BUSY/.test(String(result.error)) && !job.short) {
+      await store.set({ metaShortUntil: Date.now() + 3 * 24 * 60 * 60_000 });
+      setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), 3000);
+      await metaStart(job.clip, true);
+      return;
+    }
     if (!result.ok) {
       await metaCall({ action: "fail", clipId: job.clip.id, reason: String(result.error || "META_UI").slice(0, 280), notStarted: !!result.notStarted }).catch(() => {});
       // Meta AI asked to wait: take no clip for 30 minutes.
@@ -105,13 +114,14 @@ function background({ portal, start }) {
     if (!job.started && Date.now() - job.at > 180_000) await metaFinish(job.tabId, { ok: false, error: "META_LOGIN", notStarted: true });
     else if (Date.now() - job.at > META_LIMIT_MS) await metaFinish(job.tabId, { ok: false, error: "META_TIMEOUT", notStarted: !job.submitted });
   }
-  async function metaStart(clip) {
+  async function metaStart(clip, short) {
+    const useShort = short === true || (await get("metaShortUntil")) > Date.now();
     // 9 Dec: Meta AI's message box only takes typing in a tab that has focus, so the tab opens in front for the few
     // seconds it takes to type and send; the tab the owner was on comes back as soon as the prompt is sent.
     const [before] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
     const tab = await chrome.tabs.create({ url: "https://www.meta.ai/", active: true });
     chrome.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {});
-    await store.set({ metaJob: { tabId: tab.id, clip, at: Date.now(), started: false, submitted: false, back: before && before.id !== tab.id ? before.id : null } });
+    await store.set({ metaJob: { tabId: tab.id, clip, short: useShort, at: Date.now(), started: false, submitted: false, back: before && before.id !== tab.id ? before.id : null } });
   }
   const toHex = buffer => Array.prototype.map.call(new Uint8Array(buffer), b => b.toString(16).padStart(2, "0")).join("");
   async function metaDeliver(tabId, msg) {
@@ -354,7 +364,7 @@ function background({ portal, start }) {
         const job = await get("metaJob");
         if (!job || job.tabId !== tabId) return {};
         await store.set({ metaJob: { ...job, started: true } });
-        return { clip: job.clip };
+        return { clip: job.clip, short: !!job.short };
       }
       if (msg.type === "vf-meta-step") {
         const job = await get("metaJob");
@@ -1647,7 +1657,7 @@ function metaPage() {
   (async () => {
     // Give the page a moment, then ask whether this tab is one the extension opened for a clip.
     await wait(1500);
-    const { clip } = await send({ type: "vf-meta-task" });
+    const { clip, short } = await send({ type: "vf-meta-task" });
     if (!clip) return;
     showOverlay(clip);
     try {
@@ -1657,7 +1667,10 @@ function metaPage() {
       // Signed out: meta.ai still shows a message box, next to a "Log in" button.
       if (all('[data-testid="login-button"]').some(shown) || all("button,a").some(el => shown(el) && /^(log in|เข้าสู่ระบบ)$/i.test((el.innerText || "").trim()))) fail("META_LOGIN", true);
       if (clip.imageUrl) { step("กำลังใส่รูปสินค้า…"); await attachImage(clip.imageUrl); }
-      const prompt = (clip.imageUrl ? "Animate this image into a vertical 9:16 video. " : "Create a vertical 9:16 video. ") + String(clip.prompt || "").replace(/\s+/g, " ").trim();
+      // 12 Dec: the short plain prompt (no brand, no "real-looking", no speech) for Meta accounts that refuse the full one.
+      const prompt = short
+        ? (clip.imageUrl ? "Animate this image into a vertical 9:16 video of a smiling young woman showing this product to the camera in a bright, tidy room. Natural light, gentle camera movement." : "Create a vertical 9:16 video of a smiling young woman showing a product to the camera in a bright, tidy room.")
+        : (clip.imageUrl ? "Animate this image into a vertical 9:16 video. " : "Create a vertical 9:16 video. ") + String(clip.prompt || "").replace(/\s+/g, " ").trim();
       step("กำลังใส่คำสั่ง…");
       const target = composer() || box;
       await typeVerified(target, prompt.slice(0, 2000));
