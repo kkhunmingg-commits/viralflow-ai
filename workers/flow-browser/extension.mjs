@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.3";
+export const EXTENSION_VERSION = "1.11.4";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -1547,7 +1547,9 @@ function metaPage() {
     for (;;) {
       if (stopped) fail("META_STOPPED", notStarted);
       let found = null;
-      try { found = find(); } catch { found = null; }
+      // 12 Dec: a Stop thrown by the check itself (Meta said "Something went wrong", a limit, a refusal) ends the clip;
+      // it used to be swallowed here, so the clip waited the full 12 minutes and the pause never started.
+      try { found = find(); } catch (error) { if (error instanceof Stop) throw error; found = null; }
       if (found) return found;
       if (Date.now() > end) fail(code, notStarted);
       await wait(1000);
