@@ -1670,9 +1670,10 @@ function metaPage() {
       // 12 Dec: the short plain prompt (no brand, no "real-looking", no speech) for Meta accounts that refuse the full one.
       // Lucky: the short one must still speak Thai: the Thai sales line from the full prompt goes in as it is.
       const line = (String(clip.prompt || "").match(/Thai line[^"]*"([^"]{2,200})"/) || [])[1];
-      const speech = line ? ` She speaks Thai to the camera: "${line}"` : " She speaks Thai to the camera.";
+      // Lucky: relaxed, like chatting with a friend at home, not a hard sell.
+      const speech = line ? ` She says in Thai, warm and casual: "${line}"` : " She chats in Thai, warm and casual.";
       const prompt = short
-        ? (clip.imageUrl ? "Animate this image into a vertical 9:16 video of a smiling young Thai woman showing this product to the camera in a bright, tidy room." : "Create a vertical 9:16 video of a smiling young Thai woman showing a product to the camera in a bright, tidy room.") + speech
+        ? (clip.imageUrl ? "Animate this image into a vertical 9:16 video of a young Thai woman at home, relaxed and natural, casually chatting to the camera like talking to a friend while holding this product." : "Create a vertical 9:16 video of a young Thai woman at home, relaxed and natural, casually chatting to the camera like talking to a friend while holding a product.") + speech
         : (clip.imageUrl ? "Animate this image into a vertical 9:16 video. " : "Create a vertical 9:16 video. ") + String(clip.prompt || "").replace(/\s+/g, " ").trim();
       step("กำลังใส่คำสั่ง…");
       const target = composer() || box;
