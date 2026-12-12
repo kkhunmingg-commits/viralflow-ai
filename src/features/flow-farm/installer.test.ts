@@ -63,6 +63,11 @@ describe("setup.ps1", () => {
     // the uninstaller removes the folder it sits in, wherever the install went
     expect(script).toContain("$dir = $PSScriptRoot");
     expect(script).not.toContain("$dir = Join-Path $env:LOCALAPPDATA 'ViralFlowClipMaker'");
+    // Join-Path on a drive the computer does not have throws and stops setup (a PC with no D: on 12 Dec)
+    expect(script).not.toMatch(/Join-Path\s+\$repoWorkspace/);
+    expect(script).not.toMatch(/Join-Path\s+'[A-BD-Z]:/);
+    // ...and the worker's default clip folder (D:\ViralFlowAI\clip-library) moves into the install folder there
+    expect(script).toContain("if (-not (Test-Path -LiteralPath 'D:\\')) { $libraryLine = @(\"FLOW_LIBRARY_DIR=");
   });
 });
 

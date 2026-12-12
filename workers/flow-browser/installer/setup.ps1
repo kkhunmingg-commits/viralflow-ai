@@ -35,7 +35,8 @@ function Say([string]$text) {
 $log = Join-Path $dir 'worker.log'
 # On the owner's own computer, keep using the repo worker's signed-in Google profiles instead of signing in again.
 $repoWorkspace = 'D:\ViralFlowAI\workers\flow-browser\workspace'
-$workspace = if (Test-Path -LiteralPath (Join-Path $repoWorkspace 'profiles')) { $repoWorkspace } else { Join-Path $dir 'workspace' }
+# Plain text, not Join-Path: Join-Path stops the whole setup on a computer with no D: drive (12 Dec, Lucky's new PC).
+$workspace = if (Test-Path -LiteralPath ($repoWorkspace + '\profiles')) { $repoWorkspace } else { Join-Path $dir 'workspace' }
 $utf8 = New-Object Text.UTF8Encoding $false
 
 # Stops this program's hidden launcher and worker, and the older repo-based worker, so only one runs.
@@ -110,10 +111,12 @@ try {
   foreach ($name in $files.Keys) { [IO.File]::WriteAllBytes((Join-Path $app $name), [Convert]::FromBase64String($files[$name])) }
   [IO.File]::WriteAllText((Join-Path $app 'package.json'),
     '{"name":"viralflow-clip-maker","private":true,"type":"module","dependencies":{"playwright":"1.55.0","ffprobe-static":"3.1.0"}}', $utf8)
-  [IO.File]::WriteAllText((Join-Path $app 'farm.env'), (@(
+  # The worker keeps finished clips in D:\ViralFlowAI\clip-library by default; a computer with no D: keeps them in the install folder.
+  $libraryLine = @(); if (-not (Test-Path -LiteralPath 'D:\')) { $libraryLine = @("FLOW_LIBRARY_DIR=$(Join-Path $dir 'clip-library')") }
+  [IO.File]::WriteAllText((Join-Path $app 'farm.env'), ((@(
     "FLOW_PORTAL_URL=$portal", "FLOW_WORKER_TOKEN=$token", 'FLOW_WINDOW=offscreen', 'FLOW_CHROME_CHANNEL=chrome',
     'FLOW_MAX_CREDITS_PER_CLIP=10', 'FLOW_WATCH_SECONDS=60', "FLOW_WORKSPACE=$workspace", 'FLOW_INSTALLED=1'
-  ) -join "`r`n"), $utf8)
+  ) + $libraryLine) -join "`r`n"), $utf8)
   $env:PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = '1'
   $env:npm_config_cache = Join-Path $dir 'npm-cache'
   $env:Path = (Join-Path $dir 'node') + ';' + $env:Path
