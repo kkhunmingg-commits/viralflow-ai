@@ -14,9 +14,31 @@ const serverPlatform = () => null;
  */
 export function WindowsInstallerButton() {
   const platform = useSyncExternalStore(noop, currentPlatform, serverPlatform);
-  const [step, setStep] = useState<"closed" | "confirm" | "done">("closed");
+  const [step, setStep] = useState<"closed" | "confirm" | "busy" | "done">("closed");
+  const [error, setError] = useState("");
   if (platform !== "desktop") return null;
-  const close = () => setStep("closed");
+  const close = () => { setStep("closed"); setError(""); };
+
+  // 12 Dec: a plain form here never downloaded (the dialog re-rendered and removed the form before the browser sent it),
+  // so fetch the zip and save it, and say so in the dialog when it fails.
+  async function download() {
+    setStep("busy"); setError("");
+    try {
+      const response = await fetch("/api/flow-installer", { method: "POST", credentials: "same-origin" });
+      if (!response.ok || !(response.headers.get("content-type") ?? "").includes("application/zip")) {
+        throw new Error(response.status === 429 ? "กดถี่เกินไป รอสักครู่แล้วลองใหม่"
+          : response.redirected || response.status === 401 ? "หมดเวลาล็อกอิน รีเฟรชหน้าแล้วล็อกอินใหม่ก่อน" : `เซิร์ฟเวอร์ตอบกลับ ${response.status}`);
+      }
+      const url = URL.createObjectURL(await response.blob());
+      const link = Object.assign(document.createElement("a"), { href: url, download: "ViralFlow-Setup.zip" });
+      document.body.appendChild(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      setStep("done");
+    } catch (e) {
+      setError(`ดาวน์โหลดไม่สำเร็จ: ${e instanceof Error && e.message !== "Failed to fetch" ? e.message : "เชื่อมต่อเว็บไม่ได้ ลองใหม่อีกครั้ง"}`);
+      setStep("confirm");
+    }
+  }
 
   return <>
     <button type="button" className="install-app-button windows-installer-button" onClick={() => setStep("confirm")}>
@@ -24,13 +46,13 @@ export function WindowsInstallerButton() {
     </button>
     {step !== "closed" && createPortal(<div className="install-sheet-backdrop" role="presentation" onClick={close}>
       <div className="install-sheet" role="dialog" aria-modal="true" aria-labelledby="win-installer-title" onClick={e => e.stopPropagation()}>
-        {step === "confirm" ? <>
+        {step !== "done" ? <>
           <h2 id="win-installer-title">ดาวน์โหลดตัวติดตั้งสำหรับเครื่องนี้?</h2>
           <p>ไฟล์เดียวจบ: ลง Chrome (ถ้ายังไม่มี), เครื่องสร้างคลิป, ส่วนขยาย Chrome และทางลัด ViralFlow ให้ครบ ลงไดรฟ์ D: ถ้ามี</p>
           <p className="install-sheet-warning">ใช้ได้ทีละเครื่องต่อบัญชี: เครื่องเดิมที่ลงไว้ด้วยบัญชีนี้จะหยุดสร้างคลิป</p>
-          <form method="post" action="/api/flow-installer" onSubmit={() => setStep("done")}>
-            <button type="submit" className="manual-primary">ดาวน์โหลด</button>
-          </form>
+          {error && <p className="install-sheet-error" role="alert">{error}</p>}
+          <button type="button" className="manual-primary" onClick={download} disabled={step === "busy"}>
+            {step === "busy" ? "กำลังเตรียมไฟล์ ..." : "ดาวน์โหลด"}</button>
           <button type="button" className="install-sheet-cancel" onClick={close}>ยกเลิก</button>
         </> : <>
           <h2 id="win-installer-title">กำลังดาวน์โหลด ViralFlow-Setup.zip</h2>
