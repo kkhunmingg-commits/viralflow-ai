@@ -135,7 +135,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 // with a touch of farm.mjs, e.g. EXTENSION_REV below).
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs"];
-export const EXTENSION_REV = 16; // 12 Dec: extension 1.11.8 (Meta AI: a second product photo, large products sized against the presenter)
+export const EXTENSION_REV = 17; // 12 Dec: extension 1.11.9 (Meta AI: casual young Thai way of talking)
 export function workerVersion(files) {
   const hash = createHash("sha256");
   for (const name of VERSION_FILES) hash.update(name).update("\0").update(files[name] ?? "").update("\0");
