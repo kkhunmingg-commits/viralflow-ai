@@ -14,7 +14,12 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.0";
+export const EXTENSION_VERSION = "1.11.1";
+/** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
+const SITE_ALIASES = {
+  "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
+  "https://viralflow-ai-blond.vercel.app": ["https://viralflow-ai-ivory.vercel.app"],
+};
 export const EXTENSION_DIR = "chrome-extension";
 
 const SHOPEE = ["co.th", "com.my", "sg", "ph", "vn", "co.id", "com", "tw", "com.br"].flatMap(tld => [`https://shopee.${tld}/*`, `https://*.shopee.${tld}/*`]);
@@ -1775,15 +1780,17 @@ const run = (fn, arg) => `(${fn.toString()})(${arg === undefined ? "" : JSON.str
 /** The extension's files for the given ViralFlow origin (the worker's FLOW_PORTAL_URL). */
 export function extensionFiles(portal, { icon = false } = {}) {
   const origin = new URL(portal).origin;
+  // 12 Dec: the site answers on both names (TikTok only accepts the blond one), so the extension works on whichever one is open.
+  const sites = [origin, ...(SITE_ALIASES[origin] ?? [])];
   const manifest = {
     manifest_version: 3, name: "ViralFlow", version: EXTENSION_VERSION,
     description: "ส่งสินค้าจาก Shopee/Lazada และสินค้าขายดีจาก TikTok Shop เข้า ViralFlow, เติมและปักตะกร้าไลฟ์ใน LIVE Manager ให้เอง โพสต์คลิปที่คุณกดผ่านไป Facebook, Instagram, YouTube และทำคลิปด้วย Meta AI ด้วยบัญชีใน Chrome ของคุณ",
     permissions: ["storage", "alarms", "scripting"],
-    host_permissions: [`${origin}/*`, ...SHOPEE, ...LAZADA, ...SOCIAL, ...TIKTOK_SHOP, ...META_AI, ...META_CDN],
+    host_permissions: [...sites.map((site) => `${site}/*`), ...SHOPEE, ...LAZADA, ...SOCIAL, ...TIKTOK_SHOP, ...META_AI, ...META_CDN],
     ...(icon ? { icons: { 128: "icon-128.png" }, action: { default_icon: { 128: "icon-128.png" }, default_title: "ViralFlow" } } : {}),
     background: { service_worker: "background.js" },
     content_scripts: [
-      { matches: [`${origin}/product-clips*`], js: ["viralflow.js"], run_at: "document_idle" },
+      { matches: sites.map((site) => `${site}/product-clips*`), js: ["viralflow.js"], run_at: "document_idle" },
       { matches: [...SHOPEE, ...LAZADA], js: ["shop.js"], run_at: "document_idle" },
       { matches: SOCIAL, js: ["social.js"], run_at: "document_idle" },
       { matches: ["https://affiliate.shopee.co.th/*"], js: ["shopee-affiliate.js"], run_at: "document_idle" },

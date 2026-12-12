@@ -21,6 +21,16 @@ test("runs on the ViralFlow pages, Shopee/Lazada, and the three posting sites on
   assert.ok(manifest.host_permissions.every(h => /^https:\/\/(viralflow\.example|(\*\.)?(shopee|lazada)\.[a-z.]+|(www|web)\.facebook\.com|www\.instagram\.com|studio\.youtube\.com|shop\.tiktok\.com|www\.meta\.ai|\*\.fbcdn\.net)\/\*$/.test(h)));
 });
 
+test("12 Dec: works on both names of the live site, whichever one the worker was installed from", () => {
+  for (const [from, other] of [["https://viralflow-ai-ivory.vercel.app", "https://viralflow-ai-blond.vercel.app"], ["https://viralflow-ai-blond.vercel.app/", "https://viralflow-ai-ivory.vercel.app"]]) {
+    const m = JSON.parse(extensionFiles(from)["manifest.json"]);
+    const self = new URL(from).origin;
+    assert.deepEqual(m.content_scripts[0].matches, [`${self}/product-clips*`, `${other}/product-clips*`]);
+    assert.ok(m.host_permissions.includes(`${self}/*`) && m.host_permissions.includes(`${other}/*`));
+    assert.ok(extensionFiles(from)["background.js"].includes(`"portal":"${self}"`));
+  }
+});
+
 test("ships scripts that parse and carry the ViralFlow origin", () => {
   for (const name of ["background.js", "viralflow.js", "shop.js", "social.js", "tiktok.js", "live-manager.js", "meta.js"]) assert.doesNotThrow(() => new Function(files[name]));
   assert.ok(files["background.js"].includes('"portal":"https://viralflow.example"'));
