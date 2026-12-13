@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.11";
+export const EXTENSION_VERSION = "1.11.12";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -146,8 +146,30 @@ function background({ portal, start }) {
     await store.remove("metaJob");
     await metaStart(job.clip, job.short, job.oneImage);
   }
+  /**
+   * 13 Dec (Lucky: "Meta tabs never close, they pile up"): a tab is closed a few seconds after its clip from a timer in the
+   * background, which Chrome may stop first, and tabs of clips lost in an update were never closed. Every minute, every
+   * meta.ai tab that shows ViralFlow's box (opened for a clip) and is not the clip being made now is closed. The owner's
+   * own Meta AI tabs (no ViralFlow box) are never touched.
+   */
+  async function metaSweep() {
+    const job = await get("metaJob");
+    const tabs = await chrome.tabs.query({ url: "https://www.meta.ai/*" }).catch(() => []);
+    // Tabs this extension opened (kept on the computer), also one still loading or sent to a sign-in page.
+    const opened = (await get("metaTabs")) || [];
+    const open = new Set(tabs.map(t => t.id));
+    await store.set({ metaTabs: opened.filter(id => open.has(id) || (job && id === job.tabId)) });
+    for (const t of tabs) {
+      if (job && t.id === job.tabId) continue;
+      if (opened.includes(t.id)) { chrome.tabs.remove(t.id).catch(() => {}); continue; }
+      const [probe] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: () =>
+        Array.prototype.some.call(document.querySelectorAll("div"), d => d.textContent === "ViralFlow กำลังทำคลิปด้วย Meta AI") }).catch(() => [null]);
+      if (probe && probe.result === true) chrome.tabs.remove(t.id).catch(() => {});
+    }
+  }
   async function metaWatch() {
     await metaCheck();
+    await metaSweep().catch(() => {});
     const job = await get("metaJob");
     if (!job) return;
     const now = Date.now();
@@ -177,41 +199,60 @@ function background({ portal, start }) {
     // 9 Dec: Meta AI's message box only takes typing in a tab that has focus, so the tab opens in front for the few
     // seconds it takes to type and send; the tab the owner was on comes back as soon as the prompt is sent.
     const [before] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+    // 13 Dec (Lucky): old ViralFlow tabs on meta.ai close before a new one opens, so only the clip being made has a tab.
+    await metaSweep().catch(() => {});
     const tab = await chrome.tabs.create({ url: "https://www.meta.ai/", active: true });
     chrome.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {});
+    // The job first, so the minute check never takes the new tab for an old one.
     await store.set({ metaJob: { tabId: tab.id, clip, short: useShort, oneImage: useOne, at: Date.now(), started: false, submitted: false, back: before && before.id !== tab.id ? before.id : null } });
+    await store.set({ metaTabs: [...((await get("metaTabs")) || []), tab.id].slice(-50) });
   }
   const toHex = buffer => Array.prototype.map.call(new Uint8Array(buffer), b => b.toString(16).padStart(2, "0")).join("");
   async function metaDeliver(tabId, msg) {
     const job = await get("metaJob");
     if (!job || job.tabId !== tabId) return { ok: false };
+    // 13 Dec (Lucky: "the video must be in ViralFlow first"): the Meta AI tab closes only after ViralFlow has confirmed the
+    // finished clip. A failed download or upload is tried again (3 times, 5 then 15 seconds apart) with the tab still open;
+    // only then is the failure recorded on the clip and the tab closed.
+    const tries = async work => {
+      for (let i = 0; ; i++) {
+        try { return await work(); } catch (error) { if (i >= 2) throw error; await new Promise(done => setTimeout(done, [5000, 15000][i])); }
+      }
+    };
     let bytes;
     try {
-      if (msg.base64) bytes = Uint8Array.from(atob(msg.base64), c => c.charCodeAt(0)).buffer;
-      else {
-        if (!/^https:\/\/[^/]+\.(fbcdn\.net|meta\.ai)\//.test(String(msg.src || ""))) throw new Error("source");
-        const response = await fetch(msg.src, { cache: "no-store" });
-        if (!response.ok) throw new Error("HTTP " + response.status);
-        bytes = await response.arrayBuffer();
-      }
-      if (bytes.byteLength < 10_000) throw new Error("small");
+      bytes = await tries(async () => {
+        let data;
+        if (msg.base64) data = Uint8Array.from(atob(msg.base64), c => c.charCodeAt(0)).buffer;
+        else {
+          if (!/^https:\/\/[^/]+\.(fbcdn\.net|meta\.ai)\//.test(String(msg.src || ""))) throw new Error("source");
+          const response = await fetch(msg.src, { cache: "no-store" });
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          data = await response.arrayBuffer();
+        }
+        if (data.byteLength < 10_000) throw new Error("small");
+        return data;
+      });
     } catch (error) { await metaFinish(tabId, { ok: false, error: "META_DOWNLOAD: " + String(error && error.message || error).slice(0, 80) }); return { ok: false }; }
     try {
       const sha256 = toHex(await crypto.subtle.digest("SHA-256", bytes));
-      const slot = await metaCall({ action: "upload-url", clipId: job.clip.id });
-      const put = await fetch(slot.signedUrl, { method: "PUT", headers: { "content-type": "video/mp4", "x-upsert": "true" }, body: bytes });
-      if (!put.ok) throw new Error("STORAGE_" + put.status);
-      await metaCall({ action: "complete", clipId: job.clip.id, sha256, width: Math.round(msg.width), height: Math.round(msg.height), durationSeconds: Number(msg.duration) || 0 });
+      await tries(async () => {
+        const slot = await metaCall({ action: "upload-url", clipId: job.clip.id });
+        const put = await fetch(slot.signedUrl, { method: "PUT", headers: { "content-type": "video/mp4", "x-upsert": "true" }, body: bytes });
+        if (!put.ok) throw new Error("STORAGE_" + put.status);
+        await metaCall({ action: "complete", clipId: job.clip.id, sha256, width: Math.round(msg.width), height: Math.round(msg.height), durationSeconds: Number(msg.duration) || 0 });
+      });
       if (!(await get("metaReady"))) { await metaCall({ action: "login", state: "READY" }).catch(() => {}); await store.set({ metaReady: true }); }
       await store.remove("metaJob");
       setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), 3000);
       setTimeout(poll, 6000);
       return { ok: true };
     } catch (error) {
-      // The server already marked the clip (wrong shape, duplicate…) or the upload failed: say so on the clip.
-      await store.remove("metaJob");
+      // The server already marked the clip (wrong shape, duplicate…) or the upload failed 3 times: say so on the clip,
+      // then close the tab (only after the failure is recorded).
       await metaCall({ action: "fail", clipId: job.clip.id, reason: "UPLOAD_FAILED: " + String(error && error.message || error).slice(0, 100), notStarted: false }).catch(() => {});
-      setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), 20000);
+      await store.remove("metaJob");
+      setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), 5000);
       return { ok: false, error: String(error && error.message || error) };
     }
   }

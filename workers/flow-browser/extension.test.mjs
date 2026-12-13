@@ -61,3 +61,20 @@ test("13 Dec: Meta AI makes one clip at a time and keeps it across an update or 
   assert.match(bg, /onInstalled\.addListener\(\(\) => metaResume\(\)/);
   assert.match(bg, /alarm\.name !== "vf-live-tick"\) return;\s*metaWatch\(\)/);
 });
+test("13 Dec: old ViralFlow tabs on meta.ai close by themselves, the owner's own Meta AI tabs never", () => {
+  const bg = files["background.js"];
+  assert.match(bg, /async function metaSweep\(\)/);
+  assert.match(bg, /if \(job && t\.id === job\.tabId\) continue;/);
+  assert.match(bg, /ViralFlow กำลังทำคลิปด้วย Meta AI/);
+  assert.match(bg, /await metaSweep\(\)\.catch\(\(\) => \{\}\);\s*const tab = await chrome\.tabs\.create/);
+  assert.match(files["meta.js"], /ViralFlow กำลังทำคลิปด้วย Meta AI/);
+});
+test("13 Dec: the Meta AI tab closes only after ViralFlow confirmed the clip; a failed upload is tried again first", () => {
+  const bg = files["background.js"];
+  const deliver = bg.slice(bg.indexOf("async function metaDeliver"), bg.indexOf("let polling = null"));
+  assert.match(deliver, /\[5000, 15000\]\[i\]/);
+  // The close comes after "complete" (success) and after "fail" is recorded (failure).
+  assert.ok(deliver.indexOf('action: "complete"') < deliver.indexOf("chrome.tabs.remove(tabId)"));
+  const failure = deliver.slice(deliver.indexOf('action: "fail"'));
+  assert.ok(failure.indexOf("chrome.tabs.remove(tabId)") > 0);
+});
