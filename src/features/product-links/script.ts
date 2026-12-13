@@ -701,7 +701,9 @@ export function productCaption(input: { title: string; facts: string[]; family: 
   const line2 = [kind.who, lead].filter(Boolean).join(" ");
   const line3 = [...rest, kind.benefit].filter(Boolean).join(" ");
   const brandTag = brand ? `#${brand.replace(/[^\p{L}\p{N}]/gu, "")}` : "";
-  const tags = [...new Set([brandTag, ...kind.tags].filter(t => t.length > 1))].slice(0, 6);
+  // 13 Dec (Lucky): exactly 5 tags, #tiktokshop on every post, then the brand and the product's own tags.
+  const shopTag = ["#tiktokshop"];
+  const tags = [...[...new Set([brandTag, ...kind.tags].filter(t => t.length > 1))].slice(0, 5 - shopTag.length), ...shopTag];
   const lines = [`${head} ${KIND_EMOJI[kind.type] ?? "🔥"}`, `${line2} ✨`, line3, tags.join(" ")];
   // Other platforms carry no basket: the product link is the one thing added there.
   if (input.platform !== "TIKTOK" && input.link) lines.push(`ดูสินค้า: ${input.link}`);

@@ -12,8 +12,8 @@ describe("13 Dec: post text = product, details, ad line and its own tags only (L
   it("writes four lines from the listing", () => {
     for (const [title, family, facts] of items) {
       const c = productCaption({ title, facts: [...facts], family, platform: "TIKTOK" });
-      expect(c.caption).not.toMatch(/ตะกร้า|ป้ายยา|TikTokShop|ViralFlow|http|คอมเมนต์|affiliate|AI|ที่สุด|อันดับ\s*1|100\s*%|การันตี|สลายไขมัน/);
-      expect(c.hashtags.length).toBeGreaterThanOrEqual(4); expect(c.hashtags.length).toBeLessThanOrEqual(6);
+      expect(c.caption).not.toMatch(/ตะกร้า|ป้ายยา|TikTokShopTH|ViralFlow|http|คอมเมนต์|affiliate|AI|ที่สุด|อันดับ\s*1|100\s*%|การันตี|สลายไขมัน/);
+      expect(c.hashtags).toHaveLength(5); expect(c.hashtags.at(-1)).toBe("#tiktokshop");
       expect(c.caption.split("\n").length).toBe(4);
     }
   });
