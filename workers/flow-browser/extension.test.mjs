@@ -52,3 +52,12 @@ test("ships scripts that parse and carry the ViralFlow origin", () => {
   assert.doesNotMatch(files["meta.js"], /document\.cookie|localStorage|password/i);
   assert.ok(files["background.js"].includes('"?meta=1"'));
 });
+
+test("13 Dec: Meta AI makes one clip at a time and keeps it across an update or a Chrome restart", () => {
+  const bg = files["background.js"];
+  assert.match(bg, /const store = chrome\.storage\.local;/);
+  assert.match(bg, /if \(!polling\) polling = pollOnce\(\)/);
+  assert.match(bg, /running\.clip\.id !== clip\.id\) return;/);
+  assert.match(bg, /onInstalled\.addListener\(\(\) => metaResume\(\)/);
+  assert.match(bg, /alarm\.name !== "vf-live-tick"\) return;\s*metaWatch\(\)/);
+});

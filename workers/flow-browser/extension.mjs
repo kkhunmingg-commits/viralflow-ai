@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.10";
+export const EXTENSION_VERSION = "1.11.11";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -48,7 +48,9 @@ const META_CDN = ["https://*.fbcdn.net/*"];
  * from this Chrome, opens that platform's upload page in a tab, and social.js there does what a person would do.
  */
 function background({ portal, start }) {
-  const store = chrome.storage.session;
+  // 13 Dec: local, not session storage. Session storage is wiped when the extension updates or reloads itself: the Meta AI
+  // clip being made was forgotten, the next check claimed another one, and the first sat "making" for 25 minutes.
+  const store = chrome.storage.local;
   const get = async key => (await store.get(key))[key];
   const api = portal + "/api/social-post/browser";
   const POST_LIMIT_MS = 25 * 60_000;
@@ -131,11 +133,26 @@ function background({ portal, start }) {
    * when the owner is using the computer their own tab comes back after 15 seconds.
    */
   const userActive = () => new Promise(done => { try { chrome.idle.queryState(60, state => done(state === "active")); } catch { done(true); } });
+  /**
+   * 13 Dec: after an update (the old page script in the Meta AI tab is cut off from the extension) or a Chrome restart (the
+   * tab is gone), the clip being made starts again in a fresh tab, instead of being lost until its 25-minute lease ran out.
+   */
+  async function metaResume() {
+    const job = await get("metaJob");
+    if (!job) return;
+    if (Date.now() - job.at > META_LIMIT_MS) { await metaCheck(); return; }
+    const tab = await chrome.tabs.get(job.tabId).catch(() => null);
+    if (tab) chrome.tabs.remove(tab.id).catch(() => {});
+    await store.remove("metaJob");
+    await metaStart(job.clip, job.short, job.oneImage);
+  }
   async function metaWatch() {
     await metaCheck();
     const job = await get("metaJob");
     if (!job) return;
     const now = Date.now();
+    // Chrome was restarted: the tab of the clip is gone.
+    if (!(await chrome.tabs.get(job.tabId).catch(() => null))) { await metaResume(); return; }
     if (job.started && !job.submitted && now - (job.reloadedAt || job.at) > 4 * 60_000 && !(job.reloads >= 1)) {
       await store.set({ metaJob: { ...job, reloads: (job.reloads || 0) + 1, reloadedAt: now, started: false, step: "reloaded" } });
       chrome.tabs.reload(job.tabId).catch(() => {});
@@ -152,6 +169,9 @@ function background({ portal, start }) {
     if (before && before.id !== tab.id && await userActive()) setTimeout(() => chrome.tabs.update(before.id, { active: true }).catch(() => {}), 15_000);
   }
   async function metaStart(clip, short, oneImage) {
+    // 13 Dec: never two Meta AI clips at once (two checks at the same moment both claimed one; the first was lost).
+    const running = await get("metaJob");
+    if (running && running.clip && running.clip.id !== clip.id) return;
     const useShort = short === true || (await get("metaShortUntil")) > Date.now();
     const useOne = oneImage === true || (await get("metaOneImageUntil")) > Date.now();
     // 9 Dec: Meta AI's message box only takes typing in a tab that has focus, so the tab opens in front for the few
@@ -195,7 +215,14 @@ function background({ portal, start }) {
       return { ok: false, error: String(error && error.message || error) };
     }
   }
-  async function poll() {
+  // 13 Dec: one check at a time. The 2-minute alarm and the check 6 s after a finished clip ran together and claimed two
+  // Meta AI clips at 11:59:11 and 11:59:18; only one could be made.
+  let polling = null;
+  function poll() {
+    if (!polling) polling = pollOnce().catch(() => {}).finally(() => { polling = null; });
+    return polling;
+  }
+  async function pollOnce() {
     await metaCheck();
     const posting = await get("posting");
     if (posting) {
@@ -252,8 +279,8 @@ function background({ portal, start }) {
       }
     } catch { /* no LIVE Manager tab */ }
   });
-  chrome.runtime.onStartup.addListener(poll);
-  chrome.runtime.onInstalled.addListener(poll);
+  chrome.runtime.onStartup.addListener(() => metaResume().catch(() => {}).then(poll));
+  chrome.runtime.onInstalled.addListener(() => metaResume().catch(() => {}).then(poll));
   /**
    * 1 Dec (Lucky: no more F5 after every update): after an update, the open TikTok Shop tabs still run the old page script,
    * cut off from the extension. LIVE Manager tab not live -> reload it once; live (running timer or practice badge) -> never

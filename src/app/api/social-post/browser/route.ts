@@ -40,6 +40,9 @@ export async function GET(request: NextRequest) {
       // 11 Dec: with Meta AI as the main maker the PC worker may be off, so an idle extension's regular check also moves
       // drama series on (queues their next shot). Same request, no extra calls.
       if (!meta) after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, owner)).catch(() => {}));
+      // 13 Dec (Lucky: had to refresh the page): a product clip whose take failed is queued again only by a tick; with the
+      // product-clips page closed nothing ticked it. The idle extension's regular check ticks it too (same request).
+      if (!meta) after(() => import("@/features/product-links/service").then(m => m.tickProductClips(admin, owner)).catch(() => {}));
     }
     return NextResponse.json({ ok: true, signedIn: true, task, meta }, { headers: noStore });
   } catch (error) {
@@ -97,6 +100,7 @@ async function metaReport(owner: string, input: unknown) {
     }
     await farm.failClip(admin, owner, { clipId: report.clipId, reason: report.reason, notStarted: report.notStarted });
     after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, owner)).catch(() => {}));
+    after(() => import("@/features/product-links/service").then(m => m.tickProductClips(admin, owner)).catch(() => {}));
     // Signed out of Meta AI, or the account cannot make videos yet: stop claiming until the owner presses "ลองใหม่".
     if (/^META_(LOGIN|NO_VIDEO)/.test(report.reason)) await meta.setMetaLogin(admin, owner, { state: "FAILED", note: report.reason });
     return NextResponse.json({ ok: true }, { headers: noStore });
