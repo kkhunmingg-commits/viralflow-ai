@@ -8,17 +8,18 @@ const manifest = JSON.parse(files["manifest.json"]);
 test("runs on the ViralFlow pages, Shopee/Lazada, and the three posting sites only", () => {
   assert.equal(manifest.manifest_version, 3);
   // 1 Dec: "scripting" only reaches the sites already listed (host_permissions): it reloads/refreshes open TikTok Shop tabs after an update
-  assert.deepEqual(manifest.permissions, ["storage", "alarms", "scripting"]);
-  assert.deepEqual(manifest.content_scripts[0].matches, ["https://viralflow.example/product-clips*"]);
-  assert.ok(manifest.content_scripts[1].matches.includes("https://*.shopee.co.th/*"));
-  assert.ok(manifest.content_scripts[1].matches.includes("https://*.lazada.co.th/*"));
-  assert.deepEqual(manifest.content_scripts[2].matches, ["https://www.facebook.com/*", "https://web.facebook.com/*", "https://www.instagram.com/*", "https://studio.youtube.com/*"]);
-  assert.deepEqual(manifest.content_scripts[3].matches, ["https://shop.tiktok.com/*"]);
-  assert.deepEqual(manifest.content_scripts[3].exclude_matches, ["https://shop.tiktok.com/streamer/*"]);
-  assert.deepEqual(manifest.content_scripts[4].matches, ["https://shop.tiktok.com/streamer/*"]);
+  // 13 Dec: "idle" only tells whether someone is using the computer (Meta AI tab stays in front when nobody is).
+  assert.deepEqual(manifest.permissions, ["storage", "alarms", "scripting", "idle"]);
+  // 13 Dec: found by what they match, not by their place in the list (scripts were added since: Shopee Affiliate, TikTok Studio).
+  const script = (...matches) => manifest.content_scripts.find(s => matches.every(m => s.matches.includes(m)));
+  assert.ok(script("https://viralflow.example/product-clips*"));
+  assert.ok(script("https://*.shopee.co.th/*", "https://*.lazada.co.th/*"));
+  assert.deepEqual(script("https://www.facebook.com/*").matches, ["https://www.facebook.com/*", "https://web.facebook.com/*", "https://www.instagram.com/*", "https://studio.youtube.com/*", "https://www.tiktok.com/tiktokstudio/*"]);
+  assert.deepEqual(script("https://shop.tiktok.com/*").exclude_matches, ["https://shop.tiktok.com/streamer/*"]);
+  assert.ok(script("https://shop.tiktok.com/streamer/*"));
   // 9 Dec: Meta AI clips are made on meta.ai; its videos come from Facebook's CDN (fbcdn.net).
-  assert.deepEqual(manifest.content_scripts[5].matches, ["https://www.meta.ai/*"]);
-  assert.ok(manifest.host_permissions.every(h => /^https:\/\/(viralflow\.example|(\*\.)?(shopee|lazada)\.[a-z.]+|(www|web)\.facebook\.com|www\.instagram\.com|studio\.youtube\.com|shop\.tiktok\.com|www\.meta\.ai|\*\.fbcdn\.net)\/\*$/.test(h)));
+  assert.deepEqual(script("https://www.meta.ai/*").matches, ["https://www.meta.ai/*"]);
+  assert.ok(manifest.host_permissions.every(h => /^https:\/\/(viralflow\.example|(\*\.)?(shopee|lazada)\.[a-z.]+|(www|web)\.facebook\.com|www\.instagram\.com|studio\.youtube\.com|shop\.tiktok\.com|www\.tiktok\.com\/tiktokstudio|www\.meta\.ai|\*\.fbcdn\.net)\/\*$/.test(h)));
 });
 
 test("12 Dec: works on both names of the live site, whichever one the worker was installed from", () => {

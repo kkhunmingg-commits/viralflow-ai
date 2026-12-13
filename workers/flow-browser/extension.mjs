@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.9";
+export const EXTENSION_VERSION = "1.11.10";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -119,8 +119,37 @@ function background({ portal, start }) {
     const job = await get("metaJob");
     if (!job) return;
     // meta.ai sent to a sign-in page (no ViralFlow script there): nothing was made, the clip goes back to the queue.
-    if (!job.started && Date.now() - job.at > 180_000) await metaFinish(job.tabId, { ok: false, error: "META_LOGIN", notStarted: true });
-    else if (Date.now() - job.at > META_LIMIT_MS) await metaFinish(job.tabId, { ok: false, error: "META_TIMEOUT", notStarted: !job.submitted });
+    if (!job.started && Date.now() - (job.reloadedAt || job.at) > 180_000) await metaFinish(job.tabId, { ok: false, error: "META_LOGIN", notStarted: true });
+    // 13 Dec: the last step (and whether the tab was hidden) goes with the timeout, so the reason is visible on ViralFlow.
+    else if (Date.now() - job.at > META_LIMIT_MS) await metaFinish(job.tabId, { ok: false, error: `META_TIMEOUT: ${job.step || "-"}${job.hidden ? " (hidden)" : ""}`, notStarted: !job.submitted });
+  }
+  /**
+   * 13 Dec (Lucky: "made 2 clips then stopped, I had to refresh"): with nobody at the computer, the Meta AI tab sat in the
+   * background (behind the owner's tab, a minimized window) and every clip waited its full 15 minutes; a refresh by hand
+   * got it going again. Every minute (the local 1-minute alarm, no call to ViralFlow): a tab stuck before sending is
+   * reloaded once (what the refresh did); a sent clip still without a video is brought to the front every 3 minutes, and
+   * when the owner is using the computer their own tab comes back after 15 seconds.
+   */
+  const userActive = () => new Promise(done => { try { chrome.idle.queryState(60, state => done(state === "active")); } catch { done(true); } });
+  async function metaWatch() {
+    await metaCheck();
+    const job = await get("metaJob");
+    if (!job) return;
+    const now = Date.now();
+    if (job.started && !job.submitted && now - (job.reloadedAt || job.at) > 4 * 60_000 && !(job.reloads >= 1)) {
+      await store.set({ metaJob: { ...job, reloads: (job.reloads || 0) + 1, reloadedAt: now, started: false, step: "reloaded" } });
+      chrome.tabs.reload(job.tabId).catch(() => {});
+      return;
+    }
+    if (!job.submitted || now - (job.submittedAt || job.at) < 3 * 60_000 || now - (job.shownAt || 0) < 3 * 60_000) return;
+    const tab = await chrome.tabs.get(job.tabId).catch(() => null);
+    if (!tab) return;
+    await store.set({ metaJob: { ...job, shownAt: now } });
+    const win = await chrome.windows.get(tab.windowId).catch(() => null);
+    const [before] = await chrome.tabs.query({ active: true, windowId: tab.windowId }).catch(() => []);
+    await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+    if (win && win.state === "minimized") await chrome.windows.update(win.id, { state: "normal" }).catch(() => {});
+    if (before && before.id !== tab.id && await userActive()) setTimeout(() => chrome.tabs.update(before.id, { active: true }).catch(() => {}), 15_000);
   }
   async function metaStart(clip, short, oneImage) {
     const useShort = short === true || (await get("metaShortUntil")) > Date.now();
@@ -211,6 +240,7 @@ function background({ portal, start }) {
   ensureAlarm("vf-live-tick", 1);
   chrome.alarms.onAlarm.addListener(async alarm => {
     if (alarm.name !== "vf-live-tick") return;
+    metaWatch().catch(() => {});
     try {
       const tabs = await chrome.tabs.query({ url: "https://shop.tiktok.com/streamer/live/*" });
       for (const t of tabs) {
@@ -377,8 +407,9 @@ function background({ portal, start }) {
       }
       if (msg.type === "vf-meta-step") {
         const job = await get("metaJob");
-        if (job && job.tabId === tabId) await store.set({ metaJob: { ...job, step: String(msg.step || "").slice(0, 120), submitted: job.submitted || !!msg.submitted } });
-        if (job && job.tabId === tabId && msg.submitted && !job.submitted && job.back) chrome.tabs.update(job.back, { active: true }).catch(() => {});
+        if (job && job.tabId === tabId) await store.set({ metaJob: { ...job, step: String(msg.step || "").slice(0, 120), hidden: !!msg.hidden, submitted: job.submitted || !!msg.submitted, submittedAt: job.submittedAt || (msg.submitted ? Date.now() : undefined) } });
+        // 13 Dec: the owner's tab comes back only when someone is using the computer; otherwise Meta AI stays in front.
+        if (job && job.tabId === tabId && msg.submitted && !job.submitted && job.back && await userActive()) chrome.tabs.update(job.back, { active: true }).catch(() => {});
         return { ok: true };
       }
       if (msg.type === "vf-meta-video") return metaDeliver(tabId, msg);
@@ -1534,7 +1565,7 @@ function metaPage() {
   class Stop extends Error { constructor(code, notStarted) { super(code); this.notStarted = !!notStarted; } }
   const fail = (code, notStarted) => { throw new Stop(code, notStarted); };
   const shown = el => !!el && el.isConnected && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden" && !(overlay && overlay.contains(el));
-  const step = (text, submitted) => { if (stepText) stepText.textContent = text; send({ type: "vf-meta-step", step: text, submitted: !!submitted }); };
+  const step = (text, submitted) => { if (stepText) stepText.textContent = text; send({ type: "vf-meta-step", step: text, submitted: !!submitted, hidden: document.hidden }); };
   const pageText = () => (document.body ? document.body.innerText : "");
   const count = (re, text) => (text.match(new RegExp(re.source, "gi")) || []).length;
   // What Meta AI says when it will not make the video (English or Thai).
@@ -1862,7 +1893,7 @@ export function extensionFiles(portal, { icon = false } = {}) {
   const manifest = {
     manifest_version: 3, name: "ViralFlow", version: EXTENSION_VERSION,
     description: "ส่งสินค้าจาก Shopee/Lazada และสินค้าขายดีจาก TikTok Shop เข้า ViralFlow, เติมและปักตะกร้าไลฟ์ใน LIVE Manager ให้เอง โพสต์คลิปที่คุณกดผ่านไป Facebook, Instagram, YouTube และทำคลิปด้วย Meta AI ด้วยบัญชีใน Chrome ของคุณ",
-    permissions: ["storage", "alarms", "scripting"],
+    permissions: ["storage", "alarms", "scripting", "idle"],
     host_permissions: [...sites.map((site) => `${site}/*`), ...SHOPEE, ...LAZADA, ...SOCIAL, ...TIKTOK_SHOP, ...META_AI, ...META_CDN],
     ...(icon ? { icons: { 128: "icon-128.png" }, action: { default_icon: { 128: "icon-128.png" }, default_title: "ViralFlow" } } : {}),
     background: { service_worker: "background.js" },
