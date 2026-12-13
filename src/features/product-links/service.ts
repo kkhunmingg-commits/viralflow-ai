@@ -11,7 +11,7 @@ import type { ProductCapture } from "./capture";
 import { detailsFromBrowser, LOOKUP_MAX_ATTEMPTS, lookupErrorLabel, type LookupResult, type LookupState } from "./browser-lookup";
 import { factCandidates } from "./source";
 import { accountPresenter } from "./presenter-choice";
-import { writeProductClip, type ClipLength, type ProductClipScript, type ShotSeconds } from "./script";
+import { productCaption, writeProductClip, type ClipLength, type ProductClipScript, type ShotSeconds } from "./script";
 import { shopeeSocialText, type ShopeeMatch } from "./shopee-match";
 import { buildProductSubtitles } from "./subtitles";
 
@@ -452,7 +452,9 @@ export async function nextBrowserPost(admin: SupabaseClient, owner: string, now 
     if (!saved?.length) continue;
     // TikTok carries the product as its basket, never as a link in the caption.
     return { jobId: job.id, platform: claim.platform, videoUrl: signed.data.signedUrl,
-      caption: claim.platform === "TIKTOK" ? job.script.caption.trim() : browserCaption(socialText(job).caption, socialText(job).comment),
+      // 13 Dec (Lucky): clips made before the new post text get it too when they are posted.
+      caption: claim.platform === "TIKTOK" ? productCaption({ title: job.title, facts: job.script.facts ?? [], family: job.script.family, platform: "TIKTOK" }).caption
+        : browserCaption(socialText(job).caption, socialText(job).comment),
       ...(claim.platform === "TIKTOK" && job.external_id ? { productId: job.external_id } : {}),
       title: (job.script.youtubeTitle || job.title).slice(0, 100), name: (job.script.shortName ?? job.title).slice(0, 120) };
   }

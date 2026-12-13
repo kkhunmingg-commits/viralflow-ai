@@ -226,11 +226,6 @@ const PRICE = /฿|บาท|ราคา|ลด\s*\d|ส่วนลด|โป�
 const EFFECT = /ขาว|ใส|ลดสิว|สิว|ฝ้า|กระ|ริ้วรอย|ตีนกา|กระชับ|หน้าเด็ก|ผอม|ลดน้ำหนัก|เผาผลาญ|ลดไขมัน|ลดพุง|บำรุง|รักษา|บรรเทา|แก้ปวด|ภูมิคุ้มกัน|ป้องกัน|ฆ่าเชื้อ\s*99|เชื้อโรค|ฟื้นฟู|ชะลอวัย|ผมร่วง|ผมดก|อาการ|โรค/i;
 const EFFECT_FAMILIES: CategoryFamily[] = ["BEAUTY", "HEALTH_SUPPLEMENT", "FOOD_SNACK", "BABY_TOY", "PET"];
 
-const FAMILY_TAG: Record<CategoryFamily, string> = {
-  WATCH_ACCESSORY: "#นาฬิกา", BEAUTY: "#บิวตี้", HOME_KITCHEN: "#ของใช้ในบ้าน", GADGET: "#แกดเจ็ต", FASHION: "#แฟชั่น", FOOD_SNACK: "#ของกิน",
-  HEALTH_SUPPLEMENT: "#สุขภาพ", BABY_TOY: "#ของเล่นเด็ก", PET: "#ของใช้สัตว์เลี้ยง", GENERAL: "#ของน่าใช้",
-};
-
 const chars = (text: string) => [...text.normalize("NFC")].length;
 /** Cuts at the last space before `max` characters, or hard at `max` when the text has no spaces (Thai). */
 export function shorten(text: string, max: number) {
@@ -274,7 +269,6 @@ function pick<T>(items: readonly T[], seed: number) { return items[((seed % item
 function hash(text: string) { let h = 0; for (const c of text) h = (h * 31 + c.codePointAt(0)!) | 0; return Math.abs(h); }
 
 /** Comment and share prompts: they lift reach on every platform and never promise price, stock or results. */
-const ENGAGE = ["คอมเมนต์บอกหน่อย ชอบแบบนี้ไหม 👇", "เซฟไว้ก่อนลืม 📌", "แท็กเพื่อนที่ต้องมีอันนี้ 👀", "ชอบสีไหน/แบบไหน คอมเมนต์บอกได้ 💬"];
 const plain = (text: string) => text.replace(/\p{Extended_Pictographic}|[\u{FE0F}\u{200D}]/gu, "").replace(/\s+/g, " ").trim();
 
 /**
@@ -608,6 +602,104 @@ export function metaShotPrompt(input: { title: string; style: SetStyle; role: Sh
   return text.length > META_PROMPT_MAX ? text.slice(0, META_PROMPT_MAX) : text;
 }
 
+/**
+ * 13 Dec (Lucky's example, "เตาอบไฟฟ้า Seagull 60 ลิตร"): the post text is only the product, its details, an ad line and
+ * tags that fit the product. Line 1 = Thai product type + brand + model/size, line 2 = who it suits + the main fact,
+ * line 3 = one or two more facts + what they give, line 4 = 4-6 tags (#brand #type + use tags). Nothing else: no hook,
+ * no "comment below", no basket line, no store tags. Facts come from the listing only (already screened), never invented.
+ */
+interface ProductKind { re: RegExp; type: string; who: string; benefit: string; tags: string[] }
+const KINDS: ProductKind[] = [
+  { re: /เตาอบ|oven/i, type: "เตาอบไฟฟ้า", who: "สายอบขนมหรือทำอาหารต้องจัด", benefit: "ใช้งานง่าย ตอบโจทย์เมนูอบย่าง", tags: ["#เตาอบไฟฟ้า", "#เตาอบขนม", "#เครื่องครัว", "#เบเกอรี่โฮมเมด"] },
+  { re: /หม้อทอด|air\s*fryer/i, type: "หม้อทอดไร้น้ำมัน", who: "สายทำอาหารง่าย ๆ ที่บ้านต้องมี", benefit: "ทำเมนูทอดได้สะดวกในครัว", tags: ["#หม้อทอดไร้น้ำมัน", "#เครื่องครัว", "#เมนูง่ายๆ", "#ทำอาหารที่บ้าน"] },
+  { re: /ไดร์|ไดร์เป่าผม|หวีไดร์|air\s*styler|hair\s*dryer|ม้วนผม|ยืดผม/i, type: "ไดร์เป่าผม", who: "สาว ๆ ที่อยากทำผมเองที่บ้าน", benefit: "จัดทรงผมได้หลายแบบในเครื่องเดียว", tags: ["#ไดร์เป่าผม", "#หวีไดร์", "#ทำผมเอง", "#จัดแต่งทรงผม"] },
+  { re: /น้ำหอม|perfume|parfum|cologne/i, type: "น้ำหอม", who: "คนรักกลิ่นหอมต้องมีติดตัว", benefit: "พกง่าย ฉีดได้ทุกวัน", tags: ["#น้ำหอม", "#กลิ่นหอม", "#น้ำหอมพกพา", "#ของใช้ผู้หญิง"] },
+  { re: /กระเป๋าเดินทาง|luggage|suitcase|carry\s*on/i, type: "กระเป๋าเดินทาง", who: "สายเที่ยวต้องมีติดบ้าน", benefit: "จัดของง่าย พร้อมออกเดินทาง", tags: ["#กระเป๋าเดินทาง", "#ของใช้เดินทาง", "#เที่ยว", "#เดินทาง"] },
+  { re: /โซฟาเบด|sofa\s*bed/i, type: "โซฟาเบด", who: "คนห้องไม่ใหญ่ที่อยากได้ทั้งที่นั่งและที่นอน", benefit: "ใช้ได้ทั้งนั่งเล่นและนอนพัก", tags: ["#โซฟาเบด", "#เฟอร์นิเจอร์", "#แต่งบ้าน", "#ของแต่งห้อง"] },
+  { re: /โซฟา|sofa/i, type: "โซฟา", who: "คนที่อยากได้มุมนั่งเล่นสบาย ๆ", benefit: "เข้ากับห้องนั่งเล่นได้ง่าย", tags: ["#โซฟา", "#เฟอร์นิเจอร์", "#แต่งบ้าน", "#ห้องนั่งเล่น"] },
+  { re: /เครื่องสั่น|vibration\s*plate/i, type: "เครื่องออกกำลังกายแบบยืน", who: "สายออกกำลังกายที่บ้าน", benefit: "ยืนใช้งานได้ในบ้าน ไม่ต้องออกไปฟิตเนส", tags: ["#เครื่องสั่น", "#ออกกำลังกายที่บ้าน", "#อุปกรณ์ออกกำลังกาย", "#ฟิตเนส"] },
+  { re: /พัดลม|\bfan\b/i, type: "พัดลม", who: "คนขี้ร้อนต้องมีไว้ในห้อง", benefit: "เปิดใช้ได้ทุกวัน", tags: ["#พัดลม", "#เครื่องใช้ไฟฟ้า", "#ของใช้ในบ้าน", "#คลายร้อน"] },
+  { re: /เครื่องดูดฝุ่น|vacuum/i, type: "เครื่องดูดฝุ่น", who: "สายรักบ้านสะอาด", benefit: "ทำความสะอาดบ้านได้สะดวก", tags: ["#เครื่องดูดฝุ่น", "#ทำความสะอาดบ้าน", "#ของใช้ในบ้าน", "#เครื่องใช้ไฟฟ้า"] },
+  { re: /หม้อหุงข้าว|rice\s*cooker/i, type: "หม้อหุงข้าว", who: "ครัวไหนก็ต้องมี", benefit: "หุงข้าวได้สะดวกทุกวัน", tags: ["#หม้อหุงข้าว", "#เครื่องครัว", "#เครื่องใช้ไฟฟ้า", "#ของใช้ในบ้าน"] },
+  { re: /เครื่องปั่น|blender/i, type: "เครื่องปั่น", who: "สายทำน้ำผลไม้และสมูทตี้", benefit: "ปั่นได้หลายเมนูในเครื่องเดียว", tags: ["#เครื่องปั่น", "#เครื่องครัว", "#สมูทตี้", "#ทำอาหารที่บ้าน"] },
+  { re: /กระทะ|หม้อ(?!ทอด|หุง)|pan\b|pot\b/i, type: "เครื่องครัว", who: "สายทำอาหารเองที่บ้าน", benefit: "ใช้ทำอาหารได้ทุกวัน", tags: ["#เครื่องครัว", "#ทำอาหารที่บ้าน", "#ของใช้ในครัว", "#ครัวบ้านๆ"] },
+  { re: /smart\s*tv|ทีวี|โทรทัศน์|\btv\b/i, type: "สมาร์ททีวี", who: "สายดูหนังดูซีรีส์ที่บ้าน", benefit: "ดูได้ทั้งหนังและซีรีส์บนจอใหญ่", tags: ["#สมาร์ททีวี", "#ทีวี", "#เครื่องใช้ไฟฟ้า", "#ดูหนังที่บ้าน"] },
+  { re: /หูฟัง|earbuds?|headphones?/i, type: "หูฟัง", who: "สายฟังเพลงระหว่างวัน", benefit: "พกไปฟังได้ทุกที่", tags: ["#หูฟัง", "#หูฟังไร้สาย", "#แกดเจ็ต", "#ฟังเพลง"] },
+  { re: /ลำโพง|speaker/i, type: "ลำโพง", who: "สายฟังเพลงเสียงดี", benefit: "เปิดเพลงได้ทั้งในบ้านและนอกบ้าน", tags: ["#ลำโพง", "#ลำโพงบลูทูธ", "#แกดเจ็ต", "#ฟังเพลง"] },
+  { re: /พาวเวอร์แบงค์|power\s*bank|แบตสำรอง/i, type: "แบตสำรอง", who: "คนใช้มือถือทั้งวัน", benefit: "พกติดกระเป๋าไว้ชาร์จระหว่างวัน", tags: ["#พาวเวอร์แบงค์", "#แบตสำรอง", "#แกดเจ็ต", "#ของใช้ไอที"] },
+  { re: /นาฬิกา|watch/i, type: "นาฬิกา", who: "คนที่อยากได้นาฬิกาใส่ทุกวัน", benefit: "ใส่ได้หลายลุค", tags: ["#นาฬิกา", "#นาฬิกาข้อมือ", "#แฟชั่น", "#เครื่องประดับ"] },
+  { re: /ที่นอน|mattress/i, type: "ที่นอน", who: "คนที่อยากนอนสบายขึ้น", benefit: "เหมาะกับห้องนอนทุกแบบ", tags: ["#ที่นอน", "#ห้องนอน", "#แต่งบ้าน", "#ของใช้ในบ้าน"] },
+  { re: /หมอน|pillow/i, type: "หมอน", who: "คนที่อยากนอนสบาย", benefit: "ใช้ได้ทุกคืน", tags: ["#หมอน", "#ห้องนอน", "#ของใช้ในบ้าน", "#นอนสบาย"] },
+  { re: /รองเท้า|shoes?|sneakers?/i, type: "รองเท้า", who: "คนที่อยากได้รองเท้าใส่ทุกวัน", benefit: "ใส่ได้หลายโอกาส", tags: ["#รองเท้า", "#แฟชั่น", "#รองเท้าผ้าใบ", "#แต่งตัว"] },
+  { re: /กระเป๋า|bag/i, type: "กระเป๋า", who: "คนที่อยากได้กระเป๋าใช้ทุกวัน", benefit: "ใส่ของจำเป็นได้ครบ", tags: ["#กระเป๋า", "#แฟชั่น", "#กระเป๋าสะพาย", "#แต่งตัว"] },
+  { re: /เสื้อ|กางเกง|เดรส|กระโปรง|dress|shirt/i, type: "เสื้อผ้า", who: "คนที่อยากได้ชุดใส่สบาย", benefit: "ใส่ได้หลายโอกาส", tags: ["#เสื้อผ้า", "#แฟชั่น", "#แต่งตัว", "#ชุดใส่สบาย"] },
+  { re: /ลิป|lip/i, type: "ลิปสติก", who: "สาว ๆ สายแต่งหน้า", benefit: "พกติดกระเป๋าไว้เติมระหว่างวัน", tags: ["#ลิปสติก", "#แต่งหน้า", "#เครื่องสำอาง", "#บิวตี้"] },
+  { re: /เซรั่ม|serum|ครีม|cream|โลชั่น|lotion|สกินแคร์|skincare/i, type: "สกินแคร์", who: "สายดูแลตัวเอง", benefit: "ใช้ได้ทุกวันตามขั้นตอนประจำ", tags: ["#สกินแคร์", "#บิวตี้", "#ดูแลตัวเอง", "#ของใช้ผู้หญิง"] },
+  { re: /ของเล่น|toy/i, type: "ของเล่น", who: "บ้านที่มีเด็ก ๆ", benefit: "เล่นได้ทั้งในบ้าน", tags: ["#ของเล่น", "#ของเล่นเด็ก", "#แม่และเด็ก", "#ของขวัญ"] },
+  { re: /แมว|สุนัข|หมา|สัตว์เลี้ยง|\bcat\b|\bdog\b|pet/i, type: "ของใช้สัตว์เลี้ยง", who: "ทาสหมาทาสแมวต้องมี", benefit: "ใช้กับน้อง ๆ ได้ทุกวัน", tags: ["#สัตว์เลี้ยง", "#ทาสแมว", "#ทาสหมา", "#ของใช้สัตว์เลี้ยง"] },
+];
+const FAMILY_KIND: Record<CategoryFamily, Omit<ProductKind, "re">> = {
+  WATCH_ACCESSORY: { type: "นาฬิกา", who: "คนที่อยากได้นาฬิกาใส่ทุกวัน", benefit: "ใส่ได้หลายลุค", tags: ["#นาฬิกา", "#แฟชั่น", "#เครื่องประดับ"] },
+  BEAUTY: { type: "บิวตี้", who: "สายดูแลตัวเอง", benefit: "ใช้ได้ทุกวัน", tags: ["#บิวตี้", "#ดูแลตัวเอง", "#ของใช้ผู้หญิง"] },
+  HOME_KITCHEN: { type: "ของใช้ในบ้าน", who: "บ้านไหนก็ใช้ได้", benefit: "ใช้งานง่ายในชีวิตประจำวัน", tags: ["#ของใช้ในบ้าน", "#แต่งบ้าน", "#ของมันต้องมี"] },
+  GADGET: { type: "แกดเจ็ต", who: "สายไอทีต้องมี", benefit: "ใช้งานง่ายในชีวิตประจำวัน", tags: ["#แกดเจ็ต", "#ของใช้ไอที", "#อุปกรณ์ไอที"] },
+  FASHION: { type: "แฟชั่น", who: "คนที่อยากได้ของใช้ทุกวัน", benefit: "ใช้ได้หลายโอกาส", tags: ["#แฟชั่น", "#แต่งตัว", "#ของใช้"] },
+  FOOD_SNACK: { type: "ของกิน", who: "สายกินต้องลอง", benefit: "มีติดบ้านไว้ทานได้", tags: ["#ของกิน", "#ขนม", "#ของอร่อย"] },
+  HEALTH_SUPPLEMENT: { type: "ผลิตภัณฑ์", who: "สายดูแลตัวเอง", benefit: "อ่านวิธีใช้บนฉลากก่อนใช้", tags: ["#ดูแลตัวเอง", "#สุขภาพ", "#ของใช้"] },
+  BABY_TOY: { type: "ของใช้เด็ก", who: "บ้านที่มีเด็ก ๆ", benefit: "ใช้ได้ทุกวัน", tags: ["#แม่และเด็ก", "#ของใช้เด็ก", "#ของเล่นเด็ก"] },
+  PET: { type: "ของใช้สัตว์เลี้ยง", who: "ทาสหมาทาสแมวต้องมี", benefit: "ใช้กับน้อง ๆ ได้ทุกวัน", tags: ["#สัตว์เลี้ยง", "#ทาสแมว", "#ทาสหมา"] },
+  GENERAL: { type: "สินค้า", who: "ของดีน่ามีติดบ้าน", benefit: "ใช้งานง่ายในชีวิตประจำวัน", tags: ["#ของใช้", "#ของมันต้องมี", "#ของน่าใช้"] },
+};
+/** English words in titles that are never a brand (they describe the product). */
+const NOT_BRAND = /^(new|package|official|store|shop|mall|sale|hot|free|promotion|promo|set|pro|plus|max|mini|series|smart|tv|air|styler|high-speed|high|speed|vibration|plate|front|open|carry|on|in|laptop|tsa|lock|the|and|with|for|ml|cm|mm|kg|w|l|ultra|premium|original|edition|version|type|model|size|color|colour|black|white|pink|blue)$/i;
+const SIZE = /\d+(?:[.,/]\d+)*\s*(?:ลิตร|มล\.?|ml\.?|L\b|นิ้ว|ซม\.?|cm\b|มม\.?|กก\.?|kg\b|กรัม|g\b|วัตต์|W\b|ขวด|ชิ้น|ที่นั่ง)/i;
+export function productCaption(input: { title: string; facts: string[]; family: CategoryFamily; platform: ProductPlatform; link?: string }) {
+  const main = cleanTitle(mainProductTitle(input.title)).replace(/\*+/g, " ").replace(/\s+/g, " ").trim();
+  const kind: Omit<ProductKind, "re"> = KINDS.find(k => k.re.test(input.title)) ?? FAMILY_KIND[input.family] ?? FAMILY_KIND.GENERAL;
+  const words = main.split(/[\s—–]+/).filter(Boolean);
+  const latin = (w: string) => /^[A-Za-z][A-Za-z0-9'&.-]*$/.test(w);
+  let at = words.findIndex(w => latin(w) && w.length >= 3 && !NOT_BRAND.test(w));
+  const brandWords: string[] = [];
+  if (at >= 0) {
+    brandWords.push(words[at]);
+    // A two-word brand ("Madame Fin"): the next word is a capitalised plain word that is not a model or type word.
+    if (words[at + 1] && /^[A-Z][a-z]+$/.test(words[at + 1]) && !NOT_BRAND.test(words[at + 1])) brandWords.push(words[++at]);
+  }
+  const brand = brandWords.join(" ");
+  // The model: "รุ่น X" anywhere, else the short Latin / number run right after the brand ("Pro II", "5 in 1").
+  const named = main.match(/รุ่น\s*([A-Za-z0-9][\w-]*(?:\s+[A-Za-z0-9][\w-]*){0,2})/);
+  let model = named ? `รุ่น ${named[1]}` : "";
+  if (!model && at >= 0) {
+    const run: string[] = [];
+    for (const w of words.slice(at + 1)) {
+      if (/[฀-๿]/.test(w) || run.length >= 3) break;
+      if (/^(high-speed|air|styler|front|open|carry|laptop|vibration|plate|smart|tv)$/i.test(w)) break;
+      run.push(w);
+    }
+    model = run.join(" ");
+  }
+  // The main size, never a laptop or a part ("ใส่ Laptop 14 นิ้ว").
+  const size = [...input.title.matchAll(new RegExp(SIZE.source, "gi"))]
+    .find(m => !/laptop|โน้ตบุ๊ก|notebook/i.test(input.title.slice(Math.max(0, (m.index ?? 0) - 12), m.index)))?.[0].replace(/\s+/g, " ").trim() ?? "";
+  // "Seagull 60 ลิตร": the number after the brand is the size, said once.
+  if (model && size.startsWith(model)) model = "";
+  const head = [kind.type, brand, model, size && !`${model} ${brand}`.includes(size) ? size : ""].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  // Facts that only repeat the name, the brand or a warranty fragment say nothing new.
+  const facts = input.family === "HEALTH_SUPPLEMENT" ? [] : input.facts
+    .map(f => f.replace(/\s+/g, " ").trim())
+    .filter(f => f && !(brand && f.includes(brand)) && !(model && /\D{2}/.test(model) && f.includes(model)) && !head.replace(/\s/g, "").includes(f.replace(/\s/g, "")) && !/^\d+\s*ปี\b/.test(f) && !EXAGGERATION.test(f));
+  const lead = facts.find(f => /\d/.test(f)) ?? facts[0];
+  const rest = facts.filter(f => f !== lead).slice(0, 2);
+  const line2 = [kind.who, lead].filter(Boolean).join(" ");
+  const line3 = [...rest, kind.benefit].filter(Boolean).join(" ");
+  const brandTag = brand ? `#${brand.replace(/[^\p{L}\p{N}]/gu, "")}` : "";
+  const tags = [...new Set([brandTag, ...kind.tags].filter(t => t.length > 1))].slice(0, 6);
+  const lines = [head, line2, line3, tags.join(" ")];
+  // Other platforms carry no basket: the product link is the one thing added there.
+  if (input.platform !== "TIKTOK" && input.link) lines.push(`ดูสินค้า: ${input.link}`);
+  return { caption: lines.filter(Boolean).join("\n").slice(0, 2000), hashtags: tags };
+}
+
 export function writeProductClip(input: ScriptInput): ProductClipScript {
   const family = categoryPlaybook("", input.title).family;
   const seed = hash(input.title) + (input.variant ?? 0);
@@ -665,25 +757,11 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
       prompt: shotPrompt({ title: mainProductTitle(input.title).slice(0, 200), style: spot, role, position, total: roles.length, narration, trend: trend.format, setTouch: moment?.setTouch || undefined,
         presenter, pose, nextRole: roles[position + 1], shotSeconds }) };
   });
-  const store = PLATFORM_LABEL[input.platform], tiktok = input.platform === "TIKTOK", tag = store.replace(/\s+/g, "");
-  const hashtags = [...new Set([`#${tag}`, "#ป้ายยา", FAMILY_TAG[family], ...(moment ? [moment.hashtag] : []),
-    ...(tiktok ? ["#TikTokShopTH", "#ของดีบอกต่อ"] : [`#${tag}Affiliate`, "#Reels", "#Shorts"])])];
+  const store = PLATFORM_LABEL[input.platform], tiktok = input.platform === "TIKTOK";
   const disclosure = tiktok ? "คลิปนี้สร้างด้วย AI จากภาพสินค้าใน TikTok Shop · ลิงก์ในตะกร้าเป็นลิงก์ affiliate (อาจได้ค่าคอมมิชชั่นเมื่อมีการสั่งซื้อ)"
     : "คลิปนี้สร้างด้วย AI จากภาพสินค้าในหน้าร้าน · มีลิงก์ affiliate (อาจได้ค่าคอมมิชชั่นเมื่อมีการสั่งซื้อ)";
-  const caption = [
-    // First line = the scroll-stopping hook (it is all people see before "more"), then what it is.
-    trend.captionHook,
-    name,
-    ...kept.slice(0, 3).map(f => `• ${f}`),
-    ...(moment ? [moment.captionLine] : []),
-    ENGAGE[seed % ENGAGE.length],
-    "",
-    // TikTok: the basket is attached to the post in the TikTok app (its API cannot), so the caption points to it.
-    ...(tiktok ? ["🛒 กดตะกร้าด้านล่างในคลิปนี้ได้เลย", "ราคาและโปรโมชันดูที่ตะกร้า (อาจเปลี่ยนตามร้านค้า)"]
-      : [`🛒 ดูสินค้าใน ${store}: ${input.link}`, "ราคาและโปรโมชันดูที่ลิงก์ (อาจเปลี่ยนตามร้านค้า)"]),
-    disclosure,
-    hashtags.join(" "),
-  ].join("\n").slice(0, 2000);
+  // 13 Dec (Lucky): the post text is the product, its details, an ad line and its own tags, nothing else.
+  const { caption, hashtags } = productCaption({ title: input.title, facts: kept, family, platform: input.platform, link: input.link });
   const comment = tiktok ? "🛒 สินค้าอยู่ในตะกร้าด้านล่างของคลิปนี้" : `🛒 ลิงก์สินค้า (${store}): ${input.link}`;
   const youtubeTitle = shorten(`${trend.hookText} | ${name} #Shorts`, 95);
   const spoken = [...shots.map(s => s.narration), trend.hookText];

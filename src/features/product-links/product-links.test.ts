@@ -74,8 +74,9 @@ describe("product clip script", () => {
     expect(script.compliance.status).toBe("PASS");
     expect(script.caption).toContain(base.link);
     expect(script.comment).toContain(base.link);
-    expect(script.caption).toContain("AI");
-    expect(script.caption).toContain("affiliate");
+    // 13 Dec (Lucky): the post text is the product only; the AI / affiliate note stays in script.disclosure.
+    expect(script.disclosure).toContain("AI");
+    expect(script.caption).not.toContain("AI");
     for (const s of script.shots) expect(s.narration).not.toMatch(/ดีที่สุด|50%|ลด/);
   });
   it("only speaks numbers that the kept facts contain", () => {
@@ -95,8 +96,8 @@ describe("product clip script", () => {
     expect(script.shots.at(-1)!.prompt).toContain("LOOP:");
     expect(script.shots[1].prompt).not.toContain("OPENING (first second");
     expect(script.caption.split("\n")[0]).not.toBe(script.shortName);
-    expect(script.caption).toMatch(/คอมเมนต์|เซฟ|แท็ก/);
-    expect(script.hashtags).toContain("#ป้ายยา");
+    expect(script.caption).not.toMatch(/คอมเมนต์|เซฟ|แท็ก|ตะกร้า/);
+    expect(script.hashtags).not.toContain("#ป้ายยา");
     expect(script.compliance.status).toBe("PASS");
     // Remakes rotate the format.
     const formats = new Set([0, 1, 2, 3, 4, 5, 6, 7].map(variant => writeProductClip({ ...base, lengthSeconds: 16, variant }).format));
