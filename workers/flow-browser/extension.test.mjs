@@ -56,7 +56,10 @@ test("ships scripts that parse and carry the ViralFlow origin", () => {
 test("13 Dec: Meta AI makes one clip at a time and keeps it across an update or a Chrome restart", () => {
   const bg = files["background.js"];
   assert.match(bg, /const store = chrome\.storage\.local;/);
-  assert.match(bg, /if \(!polling\) polling = pollOnce\(\)/);
+  assert.match(bg, /if \(polling\) \{ again = true; return polling; \}/);
+  // A "look now" during a running check is kept (one more check right after); a hung check lets go after 90 s.
+  assert.match(bg, /Promise\.race\(\[pollOnce\(\), new Promise\(r => setTimeout\(r, 90_000\)\)\]\)/);
+  assert.match(bg, /if \(again\) \{ again = false; poll\(\); \}/);
   assert.match(bg, /running\.clip\.id !== clip\.id\) return;/);
   assert.match(bg, /onInstalled\.addListener\(\(\) => metaResume\(\)/);
   assert.match(bg, /alarm\.name !== "vf-live-tick"\) return;\s*metaWatch\(\)/);
@@ -71,7 +74,7 @@ test("13 Dec: old ViralFlow tabs on meta.ai close by themselves, the owner's own
 });
 test("13 Dec: the Meta AI tab closes only after ViralFlow confirmed the clip; a failed upload is tried again first", () => {
   const bg = files["background.js"];
-  const deliver = bg.slice(bg.indexOf("async function metaDeliver"), bg.indexOf("let polling = null"));
+  const deliver = bg.slice(bg.indexOf("async function metaDeliver"), bg.indexOf("let polling = null, again"));
   assert.match(deliver, /\[5000, 15000\]\[i\]/);
   // The close comes after "complete" (success) and after "fail" is recorded (failure).
   assert.ok(deliver.indexOf('action: "complete"') < deliver.indexOf("chrome.tabs.remove(tabId)"));
@@ -86,4 +89,11 @@ test("13 Dec: TikTok Shop tabs the extension opened close when their job is over
   assert.match(bg, /streamer\\\/live\\\//);
   // A product page closes only 1 minute after its details went to ViralFlow (or 6 minutes after it opened).
   assert.match(bg, /t\.done && now - t\.done > 60_000\) \|\| now - t\.at > 6 \* 60_000/);
+});
+test("13 Dec: a TikTok post with no basket step says which step and what the page showed", () => {
+  const social = files["social.js"];
+  assert.match(social, /noLink\("no Add link row"\)/);
+  assert.match(social, /noLink\("no link type step"\)/);
+  assert.match(social, /noLink\("no product list"\)/);
+  assert.match(social, /fail\(typeof code === "function" \? code\(\) : code\)/);
 });

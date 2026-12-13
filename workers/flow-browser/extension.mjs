@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.13";
+export const EXTENSION_VERSION = "1.11.14";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -258,9 +258,14 @@ function background({ portal, start }) {
   }
   // 13 Dec: one check at a time. The 2-minute alarm and the check 6 s after a finished clip ran together and claimed two
   // Meta AI clips at 11:59:11 and 11:59:18; only one could be made.
-  let polling = null;
+  // 13 Dec (Lucky: a post approved at 21:39:56 started only at 21:43:40): a "look now" from ViralFlow that came while a
+  // check was running was dropped, leaving the post to the next 2-minute alarm. It now runs one more check right after,
+  // and a check that hangs (a page that never answers) lets go after 90 s instead of blocking every later one.
+  let polling = null, again = false;
   function poll() {
-    if (!polling) polling = pollOnce().catch(() => {}).finally(() => { polling = null; });
+    if (polling) { again = true; return polling; }
+    polling = Promise.race([pollOnce(), new Promise(r => setTimeout(r, 90_000))]).catch(() => {})
+      .finally(() => { polling = null; if (again) { again = false; poll(); } });
     return polling;
   }
   async function pollOnce() {
@@ -1367,7 +1372,7 @@ function socialPage() {
       let found = null;
       try { found = find(); } catch { found = null; }
       if (found) return found;
-      if (Date.now() > end) fail(code);
+      if (Date.now() > end) fail(typeof code === "function" ? code() : code);
       await wait(700);
     }
   }
@@ -1576,15 +1581,20 @@ function socialPage() {
     };
     const typeStep = () => boxWith(el => !!leaf(/^(Link type|ประเภทลิงก์)$/i) && el.contains(leaf(/^(Link type|ประเภทลิงก์)$/i)), el => !!button(NEXT, el));
     const picker = () => boxWith(el => !!all("table", el).find(shown), el => !!all('input[type="text"],input:not([type])', el).find(shown), el => !!button(NEXT, el, { enabled: false }));
-    click(await until(linkRow, 60_000, "TIKTOK_NO_LINK"));
+    // 13 Dec (new PC, "Madame Fin"): only "TIKTOK_NO_LINK" came back. Say which step had nothing to press and the short
+    // texts the page showed around links / products, so the cause can be read without the owner's screen.
+    const seen = () => [...new Set(all("div,span,p,label,button").filter(el => shown(el) && el.children.length === 0)
+      .map(words).filter(t => t && t.length < 40 && /link|ลิงก์|product|สินค้า|ตะกร้า|shop|ร้าน/i.test(t)))].slice(0, 8).join(" / ");
+    const noLink = where => () => `TIKTOK_NO_LINK: ${where}; ${location.pathname}; ${document.documentElement.lang || "-"}; seen: ${seen() || "none"}`.slice(0, 280);
+    click(await until(linkRow, 60_000, noLink("no Add link row")));
     // TikTok may first ask to turn on automatic checks: answer no, the owner's settings stay as they are.
     for (let i = 0; i < 20 && !typeStep() && !picker(); i++) {
       await wait(800);
       if (pageSays(/automatic content checks|ตรวจสอบเนื้อหาอัตโนมัติ/i)) { const no = button(CANCEL); if (no) { click(no); await wait(1200); } }
       if (i === 8 && !typeStep() && !picker()) { const again = linkRow(); if (again) click(again); }
     }
-    if (!picker()) click(button(NEXT, await until(typeStep, 20_000, "TIKTOK_NO_LINK")));
-    const list = await until(picker, 30_000, "TIKTOK_NO_LINK");
+    if (!picker()) click(button(NEXT, await until(typeStep, 20_000, noLink("no link type step"))));
+    const list = await until(picker, 30_000, noLink("no product list"));
     const search = all('input[type="text"],input:not([type])', list).find(shown);
     await wait(1200);
     typeInto(search, String(task.productId), true);
