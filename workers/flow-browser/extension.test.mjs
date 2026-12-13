@@ -104,3 +104,9 @@ test("13 Dec: the TikTok basket's link-type step is found in Thai Studio (ปร
   const TYPE = eval(re[1]);
   for (const text of ["ประเภทของลิงก์", "ประเภทลิงก์", "Link type"]) assert.ok(TYPE.test(text), text);
 });
+test("13 Dec: the LIVE helper box starts only on a LIVE page, never on the showcase read tab", () => {
+  const live = files["live-manager.js"];
+  assert.match(live, /const onLive = \(\) => \/\\\/streamer\\\/live\\\/\/\.test\(location\.pathname\);/);
+  assert.match(live, /if \(onLive\(\)\) \{ automate\(\); return; \}/);
+  assert.doesNotMatch(live, /return; \}\r?\n\s*automate\(\);\r?\n\s*\}\);/);
+});

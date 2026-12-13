@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.15";
+export const EXTENSION_VERSION = "1.11.16";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -941,7 +941,12 @@ function liveManagerPage() {
 
   pendingRead.then(async pending => {
     if (pending) { await wait(1500); await send({ type: "vf-tt-items", items: await readShowcase() }); return; }
-    automate();
+    // 13 Dec (Lucky's screenshot, 22:09): the LIVE helper's black box showed on the Showcase Products page ("no products
+    // chosen for the live"). It belongs to the live only: it starts once this tab is on a LIVE page (/streamer/live/…, also
+    // when the owner moves there inside LIVE Manager without a reload), never on the showcase or other pages.
+    const onLive = () => /\/streamer\/live\//.test(location.pathname);
+    if (onLive()) { automate(); return; }
+    const look = setInterval(() => { if (onLive()) { clearInterval(look); automate(); } }, 3000);
   });
   function automate() {
   const box = document.createElement("div");
