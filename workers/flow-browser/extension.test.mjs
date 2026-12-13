@@ -78,3 +78,12 @@ test("13 Dec: the Meta AI tab closes only after ViralFlow confirmed the clip; a 
   const failure = deliver.slice(deliver.indexOf('action: "fail"'));
   assert.ok(failure.indexOf("chrome.tabs.remove(tabId)") > 0);
 });
+test("13 Dec: TikTok Shop tabs the extension opened close when their job is over; a live LIVE Manager never", () => {
+  const bg = files["background.js"];
+  assert.match(bg, /await trackTab\(tab\.id, "tt"\)/);
+  assert.match(bg, /await trackTab\(shop\.id, "shop"\)/);
+  assert.match(bg, /tabSweep\(\)\.catch/);
+  assert.match(bg, /streamer\\\/live\\\//);
+  // A product page closes only 1 minute after its details went to ViralFlow (or 6 minutes after it opened).
+  assert.match(bg, /t\.done && now - t\.done > 60_000\) \|\| now - t\.at > 6 \* 60_000/);
+});

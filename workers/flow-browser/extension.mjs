@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.12";
+export const EXTENSION_VERSION = "1.11.13";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -309,6 +309,7 @@ function background({ portal, start }) {
   chrome.alarms.onAlarm.addListener(async alarm => {
     if (alarm.name !== "vf-live-tick") return;
     metaWatch().catch(() => {});
+    tabSweep().catch(() => {});
     try {
       const tabs = await chrome.tabs.query({ url: "https://shop.tiktok.com/streamer/live/*" });
       for (const t of tabs) {
@@ -322,6 +323,14 @@ function background({ portal, start }) {
   });
   chrome.runtime.onStartup.addListener(() => metaResume().catch(() => {}).then(poll));
   chrome.runtime.onInstalled.addListener(() => metaResume().catch(() => {}).then(poll));
+  // 13 Dec: showcase-read tabs left by an earlier version (opened in the background from a ViralFlow tab) close once.
+  chrome.runtime.onInstalled.addListener(async () => {
+    for (const t of await chrome.tabs.query({ url: "https://shop.tiktok.com/streamer/showcase/*" }).catch(() => [])) {
+      if (t.active || !t.openerTabId || ttWaiting.has(t.id)) continue;
+      const opener = await chrome.tabs.get(t.openerTabId).catch(() => null);
+      if (opener && String(opener.url || "").startsWith(portal)) chrome.tabs.remove(t.id).catch(() => {});
+    }
+  });
   /**
    * 1 Dec (Lucky: no more F5 after every update): after an update, the open TikTok Shop tabs still run the old page script,
    * cut off from the extension. LIVE Manager tab not live -> reload it once; live (running timer or practice badge) -> never
@@ -354,6 +363,32 @@ function background({ portal, start }) {
    */
   const ttWaiting = new Map();
   let ttRunning = false;
+  /**
+   * 13 Dec (Lucky: "why does the TikTok Shop page stay open"): the showcase read gives its LIVE Manager tab 6 minutes from
+   * a timer in the background; when the extension updated itself in that time (three times on 13 Dec) the timer was gone
+   * and the tab stayed open for good. A product page opened for a clip stayed open too when it never sent its details
+   * back. The tabs this extension opens for these jobs are kept in a list on the computer, and every minute the ones whose
+   * job is over are closed (a read no longer running; a product page 1 minute after its details went to ViralFlow, or 6
+   * minutes after it opened). Tabs the owner opened are not on the list and are never touched, nor is a live LIVE Manager.
+   */
+  async function trackTab(id, kind) {
+    const list = ((await get("openTabs")) || []).filter(t => t.id !== id);
+    await store.set({ openTabs: [...list, { id, kind, at: Date.now() }].slice(-60) });
+  }
+  async function tabSweep() {
+    const list = (await get("openTabs")) || [];
+    if (!list.length) return;
+    const now = Date.now(), keep = [];
+    for (const t of list) {
+      const tab = await chrome.tabs.get(t.id).catch(() => null);
+      if (!tab) continue;
+      const over = t.kind === "tt" ? !ttWaiting.has(t.id) && now - t.at > 60_000
+        : (t.done && now - t.done > 60_000) || now - t.at > 6 * 60_000;
+      if (over && !/^https:\/\/shop\.tiktok\.com\/streamer\/live\//.test(tab.url || "")) chrome.tabs.remove(t.id).catch(() => {});
+      else keep.push(t);
+    }
+    await store.set({ openTabs: keep });
+  }
   async function ttPull(vfTab, urls) {
     if (ttRunning) return;
     ttRunning = true;
@@ -370,6 +405,7 @@ function background({ portal, start }) {
           try {
             tab = await chrome.tabs.create({ url: urls[i], active: false, openerTabId: vfTab });
             ttWaiting.set(tab.id, list => { clearTimeout(timer); done(list || []); });
+            await trackTab(tab.id, "tt");
           } catch { clearTimeout(timer); done([]); }
         });
         if (tab) { ttWaiting.delete(tab.id); await chrome.tabs.remove(tab.id).catch(() => {}); }
@@ -486,6 +522,7 @@ function background({ portal, start }) {
       if (msg.type === "vf-open") {
         const shop = await chrome.tabs.create({ url: msg.link, active: true, openerTabId: tabId });
         await store.set({ ["shop:" + shop.id]: { vfTab: tabId, job: msg.job || null, at: Date.now() } });
+        await trackTab(shop.id, "shop");
         return { ok: true };
       }
       if (msg.type === "vf-pending") {
@@ -496,6 +533,8 @@ function background({ portal, start }) {
         const got = await get("shop:" + tabId);
         if (!got) return { ok: false };
         await store.remove("shop:" + tabId);
+        // The ViralFlow page saves the details and then closes this tab; if it does not, the minute check does 1 minute later.
+        await store.set({ openTabs: ((await get("openTabs")) || []).map(t => t.id === tabId ? { ...t, done: Date.now() } : t) });
         await chrome.tabs.sendMessage(got.vfTab, { type: "vf-capture", job: got.job, capture: msg.capture || null, error: msg.error || null, shopTab: tabId });
         return { ok: true };
       }
