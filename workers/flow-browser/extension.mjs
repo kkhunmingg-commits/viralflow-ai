@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.16";
+export const EXTENSION_VERSION = "1.11.17";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -57,7 +57,9 @@ function background({ portal, start }) {
   async function report(task, result) {
     try {
       await fetch(api, { method: "POST", credentials: "include", headers: { "content-type": "application/json", "x-viralflow-extension": "1" },
-        body: JSON.stringify({ jobId: task.jobId, platform: task.platform, ok: !!result.ok, url: result.url || null, error: result.ok ? null : String(result.error || "UI").slice(0, 280) }) });
+        body: JSON.stringify({ jobId: task.jobId, platform: task.platform, ok: !!result.ok, url: result.url || null,
+          // 13 Dec: a post that went up can carry a warning (WARN_…), e.g. TikTok's AI label was not found.
+          error: result.ok ? (/^WARN_/.test(String(result.warning || "")) ? String(result.warning).slice(0, 280) : null) : String(result.error || "UI").slice(0, 280) }) });
     } catch { /* the server marks a post nobody reported as "unknown" after 20 minutes */ }
   }
   async function finish(tabId, result) {
@@ -1627,19 +1629,25 @@ function socialPage() {
     await until(() => !picker() && !boxWith(el => !!button(CANCEL, el), el => !!button(ADD, el)), 20_000, "UI: product not added");
     await wait(1500);
 
-    // AI-made footage: turn on TikTok's "AI-generated content" label where the page offers it (best effort).
+    // AI-made footage (Meta AI / Flow): turn on TikTok's "AI-generated content" label on every post. 13 Dec (Lucky): if the
+    // switch cannot be found or does not stay on, the post still goes up and a warning is recorded with it.
+    let aiWarning = null;
     try {
-      const more = leaf(/^(Show more|แสดงเพิ่มเติม)$/i);
-      if (more) { more.click(); await wait(1000); }
-      const ai = leaf(/^(AI-generated content|เนื้อหาที่สร้างโดย AI|เนื้อหาที่ AI สร้าง)$/i);
+      step("กำลังเปิดป้าย \"เนื้อหาที่สร้างด้วย AI\"…");
+      const AI_LABEL = /^(AI-generated content|AI-generated|เนื้อหาที่สร้างโดย AI|เนื้อหาที่สร้างด้วย AI|เนื้อหาที่ AI สร้าง|เนื้อหาที่สร้างขึ้นโดย AI)$/i;
+      const isOn = t => !!t && (t.checked || t.getAttribute("aria-checked") === "true" || /checked|is-checked|--checked/i.test(t.className || ""));
+      let ai = leaf(AI_LABEL);
+      if (!ai) { const more = leaf(/^(Show more|แสดงเพิ่มเติม|More options|ตัวเลือกเพิ่มเติม|การตั้งค่าขั้นสูง|Advanced settings)$/i); if (more) { more.click(); await wait(1200); ai = leaf(AI_LABEL); } }
       let toggle = null;
       // The label's own row holds exactly one switch.
-      for (let el = ai, i = 0; el && i < 6 && !toggle; el = el.parentElement, i++) { const found = all('[role="switch"]', el); if (found.length === 1) toggle = found[0]; }
-      if (toggle && !(toggle.checked || toggle.getAttribute("aria-checked") === "true")) {
+      for (let el = ai, i = 0; el && i < 6 && !toggle; el = el.parentElement, i++) { const found = all('[role="switch"], input[type="checkbox"]', el); if (found.length === 1) toggle = found[0]; }
+      if (!toggle) aiWarning = `WARN_TIKTOK_AI_LABEL: ${ai ? "no switch next to the label" : "label not found"}`;
+      else if (!isOn(toggle)) {
         toggle.click(); await wait(1500);
-        const yes = button(["Turn on", "เปิด"]); if (yes) { click(yes); await wait(1000); }
+        const yes = button(["Turn on", "เปิด", "เปิดใช้งาน"]); if (yes) { click(yes); await wait(1000); }
+        if (!isOn(toggle)) aiWarning = "WARN_TIKTOK_AI_LABEL: switch did not turn on";
       }
-    } catch { /* the label is optional */ }
+    } catch (error) { aiWarning = "WARN_TIKTOK_AI_LABEL: " + String(error && error.message || error).slice(0, 80); }
 
     const post = await until(() => { const b = document.querySelector('[data-e2e="post_video_button"]') || button(["Post", "โพสต์"]); return b && shown(b) && !disabled(b) && b.getAttribute("data-loading") !== "true" ? b : null; },
       10 * 60_000, "UI: no Post button");
@@ -1652,7 +1660,7 @@ function socialPage() {
       return false;
     }, 10 * 60_000, "TIMEOUT");
     await wait(2000);
-    return { ok: true, url: null };
+    return { ok: true, url: null, ...(aiWarning ? { warning: aiWarning } : {}) };
   }
 
   (async () => {

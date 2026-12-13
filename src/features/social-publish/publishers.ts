@@ -171,7 +171,7 @@ export async function advancePost(post: PlatformPost, ctx: PostContext): Promise
 
 export function postErrorLabel(error: string | null) {
   if (!error) return null;
-  if (/^BROWSER_/.test(error)) return browserErrorLabel(error);
+  if (/^(BROWSER|WARN)_/.test(error)) return browserErrorLabel(error);
   if (/NOT_CONFIGURED/.test(error)) return "ยังไม่ได้ตั้งค่าบัญชีแพลตฟอร์มนี้";
   if (/COMMENT_FAILED/.test(error)) return "โพสต์คลิปแล้ว แต่คอมเมนต์ลิงก์ไม่สำเร็จ ใส่ลิงก์เองในคอมเมนต์";
   if (/HTTP_401|HTTP_403|OAuth|token/i.test(error)) return "สิทธิ์/โทเคนหมดอายุหรือไม่พอ ตรวจการตั้งค่า (ดูคู่มือ)";

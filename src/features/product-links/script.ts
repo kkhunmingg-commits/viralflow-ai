@@ -653,6 +653,14 @@ const FAMILY_KIND: Record<CategoryFamily, Omit<ProductKind, "re">> = {
 /** English words in titles that are never a brand (they describe the product). */
 const NOT_BRAND = /^(new|package|official|store|shop|mall|sale|hot|free|promotion|promo|set|pro|plus|max|mini|series|smart|tv|air|styler|high-speed|high|speed|vibration|plate|front|open|carry|on|in|laptop|tsa|lock|the|and|with|for|ml|cm|mm|kg|w|l|ultra|premium|original|edition|version|type|model|size|color|colour|black|white|pink|blue)$/i;
 const SIZE = /\d+(?:[.,/]\d+)*\s*(?:ลิตร|มล\.?|ml\.?|L\b|นิ้ว|ซม\.?|cm\b|มม\.?|กก\.?|kg\b|กรัม|g\b|วัตต์|W\b|ขวด|ชิ้น|ที่นั่ง)/i;
+/** 13 Dec (Lucky: emoji are fine): one that fits the product on the name line, one sparkle on the ad line. */
+const KIND_EMOJI: Record<string, string> = {
+  "เตาอบไฟฟ้า": "🍰", "หม้อทอดไร้น้ำมัน": "🍗", "ไดร์เป่าผม": "💇‍♀️", "น้ำหอม": "🌸", "กระเป๋าเดินทาง": "🧳", "โซฟาเบด": "🛋️", "โซฟา": "🛋️",
+  "เครื่องออกกำลังกายแบบยืน": "💪", "พัดลม": "🌬️", "เครื่องดูดฝุ่น": "🧹", "หม้อหุงข้าว": "🍚", "เครื่องปั่น": "🥤", "เครื่องครัว": "🍳",
+  "สมาร์ททีวี": "📺", "หูฟัง": "🎧", "ลำโพง": "🔊", "แบตสำรอง": "🔋", "นาฬิกา": "⌚", "ที่นอน": "🛏️", "หมอน": "🛏️", "รองเท้า": "👟",
+  "กระเป๋า": "👜", "เสื้อผ้า": "👗", "ลิปสติก": "💄", "สกินแคร์": "🧴", "ของเล่น": "🧸", "ของใช้สัตว์เลี้ยง": "🐾", "ของกิน": "😋",
+  "ของใช้เด็ก": "🧸", "บิวตี้": "💄", "แกดเจ็ต": "📱", "แฟชั่น": "👗", "ของใช้ในบ้าน": "🏠",
+};
 export function productCaption(input: { title: string; facts: string[]; family: CategoryFamily; platform: ProductPlatform; link?: string }) {
   const main = cleanTitle(mainProductTitle(input.title)).replace(/\*+/g, " ").replace(/\s+/g, " ").trim();
   const kind: Omit<ProductKind, "re"> = KINDS.find(k => k.re.test(input.title)) ?? FAMILY_KIND[input.family] ?? FAMILY_KIND.GENERAL;
@@ -694,7 +702,7 @@ export function productCaption(input: { title: string; facts: string[]; family: 
   const line3 = [...rest, kind.benefit].filter(Boolean).join(" ");
   const brandTag = brand ? `#${brand.replace(/[^\p{L}\p{N}]/gu, "")}` : "";
   const tags = [...new Set([brandTag, ...kind.tags].filter(t => t.length > 1))].slice(0, 6);
-  const lines = [head, line2, line3, tags.join(" ")];
+  const lines = [`${head} ${KIND_EMOJI[kind.type] ?? "🔥"}`, `${line2} ✨`, line3, tags.join(" ")];
   // Other platforms carry no basket: the product link is the one thing added there.
   if (input.platform !== "TIKTOK" && input.link) lines.push(`ดูสินค้า: ${input.link}`);
   return { caption: lines.filter(Boolean).join("\n").slice(0, 2000), hashtags: tags };

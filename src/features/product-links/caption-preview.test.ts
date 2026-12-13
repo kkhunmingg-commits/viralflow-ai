@@ -20,8 +20,8 @@ describe("13 Dec: post text = product, details, ad line and its own tags only (L
 
   it("names type, brand and model/size on line 1 and tags the brand", () => {
     const one = (title: string, facts: string[], family = "GENERAL" as const) => productCaption({ title, facts, family, platform: "TIKTOK" });
-    expect(one("เตาอบไฟฟ้า Seagull 60 ลิตร ปรับไฟบนล่างได้", ["ความจุ 60 ลิตร"]).caption.split("\n")[0]).toBe("เตาอบไฟฟ้า Seagull 60 ลิตร");
-    expect(one("Solomon โซฟาเบด ปรับนอนได้ รุ่น Lume", []).caption.split("\n")[0]).toBe("โซฟาเบด Solomon รุ่น Lume");
+    expect(one("เตาอบไฟฟ้า Seagull 60 ลิตร ปรับไฟบนล่างได้", ["ความจุ 60 ลิตร"]).caption.split("\n")[0]).toBe("เตาอบไฟฟ้า Seagull 60 ลิตร 🍰");
+    expect(one("Solomon โซฟาเบด ปรับนอนได้ รุ่น Lume", []).caption.split("\n")[0]).toBe("โซฟาเบด Solomon รุ่น Lume 🛋️");
     expect(one("**NEW Package** Madame Fin โปรโมชั่นน้ำหอมGlam ขนาด 15 ml. 3 ขวด", []).hashtags[0]).toBe("#MadameFin");
     expect(productCaption({ title: "YOOLE ไดร์เป่าผม", facts: [], family: "GENERAL", platform: "SHOPEE" as never, link: "https://s.shopee.co.th/x" }).caption).toMatch(/\nดูสินค้า: https:\/\/s\.shopee\.co\.th\/x$/);
   });

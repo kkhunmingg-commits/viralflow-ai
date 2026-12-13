@@ -110,3 +110,9 @@ test("13 Dec: the LIVE helper box starts only on a LIVE page, never on the showc
   assert.match(live, /if \(onLive\(\)\) \{ automate\(\); return; \}/);
   assert.doesNotMatch(live, /return; \}\r?\n\s*automate\(\);\r?\n\s*\}\);/);
 });
+test("13 Dec: every TikTok post turns on the AI label; if it cannot, the post still goes up with a warning", () => {
+  const social = files["social.js"], bg = files["background.js"];
+  assert.match(social, /WARN_TIKTOK_AI_LABEL: \$\{ai \? "no switch next to the label" : "label not found"\}/);
+  assert.match(social, /return \{ ok: true, url: null, \.\.\.\(aiWarning \? \{ warning: aiWarning \} : \{\}\) \};/);
+  assert.match(bg, /\/\^WARN_\/\.test\(String\(result\.warning/);
+});

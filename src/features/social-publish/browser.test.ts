@@ -29,6 +29,14 @@ describe("posting from the user's Chrome", () => {
     expect(odd[0].url).toBeNull();
   });
 
+  it("13 Dec: a post that went up keeps a WARN_ note (TikTok AI label not found) and stays DONE; other errors on success are dropped", () => {
+    const claimed = claimBrowserPost([newPost("TIKTOK", t0, "BROWSER")], t0)!.posts;
+    const warned = finishBrowserPost(claimed, { platform: "TIKTOK", ok: true, error: "WARN_TIKTOK_AI_LABEL: label not found" }, later(1000))!;
+    expect(warned[0]).toMatchObject({ status: "DONE", error: "WARN_TIKTOK_AI_LABEL: label not found" });
+    expect(postErrorLabel(warned[0].error)).toMatch(/โพสต์ขึ้นแล้ว.*AI/);
+    expect(finishBrowserPost(claimed, { platform: "TIKTOK", ok: true, error: "UI" }, later(1000))![0].error).toBeNull();
+  });
+
   it("never posts twice: a claim that never reported fails as unknown, unclaimed posts expire after a day", () => {
     const claimed = claimBrowserPost([newPost("FACEBOOK", t0, "BROWSER"), newPost("YOUTUBE", t0, "BROWSER")], t0)!.posts;
     expect(expireBrowserPosts(claimed, later(CLAIM_STALE_MS - 1000))).toBeNull();
