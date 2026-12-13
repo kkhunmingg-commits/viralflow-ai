@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.14";
+export const EXTENSION_VERSION = "1.11.15";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -1579,7 +1579,9 @@ function socialPage() {
       for (let el = label, i = 0; el && i < 5; el = el.parentElement, i++) { const b = button(ADD, el); if (b) return b; }
       return null;
     };
-    const typeStep = () => boxWith(el => !!leaf(/^(Link type|ประเภทลิงก์)$/i) && el.contains(leaf(/^(Link type|ประเภทลิงก์)$/i)), el => !!button(NEXT, el));
+    // 13 Dec (new PC, Thai TikTok Studio): the dialog says "ประเภทของลิงก์", not "ประเภทลิงก์".
+    const TYPE = /^(Link type|ประเภท(ของ)?ลิงก์)$/i;
+    const typeStep = () => boxWith(el => !!leaf(TYPE) && el.contains(leaf(TYPE)), el => !!button(NEXT, el));
     const picker = () => boxWith(el => !!all("table", el).find(shown), el => !!all('input[type="text"],input:not([type])', el).find(shown), el => !!button(NEXT, el, { enabled: false }));
     // 13 Dec (new PC, "Madame Fin"): only "TIKTOK_NO_LINK" came back. Say which step had nothing to press and the short
     // texts the page showed around links / products, so the cause can be read without the owner's screen.

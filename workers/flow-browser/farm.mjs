@@ -135,7 +135,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 // with a touch of farm.mjs, e.g. EXTENSION_REV below).
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs"];
-export const EXTENSION_REV = 22; // 13 Dec: extension 1.11.14 (an approved post starts right away; a look-now during a check is no longer dropped)
+export const EXTENSION_REV = 23; // 13 Dec: extension 1.11.15 (TikTok basket: Thai "ประเภทของลิงก์" link-type step)
 export function workerVersion(files) {
   const hash = createHash("sha256");
   for (const name of VERSION_FILES) hash.update(name).update("\0").update(files[name] ?? "").update("\0");

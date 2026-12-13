@@ -97,3 +97,10 @@ test("13 Dec: a TikTok post with no basket step says which step and what the pag
   assert.match(social, /noLink\("no product list"\)/);
   assert.match(social, /fail\(typeof code === "function" \? code\(\) : code\)/);
 });
+test("13 Dec: the TikTok basket's link-type step is found in Thai Studio (ประเภทของลิงก์)", () => {
+  const social = files["social.js"];
+  const re = /const TYPE = (\/.*\/i);/.exec(social);
+  assert.ok(re);
+  const TYPE = eval(re[1]);
+  for (const text of ["ประเภทของลิงก์", "ประเภทลิงก์", "Link type"]) assert.ok(TYPE.test(text), text);
+});
