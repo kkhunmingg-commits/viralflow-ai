@@ -12,14 +12,15 @@ export const clipStudioTabs: ReadonlyArray<NavigationItem & { note: string }> = 
   { href: "/post", label: "คลิปสาว AI", short: "💃", note: "ปั้นช่อง · น้องคนเดิม" },
   { href: "/drama", label: "หนัง/ละครซีรีส์", short: "🎬", note: "ซีรีส์ตอนต่อตอน" },
 ];
+/** 14 Dec (Lucky): Affiliate ออโต้ left the sidebar (it is the first tab of สร้างคลิป) and phone mode is a choice inside
+ * Affiliate, not a menu. */
 /** Everyday destinations, in the order an owner works through a day. Other feature routes remain reachable. */
 export const navigationGroups: ReadonlyArray<{ label: string; items: readonly NavigationEntry[] }> = [
   {
     label: "งานประจำวัน",
     items: [
-      { href: AFFILIATE_HREF, label: "Affiliate ออโต้", short: "★" },
       { href: "/auto", label: "หน้าหลัก", short: "⌂" },
-      { href: "/post", label: "สร้างคลิป", short: "▶", also: [...clipStudioTabs.filter(tab => tab.href !== AFFILIATE_HREF).map(tab => tab.href), "/girl"] },
+      { href: "/post", label: "สร้างคลิป", short: "▶", also: [...clipStudioTabs.map(tab => tab.href), "/girl"] },
       { href: "/ai-live", label: "AI LIVE", short: "●" },
     ],
   },
@@ -27,8 +28,6 @@ export const navigationGroups: ReadonlyArray<{ label: string; items: readonly Na
     label: "บัญชีและรายได้",
     items: [
       { href: "/accounts", label: "บัญชี TikTok", short: "♪" },
-      // 14 Dec (Lucky): Android phones on USB post the library's clips from their own apps. Sidebar only, not the phone tab bar.
-      { href: "/phones", label: "มือถือ (USB)", short: "📱" },
       { href: "/analytics/finance", label: "รายได้", short: "฿" },
       { href: "/profile", label: "โปรไฟล์", short: "☺" },
     ],

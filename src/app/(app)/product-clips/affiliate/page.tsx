@@ -24,6 +24,7 @@ import { LinkTools } from "./link-tools";
 import { startAffiliateAction } from "./actions";
 import { ManualPick, type PickFilter } from "./manual-pick";
 import { TIKTOK_PULL_URLS } from "@/features/tiktok-shop/categories";
+import { PhonePostPanel } from "./phone-post-panel";
 import "../../post/post.css";
 import "../../post/flow-studio.css";
 import "../product-clips.css";
@@ -43,11 +44,13 @@ const CLIP_CHIP: Record<string, { text: string; tone: string }> = {
 const baht = (n: number | null | undefined) => n == null ? "–" : `฿${n.toLocaleString("th-TH", { maximumFractionDigits: 0 })}`;
 const mb = (bytes: number) => Math.round(bytes / 1_000_000).toLocaleString("th-TH");
 
-export default async function AffiliatePage({ searchParams }: { searchParams: Promise<{ msg?: string } & PickFilter> }) {
+export default async function AffiliatePage({ searchParams }: { searchParams: Promise<{ msg?: string; post?: string } & PickFilter> }) {
   const client = await createClient();
   const { data, error } = await client.auth.getUser();
   if (error || !data.user) redirect(`/login?next=${BACK}`);
-  const owner = data.user.id, { msg, ...filter } = await searchParams;
+  const owner = data.user.id, { msg, post, ...filter } = await searchParams;
+  // 14 Dec (Lucky): how ready clips get posted. "phone" = an Android phone plugged into the PC over USB.
+  const viaPhone = post === "phone";
   const admin = createAdminClient();
   after(() => tickProductClips(admin, owner).catch(() => {}));
   const [board, clips, engineState, accountsResult, lastPullResult, storage, presenters] = await Promise.all([
@@ -159,11 +162,17 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
 
     <section className="aff-section" id="aff-post" aria-labelledby="aff-post-title">
       <header className="aff-section-head"><div><p className="aff-kicker">ขั้นที่ 4</p><h2 id="aff-post-title">พร้อมโพสต์</h2></div></header>
-      <ol className="aff-route" aria-label="ลำดับการโพสต์">
+      <nav className="aff-post-mode" aria-label="โพสต์ด้วย">
+        <span className="aff-label">โพสต์ด้วย</span>
+        <Link href={`${BACK}#aff-post`} className={viaPhone ? "aff-mode" : "aff-mode on"} aria-current={viaPhone ? undefined : "page"} prefetch={false}>💻 คอม / แชร์จากมือถือ</Link>
+        <Link href={`${BACK}?post=phone#aff-post`} className={viaPhone ? "aff-mode on" : "aff-mode"} aria-current={viaPhone ? "page" : undefined} prefetch={false}>📱 มือถือต่อ USB</Link>
+      </nav>
+      {viaPhone && <PhonePostPanel client={client} owner={owner} ready={ready} />}
+      {!viaPhone && <ol className="aff-route" aria-label="ลำดับการโพสต์">
         <li><b>1 · TikTok</b><span>แชร์จากมือถือไปแอป TikTok แล้วปักตะกร้าสินค้าตัวเดียวกัน</span></li>
         <li><b>2 · Shopee Video</b><span>บันทึกวิดีโอแล้วอัปในแอป Shopee พร้อมเพิ่มสินค้า</span></li>
         <li><b>3 · Reels · YouTube</b><span>โพสต์ออโต้ผ่าน Chrome พร้อมลิงก์สินค้า</span></li>
-      </ol>
+      </ol>}
       {ready.length ? <div className="aff-clip-list">{ready.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} price={job.external_id ? priceOf.get(job.external_id) ?? null : null} />)}</div>
         : <Empty icon="🚀" text="คลิปที่กดผ่านแล้วจะมาอยู่ตรงนี้ เปิดหน้านี้ในมือถือเพื่อแชร์ไปแอปได้เลย" />}
     </section>

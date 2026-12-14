@@ -223,3 +223,15 @@
 .aff-shopee-match img { border-radius: 8px; object-fit: cover; flex: none; }
 .aff-shopee-title { margin: 0 0 4px; font-weight: 600; font-size: 14px; }
 .aff-postall { display: grid; gap: 8px; }
+
+/* 14 Dec: posting choice in step 4 (computer/share or a phone on USB) */
+.aff-post-mode{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+.aff-mode{padding:8px 14px;border-radius:999px;border:1px solid #36425b;color:#c9d4e6;text-decoration:none;font-size:.88rem;font-weight:700}
+.aff-mode.on{background:linear-gradient(110deg,#8165ed,#567de7);border-color:transparent;color:#fff}
+.aff-phone{display:flex;flex-direction:column;gap:10px;margin:0 0 16px;padding:14px 16px;border-radius:14px;background:#121826;border:1px solid #2b3549}
+.aff-phone-list,.aff-phone-jobs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.aff-phone-list li,.aff-phone-jobs li{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between}
+.aff-phone-name{color:#fff;font-weight:700;min-width:0;overflow-wrap:anywhere}
+.aff-phone-form{display:flex;gap:8px;flex-wrap:wrap}
+.aff-phone-form select{background:#111925;border:1px solid #39465d;color:#ecf1fa;border-radius:10px;padding:8px 10px;font:inherit}
+.aff-phone-jobs small{display:block;color:var(--aff-muted)}

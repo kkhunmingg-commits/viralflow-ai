@@ -35,7 +35,7 @@ export default async function PhonesPage({ searchParams }: { searchParams: Promi
 
   return <div className="phones-page">
     <PageHeading eyebrow="โหมดมือถือ" title="มือถือ Android ต่อ USB"
-      description="เสียบมือถือเข้าคอมที่ลงโปรแกรม ClipMaker ไว้ ระบบจะเห็นมือถือเองภายใน 1 นาที ใส่ชื่อบัญชีที่ล็อกอินไว้ในแต่ละแอป แล้วส่งคลิปจากคลังไปให้มือถือโพสต์ (ตอนนี้เป็นโหมดซ้อม: กรอกโพสต์ถึงปุ่มโพสต์แล้วถอยออก ยังไม่โพสต์จริง)" />
+      description="เสียบมือถือเข้าคอมที่ลงโปรแกรม ClipMaker ไว้ ระบบจะเห็นมือถือเองภายในประมาณ 10 นาที ใส่ชื่อบัญชีที่ล็อกอินไว้ในแต่ละแอป แล้วส่งคลิปจากคลังไปให้มือถือโพสต์ (ตอนนี้เป็นโหมดซ้อม: กรอกโพสต์ถึงปุ่มโพสต์แล้วถอยออก ยังไม่โพสต์จริง)" />
     {msg && <p className="manual-result phones-msg" role="status">{msg}</p>}
 
     <section className="manual-panel" aria-labelledby="phones-list-title">

@@ -119,6 +119,13 @@ def connect():
         if len(devs) > 1:
             sys.exit("เสียบมือถือหลายเครื่อง: ระบุ --device <serial> หรือใช้คำสั่ง all ... (ดู devices)")
         SERIAL = devs[0]
+    # 14 Dec: a phone left alone sleeps; every UI step then sees a black screen and hangs. Wake it and drop the
+    # swipe lock first (phones used here must have no PIN/pattern lock).
+    if "Asleep" in adb("shell", "dumpsys", "power") or "Dozing" in adb("shell", "dumpsys", "power"):
+        adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+        time.sleep(1.5)
+    adb("shell", "wm", "dismiss-keyguard")
+    time.sleep(1)
     d = u2.connect(SERIAL)
     d.implicitly_wait(8)
     return d
@@ -201,14 +208,51 @@ def tap_any(d, texts: list[str], timeout: float = 10, desc: bool = True) -> bool
 
 
 def type_human(d, text: str) -> None:
-    """Type in small chunks with jitter so it doesn't look like a paste bot."""
+    """Type in small chunks with jitter so it doesn't look like a paste bot.
+
+    14 Dec: hashtags and line breaks are pasted instead. Typed after a '#', TikTok's hashtag suggestions swallow and
+    reorder characters (a web test turned "#ของดีบอกต่อ" into "องดีบอกต่อ ikTokShop..."); people paste tag sets anyway.
+    """
     lo, hi = cfg()["type_delay_s"]
+    cut = min([i for i in (text.find("#"), text.find("\n")) if i >= 0], default=len(text))
+    head, tail = text[:cut], text[cut:]
     i = 0
-    while i < len(text):
+    while i < len(head):
         n = random.randint(2, 5)
-        d.send_keys(text[i:i + n], clear=False)  # works for Thai too (uiautomator2 input method)
+        d.send_keys(head[i:i + n], clear=False)  # works for Thai too (uiautomator2 input method)
         i += n
         time.sleep(random.uniform(lo, hi) * 3)
+    if tail.strip():
+        time.sleep(random.uniform(0.8, 2.0))
+        d.set_clipboard(tail.rstrip())
+        d.press(279)  # KEYCODE_PASTE into the focused field
+        time.sleep(random.uniform(0.8, 1.6))
+    if tail.endswith(" "):
+        d.send_keys(" ", clear=False)
+
+
+def limit_hashtags(caption: str, most: int) -> str:
+    """TikTok keeps at most 5 hashtags and silently drops the rest: send only the first 5 (each once)."""
+    import re
+    kept: list[str] = []
+
+    def keep(m):
+        tag = m.group(0)
+        if tag.lower() in (t.lower() for t in kept) or len(kept) >= most:
+            return ""
+        kept.append(tag); return tag
+    out = re.sub(r"#[^\s#]+", keep, caption)
+    return "\n".join(" ".join(line.split()) if "#" in line or not line.strip() else line for line in out.split("\n")).strip()
+
+
+def caption_matches(d, caption: str) -> bool:
+    """The field holds the caption (spaces and line breaks ignored); some editors show it only after typing ends."""
+    try:
+        got = d(className="android.widget.EditText").get_text() or ""
+    except Exception:
+        return True  # cannot read it on this screen: do not block the run on that
+    norm = lambda t: "".join(t.split())
+    return norm(caption) in norm(got)
 
 
 def dump(d, name: str) -> Path:
@@ -439,7 +483,11 @@ def cmd_tiktok_post(args: list[str]) -> None:
     if not box.wait(timeout=15):
         fail("caption", "หาช่องคำอธิบายไม่เจอ")
     box.click(); human_pause()
+    caption = limit_hashtags(caption, 5)
     type_human(d, caption + " ")  # trailing space closes the hashtag suggestion list
+    if not caption_matches(d, caption):
+        dump(d, "tiktok-caption-mismatch"); back_out(d)
+        sys.exit("คำบรรยายในช่องไม่ตรงกับที่ส่งไป (แอปแก้ข้อความระหว่างพิมพ์) ไม่ไปต่อ")
     human_pause(); d.press("back"); human_pause()
     post_btn = d(text="โพสต์", className="android.widget.Button")
     if not post_btn.exists:
@@ -522,7 +570,11 @@ def cmd_fb_post(args: list[str]) -> None:
     if not box.wait(timeout=10):
         fail("caption", "หาช่องข้อความไม่เจอ")
     box.click(); human_pause()
-    type_human(d, caption + " "); human_pause()
+    type_human(d, caption + " ")
+    if not caption_matches(d, caption):
+        dump(d, "caption-mismatch"); back_out(d)
+        sys.exit("คำบรรยายในช่องไม่ตรงกับที่ส่งไป (แอปแก้ข้อความระหว่างพิมพ์) ไม่ไปต่อ")
+    human_pause()
     if d(text="เรียบร้อย").exists:
         d(text="เรียบร้อย").click(); human_pause()
     if not tap_any(d, ["ถัดไป"], timeout=10):
@@ -592,7 +644,11 @@ def cmd_shopee_post(args: list[str]) -> None:
     if not box.wait(timeout=15):
         fail("caption", "หาช่องแคปชันไม่เจอ")
     box.click(); human_pause()
-    type_human(d, caption + " "); human_pause()
+    type_human(d, caption + " ")
+    if not caption_matches(d, caption):
+        dump(d, "caption-mismatch"); back_out(d)
+        sys.exit("คำบรรยายในช่องไม่ตรงกับที่ส่งไป (แอปแก้ข้อความระหว่างพิมพ์) ไม่ไปต่อ")
+    human_pause()
     if d(text="ตกลง").exists:  # full-screen caption editor: confirm it
         d(text="ตกลง").click()
     else:
@@ -805,9 +861,17 @@ def cmd_web_run(_: list[str]) -> None:
         except Exception as e:
             report("FAILED", f"โหลดคลิปไม่สำเร็จ: {e}"); continue
         caption = job.get("caption") or ""
+        # The library caption may already end with its tags, and the web adds them again: keep each line once.
+        seen: set[str] = set()
+        caption = "\n".join(l for l in caption.split("\n") if not l.strip() or not (l.strip() in seen or seen.add(l.strip())))
         log(f"web job {job['id'][:8]}: {platform}:{account} on {serial} (practice)")
-        r = subprocess.run([sys.executable, __file__, "--device", serial, "--account", account, PLATFORM_COMMANDS[platform],
-                            str(video), caption], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        try:
+            r = subprocess.run([sys.executable, __file__, "--device", serial, "--account", account, PLATFORM_COMMANDS[platform],
+                            str(video), caption], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                            timeout=15 * 60)
+        except subprocess.TimeoutExpired:
+            adb("-s", serial, "shell", "input", "keyevent", "KEYCODE_HOME")
+            report("FAILED", "มือถือค้างเกิน 15 นาที (หน้าจอดับหรือแอปค้าง) ลองใหม่อีกครั้ง"); continue
         lines = [l for l in (r.stdout + "\n" + r.stderr).splitlines() if l.strip()]
         if r.returncode == 0:
             report("DRY_RUN_OK", "ซ้อมถึงปุ่มโพสต์แล้วถอยออก (ยังไม่โพสต์จริง)")

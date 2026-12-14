@@ -98,7 +98,9 @@ export async function queuePhoneJob(admin: SupabaseClient, owner: string, input:
   const clip = check(await admin.from("flow_clips").select("id,caption,hashtags").eq("owner_id", owner).eq("id", input.clipId).in("status", ["READY", "SCHEDULED"]).maybeSingle(),
     "flow_clips_unavailable") as { id: string; caption: string | null; hashtags: string[] | null } | null;
   if (!clip) throw new Error("CLIP_NOT_IN_LIBRARY");
-  const caption = input.caption.trim() || [clip.caption ?? "", (clip.hashtags ?? []).join(" ")].filter(Boolean).join("\n").slice(0, 2200);
+  // Product clip captions already end with their tags: add only the tags that are missing.
+  const base = clip.caption ?? "", tags = (clip.hashtags ?? []).filter(tag => !base.includes(tag)).join(" ");
+  const caption = input.caption.trim() || [base, tags].filter(Boolean).join("\n").slice(0, 2200);
   const waiting = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]);
   if (waiting.error) throw new Error("phone_jobs_unavailable");
   if ((waiting.count ?? 0) >= MAX_QUEUED_PHONE_JOBS) throw new Error("PHONE_QUEUE_FULL");
