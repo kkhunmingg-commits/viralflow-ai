@@ -1,4 +1,5 @@
 import "server-only";
+import { localClipUrl } from "@/features/affiliate/local-clip";
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { bangkokDate } from "@/features/flow-farm/contracts";
@@ -273,9 +274,10 @@ export async function listProductClips(client: SupabaseClient, owner: string) {
   const byId = new Map(shots.map(s => [s.id, s]));
   // 9 Dec: where each finished clip is kept (cloud copy still there? saved in the computer's clip library?).
   const finals = jobs.map(j => j.final_clip_id).filter((v): v is string => !!v);
-  const finalRows = finals.length ? ((await client.from("flow_clips").select("id,storage_path,file_deleted_at,local_path,local_saved_at").eq("owner_id", owner).in("id", finals)).data as
-    Array<{ id: string; storage_path: string | null; file_deleted_at: string | null; local_path?: string | null; local_saved_at?: string | null }> | null) ?? [] : [];
-  const finalById = new Map(finalRows.map(f => [f.id, { cloud: !!f.storage_path && !f.file_deleted_at, localPath: f.local_saved_at ? f.local_path ?? null : null }]));
+  const finalRows = finals.length ? ((await client.from("flow_clips").select("id,storage_path,file_deleted_at,local_path,local_saved_at,local_removed_at").eq("owner_id", owner).in("id", finals)).data as
+    Array<{ id: string; storage_path: string | null; file_deleted_at: string | null; local_path?: string | null; local_saved_at?: string | null; local_removed_at?: string | null }> | null) ?? [] : [];
+  const finalById = new Map(finalRows.map(f => [f.id, { cloud: !!f.storage_path && !f.file_deleted_at,
+    localPath: f.local_saved_at && !f.local_removed_at ? f.local_path ?? null : null }]));
   return jobs.map(job => ({ ...job, shots: job.shot_clip_ids.map(id => byId.get(id) ?? null),
     final: job.final_clip_id ? finalById.get(job.final_clip_id) ?? { cloud: true, localPath: null } : null }));
 }
@@ -441,17 +443,20 @@ export async function nextBrowserPost(admin: SupabaseClient, owner: string, now 
   for (const job of jobs) {
     const live = expireBrowserPosts(job.posts, now) ?? job.posts, claim = claimBrowserPost(live, now);
     if (!claim) continue;
-    const clip = job.final_clip_id ? check(await admin.from("flow_clips").select("storage_path").eq("owner_id", owner).eq("id", job.final_clip_id).maybeSingle(), "flow_clips_unavailable") as
-      { storage_path: string | null } | null : null;
-    if (!clip?.storage_path) continue;
-    const signed = await admin.storage.from(BUCKET).createSignedUrl(clip.storage_path, 2 * 3600);
-    if (signed.error || !signed.data) throw new Error("SIGNED_URL_UNAVAILABLE");
+    const clip = job.final_clip_id ? check(await admin.from("flow_clips").select("storage_path,local_saved_at,local_removed_at").eq("owner_id", owner).eq("id", job.final_clip_id).maybeSingle(), "flow_clips_unavailable") as
+      { storage_path: string | null; local_saved_at: string | null; local_removed_at: string | null } | null : null;
+    // 14 Dec: a clip kept only on the computer is read by the extension from the worker on that computer.
+    const local = !clip?.storage_path && clip?.local_saved_at && !clip.local_removed_at;
+    if (!clip?.storage_path && !local) continue;
+    const signed = clip?.storage_path ? await admin.storage.from(BUCKET).createSignedUrl(clip.storage_path, 2 * 3600) : null;
+    if (signed && (signed.error || !signed.data)) throw new Error("SIGNED_URL_UNAVAILABLE");
+    const videoUrl = signed?.data ? signed.data.signedUrl : localClipUrl(job.final_clip_id as string);
     // Only if nothing else changed the clip since it was read: two Chromes never get the same post.
     const saved = check(await admin.from("product_link_clips").update(publishPatch(claim.posts, now)).eq("owner_id", owner).eq("id", job.id)
       .eq("updated_at", job.updated_at).select("id"), "product_clip_not_saved") as unknown[] | null;
     if (!saved?.length) continue;
     // TikTok carries the product as its basket, never as a link in the caption.
-    return { jobId: job.id, platform: claim.platform, videoUrl: signed.data.signedUrl,
+    return { jobId: job.id, platform: claim.platform, videoUrl,
       // 13 Dec (Lucky): clips made before the new post text get it too when they are posted.
       caption: claim.platform === "TIKTOK" ? productCaption({ title: job.title, facts: job.script.facts ?? [], family: job.script.family, platform: "TIKTOK" }).caption
         : browserCaption(socialText(job).caption, socialText(job).comment),

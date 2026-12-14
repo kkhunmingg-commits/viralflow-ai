@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.19";
+export const EXTENSION_VERSION = "1.11.20";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -40,6 +40,8 @@ const SOCIAL_START = { FACEBOOK: "https://www.facebook.com/reels/create/", INSTA
  */
 const META_AI = ["https://www.meta.ai/*"];
 const META_CDN = ["https://*.fbcdn.net/*"];
+/** 14 Dec (Lucky): clips stay on the computer; the PC worker serves them here (see farm.mjs startLocalClipServer). */
+const LOCAL_CLIPS = ["http://127.0.0.1:47391/*"];
 
 /* global chrome */
 /**
@@ -446,6 +448,16 @@ function background({ portal, start }) {
         return { ok: true };
       }
       if (msg.type === "vf-tt-pending") return { pending: ttWaiting.has(tabId) };
+      // 14 Dec: a clip kept only on this computer: the extension reads it from the PC worker and hands it to the page.
+      if (msg.type === "vf-local-video") {
+        if (!/^http:\/\/127\.0\.0\.1:47391\/clip\/[0-9a-f-]{36}$/i.test(String(msg.url || ""))) return { ok: false, error: "BAD_URL" };
+        const response = await fetch(msg.url, { cache: "no-store" });
+        if (!response.ok) return { ok: false, error: "HTTP " + response.status };
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        let text = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        return { ok: true, b64: btoa(text) };
+      }
       if (msg.type === "vf-tt-items") { const done = ttWaiting.get(tabId); if (done) done(msg.items); return { ok: !!done }; }
       if (msg.type === "vf-tt-manual") {
         const vf = await chrome.tabs.create({ url: portal + "/product-clips/affiliate?import=1", active: true, openerTabId: tabId });
@@ -1429,9 +1441,19 @@ function socialPage() {
   async function video(task) {
     step("กำลังโหลดไฟล์คลิป…");
     try {
-      const response = await fetch(task.videoUrl, { cache: "no-store" });
-      if (!response.ok) fail("NO_VIDEO: HTTP " + response.status);
-      const blob = await response.blob();
+      let blob;
+      if (/^http:\/\/127\.0\.0\.1:/.test(task.videoUrl)) {
+        // 14 Dec: the clip is on this computer only (the PC worker must be running).
+        const got = await chrome.runtime.sendMessage({ type: "vf-local-video", url: task.videoUrl });
+        if (!got || !got.ok) fail("NO_VIDEO: " + ((got && got.error) || "เปิดโปรแกรม ClipMaker ในคอมก่อน"));
+        const raw = atob(got.b64), bytes = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+        blob = new Blob([bytes], { type: "video/mp4" });
+      } else {
+        const response = await fetch(task.videoUrl, { cache: "no-store" });
+        if (!response.ok) fail("NO_VIDEO: HTTP " + response.status);
+        blob = await response.blob();
+      }
       if (blob.size < 1000) fail("NO_VIDEO: empty");
       return new File([blob], "viralflow-clip.mp4", { type: "video/mp4" });
     } catch (error) { if (error instanceof Stop) throw error; fail("NO_VIDEO: " + String(error).slice(0, 80)); }
@@ -2010,7 +2032,7 @@ export function extensionFiles(portal, { icon = false } = {}) {
     manifest_version: 3, name: "ViralFlow", version: EXTENSION_VERSION,
     description: "ส่งสินค้าจาก Shopee/Lazada และสินค้าขายดีจาก TikTok Shop เข้า ViralFlow, เติมและปักตะกร้าไลฟ์ใน LIVE Manager ให้เอง โพสต์คลิปที่คุณกดผ่านไป Facebook, Instagram, YouTube และทำคลิปด้วย Meta AI ด้วยบัญชีใน Chrome ของคุณ",
     permissions: ["storage", "alarms", "scripting", "idle"],
-    host_permissions: [...sites.map((site) => `${site}/*`), ...SHOPEE, ...LAZADA, ...SOCIAL, ...TIKTOK_SHOP, ...META_AI, ...META_CDN],
+    host_permissions: [...sites.map((site) => `${site}/*`), ...SHOPEE, ...LAZADA, ...SOCIAL, ...TIKTOK_SHOP, ...META_AI, ...META_CDN, ...LOCAL_CLIPS],
     ...(icon ? { icons: { 128: "icon-128.png" }, action: { default_icon: { 128: "icon-128.png" }, default_title: "ViralFlow" } } : {}),
     background: { service_worker: "background.js" },
     content_scripts: [

@@ -30,10 +30,12 @@ export async function GET(request: Request, context: { params: Promise<{ action:
   }
   if (action === "library") {
     // 9 Dec: finished product clips for the computer's clip library (D:), and cloud copies that are no longer needed go.
-    const { freeCloudCopies, pendingLocalClips } = await import("@/features/affiliate/library");
+    // 14 Dec: and clips the computer should delete from its own drive (posted, or deleted in ViralFlow).
+    const { freeCloudCopies, pendingLocalClips, pendingLocalRemovals } = await import("@/features/affiliate/library");
     const admin = createAdminClient();
     after(() => freeCloudCopies(admin, auth.owner).catch(() => {}));
-    return reply({ clips: await pendingLocalClips(admin, auth.owner) });
+    const [clips, remove] = await Promise.all([pendingLocalClips(admin, auth.owner), pendingLocalRemovals(admin, auth.owner).catch(() => [])]);
+    return reply({ clips, remove });
   }
   if (action === "presenters") {
     // The owner's computer turns a ready AI LIVE presenter into a lip-sync bundle: ?id= gives its takes' links.
@@ -120,6 +122,10 @@ export async function POST(request: Request, context: { params: Promise<{ action
         const done = await markSavedLocally(admin, owner, savedLocallySchema.parse(body));
         after(() => freeCloudCopies(admin, owner).catch(() => {}));
         return reply(done);
+      }
+      case "library-removed": {
+        const { markRemovedLocally, removedLocallySchema } = await import("@/features/affiliate/library");
+        return reply(await markRemovedLocally(admin, owner, removedLocallySchema.parse(body)));
       }
       // Phone mode (workers/phone-usb): sent only when the phones changed, a job moves on, or a clip is missing on the PC.
       case "phone-devices": {

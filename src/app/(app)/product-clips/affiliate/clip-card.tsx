@@ -7,6 +7,7 @@ import { deleteProductClipAction, markProductClipPostedAction, postTikTokAction,
 import { bangkokTime, STATUS_TH } from "../clip-cards";
 import { shopeeQuery } from "@/features/product-links/shopee-match";
 import { ShopeeMatchBox } from "./shopee-match-box";
+import { localClipUrl } from "@/features/affiliate/local-clip";
 
 /**
  * 9 Dec (Lucky: "the product part is still off — make it beautiful, professional, every menu there"): one clip card for
@@ -25,7 +26,10 @@ export function AffiliateClipCard({ job, ready, price }: { job: ProductClipView;
   return <article className="aff-clip">
     <div className="aff-clip-media">
       {cloud ? <video controls playsInline preload="metadata" src={`/api/library/${job.final_clip_id}/video#t=0.1`} aria-label={name} />
-        : <div className="aff-clip-gone"><span aria-hidden="true">💾</span><p>ไฟล์อยู่ในคอม D:<br />(ลบบนคลาวด์แล้ว)</p></div>}
+        // 14 Dec: kept only on the computer that made it: plays from there (on that computer).
+        : job.final?.localPath && job.final_clip_id ? <video controls playsInline preload="metadata" src={`${localClipUrl(job.final_clip_id)}#t=0.1`} aria-label={name}
+          title="เล่นจากคอมที่เก็บคลิป (เปิดหน้านี้บนคอมเครื่องนั้น)" />
+        : <div className="aff-clip-gone"><span aria-hidden="true">💾</span><p>{job.final_clip_id ? "ลบไฟล์แล้ว" : "ยังไม่มีคลิป"}</p></div>}
     </div>
     <div className="aff-clip-body">
       <header className="aff-clip-head">
@@ -41,6 +45,7 @@ export function AffiliateClipCard({ job, ready, price }: { job: ProductClipView;
 
       <p className="aff-kept">{job.final?.localPath
         ? <><span className="aff-dot ok" aria-hidden="true" />เก็บในคอมแล้ว · <span title={job.final.localPath}>{fileName(job.final.localPath)}</span></>
+        : !cloud && job.final_clip_id ? <><span className="aff-dot" aria-hidden="true" />ลบไฟล์แล้ว (โพสต์แล้วหรือกดลบ)</>
         : <><span className="aff-dot" aria-hidden="true" />รอเครื่องในคอมเก็บลง D: (เปิดคอมไว้)</>}</p>
 
       {shots.length > 0 && <ol className="aff-scenes-list">{shots.map(s => <li key={s.position}>
@@ -78,7 +83,8 @@ export function AffiliateClipCard({ job, ready, price }: { job: ProductClipView;
         <div className="aff-buttons">
           <form action={markProductClipPostedAction}><input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
             <button className="aff-btn primary" type="submit">✓ โพสต์แล้ว</button></form>
-          {cloud && <a className="aff-btn ghost" href={`/api/library/${job.final_clip_id}/video?download=1`}>⬇ ดาวน์โหลด MP4</a>}
+          {cloud ? <a className="aff-btn ghost" href={`/api/library/${job.final_clip_id}/video?download=1`}>⬇ ดาวน์โหลด MP4</a>
+            : job.final?.localPath && job.final_clip_id ? <a className="aff-btn ghost" href={`${localClipUrl(job.final_clip_id)}?download=1`}>⬇ ดาวน์โหลด MP4</a> : null}
           <Remake job={job} />
           <Delete job={job} />
         </div>

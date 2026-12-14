@@ -13,7 +13,7 @@
  * FLOW_WINDOW (offscreen | headless | visible), FLOW_CHROME_CHANNEL (e.g. chrome), FLOW_MAX_CREDITS_PER_CLIP (10),
  * FLOW_URL (https://flow.google.com/), FLOW_WATCH_SECONDS (60).
  */
-import { access, appendFile, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, appendFile, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
@@ -89,6 +89,9 @@ export function portalApi({ portal, token }, fetchImpl = fetch) {
     productLookup: result => call("product-lookup", result),
     /** 9 Dec: finished product clips for the clip library on this computer; an older server answers 404: nothing to save. */
     library: async () => (await call("library").catch(() => ({ clips: [] }))).clips ?? [],
+    /** 14 Dec: the same call, with the clips this computer should delete from its drive (posted / deleted on the web). */
+    libraryAll: async () => { const data = await call("library").catch(() => ({ clips: [], remove: [] })); return { clips: data.clips ?? [], remove: data.remove ?? [] }; },
+    libraryRemoved: body => call("library-removed", body),
     librarySaved: body => call("library-saved", body),
     /** Live step for the web page. Never stops the work: an older server without the endpoint just ignores it. */
     progress: (clipId, stage, detail) => call("progress", { ...(clipId ? { clipId } : {}), stage, ...(detail ? { detail: String(detail).slice(0, 120) } : {}) }).catch(() => {}),
@@ -219,7 +222,21 @@ async function lookupPass(settings) {
 export const libraryDir = () => resolve(process.env.FLOW_LIBRARY_DIR || (process.platform === "win32" ? "D:\\ViralFlowAI\\clip-library" : join(root, "clip-library")));
 async function libraryPass(settings) {
   const api = portalApi(settings);
-  const clips = await api.library();
+  const { clips, remove } = await api.libraryAll();
+  // 14 Dec (Lucky): delete this computer's copy of clips that were posted or deleted in ViralFlow.
+  for (const item of remove) {
+    if (!/^[0-9a-f-]{36}$/i.test(item.clipId ?? "")) continue;
+    try {
+      const path = resolve(String(item.path ?? ""));
+      // Only files inside this computer's clip library, never anything else the path might point at.
+      if (path.toLowerCase().startsWith(libraryDir().toLowerCase() + "\\") || path.toLowerCase().startsWith(libraryDir().toLowerCase() + "/")) {
+        if (/\.mp4$/i.test(path)) { await rm(path, { force: true }); await rm(path.replace(/\.mp4$/i, ".txt"), { force: true }); }
+      }
+      await api.libraryRemoved({ clipId: item.clipId });
+      localIndexAt = 0;
+      stamp(`  ลบคลิปในคอมแล้ว (โพสต์แล้วหรือกดลบในเว็บ): ${path}`);
+    } catch (error) { stamp(`  ลบคลิป ${String(item.clipId).slice(0, 8)} ในคอมไม่สำเร็จ: ${message(error)}`); }
+  }
   let saved = 0;
   for (const clip of clips) {
     if (!/^[0-9a-f-]{36}$/i.test(clip.clipId ?? "") || !/^\d{4}-\d{2}$/.test(clip.folder ?? "")) continue;
@@ -237,7 +254,7 @@ async function libraryPass(settings) {
       await rename(part, path);
       if (clip.caption) await writeFile(path.replace(/\.mp4$/i, ".txt"), String(clip.caption), "utf8");
       await api.librarySaved({ clipId: clip.clipId, path, sha256 });
-      saved++;
+      saved++; localIndexAt = 0;
       stamp(`  เก็บคลิปลงคลังในคอม: ${path}`);
     } catch (error) {
       await rm(part, { force: true }).catch(() => {});
@@ -245,6 +262,60 @@ async function libraryPass(settings) {
     }
   }
   return saved;
+}
+
+/**
+ * 14 Dec (Lucky: clips stay on the drive of the computer that made them): the clip library is served on this computer
+ * only (127.0.0.1), so the web page opened here and the Chrome extension's posting can play / read a clip whose cloud
+ * copy is gone. Files are found by the first 8 characters of the clip id at the end of their names.
+ */
+export const LOCAL_CLIP_PORT = Number(process.env.FLOW_LOCAL_CLIP_PORT || 47391);
+let localIndex = new Map(), localIndexAt = 0;
+async function findLocalClip(clipId) {
+  if (Date.now() - localIndexAt > 60_000) {
+    const next = new Map();
+    const months = await readdir(libraryDir(), { withFileTypes: true }).catch(() => []);
+    for (const month of months) {
+      if (!month.isDirectory()) continue;
+      for (const name of await readdir(join(libraryDir(), month.name)).catch(() => [])) {
+        const m = name.match(/ ([0-9a-f]{8})\.mp4$/i);
+        if (m) next.set(m[1].toLowerCase(), join(libraryDir(), month.name, name));
+      }
+    }
+    localIndex = next; localIndexAt = Date.now();
+  }
+  return localIndex.get(clipId.slice(0, 8).toLowerCase()) ?? null;
+}
+async function startLocalClipServer() {
+  const { createServer } = await import("node:http");
+  const { createReadStream } = await import("node:fs");
+  const server = createServer(async (req, res) => {
+    const head = { "access-control-allow-origin": "*", "access-control-allow-private-network": "true", "access-control-allow-headers": "range",
+      "access-control-expose-headers": "content-length, content-range, accept-ranges", "cache-control": "no-store" };
+    if (req.method === "OPTIONS") { res.writeHead(204, head); return res.end(); }
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (url.pathname === "/ping") { res.writeHead(200, { ...head, "content-type": "application/json" }); return res.end(JSON.stringify({ ok: true })); }
+    const m = url.pathname.match(/^\/clip\/([0-9a-f-]{36})$/i);
+    const path = m && (req.method === "GET" || req.method === "HEAD") ? await findLocalClip(m[1]) : null;
+    const info = path ? await stat(path).catch(() => null) : null;
+    if (!info) { res.writeHead(404, head); return res.end(); }
+    const size = info.size, range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ""));
+    const base = { ...head, "content-type": "video/mp4", "accept-ranges": "bytes",
+      ...(url.searchParams.has("download") ? { "content-disposition": `attachment; filename="clip-${m[1].slice(0, 8)}.mp4"` } : {}) };
+    let start = 0, end = size - 1, status = 200;
+    if (range) {
+      start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2] || 0));
+      end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+      if (start > end || start >= size) { res.writeHead(416, { ...base, "content-range": `bytes */${size}` }); return res.end(); }
+      status = 206;
+    }
+    res.writeHead(status, { ...base, "content-length": String(end - start + 1), ...(status === 206 ? { "content-range": `bytes ${start}-${end}/${size}` } : {}) });
+    if (req.method === "HEAD") return res.end();
+    createReadStream(path, { start, end }).on("error", () => res.destroy()).pipe(res);
+  });
+  await new Promise(done => { server.once("error", error => { stamp(`เปิดคลังคลิปในคอม (พอร์ต ${LOCAL_CLIP_PORT}) ไม่ได้: ${message(error)}`); done(); });
+    server.listen(LOCAL_CLIP_PORT, "127.0.0.1", () => { stamp(`คลังคลิปในคอมเปิดที่ http://127.0.0.1:${LOCAL_CLIP_PORT}`); done(); }); });
+  server.unref();
 }
 
 async function lookupLoop(settings) {
@@ -375,6 +446,7 @@ async function main() {
     try { const { writeExtension } = await import("./extension.mjs"); stamp(`ส่วนขยาย Chrome: ${await writeExtension(here, settings.portal)}`); }
     catch (error) { stamp(`เขียนส่วนขยาย Chrome ไม่สำเร็จ: ${message(error)}`); }
     let checkedAt = 0;
+    await startLocalClipServer().catch(error => stamp(`คลังคลิปในคอม: ${message(error)}`));
     // Product pages are read on their own loop, so a long Flow pass never keeps a pasted link waiting.
     void lookupLoop(settings);
     for (;;) {
