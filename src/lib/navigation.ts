@@ -27,6 +27,8 @@ export const navigationGroups: ReadonlyArray<{ label: string; items: readonly Na
     label: "บัญชีและรายได้",
     items: [
       { href: "/accounts", label: "บัญชี TikTok", short: "♪" },
+      // 14 Dec (Lucky): Android phones on USB post the library's clips from their own apps. Sidebar only, not the phone tab bar.
+      { href: "/phones", label: "มือถือ (USB)", short: "📱" },
       { href: "/analytics/finance", label: "รายได้", short: "฿" },
       { href: "/profile", label: "โปรไฟล์", short: "☺" },
     ],

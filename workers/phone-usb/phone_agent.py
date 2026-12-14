@@ -1,0 +1,833 @@
+"""ViralFlow phone mode: drive one Android phone over USB (ADB + uiautomator2).
+
+Everything runs on this PC. No cloud calls, no Vercel/Supabase usage.
+All outputs, logs and the posting ledger stay in D:\\ViralFlowAI\\workers\\phone-usb\\.
+
+Commands (run with .venv\\Scripts\\python phone_agent.py <command>):
+  mode [pc|phone]          show or switch the work mode (PC mode = existing desktop flow)
+  check                    is a phone connected, authorised and unlocked? which apps are installed?
+  dump <name>              save a screenshot + UI tree of the current phone screen (for calibration)
+  meta-clip "<prompt>"     make a clip in the Meta AI app and copy the newest video to out\\clips
+  tiktok-post <video> "<caption>" [--live]
+                           upload a video to TikTok. Without --live it stops before the final
+                           Post button (dry run) so nothing is published.
+  fb-post / shopee-post <video> "<caption>" [--live]   same idea for Facebook and Shopee Video
+  devices                  one-time setup + inventory of every phone plugged in (out\\devices.json)
+  all <command> ...        run a command on every phone, one after another
+  --device <serial>        put before/after any command to pick one phone when several are plugged in
+  status                   posts today, next allowed post time
+"""
+from __future__ import annotations
+
+import json
+import random
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+OUT = HERE / "out"
+CLIPS = OUT / "clips"
+DUMPS = OUT / "dumps"
+LOGS = OUT / "logs"
+SERIAL = ""  # set by --device, or auto (first phone)
+ACCOUNT = ""  # set by --account: which platform account on the phone to post as
+LEDGER = OUT / "post-ledger.json"  # one ledger for all phones; limits are per platform account
+DEVICES_FILE = OUT / "devices.json"
+CONFIG = HERE / "config.json"
+MODE_FILE = HERE.parent / "work-mode.json"  # shared switch: {"mode": "pc"|"phone"}
+
+ADB_CANDIDATES = [
+    HERE / "platform-tools" / "adb.exe",
+    Path.home() / "AppData/Local/Android/Sdk/platform-tools/adb.exe",
+]
+
+TIKTOK_PACKAGES = ["com.ss.android.ugc.trill", "com.zhiliaoapp.musically"]
+META_AI_PACKAGES = ["com.facebook.stella", "com.meta.ai", "com.facebook.metaai"]
+
+for d in (CLIPS, DUMPS, LOGS):
+    d.mkdir(parents=True, exist_ok=True)
+
+
+# ---------------------------------------------------------------- helpers
+def cfg() -> dict:
+    base = {
+        "max_posts_per_day": 2,
+        "min_hours_between_posts": 4,
+        "quiet_hours": [0, 8],
+        "tap_delay_s": [1.2, 3.5],
+        "type_delay_s": [0.06, 0.22],
+        "meta_wait_max_s": 300,
+    }
+    if CONFIG.exists():
+        base.update(json.loads(CONFIG.read_text(encoding="utf-8")))
+    return base
+
+
+def log(msg: str) -> None:
+    line = f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {msg}"
+    print(line, flush=True)
+    with (LOGS / f"{datetime.now():%Y-%m-%d}.log").open("a", encoding="utf-8") as f:
+        f.write(line + "\n")
+
+
+def adb_path() -> str:
+    for p in ADB_CANDIDATES:
+        if p.exists():
+            return str(p)
+    return "adb"
+
+
+def adb(*args: str, check: bool = False) -> str:
+    pre = ["-s", SERIAL] if SERIAL and args and args[0] not in ("devices", "version") else []
+    r = subprocess.run([adb_path(), *pre, *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if check and r.returncode != 0:
+        raise RuntimeError(r.stderr.strip() or r.stdout.strip())
+    return (r.stdout or "") + (r.stderr or "")
+
+
+def human_pause(kind: str = "tap") -> None:
+    lo, hi = cfg()["tap_delay_s"]
+    if kind == "long":
+        lo, hi = lo * 2, hi * 2.5
+    time.sleep(random.uniform(lo, hi))
+
+
+def get_mode() -> str:
+    if MODE_FILE.exists():
+        return json.loads(MODE_FILE.read_text(encoding="utf-8")).get("mode", "pc")
+    return "pc"
+
+
+def require_phone_mode() -> None:
+    if get_mode() != "phone":
+        sys.exit("ตอนนี้อยู่โหมดคอม (pc) - สลับด้วย: phone_agent.py mode phone")
+
+
+def connect():
+    import uiautomator2 as u2
+
+    global SERIAL
+    devs = list_serials()
+    if not devs:
+        sys.exit("ไม่พบมือถือ: เสียบสาย USB, เปิด USB debugging แล้วกด 'อนุญาต' บนหน้าจอมือถือ")
+    if SERIAL and SERIAL not in devs:
+        sys.exit(f"ไม่พบมือถือ {SERIAL} (ที่เสียบอยู่: {', '.join(devs)})")
+    if not SERIAL:
+        if len(devs) > 1:
+            sys.exit("เสียบมือถือหลายเครื่อง: ระบุ --device <serial> หรือใช้คำสั่ง all ... (ดู devices)")
+        SERIAL = devs[0]
+    d = u2.connect(SERIAL)
+    d.implicitly_wait(8)
+    return d
+
+
+def list_serials() -> list[str]:
+    return [l.split()[0] for l in adb("devices").splitlines()[1:] if l.strip().endswith("device")]
+
+
+def ledger_file() -> Path:
+    return LEDGER
+
+
+def registry() -> dict:
+    return json.loads(DEVICES_FILE.read_text(encoding="utf-8")) if DEVICES_FILE.exists() else {}
+
+
+def save_registry(reg: dict) -> None:
+    DEVICES_FILE.write_text(json.dumps(reg, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def phone_accounts(serial: str, platform: str) -> list[str]:
+    return registry().get(serial, {}).get("accounts", {}).get(platform, [])
+
+
+def account_for(platform: str) -> str:
+    """--account if given, else the phone's only/first registered account for the platform."""
+    if ACCOUNT:
+        known = phone_accounts(SERIAL, platform)
+        if known and ACCOUNT not in known:
+            sys.exit(f"บัญชี {ACCOUNT} ไม่ได้ผูกกับ {platform} ในมือถือ {SERIAL} (ที่ผูกไว้: {', '.join(known)})")
+        return ACCOUNT
+    known = phone_accounts(SERIAL, platform)
+    return known[0] if known else ""
+
+
+def record_post(platform: str, account: str, video: Path) -> None:
+    entries = ledger() + [{"at": datetime.now().isoformat(), "platform": platform, "account": account,
+                           "serial": SERIAL, "owner": registry().get(SERIAL, {}).get("owner", ""),
+                           "video": video.name, "live": True}]
+    LEDGER.write_text(json.dumps(entries, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def pick_clickable(d, test, cls: str = ""):
+    """Centre of the top-most, left-most clickable element whose bounds (l,t,r,b) pass test."""
+    import re as _re
+    best = None
+    for m in _re.finditer(r'<node [^>]*?class="([^"]*)"[^>]*?clickable="true"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', d.dump_hierarchy()):
+        if cls and not m.group(1).endswith(cls):
+            continue
+        b = tuple(int(x) for x in m.groups()[1:])
+        if test(b) and (best is None or (b[1], b[0]) < (best[1], best[0])):
+            best = b
+    return ((best[0] + best[2]) // 2, (best[1] + best[3]) // 2) if best else None
+
+
+def hide_keyboard(d) -> None:
+    if "mInputShown=true" in adb("shell", "dumpsys input_method"):
+        d.press("back"); time.sleep(1)
+
+
+def first_installed(d, packages: list[str]) -> str | None:
+    have = set(d.app_list())
+    return next((p for p in packages if p in have), None)
+
+
+def tap_any(d, texts: list[str], timeout: float = 10, desc: bool = True) -> bool:
+    """Tap the first element whose text or content-description matches one of texts (Thai or English)."""
+    end = time.time() + timeout
+    while time.time() < end:
+        for t in texts:
+            for sel in ([d(text=t), d(textContains=t)] + ([d(description=t), d(descriptionContains=t)] if desc else [])):
+                if sel.exists:
+                    human_pause()
+                    sel.click()
+                    log(f"tap '{t}'")
+                    return True
+        time.sleep(0.8)
+    return False
+
+
+def type_human(d, text: str) -> None:
+    """Type in small chunks with jitter so it doesn't look like a paste bot."""
+    lo, hi = cfg()["type_delay_s"]
+    i = 0
+    while i < len(text):
+        n = random.randint(2, 5)
+        d.send_keys(text[i:i + n], clear=False)  # works for Thai too (uiautomator2 input method)
+        i += n
+        time.sleep(random.uniform(lo, hi) * 3)
+
+
+def dump(d, name: str) -> Path:
+    stamp = f"{datetime.now():%Y%m%d-%H%M%S}-{name}"
+    d.screenshot(str(DUMPS / f"{stamp}.png"))
+    (DUMPS / f"{stamp}.xml").write_text(d.dump_hierarchy(), encoding="utf-8")
+    log(f"dump saved: {DUMPS / stamp}.png/.xml")
+    return DUMPS / stamp
+
+
+# ---------------------------------------------------------------- ledger / pacing
+def ledger() -> list[dict]:
+    f = ledger_file()
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
+
+
+def next_allowed(platform: str = "", account: str = "") -> tuple[bool, str]:
+    """Pacing is per platform account (each account has its own 2/day and 4 h gap)."""
+    c = cfg()
+    now = datetime.now()
+    posts = [datetime.fromisoformat(p["at"]) for p in ledger() if p.get("live")
+             and (not platform or p.get("platform") == platform)
+             and (not account or p.get("account", "") == account)]
+    today = [p for p in posts if p.date() == now.date()]
+    q0, q1 = c["quiet_hours"]
+    if q0 <= now.hour < q1:
+        return False, f"ช่วงพัก {q0:02d}:00-{q1:02d}:00 ไม่โพสต์"
+    if len(today) >= c["max_posts_per_day"]:
+        return False, f"วันนี้โพสต์ครบ {c['max_posts_per_day']} คลิปแล้ว"
+    if posts:
+        gap = max(posts) + timedelta(hours=c["min_hours_between_posts"])
+        if now < gap:
+            return False, f"ต้องเว้นระยะ โพสต์ได้อีกครั้งหลัง {gap:%H:%M}"
+    return True, "โพสต์ได้"
+
+
+# ---------------------------------------------------------------- commands
+def cmd_mode(args: list[str]) -> None:
+    if args:
+        if args[0] not in ("pc", "phone"):
+            sys.exit("ใช้ได้แค่ pc หรือ phone")
+        MODE_FILE.write_text(json.dumps({"mode": args[0], "changed": datetime.now().isoformat()}), encoding="utf-8")
+    print("โหมดตอนนี้:", "มือถือ (phone)" if get_mode() == "phone" else "คอม (pc)")
+
+
+def cmd_check(_: list[str]) -> None:
+    print(adb("devices", "-l"))
+    d = connect()
+    info = d.info
+    print("จอ:", "เปิด" if info.get("screenOn") else "ดับ", "| ขนาด", info.get("displayWidth"), "x", info.get("displayHeight"))
+    print("TikTok:", first_installed(d, TIKTOK_PACKAGES) or "ไม่พบ")
+    print("Meta AI:", first_installed(d, META_AI_PACKAGES) or "ไม่พบ")
+    cands = [p for p in d.app_list() if "meta" in p or "stella" in p or "facebook" in p]
+    print("แอปที่เกี่ยวกับ Meta:", ", ".join(cands) or "-")
+    print("โหมดงาน:", get_mode())
+
+
+def cmd_dump(args: list[str]) -> None:
+    dump(connect(), args[0] if args else "screen")
+
+
+def newest_phone_video(since_epoch: int) -> str | None:
+    q = ("for d in /sdcard/Download /sdcard/DCIM /sdcard/Movies /sdcard/Pictures; do "
+         "find $d -type f \\( -iname '*.mp4' -o -iname '*.mov' \\) -newermt @%d 2>/dev/null; done" % since_epoch)
+    files = [f.strip() for f in adb("shell", q).splitlines() if f.strip().startswith("/sdcard")]
+    if not files:
+        return None
+    stamps = {f: int((adb("shell", f"stat -c %Y '{f}'").strip() or "0").split()[0]) for f in files}
+    return max(stamps, key=stamps.get)
+
+
+def cmd_meta_clip(args: list[str]) -> None:
+    """Make a 10 s vertical clip in the Meta AI app (free) and copy it to out/clips. Calibrated 2026-12-14."""
+    require_phone_mode()
+    if not args:
+        sys.exit('ใส่คำสั่งสร้างคลิป เช่น meta-clip "Create a vertical video: ..."')
+    prompt = args[0]
+    d = connect()
+    pkg = first_installed(d, META_AI_PACKAGES)
+    if not pkg:
+        sys.exit("ไม่พบแอป Meta AI บนมือถือ")
+    w, h = d.window_size()
+
+    def fail(name, msg):
+        dump(d, f"meta-{name}"); d.press("home"); sys.exit(f"{msg} (ภาพหน้าจออยู่ใน out\\dumps)")
+
+    started = int(time.time()) - 5
+    d.screen_on(); d.unlock()
+    d.app_start(pkg, stop=True); time.sleep(random.uniform(8, 12))
+    if d(text="เข้าสู่ระบบ").exists:
+        fail("login", "แอป Meta AI ยังไม่ได้ล็อกอิน")
+    if d(description="แชทใหม่").exists:
+        d(description="แชทใหม่").click(); human_pause()
+    box = d(className="android.widget.EditText")
+    if not box.wait(timeout=15):
+        fail("no-input", "หาช่องพิมพ์ไม่เจอ")
+    box.click(); human_pause()
+    if not prompt.lower().startswith(("create", "make", "สร้าง")):
+        prompt = "Create a vertical video: " + prompt
+    type_human(d, prompt); human_pause()
+    if not tap_any(d, ["ส่ง", "Send"], timeout=6):
+        fail("send", "หาปุ่มส่งไม่เจอ")
+    log(f"meta-ai prompt sent: {prompt}")
+    time.sleep(2); hide_keyboard(d)
+    # wait for the clip: a duration label like 0:10 shows on the result
+    end = time.time() + cfg()["meta_wait_max_s"]
+    found = False
+    while time.time() < end:
+        time.sleep(random.uniform(6, 10))
+        hide_keyboard(d)  # the app keeps re-opening it, and it covers the result
+        if d(textMatches=r"^\d:\d\d$").exists:
+            found = True; break
+    if not found:
+        fail("timeout", "รอนานแล้วยังไม่ได้วิดีโอ (Meta AI อาจตอบเป็นรูปภาพหรือข้อความ)")
+    human_pause("long")
+    hide_keyboard(d)
+    label = d(textMatches=r"^\d:\d\d$").info["bounds"]
+    # the clip card sits just above/left of its duration label: tap its upper part
+    d.click(max(int(w * 0.2), label["left"] - int(w * 0.25)), max(int(h * 0.3), label["top"] - int(h * 0.35)))
+    human_pause("long")
+    if not tap_any(d, ["บันทึก", "Save", "ดาวน์โหลด", "Download"], timeout=10):
+        fail("save", "เปิดวิดีโอแล้วหาปุ่มบันทึกไม่เจอ")
+    time.sleep(6)
+    path = newest_phone_video(started)
+    if not path:
+        fail("no-file", "บันทึกแล้วแต่ไม่พบไฟล์วิดีโอใหม่ในมือถือ")
+    dest = CLIPS / f"meta-{SERIAL}-{datetime.now():%Y%m%d-%H%M%S}{Path(path).suffix}"
+    adb("pull", path, str(dest), check=True)
+    tap_any(d, ["ปิดสื่อ"], timeout=3)
+    d.press("home")
+    log(f"clip saved: {dest}")
+
+
+def ensure_tiktok_account(d, username: str) -> None:
+    """Switch TikTok to @username via Profile > name > สลับบัญชี (each account logged in once on the phone)."""
+    if not tap_any(d, ["โปรไฟล์", "Profile"], timeout=10):
+        dump(d, "tt-profile"); sys.exit("เปิดหน้าโปรไฟล์ TikTok ไม่ได้")
+    human_pause("long")
+    if d(text=f"@{username}").exists:
+        log(f"TikTok already @{username}"); tap_any(d, ["หน้าหลัก", "Home"], timeout=5); human_pause(); return
+    handle = d(textStartsWith="@")
+    if not handle.exists:
+        dump(d, "tt-handle"); sys.exit("หาชื่อบัญชี TikTok ไม่เจอ")
+    b = handle.info["bounds"]
+    d.click((b["left"] + b["right"]) // 2, b["top"] - (b["bottom"] - b["top"]))  # display name above @handle opens the switcher
+    human_pause("long")
+    acct = d(description=username, className="android.widget.Button")
+    if not acct.wait(timeout=8):
+        dump(d, "tt-switch"); d.press("back")
+        sys.exit(f"บัญชี @{username} ยังไม่ได้ล็อกอินใน TikTok ของมือถือนี้ (กด 'เพิ่มบัญชี' ในแอปครั้งแรกครั้งเดียว)")
+    acct.click(); time.sleep(random.uniform(6, 10))
+    if not d(text=f"@{username}").wait(timeout=15):
+        dump(d, "tt-switched"); sys.exit(f"สลับไป @{username} ไม่สำเร็จ")
+    log(f"TikTok switched to @{username}")
+    tap_any(d, ["หน้าหลัก", "Home"], timeout=5); human_pause()
+
+
+def cmd_tiktok_post(args: list[str]) -> None:
+    require_phone_mode()
+    live = "--live" in args
+    args = [a for a in args if a != "--live"]
+    if len(args) < 2:
+        sys.exit('ใช้: tiktok-post <ไฟล์วิดีโอ> "<แคปชัน>" [--live]')
+    video, caption = Path(args[0]), args[1]
+    if not video.exists():
+        sys.exit(f"ไม่พบไฟล์ {video}")
+    if live:
+        ok, why = next_allowed("tiktok", ACCOUNT)
+        if not ok:
+            sys.exit(f"ยังไม่โพสต์: {why}")
+    d = connect()
+    account = account_for("tiktok")
+    pkg = first_installed(d, TIKTOK_PACKAGES)
+    if not pkg:
+        sys.exit("ไม่พบแอป TikTok บนมือถือ")
+    # push the clip into the phone gallery
+    remote = f"/sdcard/DCIM/ViralFlow/{video.name}"
+    adb("shell", "mkdir -p /sdcard/DCIM/ViralFlow")
+    adb("push", str(video), remote, check=True)
+    adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", f"file://{remote}")
+    log(f"pushed {video.name} -> {remote}")
+    d.screen_on(); d.unlock()
+    d.app_start(pkg, stop=True); time.sleep(random.uniform(6, 10))
+    w, h = d.window_size()
+    if account:
+        ensure_tiktok_account(d, account)
+    # browse a little first, like a person
+    for _ in range(random.randint(1, 3)):
+        d.swipe(w * 0.5, h * 0.75, w * 0.5, h * 0.25, duration=random.uniform(0.2, 0.45))
+        time.sleep(random.uniform(3, 9))
+    def fail(name: str, msg: str):
+        dump(d, f"tiktok-{name}"); d.press("home")
+        sys.exit(f"{msg} (ภาพหน้าจออยู่ใน out\\dumps)")
+
+    # 1. "สร้าง" (+) in the bottom bar (calibrated on OPPO CPH1969, TikTok Thai UI, 2026-12-14)
+    plus = d(description="สร้าง")
+    if not plus.exists:
+        plus = d(description="Create")
+    if not plus.exists:
+        fail("create", "หาปุ่มสร้าง (+) ไม่เจอ")
+    human_pause(); plus.click(); human_pause("long")
+    # 2. camera/mic permission prompts: allow only this time
+    for _ in range(3):
+        if not tap_any(d, ["เฉพาะครั้งนี้", "Only this time", "While using the app"], timeout=3, desc=False):
+            break
+        human_pause()
+    # 3. gallery thumbnail at the bottom-left of the camera screen
+    if not d(text="กล้อง").wait(timeout=10) and not d(text="Camera").exists:
+        fail("camera", "ไม่เข้าหน้ากล้อง")
+    thumb = pick_clickable(d, lambda b: b[0] < w * 0.05 and b[1] > h * 0.8 and b[2] < w * 0.4, "FrameLayout")
+    if thumb: d.click(*thumb)
+    else: d.click(int(w * 0.11), int(h * 0.907))
+    human_pause("long")
+    # 4. Videos tab, then the newest video (the one just pushed) = first tile
+    tap_any(d, ["วิดีโอ", "Videos"], timeout=8, desc=False); human_pause()
+    tabs_bottom = d(text="วิดีโอ").info["bounds"]["bottom"] if d(text="วิดีโอ").exists else int(h * 0.155)
+    tile = pick_clickable(d, lambda b: b[1] >= tabs_bottom - 5 and b[0] < w * 0.05 and (b[2] - b[0]) > w * 0.25, "FrameLayout")
+    d.click(*(tile or (int(w * 0.165), int(h * 0.29)))); human_pause()
+    # 5. Next (gallery) -> Next (editor). Never tap "สตอรี่ของคุณ" (that posts a story).
+    if not d(text="ถัดไป").wait(timeout=10):
+        fail("pick", "เลือกวิดีโอแล้วไม่เจอปุ่มถัดไป")
+    d(text="ถัดไป").click(); human_pause("long"); time.sleep(4)
+    if not d(text="ถัดไป").wait(timeout=20):
+        fail("editor", "หน้าแก้ไขไม่ขึ้น")
+    d(text="ถัดไป").click(); human_pause("long")
+    # 6. caption
+    box = d(className="android.widget.EditText")
+    if not box.wait(timeout=15):
+        fail("caption", "หาช่องคำอธิบายไม่เจอ")
+    box.click(); human_pause()
+    type_human(d, caption + " ")  # trailing space closes the hashtag suggestion list
+    human_pause(); d.press("back"); human_pause()
+    post_btn = d(text="โพสต์", className="android.widget.Button")
+    if not post_btn.exists:
+        post_btn = d(text="Post", className="android.widget.Button")
+    dump(d, "tiktok-before-post")
+    if not post_btn.exists:
+        fail("post-btn", "หาปุ่มโพสต์ไม่เจอ")
+    if not live:
+        # back out without posting or saving a draft
+        for _ in range(6):
+            d.press("back"); time.sleep(1.5)
+            tap_any(d, ["ละทิ้ง", "ทิ้ง", "Discard"], timeout=1, desc=False)
+        if d(text="กล้อง").exists:
+            d.click(int(w * 0.093), int(h * 0.094))  # X on the camera screen
+        d.press("home")
+        log("DRY RUN ok: reached the Post button with caption typed; nothing published.")
+        return
+    human_pause(); post_btn.click(); log("tap 'โพสต์'")
+    time.sleep(random.uniform(10, 20))
+    record_post("tiktok", account, video)
+    log(f"POSTED to TikTok: {video.name}")
+
+
+def push_to_gallery(video: Path) -> str:
+    remote = f"/sdcard/DCIM/ViralFlow/{video.name}"
+    adb("shell", "mkdir -p /sdcard/DCIM/ViralFlow")
+    adb("push", str(video), remote, check=True)
+    adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", f"file://{remote}")
+    log(f"pushed {video.name} -> {remote}")
+    return remote
+
+
+def back_out(d, discard=("ทิ้งโพสต์", "ละทิ้งโพสต์", "ทิ้ง", "ละทิ้ง", "Discard", "ไม่บันทึก")) -> None:
+    for _ in range(7):
+        d.press("back"); time.sleep(1.8)
+        for t in discard:
+            if d(text=t).exists:
+                d(text=t).click(); time.sleep(1.5)
+    d.press("home")
+
+
+def cmd_fb_post(args: list[str]) -> None:
+    """Facebook video post (short vertical videos show as Reels). Calibrated 2026-12-14, Thai UI."""
+    require_phone_mode()
+    live = "--live" in args
+    args = [a for a in args if a != "--live"]
+    if len(args) < 2:
+        sys.exit('ใช้: fb-post <ไฟล์วิดีโอ> "<แคปชัน>" [--live]')
+    video, caption = Path(args[0]), args[1]
+    if not video.exists():
+        sys.exit(f"ไม่พบไฟล์ {video}")
+    if live:
+        ok, why = next_allowed("facebook", ACCOUNT)
+        if not ok:
+            sys.exit(f"ยังไม่โพสต์: {why}")
+    d = connect()
+    account = account_for("facebook")
+    push_to_gallery(video)
+    d.screen_on(); d.unlock()
+    d.app_start("com.facebook.katana", stop=True); time.sleep(random.uniform(8, 12))
+    w, h = d.window_size()
+
+    def fail(name, msg):
+        dump(d, f"fb-{name}"); back_out(d); sys.exit(f"{msg} (ภาพหน้าจออยู่ใน out\\dumps)")
+
+    for _ in range(random.randint(1, 2)):  # scroll the feed a bit first
+        d.swipe(w * 0.5, h * 0.7, w * 0.5, h * 0.35, duration=random.uniform(0.25, 0.5)); time.sleep(random.uniform(3, 7))
+    for _ in range(4):  # back to the top of the feed, where the composer is
+        d.swipe(w * 0.5, h * 0.3, w * 0.5, h * 0.85, duration=0.15); time.sleep(0.6)
+    time.sleep(2)
+    pick = d(description="เลือกรูปภาพหรือวิดีโอสำหรับโพสต์ของคุณ")
+    if not pick.wait(timeout=10):
+        fail("picker", "หาปุ่มเลือกรูป/วิดีโอไม่เจอ")
+    human_pause(); pick.click(); human_pause("long")
+    tile = d(descriptionStartsWith="วิดีโอ, รายการที่ 1")
+    if not tile.wait(timeout=10):
+        fail("gallery", "ไม่เจอวิดีโอล่าสุดในแกลเลอรี")
+    tile.click(); human_pause("long")
+    box = d(className="android.widget.EditText")
+    if not box.wait(timeout=10):
+        fail("caption", "หาช่องข้อความไม่เจอ")
+    box.click(); human_pause()
+    type_human(d, caption + " "); human_pause()
+    if d(text="เรียบร้อย").exists:
+        d(text="เรียบร้อย").click(); human_pause()
+    if not tap_any(d, ["ถัดไป"], timeout=10):
+        fail("next", "หาปุ่มถัดไปไม่เจอ")
+    human_pause("long")
+    post = d(description="โพสต์", className="android.widget.Button")
+    dump(d, "fb-before-post")
+    if not post.wait(timeout=10):
+        fail("post-btn", "หาปุ่มโพสต์ไม่เจอ")
+    if not live:
+        back_out(d)
+        log("FB DRY RUN ok: reached the Post button with caption typed; draft discarded.")
+        return
+    human_pause(); post.click(); time.sleep(random.uniform(10, 20))
+    record_post("facebook", account, video)
+    log(f"POSTED to Facebook: {video.name}")
+
+
+def cmd_shopee_post(args: list[str]) -> None:
+    """Shopee Video upload (Live & Video tab). Calibrated 2026-12-14, Thai UI."""
+    require_phone_mode()
+    live = "--live" in args
+    args = [a for a in args if a != "--live"]
+    if len(args) < 2:
+        sys.exit('ใช้: shopee-post <ไฟล์วิดีโอ> "<แคปชัน>" [--live]')
+    video, caption = Path(args[0]), args[1]
+    if not video.exists():
+        sys.exit(f"ไม่พบไฟล์ {video}")
+    if live:
+        ok, why = next_allowed("shopee", ACCOUNT)
+        if not ok:
+            sys.exit(f"ยังไม่โพสต์: {why}")
+    d = connect()
+    account = account_for("shopee")
+    push_to_gallery(video)
+    d.screen_on(); d.unlock()
+    d.app_start("com.shopee.th", stop=True); time.sleep(random.uniform(8, 12))
+    w, h = d.window_size()
+
+    def fail(name, msg):
+        dump(d, f"shopee-{name}"); back_out(d); sys.exit(f"{msg} (ภาพหน้าจออยู่ใน out\\dumps)")
+
+    if not tap_any(d, ["Live & Video"], timeout=10, desc=False):
+        fail("tab", "หาแท็บ Live & Video ไม่เจอ")
+    time.sleep(random.uniform(6, 12))  # watch a moment like a person
+    d.click(int(w * 0.926), int(h * 0.077)); human_pause("long")  # create (+) icon, top-right
+    for _ in range(3):
+        if not tap_any(d, ["เฉพาะครั้งนี้", "Only this time"], timeout=3, desc=False):
+            break
+    if not tap_any(d, ["คลังภาพ", "Gallery"], timeout=10, desc=False):
+        fail("gallery-btn", "หาปุ่มคลังภาพไม่เจอ")
+    human_pause("long")
+    tap_any(d, ["อนุญาต"], timeout=3, desc=False)
+    tap_any(d, ["วิดีโอ"], timeout=8, desc=False); human_pause()
+    tab = d(text="วิดีโอ")
+    top = tab.info["bounds"]["bottom"] if tab.exists else int(h * 0.17)
+    tile = pick_clickable(d, lambda b: b[1] >= top - 5 and b[0] < w * 0.05, "RelativeLayout")
+    d.click(*(tile or (int(w * 0.12), int(h * 0.23)))); human_pause()
+    tap_any(d, ["ตกลง"], timeout=3, desc=False)  # upload-quality tip
+    if not tap_any(d, ["ถัดไป (1)", "ถัดไป"], timeout=10, desc=False):
+        fail("pick", "เลือกวิดีโอไม่ได้")
+    time.sleep(random.uniform(6, 9))
+    if not tap_any(d, ["ถัดไป"], timeout=20, desc=False):
+        fail("editor", "หน้าแก้ไขไม่ขึ้น")
+    human_pause("long")
+    box = d(className="android.widget.EditText")
+    if not box.wait(timeout=15):
+        fail("caption", "หาช่องแคปชันไม่เจอ")
+    box.click(); human_pause()
+    type_human(d, caption + " "); human_pause()
+    if d(text="ตกลง").exists:  # full-screen caption editor: confirm it
+        d(text="ตกลง").click()
+    else:
+        d.press("back")
+    human_pause()
+    post = d(text="โพสต์")
+    dump(d, "shopee-before-post")
+    if not post.exists:
+        fail("post-btn", "หาปุ่มโพสต์ไม่เจอ")
+    if not live:
+        back_out(d)
+        log("SHOPEE DRY RUN ok: reached the Post button with caption typed; discarded.")
+        return
+    human_pause(); post.click(); time.sleep(random.uniform(15, 25))
+    record_post("shopee", account, video)
+    log(f"POSTED to Shopee Video: {video.name}")
+
+
+def cmd_devices(_: list[str]) -> None:
+    """One-time setup per phone, remembered in out/devices.json. Safe to run again any time."""
+    global SERIAL
+    known = registry()
+    serials = list_serials()
+    if not serials:
+        sys.exit("ไม่พบมือถือ")
+    for s in serials:
+        SERIAL = s
+        d = connect()  # first connect installs the small uiautomator helper on the phone
+        apps = {name: first_installed(d, pk) for name, pk in [
+            ("tiktok", TIKTOK_PACKAGES), ("facebook", ["com.facebook.katana"]),
+            ("youtube", ["com.google.android.youtube"]), ("shopee", ["com.shopee.th"]), ("meta_ai", META_AI_PACKAGES)]}
+        info = d.device_info
+        known[s] = {**known.get(s, {}), "model": info.get("model"), "brand": info.get("brand"), "android": info.get("version"),
+                    "screen": list(d.window_size()), "apps": apps, "last_seen": datetime.now().isoformat(timespec="seconds"),
+                    "first_seen": known.get(s, {}).get("first_seen", datetime.now().isoformat(timespec="seconds"))}
+        print(f"{s}  {info.get('brand')} {info.get('model')}  " + "  ".join(f"{k}:{'มี' if v else '-'}" for k, v in apps.items()))
+    DEVICES_FILE.write_text(json.dumps(known, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def cmd_assign(args: list[str]) -> None:
+    """assign <serial> owner=<web user> tiktok=a,b facebook=x shopee=y  (one-time per phone; repeat to change)."""
+    if not args:
+        sys.exit("ใช้: assign <serial> owner=<ผู้ใช้> tiktok=บัญชี1,บัญชี2 facebook=ชื่อเพจ shopee=ชื่อร้าน")
+    reg = registry()
+    serial = args[0]
+    entry = reg.setdefault(serial, {})
+    for kv in args[1:]:
+        k, _, v = kv.partition("=")
+        if k == "owner":
+            entry["owner"] = v
+        elif k in ("tiktok", "facebook", "shopee", "youtube"):
+            entry.setdefault("accounts", {})[k] = [a.strip().lstrip("@") for a in v.split(",") if a.strip()]
+        else:
+            sys.exit(f"ไม่รู้จัก {k}")
+    save_registry(reg)
+    print(json.dumps({serial: entry}, ensure_ascii=False, indent=1))
+
+
+def cmd_accounts(_: list[str]) -> None:
+    """Who owns which phone, and which platform accounts each phone posts as."""
+    reg = registry(); live = set(list_serials())
+    by_owner: dict[str, list] = {}
+    for serial, e in reg.items():
+        by_owner.setdefault(e.get("owner") or "(ยังไม่ระบุเจ้าของ)", []).append((serial, e))
+    for owner, phones in sorted(by_owner.items()):
+        print(f"ผู้ใช้: {owner}")
+        for serial, e in phones:
+            accts = "  ".join(f"{k}:{','.join(v)}" for k, v in e.get("accounts", {}).items()) or "ยังไม่ผูกบัญชี"
+            print(f"  {serial} {e.get('brand','')} {e.get('model','')} [{'เสียบอยู่' if serial in live else 'ไม่ได้เสียบ'}]  {accts}")
+
+
+def find_phone(owner: str, platform: str, account: str) -> str:
+    for serial, e in registry().items():
+        if (not owner or e.get("owner") == owner) and account.lstrip("@") in e.get("accounts", {}).get(platform, []):
+            return serial
+    return ""
+
+
+def cmd_post_as(args: list[str]) -> None:
+    """post-as <owner> <tiktok|facebook|shopee> <account> <video> "<caption>" [--live]: finds the right phone itself."""
+    if len(args) < 5:
+        sys.exit('ใช้: post-as <ผู้ใช้> <tiktok|facebook|shopee> <บัญชี> <ไฟล์วิดีโอ> "<แคปชัน>" [--live]')
+    owner, platform, account, rest = args[0], args[1], args[2].lstrip("@"), args[3:]
+    serial = find_phone(owner, platform, account)
+    if not serial:
+        sys.exit(f"ไม่พบมือถือที่ผูกบัญชี {platform}:{account} ของ {owner} (ดูคำสั่ง accounts)")
+    if serial not in list_serials():
+        sys.exit(f"มือถือ {serial} ของบัญชีนี้ไม่ได้เสียบอยู่")
+    cmd = {"tiktok": "tiktok-post", "facebook": "fb-post", "shopee": "shopee-post"}[platform]
+    r = subprocess.run([sys.executable, __file__, "--device", serial, "--account", account, cmd, *rest])
+    sys.exit(r.returncode)
+
+
+def cmd_all(args: list[str]) -> None:
+    """Run one command on every connected phone, one after another, with a random gap."""
+    if not args:
+        sys.exit("ใช้: all <คำสั่ง> ...  เช่น all tiktok-post clip.mp4 \"แคปชัน\"")
+    serials = list_serials()
+    for i, s in enumerate(serials):
+        print(f"=== {s} ===", flush=True)
+        subprocess.run([sys.executable, __file__, "--device", s, *args])
+        if i < len(serials) - 1:
+            time.sleep(random.uniform(60, 180))  # phones should not act in lockstep
+
+
+def cmd_status(_: list[str]) -> None:
+    ok, why = next_allowed()
+    today = [p for p in ledger() if p.get("live") and p["at"][:10] == f"{datetime.now():%Y-%m-%d}"]
+    print("โหมด:", get_mode(), "| โพสต์วันนี้:", len(today), "|", why)
+
+
+# ---------------------------------------------------------------- ViralFlow web (14 Dec, Lucky: link phone mode to the web)
+# The ClipMaker worker (farm.mjs) starts these: it passes the web address and its own token in the environment and
+# writes the web's phone state from its one-minute check to out/web-state.json. Nothing here polls the web by itself.
+WEB_STATE = OUT / "web-state.json"
+WEB_SENT = OUT / "web-sync-sent.json"
+WEB_CLIPS = OUT / "web-clips"  # clips downloaded for phone jobs (only when the PC has no copy); kept 3 days
+PLATFORM_COMMANDS = {"tiktok": "tiktok-post", "facebook": "fb-post", "shopee": "shopee-post"}
+
+
+def web_call(action: str, body: dict | None = None) -> dict:
+    import os
+    import urllib.request
+    portal, token = os.environ.get("VF_PORTAL", ""), os.environ.get("VF_WORKER_TOKEN", "")
+    if not portal or not token:
+        raise RuntimeError("ไม่มีที่อยู่เว็บ/โทเคน (ต้องเริ่มจากโปรแกรม ClipMaker)")
+    req = urllib.request.Request(f"{portal}/api/flow-worker/{action}", method="POST" if body is not None else "GET",
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"authorization": f"Bearer {token}", "content-type": "application/json",
+                                          "x-flow-worker": "self-update-1", "user-agent": "viralflow-phone-agent"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read().decode() or "{}")
+
+
+def apply_web_accounts(devices: list[dict]) -> None:
+    """Account lists typed on the web win over the PC's own list (once the web has any)."""
+    reg = registry(); changed = False
+    for dev in devices:
+        accts = {k: v for k, v in (dev.get("accounts") or {}).items() if v}
+        if accts and reg.get(dev["serial"], {}).get("accounts") != accts:
+            reg.setdefault(dev["serial"], {})["accounts"] = accts; changed = True
+    if changed:
+        save_registry(reg)
+        log("web: updated phone accounts from the web")
+
+
+def cmd_web_sync(_: list[str]) -> None:
+    """Tell the web which phones are plugged in: only when the list changed, or every 6 hours."""
+    serials = list_serials()
+    if any(s not in registry() for s in serials):
+        cmd_devices([])  # a new phone: one-time inventory (installs the uiautomator helper)
+    reg = registry()
+    devices = [{"serial": s, "brand": e.get("brand"), "model": e.get("model"), "connected": s in serials,
+                "apps": {k: bool(v) for k, v in (e.get("apps") or {}).items()}, "accounts": e.get("accounts") or {}}
+               for s, e in reg.items()]
+    if not devices:
+        return
+    payload = json.dumps(devices, sort_keys=True, ensure_ascii=False)
+    sent = json.loads(WEB_SENT.read_text(encoding="utf-8")) if WEB_SENT.exists() else {}
+    fresh = sent.get("payload") == payload and time.time() - sent.get("at", 0) < 6 * 3600
+    if fresh:
+        return
+    answer = web_call("phone-devices", {"devices": devices})
+    WEB_SENT.write_text(json.dumps({"payload": payload, "at": time.time()}, ensure_ascii=False), encoding="utf-8")
+    apply_web_accounts(answer.get("devices", []))
+    print(f"web: sent {len(devices)} phone(s)")
+
+
+def job_video(job: dict) -> Path:
+    local = job.get("localPath")
+    if local and Path(local).exists():
+        return Path(local)
+    WEB_CLIPS.mkdir(parents=True, exist_ok=True)
+    for old in WEB_CLIPS.glob("*.mp4"):
+        if time.time() - old.stat().st_mtime > 3 * 86400:
+            old.unlink(missing_ok=True)
+    cached = WEB_CLIPS / f"{job['clip_id']}.mp4"
+    if not cached.exists():
+        import urllib.request
+        url = web_call("phone-clip", {"jobId": job["id"]})["url"]
+        part = cached.with_suffix(".part")
+        urllib.request.urlretrieve(url, part)
+        part.replace(cached)
+    return cached
+
+
+def cmd_web_run(_: list[str]) -> None:
+    """Queued phone jobs from the web, one at a time. Practice only: never passes --live until Lucky turns it on."""
+    state = json.loads(WEB_STATE.read_text(encoding="utf-8")) if WEB_STATE.exists() else {}
+    apply_web_accounts(state.get("devices", []))
+    jobs = state.get("jobs", [])
+    serials = set(list_serials()) if jobs else set()
+    for i, job in enumerate(jobs):
+        def report(status: str, note: str = "") -> None:
+            try:
+                web_call("phone-job", {"jobId": job["id"], "status": status, **({"note": note[:300]} if note else {})})
+            except Exception as e:  # the next minute's check sends the job again if it is still queued
+                log(f"web: report {status} failed: {e}")
+        if get_mode() != "phone":
+            report("FAILED", "คอมอยู่โหมดคอม (pc): สลับเป็นโหมดมือถือก่อน"); continue
+        platform, account = job["platform"], job["account"]
+        serial = find_phone("", platform, account)
+        if not serial:
+            report("FAILED", f"ไม่พบมือถือที่ล็อกอิน {platform}:{account}"); continue
+        if serial not in serials:
+            report("FAILED", f"มือถือ {serial} ไม่ได้เสียบอยู่"); continue
+        report("RUNNING")
+        try:
+            video = job_video(job)
+        except Exception as e:
+            report("FAILED", f"โหลดคลิปไม่สำเร็จ: {e}"); continue
+        caption = job.get("caption") or ""
+        log(f"web job {job['id'][:8]}: {platform}:{account} on {serial} (practice)")
+        r = subprocess.run([sys.executable, __file__, "--device", serial, "--account", account, PLATFORM_COMMANDS[platform],
+                            str(video), caption], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        lines = [l for l in (r.stdout + "\n" + r.stderr).splitlines() if l.strip()]
+        if r.returncode == 0:
+            report("DRY_RUN_OK", "ซ้อมถึงปุ่มโพสต์แล้วถอยออก (ยังไม่โพสต์จริง)")
+        else:
+            report("FAILED", lines[-1] if lines else f"exit {r.returncode}")
+        if i < len(jobs) - 1:
+            time.sleep(random.uniform(60, 180))
+
+
+COMMANDS = {"mode": cmd_mode, "check": cmd_check, "dump": cmd_dump, "meta-clip": cmd_meta_clip,
+            "tiktok-post": cmd_tiktok_post, "fb-post": cmd_fb_post, "shopee-post": cmd_shopee_post, "devices": cmd_devices, "all": cmd_all, "assign": cmd_assign, "accounts": cmd_accounts, "post-as": cmd_post_as, "status": cmd_status,
+            "web-sync": cmd_web_sync, "web-run": cmd_web_run}
+
+if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8"); sys.stderr.reconfigure(encoding="utf-8")
+    if "--device" in sys.argv:
+        i = sys.argv.index("--device"); SERIAL = sys.argv[i + 1]; del sys.argv[i:i + 2]
+    if "--account" in sys.argv:
+        i = sys.argv.index("--account"); ACCOUNT = sys.argv[i + 1].lstrip("@"); del sys.argv[i:i + 2]
+    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
+        print(__doc__); sys.exit(1)
+    COMMANDS[sys.argv[1]](sys.argv[2:])

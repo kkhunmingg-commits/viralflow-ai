@@ -1,0 +1,8 @@
+{
+  "max_posts_per_day": 2,
+  "min_hours_between_posts": 4,
+  "quiet_hours": [0, 8],
+  "tap_delay_s": [1.2, 3.5],
+  "type_delay_s": [0.06, 0.22],
+  "meta_wait_max_s": 300
+}

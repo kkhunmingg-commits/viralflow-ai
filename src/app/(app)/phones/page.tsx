@@ -1,0 +1,89 @@
+import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { PageHeading } from "@/components/page-heading";
+import { createClient } from "@/lib/supabase/server";
+import { PHONE_PLATFORMS, phoneJobStatusLabels, phonePlatformLabels } from "@/features/phone-usb/contracts";
+import { listPhoneJobs, listPhones, phoneTargets } from "@/features/phone-usb/service";
+import { cancelPhoneJobAction, queuePhoneJobAction, removePhoneAction, savePhoneAction } from "./actions";
+import "../post/post.css";
+import "./phones.css";
+
+export const metadata: Metadata = { title: "มือถือ (USB)" };
+
+const bangkok = (iso: string) => new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
+const APP_LABELS: Record<string, string> = { tiktok: "TikTok", facebook: "Facebook", shopee: "Shopee", youtube: "YouTube", instagram: "Instagram", meta_ai: "Meta AI" };
+
+/**
+ * Phone mode (14 Dec, Lucky): Android phones plugged into the owner's PC over USB post the library's clips from the
+ * phone's own apps. Every web account sees only its own phones; each phone can hold several accounts per platform.
+ * Posting is practice only for now: the phone fills the post in up to the Post button and backs out.
+ */
+export default async function PhonesPage({ searchParams }: { searchParams: Promise<{ msg?: string }> }) {
+  const client = await createClient();
+  const { data } = await client.auth.getUser();
+  if (!data.user) redirect("/login?next=/phones");
+  const owner = data.user.id;
+  const { msg } = await searchParams;
+  const [phones, jobs, clips] = await Promise.all([
+    listPhones(client, owner).catch(() => []),
+    listPhoneJobs(client, owner).catch(() => []),
+    client.from("flow_clips").select("id,title,caption,hashtags,ready_at").eq("owner_id", owner).in("status", ["READY", "SCHEDULED"])
+      .order("ready_at", { ascending: false }).limit(40).then(result => (result.data ?? []) as { id: string; title: string; caption: string | null; hashtags: string[] | null; ready_at: string | null }[]),
+  ]);
+  const targets = phoneTargets(phones);
+  const clipTitle = new Map(clips.map(clip => [clip.id, clip.title]));
+
+  return <div className="phones-page">
+    <PageHeading eyebrow="โหมดมือถือ" title="มือถือ Android ต่อ USB"
+      description="เสียบมือถือเข้าคอมที่ลงโปรแกรม ClipMaker ไว้ ระบบจะเห็นมือถือเองภายใน 1 นาที ใส่ชื่อบัญชีที่ล็อกอินไว้ในแต่ละแอป แล้วส่งคลิปจากคลังไปให้มือถือโพสต์ (ตอนนี้เป็นโหมดซ้อม: กรอกโพสต์ถึงปุ่มโพสต์แล้วถอยออก ยังไม่โพสต์จริง)" />
+    {msg && <p className="manual-result phones-msg" role="status">{msg}</p>}
+
+    <section className="manual-panel" aria-labelledby="phones-list-title">
+      <p className="manual-eyebrow">ขั้นที่ 1 · มือถือของคุณ</p>
+      <h2 id="phones-list-title">มือถือ ({phones.length})</h2>
+      {phones.length === 0 ? <div className="manual-empty"><h3>ยังไม่เห็นมือถือ</h3>
+        <p>เปิด USB debugging ในมือถือ เสียบสายเข้าคอมที่ลงโปรแกรม ClipMaker แล้วกด “อนุญาต” บนมือถือ จากนั้นรอสักครู่แล้วรีเฟรชหน้านี้</p></div>
+        : <div className="phones-grid">{phones.map(phone => <article key={phone.id} className="phones-card">
+          <header><h3>{phone.label || [phone.brand, phone.model].filter(Boolean).join(" ") || phone.serial}</h3>
+            <span className={phone.connected ? "phones-on" : "phones-off"}>{phone.connected ? "เสียบอยู่" : "ไม่ได้เสียบ"}</span></header>
+          <p className="manual-muted">{phone.serial} · เห็นล่าสุด {bangkok(phone.last_seen_at)}</p>
+          <p className="phones-apps">{Object.entries(phone.apps ?? {}).filter(([, has]) => has).map(([app]) => APP_LABELS[app] ?? app).join(" · ") || "ยังไม่รู้ว่ามีแอปอะไร"}</p>
+          <form action={savePhoneAction} className="manual-fields phones-form">
+            <input type="hidden" name="id" value={phone.id} />
+            <label>ชื่อเรียกมือถือ<input name="label" defaultValue={phone.label ?? ""} maxLength={60} placeholder="เช่น มือถือร้าน 1" /></label>
+            {PHONE_PLATFORMS.map(platform => <label key={platform}>บัญชี {phonePlatformLabels[platform]} ในเครื่องนี้ (คั่นด้วยจุลภาค)
+              <input name={platform} defaultValue={(phone.accounts?.[platform] ?? []).join(", ")} placeholder={platform === "tiktok" ? "เช่น shopA, shopB (ไม่ต้องใส่ @)" : "ชื่อที่แสดงในแอป"} /></label>)}
+            <button className="manual-secondary" type="submit">บันทึกมือถือ</button>
+          </form>
+          <form action={removePhoneAction}><input type="hidden" name="id" value={phone.id} /><button className="library-link danger" type="submit">เอาออกจากรายการ</button></form>
+        </article>)}</div>}
+    </section>
+
+    <section className="manual-panel" aria-labelledby="phones-send-title">
+      <p className="manual-eyebrow">ขั้นที่ 2 · ส่งคลิปไปมือถือ</p>
+      <h2 id="phones-send-title">ส่งคลิปจากคลังไปโพสต์ด้วยมือถือ (ซ้อม)</h2>
+      {targets.length === 0 ? <p className="manual-muted">ใส่ชื่อบัญชีในการ์ดมือถือด้านบนก่อน</p>
+        : clips.length === 0 ? <p className="manual-muted">ยังไม่มีคลิปพร้อมโพสต์ในคลัง</p>
+        : <form action={queuePhoneJobAction} className="manual-fields phones-send">
+          <label>คลิป<select name="clipId" required>{clips.map(clip => <option key={clip.id} value={clip.id}>{clip.title}{clip.ready_at ? ` · ${bangkok(clip.ready_at)}` : ""}</option>)}</select></label>
+          <label>โพสต์ด้วยบัญชี<select name="target" required>{targets.map(target => <option key={target.value} value={target.value}>
+            {phonePlatformLabels[target.platform]} · {target.account} ({target.phone})</option>)}</select></label>
+          <label>คำบรรยาย (เว้นว่าง = ใช้คำบรรยายของคลิป)<textarea name="caption" rows={3} maxLength={2200} /></label>
+          <button className="manual-primary" type="submit">ส่งไปมือถือ (ซ้อม ไม่โพสต์จริง)</button>
+          <p className="manual-muted">มือถือทำงานช้าแบบคน เว้นจังหวะเอง และไม่ทำงานช่วงเที่ยงคืนถึง 8 โมงเช้า</p>
+        </form>}
+    </section>
+
+    <section className="manual-panel" aria-labelledby="phones-jobs-title">
+      <p className="manual-eyebrow">ขั้นที่ 3 · ผลงาน</p>
+      <h2 id="phones-jobs-title">งานล่าสุดของมือถือ</h2>
+      {jobs.length === 0 ? <p className="manual-muted">ยังไม่มีงาน</p>
+        : <ul className="phones-jobs">{jobs.map(job => <li key={job.id}>
+          <div><strong>{phonePlatformLabels[job.platform]} · {job.account}</strong> · {clipTitle.get(job.clip_id) ?? "คลิป"}
+            <small>{bangkok(job.created_at)}{job.note ? ` · ${job.note}` : ""}</small></div>
+          <span className={`phones-status phones-${job.status.toLowerCase()}`}>{phoneJobStatusLabels[job.status]}</span>
+          {job.status === "QUEUED" && <form action={cancelPhoneJobAction}><input type="hidden" name="id" value={job.id} /><button className="library-link" type="submit">ยกเลิก</button></form>}
+        </li>)}</ul>}
+    </section>
+  </div>;
+}

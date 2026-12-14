@@ -72,7 +72,12 @@ export function portalApi({ portal, token }, fetchImpl = fetch) {
     return data;
   }
   return {
-    accounts: async () => (await call("accounts")).accounts,
+    accounts: async () => {
+      const data = await call("accounts");
+      // 14 Dec phone mode: the same one-minute check carries this owner's phone jobs; nothing extra is asked for.
+      if (data.phone) handPhoneState({ portal, token }, data.phone);
+      return data.accounts;
+    },
     claim: async accountId => (await call("claim", { flowAccountId: accountId })).clip,
     fail: (clipId, reason, notStarted) => call("fail", { clipId, reason, notStarted }),
     exhausted: accountId => call("exhausted", { flowAccountId: accountId }),
@@ -251,6 +256,35 @@ async function lookupLoop(settings) {
 }
 
 let lastSummary = "";
+
+/**
+ * 14 Dec (Lucky): phone mode. Android phones on USB are driven by workers/phone-usb (Python + ADB) on computers that
+ * have it (D:\ViralFlowAI\workers\phone-usb, or PHONE_AGENT_DIR). The phone agent gets the web's phone state from
+ * this worker's own check and runs one job batch at a time; computers without it do nothing here.
+ */
+const phoneDir = () => resolve(process.env.PHONE_AGENT_DIR || (process.platform === "win32" ? "D:\\ViralFlowAI\\workers\\phone-usb" : join(here, "..", "phone-usb")));
+let phoneChild = null;
+async function phoneAgent(settings, command, state) {
+  if (phoneChild) return false;
+  const dir = phoneDir(), python = join(dir, ".venv", process.platform === "win32" ? "Scripts\\python.exe" : "bin/python");
+  if (!(await access(join(dir, "phone_agent.py")).then(() => true, () => false)) || !(await access(python).then(() => true, () => false))) return false;
+  await mkdir(join(dir, "out"), { recursive: true });
+  if (state) await writeFile(join(dir, "out", "web-state.json"), JSON.stringify(state));
+  const { spawn } = await import("node:child_process");
+  const log = await open(join(dir, "out", "web-run.log"), "a");
+  phoneChild = spawn(python, [join(dir, "phone_agent.py"), command], { cwd: dir, windowsHide: true, stdio: ["ignore", log.fd, log.fd],
+    env: { ...process.env, VF_PORTAL: settings.portal, VF_WORKER_TOKEN: settings.token, PYTHONIOENCODING: "utf-8" } });
+  const done = () => { phoneChild = null; void log.close().catch(() => {}); };
+  phoneChild.on("exit", done); phoneChild.on("error", done);
+  return true;
+}
+let phoneAccountsSeen = "";
+function handPhoneState(settings, state) {
+  // Python starts only for queued jobs or when the web's account lists changed, not every minute.
+  const accounts = JSON.stringify((state?.devices ?? []).map(device => [device.serial, device.accounts]));
+  if (!state?.jobs?.length && accounts === phoneAccountsSeen) return;
+  phoneAgent(settings, "web-run", state).then(started => { if (started) phoneAccountsSeen = accounts; }).catch(error => stamp(`โหมดมือถือ: ${message(error)}`));
+}
 /** Sends each live step to the web page and writes a log line whenever a clip's step changes. */
 function logged(progress) {
   const last = new Map();
@@ -348,6 +382,8 @@ async function main() {
         checkedAt = Date.now();
         try { if (await selfUpdate(settings, version)) return; } catch (error) { stamp(`อัปเดตตัวเองไม่สำเร็จ: ${message(error)}`); }
         try { await libraryPass(settings); } catch (error) { stamp(`คลังคลิปในคอม: ${message(error)}`); }
+        // Phones plugged in or out reach the web here (the agent sends only when the list changed).
+        try { await phoneAgent(settings, "web-sync"); } catch (error) { stamp(`โหมดมือถือ: ${message(error)}`); }
       }
       try { await pass(settings, false); } catch (error) { stamp(`รอบนี้ผิดพลาด: ${message(error)}`); }
       await new Promise(done => setTimeout(done, settings.watchSeconds * 1000));
