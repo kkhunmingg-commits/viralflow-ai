@@ -67,9 +67,12 @@ export async function freeCloudCopies(admin: SupabaseClient, owner: string, now 
     // A clip being posted right now keeps its cloud file until the post is done.
     const drop = saved.filter(s => statusOf.get(s.id) !== "PUBLISHING");
     if (drop.length) {
-      await admin.storage.from(BUCKET).remove(drop.map(g => g.storage_path)).catch(() => {});
-      await admin.from("flow_clips").update({ storage_path: null, file_deleted_at: at, updated_at: at }).eq("owner_id", owner).in("id", drop.map(g => g.id)).eq("status", "READY");
-      gone += drop.length;
+      // The row is changed first: a file is only removed once the database knows the clip lives on the computer.
+      const moved = ((await admin.from("flow_clips").update({ storage_path: null, file_deleted_at: at, updated_at: at }).eq("owner_id", owner)
+        .in("id", drop.map(g => g.id)).eq("status", "READY").not("local_saved_at", "is", null).select("id")).data ?? []) as Array<{ id: string }>;
+      const ids = new Set(moved.map(r => r.id)), files = drop.filter(g => ids.has(g.id)).map(g => g.storage_path);
+      if (files.length) await admin.storage.from(BUCKET).remove(files).catch(() => {});
+      gone += files.length;
     }
   }
   // Takes of a clip that was cut already (a failed cut keeps them, so it can be cut again).
