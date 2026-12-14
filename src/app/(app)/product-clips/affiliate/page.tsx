@@ -21,7 +21,8 @@ import { AccountPresenterFields } from "./account-presenter";
 import { accountPresenters } from "@/features/product-links/presenter-choice";
 import { RefreshButton } from "./refresh-button";
 import { LinkTools } from "./link-tools";
-import { startAffiliateAction } from "./actions";
+import { setWorkDeviceAction, startAffiliateAction } from "./actions";
+import { listPhones } from "@/features/phone-usb/service";
 import { ManualPick, type PickFilter } from "./manual-pick";
 import { TIKTOK_PULL_URLS } from "@/features/tiktok-shop/categories";
 import { PhonePostPanel } from "./phone-post-panel";
@@ -44,24 +45,26 @@ const CLIP_CHIP: Record<string, { text: string; tone: string }> = {
 const baht = (n: number | null | undefined) => n == null ? "–" : `฿${n.toLocaleString("th-TH", { maximumFractionDigits: 0 })}`;
 const mb = (bytes: number) => Math.round(bytes / 1_000_000).toLocaleString("th-TH");
 
-export default async function AffiliatePage({ searchParams }: { searchParams: Promise<{ msg?: string; post?: string } & PickFilter> }) {
+export default async function AffiliatePage({ searchParams }: { searchParams: Promise<{ msg?: string } & PickFilter> }) {
   const client = await createClient();
   const { data, error } = await client.auth.getUser();
   if (error || !data.user) redirect(`/login?next=${BACK}`);
-  const owner = data.user.id, { msg, post, ...filter } = await searchParams;
-  // 14 Dec (Lucky): how ready clips get posted. "phone" = an Android phone plugged into the PC over USB.
-  const viaPhone = post === "phone";
+  const owner = data.user.id, { msg, ...filter } = await searchParams;
   const admin = createAdminClient();
   after(() => tickProductClips(admin, owner).catch(() => {}));
   const [board, clips, engineState, accountsResult, lastPullResult, storage, presenters] = await Promise.all([
     affiliateBoard(admin, owner).catch(() => ({ ranking: [] as RankedProduct[], resting: [] as RestingProduct[] })),
     listProductClips(client, owner).catch(() => [] as ProductClipView[]),
-    clipEngine(admin, owner).catch(() => ({ engine: DEFAULT_CLIP_ENGINE as ClipEngine, metaLogin: null })),
+    clipEngine(admin, owner).catch(() => ({ engine: DEFAULT_CLIP_ENGINE as ClipEngine, metaLogin: null, device: "PC" as const })),
     client.from("tiktok_accounts").select("id,display_name,username,is_mock").eq("owner_id", owner).is("hidden_at", null).order("created_at", { ascending: true }),
     client.from("tiktok_shop_products").select("showcase_seen_at").eq("owner_id", owner).eq("in_showcase", true).order("showcase_seen_at", { ascending: false, nullsFirst: false }).limit(1).maybeSingle(),
     storageUsedBytes(admin).catch(() => null),
     accountPresenters(admin, owner).catch(() => ({} as Record<string, number>)),
   ]);
+  // 14 Dec (Lucky): the owner works either on the computer or on an Android phone plugged in over USB (picked at the top).
+  const viaPhone = engineState.device === "PHONE";
+  const plugged = viaPhone ? (await listPhones(client, owner).catch(() => [])).filter(phone => phone.connected) : [];
+  const phoneMissing = viaPhone && plugged.length === 0;
   const { ranking, resting } = board;
   const accounts = ((accountsResult.data ?? []) as Array<{ id: string; display_name: string; username: string | null; is_mock: boolean | null }>)
     .filter(a => process.env.NODE_ENV !== "production" || !a.is_mock);
@@ -105,6 +108,21 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
 
     {msg && <p className="aff-toast" role="status">{msg.slice(0, 500)}</p>}
 
+    <section className="aff-device" aria-labelledby="aff-device-title">
+      <h2 id="aff-device-title" className="aff-label">ทำงานด้วย</h2>
+      <div className="aff-device-options">
+        <form action={setWorkDeviceAction}><input type="hidden" name="device" value="PC" />
+          <button type="submit" className={viaPhone ? "aff-device-option" : "aff-device-option on"} aria-pressed={!viaPhone}>
+            <b>💻 คอม</b><span>ทำคลิปด้วย Chrome / Google Flow · โพสต์ Reels และ YouTube ผ่าน Chrome</span></button></form>
+        <form action={setWorkDeviceAction}><input type="hidden" name="device" value="PHONE" />
+          <button type="submit" className={viaPhone ? "aff-device-option on" : "aff-device-option"} aria-pressed={viaPhone}>
+            <b>📱 มือถือ · ครบเครื่องกว่า</b><span>ทำคลิปและโพสต์ได้ทุกที่ TikTok · Shopee · Facebook Reels · YouTube ต้องเสียบมือถือ Android กับคอมด้วยสาย USB</span></button></form>
+      </div>
+      {viaPhone && (phoneMissing
+        ? <p className="aff-warn">ยังไม่มีมือถือเสียบอยู่ เสียบมือถือ Android เข้าคอมด้วยสาย USB (เปิด USB debugging แล้วกด “อนุญาต” บนมือถือ) ระบบจะเห็นภายในประมาณ 10 นาที <Link href="/phones" prefetch={false}>ตั้งค่ามือถือ →</Link></p>
+        : <p className="aff-muted">เสียบอยู่: {plugged.map(phone => phone.label || phone.model || phone.serial).join(" · ")} · <Link href="/phones" prefetch={false}>ตั้งค่ามือถือและบัญชี →</Link></p>)}
+    </section>
+
     <section className="aff-start-card" aria-labelledby="aff-start">
       <div className="aff-start-main">
         <h2 id="aff-start">เริ่มหาสินค้าและทำคลิป</h2>
@@ -124,9 +142,9 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
         <p className="aff-scenes">ซีนแรก <b>ดึงคนดู</b> → ซีนกลาง <b>จุดเด่นคนละข้อ</b> → ซีนสุดท้าย <b>ชวนกดตะกร้า</b></p>
       </div>
       <div className="aff-start-cta">
-        {accounts.length > 0 && !full ? <StartButton formId="aff-form" lastPull={lastPull} />
+        {accounts.length > 0 && !full && !phoneMissing ? <StartButton formId="aff-form" lastPull={lastPull} />
           : <button type="button" className="aff-go" disabled>▶<span>เริ่ม</span></button>}
-        <p className="aff-muted">{full ? "พื้นที่คลาวด์ฟรีใกล้เต็ม" : waiting ? `ทำต่อจากอันดับที่ยังไม่มีคลิป (${waiting} ตัว)` : "กดเพื่ออ่านสินค้าล่าสุด"}</p>
+        <p className="aff-muted">{phoneMissing ? "เสียบมือถือ USB ก่อน" : full ? "พื้นที่คลาวด์ฟรีใกล้เต็ม" : waiting ? `ทำต่อจากอันดับที่ยังไม่มีคลิป (${waiting} ตัว)` : "กดเพื่ออ่านสินค้าล่าสุด"}</p>
       </div>
     </section>
 
@@ -162,11 +180,6 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
 
     <section className="aff-section" id="aff-post" aria-labelledby="aff-post-title">
       <header className="aff-section-head"><div><p className="aff-kicker">ขั้นที่ 4</p><h2 id="aff-post-title">พร้อมโพสต์</h2></div></header>
-      <nav className="aff-post-mode" aria-label="โพสต์ด้วย">
-        <span className="aff-label">โพสต์ด้วย</span>
-        <Link href={`${BACK}#aff-post`} className={viaPhone ? "aff-mode" : "aff-mode on"} aria-current={viaPhone ? undefined : "page"} prefetch={false}>💻 คอม / แชร์จากมือถือ</Link>
-        <Link href={`${BACK}?post=phone#aff-post`} className={viaPhone ? "aff-mode on" : "aff-mode"} aria-current={viaPhone ? "page" : undefined} prefetch={false}>📱 มือถือต่อ USB</Link>
-      </nav>
       {viaPhone && <PhonePostPanel client={client} owner={owner} ready={ready} />}
       {!viaPhone && <ol className="aff-route" aria-label="ลำดับการโพสต์">
         <li><b>1 · TikTok</b><span>แชร์จากมือถือไปแอป TikTok แล้วปักตะกร้าสินค้าตัวเดียวกัน</span></li>

@@ -5,7 +5,7 @@ import { phoneJobStatusLabels, phonePlatformLabels } from "@/features/phone-usb/
 import { listPhoneJobs, listPhones, phoneTargets } from "@/features/phone-usb/service";
 import { cancelPhoneJobAction, queuePhoneJobAction } from "../../phones/actions";
 
-const BACK = "/product-clips/affiliate?post=phone#aff-post";
+const BACK = "/product-clips/affiliate#aff-post";
 const when = (iso: string) => new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", dateStyle: "short", timeStyle: "short" }).format(new Date(iso));
 
 /**

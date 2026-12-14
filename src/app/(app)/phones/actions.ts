@@ -15,11 +15,11 @@ async function owner() {
   return data.user.id;
 }
 /** 14 Dec: the Affiliate page sends phone jobs too; it gets the answer back on itself. */
-const AFFILIATE_BACK = "/product-clips/affiliate?post=phone#aff-post";
+const AFFILIATE_BACK = "/product-clips/affiliate#aff-post";
 function done(message: string, formData?: FormData): never {
   revalidatePath("/phones");
   revalidatePath("/product-clips/affiliate");
-  if (formData?.get("back") === AFFILIATE_BACK) redirect(`/product-clips/affiliate?post=phone&msg=${encodeURIComponent(message)}#aff-post`);
+  if (formData?.get("back") === AFFILIATE_BACK) redirect(`/product-clips/affiliate?msg=${encodeURIComponent(message)}#aff-post`);
   redirect(`/phones?msg=${encodeURIComponent(message)}`);
 }
 

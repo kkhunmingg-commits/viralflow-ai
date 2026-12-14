@@ -235,3 +235,13 @@
 .aff-phone-form{display:flex;gap:8px;flex-wrap:wrap}
 .aff-phone-form select{background:#111925;border:1px solid #39465d;color:#ecf1fa;border-radius:10px;padding:8px 10px;font:inherit}
 .aff-phone-jobs small{display:block;color:var(--aff-muted)}
+
+/* 14 Dec: computer or phone, picked at the top */
+.aff-device{margin:0 0 18px;padding:14px 16px;border-radius:16px;background:#121826;border:1px solid #2b3549}
+.aff-device h2{margin:0 0 10px}
+.aff-device-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.aff-device-options form{display:flex}
+.aff-device-option{flex:1;display:flex;flex-direction:column;gap:4px;text-align:left;padding:12px 14px;border-radius:14px;border:1px solid #36425b;background:#0f1520;color:#c9d4e6;font:inherit;cursor:pointer}
+.aff-device-option b{color:#fff;font-size:1rem}.aff-device-option span{font-size:.82rem;line-height:1.5;color:var(--aff-muted)}
+.aff-device-option.on{border-color:#8165ed;background:linear-gradient(110deg,rgba(129,101,237,.22),rgba(86,125,231,.18))}
+@media (max-width:640px){.aff-device-options{grid-template-columns:1fr}}

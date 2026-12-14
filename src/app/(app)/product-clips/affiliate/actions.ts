@@ -5,7 +5,7 @@ import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { enforceOwnerMutationRateLimit } from "@/lib/security/rate-limit";
-import { clipEngine } from "@/features/flow-farm/meta-ai";
+import { clipEngine, setWorkDevice } from "@/features/flow-farm/meta-ai";
 import { DEFAULT_CLIP_ENGINE } from "@/features/flow-farm/meta-ai-contracts";
 import { MAX_PER_RUN, startAffiliateRun } from "@/features/affiliate/auto";
 import { CLOUD_STOP_BYTES, storageUsedBytes } from "@/features/affiliate/library";
@@ -19,6 +19,18 @@ function done(message: string): never {
   revalidatePath("/product-clips");
   revalidatePath("/ai-live");
   redirect(`${HOME}?msg=${encodeURIComponent(message)}`);
+}
+
+/** 14 Dec (Lucky): pick the computer or the phone once, at the top of the page. */
+export async function setWorkDeviceAction(formData: FormData) {
+  const device = formData.get("device") === "PHONE" ? "PHONE" : "PC";
+  const client = await createClient();
+  const { data } = await client.auth.getUser();
+  if (!data.user) redirect(`/login?next=${HOME}`);
+  await enforceOwnerMutationRateLimit("affiliate-device", data.user.id);
+  await setWorkDevice(createAdminClient(), data.user.id, device);
+  revalidatePath(HOME);
+  redirect(HOME);
 }
 
 const schema = z.object({
