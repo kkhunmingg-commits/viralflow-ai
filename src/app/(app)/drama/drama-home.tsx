@@ -32,7 +32,7 @@ function nextStep(item: SeriesSummary, today: string) {
   if (current) return `กำลังถ่ายทำตอนที่ ${current.number} · ช็อต ${item.shotsDone}/${item.shotsTotal}${item.queued ? " · อยู่ในคิว Flow"
     : item.shots.some(shot => shot.waitingCredits) ? " · เครดิตหมด รอเครดิตรอบใหม่" : " · กำลังส่งช็อตถัดไป"}`;
   const done = latestReady ? `ตอนที่ ${latestReady.number} สำเร็จ ✓ ` : "";
-  if (item.takes.length > 0) return `ตอนที่ ${series.next_episode_number} ไม่ผ่าน กำลังเริ่มถ่ายเวอร์ชันใหม่ (เครื่องสร้างคลิปจะรับงานภายใน 1–2 นาที) ระหว่างนี้เลือกเวอร์ชันเก่าในขั้นที่ 4 ได้`;
+  if (item.takes.length > 0) return `ตอนที่ ${series.next_episode_number} ไม่ผ่าน กำลังเริ่มถ่ายเวอร์ชันใหม่ (เครื่องสร้างคลิปจะรับงานภายใน 1–3 นาที) ระหว่างนี้เลือกเวอร์ชันเก่าในขั้นที่ 4 ได้`;
   if (latestReady?.started_on === today) return `${done}· ตอนที่ ${series.next_episode_number} เริ่มพรุ่งนี้`;
   return `${done}· ตอนที่ ${series.next_episode_number} กำลังจะเริ่ม`;
 }

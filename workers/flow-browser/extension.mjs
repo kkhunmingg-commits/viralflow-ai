@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.18";
+export const EXTENSION_VERSION = "1.11.19";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -308,7 +308,9 @@ function background({ portal, start }) {
   // 9 Dec: create an alarm only when it is missing. The service worker starts again on every vf-live-tick (each minute), and
   // creating "vf-post" again each time restarted its 2-minute countdown, so it never fired (no post or Meta AI checks).
   const ensureAlarm = (name, periodInMinutes) => chrome.alarms.get(name).then(a => { if (!a || a.periodInMinutes !== periodInMinutes) chrome.alarms.create(name, { periodInMinutes }); });
-  ensureAlarm("vf-post", 2); // 4 Dec (Vercel Hobby free quota): one check every 2 min instead of 1.
+  // 14 Dec (Vercel Hobby free quota): every 3 min (2 min on each Chrome with the extension was ~65 calls/h). A finished
+  // clip or post still checks again 6-8 s later, and ViralFlow's "look now" still starts a check at once.
+  ensureAlarm("vf-post", 3);
   chrome.alarms.onAlarm.addListener(async alarm => { if (alarm.name === "vf-post" && !(await reloadIfUpdated())) poll(); });
   // 1 Dec: Chrome slows timers in a hidden or minimized tab; during a live LIVE Manager is often behind other windows. An alarm
   // here (service worker, not throttled like a page) nudges the LIVE Manager tab every 30 s to run its basket/pin/chat step.

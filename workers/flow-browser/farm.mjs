@@ -53,7 +53,9 @@ function config() {
     flowUrl: process.env.FLOW_URL || "https://flow.google.com/",
     costPolicy: { maxCredits: Number(process.env.FLOW_MAX_CREDITS_PER_CLIP || 10), requireKnownCost: process.env.FLOW_ALLOW_UNKNOWN_COST !== "1" },
     maxWaitMs: Number(process.env.FLOW_MAX_WAIT_SECONDS || 600) * 1000, noCreditGraceMs: Number(process.env.FLOW_NO_CREDIT_GRACE_SECONDS || 240) * 1000, pollMs: 3000,
-    watchSeconds: Math.max(20, Number(process.env.FLOW_WATCH_SECONDS || 60)),
+    // 14 Dec (Vercel Hobby free quota): each pass makes several calls; at 60 s the worker alone was ~275 calls/h. 180 s at
+    // least, whatever farm.env says (it ships FLOW_WATCH_SECONDS=60).
+    watchSeconds: Math.max(180, Number(process.env.FLOW_WATCH_SECONDS || 180)),
   };
 }
 
@@ -135,7 +137,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 // with a touch of farm.mjs, e.g. EXTENSION_REV below).
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs"];
-export const EXTENSION_REV = 26; // 13 Dec: extension 1.11.18 (TikTok AI label left to TikTok, Lucky)
+export const EXTENSION_REV = 27; // 14 Dec: extension 1.11.19 (post/Meta AI check every 3 min, Vercel free quota)
 export function workerVersion(files) {
   const hash = createHash("sha256");
   for (const name of VERSION_FILES) hash.update(name).update("\0").update(files[name] ?? "").update("\0");
@@ -244,7 +246,7 @@ async function lookupLoop(settings) {
   while (lookupsRunning) {
     let busy = 0;
     try { busy = await lookupPass(settings); } catch (error) { stamp(`ดึงข้อมูลสินค้าไม่สำเร็จ: ${message(error)}`); }
-    await new Promise(done => setTimeout(done, busy ? 2_000 : 90_000));
+    await new Promise(done => setTimeout(done, busy ? 2_000 : 120_000)); // 14 Dec (Vercel Hobby free quota): 2 min when idle
   }
 }
 

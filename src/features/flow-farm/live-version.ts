@@ -17,7 +17,9 @@ export async function liveVersion(client: SupabaseClient, admin: SupabaseClient 
     client.from("flow_clips").select("id,status,updated_at,scheduled_at").eq("owner_id", owner).in("status", OPEN_STATUSES)
       .order("id", { ascending: true }).limit(400),
     client.from("flow_clips").select("id,status,updated_at", { count: "exact" }).eq("owner_id", owner).order("updated_at", { ascending: false }).limit(1),
-    client.from("flow_accounts").select("id,tiktok_account_id,priority,active,exhausted_on,clips_today,updated_at").eq("owner_id", owner)
+    // 14 Dec (Vercel Hobby free quota): no updated_at here; the worker touches it on every pass, which re-rendered every
+    // open page each check (~80 page renders/h) although nothing it shows had changed.
+    client.from("flow_accounts").select("id,tiktok_account_id,priority,active,exhausted_on,clips_today").eq("owner_id", owner)
       .order("id", { ascending: true }),
     client.from("flow_worker_status").select("last_seen_at").eq("owner_id", owner).maybeSingle(),
     admin ? flowLogins(admin, owner).catch(() => null) : Promise.resolve(null),

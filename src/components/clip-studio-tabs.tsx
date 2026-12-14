@@ -12,7 +12,7 @@ export function ClipStudioTabs() {
   return <nav className="studio-tabbar" aria-label="เลือกประเภทคลิป">
     {clipStudioTabs.map(tab => {
       const active = tab.href === current;
-      return <Link key={tab.href} href={tab.href} className={active ? "studio-tab active" : "studio-tab"} aria-current={active ? "page" : undefined}>
+      return <Link key={tab.href} href={tab.href} prefetch={false} className={active ? "studio-tab active" : "studio-tab"} aria-current={active ? "page" : undefined}>
         <span className="studio-tab-icon" aria-hidden="true">{tab.short}</span>
         <span className="studio-tab-text"><b>{tab.label}</b><small>{tab.note}</small></span>
       </Link>;

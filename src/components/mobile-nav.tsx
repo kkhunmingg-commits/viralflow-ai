@@ -13,7 +13,7 @@ export function MobileNav() {
   return <nav className="mobile-tabbar" aria-label="เมนูหลัก">
     {tabs.map(item => {
       const active = isNavActive(pathname, item);
-      return <Link key={item.href} href={item.href} className={active ? "mobile-tab active" : "mobile-tab"} aria-current={active ? "page" : undefined}>
+      return <Link key={item.href} href={item.href} prefetch={false} className={active ? "mobile-tab active" : "mobile-tab"} aria-current={active ? "page" : undefined}>
         <span aria-hidden="true">{item.short}</span>{shortLabels[item.href] ?? item.label}
       </Link>;
     })}

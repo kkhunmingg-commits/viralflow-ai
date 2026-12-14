@@ -21,9 +21,19 @@ describe("Vercel Hobby quota guard", () => {
   it("does not add ffmpeg/ffprobe to outputFileTracingIncludes (a second copy splits the build)", () => {
     expect(read("next.config.ts")).not.toMatch(/node_modules\/(ffmpeg|ffprobe)-static/);
   });
-  it("keeps page polling at 30 s or slower", () => {
+  it("keeps page polling at 60 s or slower", () => {
+    // 14 Dec: 60 s (Fluid Active CPU on the new free account was on course for ~10 h a month against 4 h).
     const fast = Number(/FAST_MS = (\d+)/.exec(read("src/components/live-refresh.tsx"))?.[1]);
-    expect(fast).toBeGreaterThanOrEqual(30_000);
+    expect(fast).toBeGreaterThanOrEqual(60_000);
+  });
+  it("keeps the Flow worker's queue check at 3 minutes or slower, whatever farm.env says", () => {
+    const min = Number(/watchSeconds: Math\.max\((\d+),/.exec(read("workers/flow-browser/farm.mjs"))?.[1]);
+    expect(min).toBeGreaterThanOrEqual(180);
+  });
+  it("does not prefetch the menu links (every page re-render prefetched each one: a function call per link)", () => {
+    for (const f of ["src/components/sidebar-nav.tsx", "src/components/mobile-nav.tsx", "src/components/clip-studio-tabs.tsx"]) {
+      expect(read(f)).toMatch(/prefetch=\{false\}/);
+    }
   });
   it("keeps the extension's background alarms at 1 minute or slower", () => {
     // Alarms are created through ensureAlarm(name, minutes) since 1.8.1; a literal period still counts.

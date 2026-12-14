@@ -5,7 +5,7 @@ import { BrandIcon } from "@/components/brand-icon";
 export function Sidebar() {
   return (
     <aside className="sidebar">
-      <Link href="/auto" className="brand sidebar-brand">
+      <Link href="/auto" prefetch={false} className="brand sidebar-brand">
         <BrandIcon className="brand-mark" size={36} />
         <span>ViralFlow AI</span>
       </Link>

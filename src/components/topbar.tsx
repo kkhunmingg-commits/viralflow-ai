@@ -18,7 +18,7 @@ export function Topbar({
 
   return (
     <header className="topbar">
-      <Link href="/auto" className="topbar-brand" aria-label="ViralFlow หน้าหลัก"><BrandIcon className="brand-mark" size={36} /><span>ViralFlow</span></Link>
+      <Link href="/auto" prefetch={false} className="topbar-brand" aria-label="ViralFlow หน้าหลัก"><BrandIcon className="brand-mark" size={36} /><span>ViralFlow</span></Link>
       <div className="topbar-title">
         <p className="topbar-kicker">VIRALFLOW AI</p>
         <p className="topbar-status">
@@ -28,10 +28,10 @@ export function Topbar({
       <div className="user-menu">
         <InstallAppButton label="ติดตั้งแอป" />
         <WindowsInstallerButton />
-        <Link href="/profile" className="avatar-link" aria-label="โปรไฟล์">
+        <Link href="/profile" prefetch={false} className="avatar-link" aria-label="โปรไฟล์">
           {avatarUrl ? <Image className="avatar" src={avatarUrl} alt="" width={34} height={34} unoptimized referrerPolicy="no-referrer" /> : <span className="avatar">{initial}</span>}
         </Link>
-        <Link href="/profile" className="user-copy">
+        <Link href="/profile" prefetch={false} className="user-copy">
           <strong>{displayName}</strong>
           <small>{email}</small>
         </Link>

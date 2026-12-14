@@ -12,7 +12,7 @@ function NavGroup({ items, label }: { items: readonly NavigationEntry[]; label: 
       {items.map(item => {
         const active = isNavActive(pathname, item);
         return (
-          <Link key={item.href} href={item.href} className={active ? "nav-link active" : "nav-link"} aria-current={active ? "page" : undefined}>
+          <Link key={item.href} href={item.href} prefetch={false} className={active ? "nav-link active" : "nav-link"} aria-current={active ? "page" : undefined}>
             <span className="nav-icon" aria-hidden="true">{item.short}</span>
             <span>{item.label}</span>
           </Link>
