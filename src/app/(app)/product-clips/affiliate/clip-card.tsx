@@ -27,7 +27,7 @@ export function AffiliateClipCard({ job, ready, price }: { job: ProductClipView;
     <div className="aff-clip-media">
       {cloud ? <video controls playsInline preload="metadata" src={`/api/library/${job.final_clip_id}/video#t=0.1`} aria-label={name} />
         // 14 Dec: kept only on the computer that made it: plays from there (on that computer).
-        : job.final?.localPath && job.final_clip_id ? <video controls playsInline preload="metadata" src={`${localClipUrl(job.final_clip_id)}#t=0.1`} aria-label={name}
+        : job.final?.localPath && job.final_clip_id ? <video controls playsInline preload="metadata" src={`${localClipUrl(job.final_clip_id)}#t=0.1`} data-local-clip={job.final_clip_id} aria-label={name}
           title="เล่นจากคอมที่เก็บคลิป (เปิดหน้านี้บนคอมเครื่องนั้น)" />
         : <div className="aff-clip-gone"><span aria-hidden="true">💾</span><p>{job.final_clip_id ? "ลบไฟล์แล้ว" : "ยังไม่มีคลิป"}</p></div>}
     </div>

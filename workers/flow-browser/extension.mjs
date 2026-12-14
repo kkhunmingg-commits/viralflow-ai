@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.20";
+export const EXTENSION_VERSION = "1.11.21";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -588,6 +588,20 @@ function viralflowPage() {
   document.documentElement.dataset.vfVersion = chrome.runtime.getManifest().version;
   // A clip was just approved for posting (or the page was opened): look for work now instead of within a minute.
   try { chrome.runtime.sendMessage({ type: "vf-kick" }); } catch { /* extension reloading */ }
+  // 14 Dec (Lucky): clips live on this computer. Chrome keeps a web page from reading 127.0.0.1 without asking, so the
+  // extension reads each clip from the PC worker and gives the player a local copy (one at a time).
+  (async () => {
+    for (const video of document.querySelectorAll("video[data-local-clip]")) {
+      if (video.readyState > 0 && !video.error) continue;
+      try {
+        const got = await chrome.runtime.sendMessage({ type: "vf-local-video", url: "http://127.0.0.1:47391/clip/" + video.dataset.localClip });
+        if (!got || !got.ok) continue;
+        const raw = atob(got.b64), bytes = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+        video.src = URL.createObjectURL(new Blob([bytes], { type: "video/mp4" })) + "#t=0.1";
+      } catch { /* extension reloading or the PC worker is off */ }
+    }
+  })();
   // Shopee Affiliate match for a clip: the page asks with a DOM event, the answer comes back as one (JSON text both ways).
   window.addEventListener("vf-shopee-search", event => {
     let ask = {};
