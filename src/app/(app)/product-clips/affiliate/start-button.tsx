@@ -21,6 +21,12 @@ export function StartButton({ formId, lastPull }: { formId: string; lastPull: st
     started.current = true;
     sessionStorage.removeItem(FLAG);
     const form = document.getElementById(formId) as HTMLFormElement | null;
+    // 14 Dec: the reload brings the form back on its defaults (10 s, 1 clip): put back what the owner had chosen.
+    try {
+      const chosen = JSON.parse(sessionStorage.getItem(`${FLAG}:form`) ?? "{}") as Record<string, string>;
+      for (const [name, value] of Object.entries(chosen)) { const field = form?.elements.namedItem(name); if (field instanceof HTMLSelectElement) field.value = value; }
+    } catch { /* nothing saved */ }
+    sessionStorage.removeItem(`${FLAG}:form`);
     if (form) { form.requestSubmit(); queueMicrotask(() => setBusy(true)); }
   }, [formId]);
   const start = () => {
@@ -30,6 +36,8 @@ export function StartButton({ formId, lastPull }: { formId: string; lastPull: st
     const stale = !lastPull || Date.now() - Date.parse(lastPull) > STALE_MS;
     if (extension && showcase && !showcase.disabled && stale) {
       sessionStorage.setItem(FLAG, "1");
+      const form = document.getElementById(formId) as HTMLFormElement | null;
+      if (form) sessionStorage.setItem(`${FLAG}:form`, JSON.stringify(Object.fromEntries([...form.querySelectorAll("select")].map(s => [s.name, s.value]))));
       showcase.click();
       return;
     }

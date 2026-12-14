@@ -113,9 +113,9 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
 
         {accounts.length ? <form id="aff-form" action={startAffiliateAction} className="aff-settings">
           <AccountPresenterFields accounts={accounts.map(a => ({ id: a.id, label: a.username ? `@${a.username}` : a.display_name }))} saved={presenters} />
-          <label className="aff-select"><span className="aff-label">ความยาวคลิป</span><select name="lengthSeconds" defaultValue={String(lengths[lengths.length - 1])}>
+          <label className="aff-select"><span className="aff-label">ความยาวคลิป</span><select name="lengthSeconds" defaultValue={String(lengths[0])}>
             {lengths.map(l => <option key={l} value={l}>{l} วิ · {scenesFor(l, shotSeconds)} ซีน</option>)}</select></label>
-          <label className="aff-select"><span className="aff-label">ทำครั้งละ</span><select name="count" defaultValue="3">
+          <label className="aff-select"><span className="aff-label">ทำครั้งละ</span><select name="count" defaultValue="1">
             {Array.from({ length: MAX_PER_RUN }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n} คลิป</option>)}</select></label>
         </form> : <p className="aff-warn">ต้องมีบัญชี TikTok ในระบบก่อน <Link href="/accounts">เชื่อมบัญชี →</Link></p>}
         <p className="aff-scenes">ซีนแรก <b>ดึงคนดู</b> → ซีนกลาง <b>จุดเด่นคนละข้อ</b> → ซีนสุดท้าย <b>ชวนกดตะกร้า</b></p>

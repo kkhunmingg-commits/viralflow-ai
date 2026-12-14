@@ -57,7 +57,7 @@ export async function ManualPick({ client, owner, filter, accounts, lengths }: {
           {accounts.length ? <label className="aff-select"><span className="aff-label">บัญชี TikTok</span><select name="tiktokAccountId" defaultValue={accounts[0].id}>
             {accounts.map(a => <option key={a.id} value={a.id}>{a.username ? `@${a.username}` : a.display_name}</option>)}</select></label>
             : <p className="aff-warn">ต้องมีบัญชี TikTok ก่อน <Link href="/accounts">เชื่อมบัญชี →</Link></p>}
-          <label className="aff-select"><span className="aff-label">ความยาวคลิป</span><select name="lengthSeconds" defaultValue={String(lengths[1] ?? lengths[0])}>
+          <label className="aff-select"><span className="aff-label">ความยาวคลิป</span><select name="lengthSeconds" defaultValue={String(lengths[0])}>
             {lengths.map(l => <option key={l} value={l}>{l} วิ</option>)}</select></label>
           <label className="aff-check"><input type="checkbox" name="makeClips" defaultChecked /> ทำคลิปให้ด้วย</label>
           <button className="aff-btn primary" type="submit" disabled={!accounts.length}>ทำคลิป + ใส่ในไลฟ์แพรว (ครั้งละ 20)</button>

@@ -30,7 +30,7 @@ const schema = z.object({
 
 /** 9 Dec (Lucky): "เริ่ม" — rank the commission products and queue clips from the best down. */
 export async function startAffiliateAction(formData: FormData) {
-  const parsed = schema.safeParse({ tiktokAccountId: formData.get("tiktokAccountId"), count: formData.get("count"), lengthSeconds: formData.get("lengthSeconds"),
+  const parsed = schema.safeParse({ tiktokAccountId: formData.get("tiktokAccountId"), count: formData.get("count") ?? 1, lengthSeconds: formData.get("lengthSeconds") ?? 0,
     presenter: formData.get("presenter") ?? undefined });
   if (!parsed.success) done("ต้องเลือกบัญชี TikTok จำนวนคลิป และความยาวคลิป");
   const client = await createClient(), { data, error } = await client.auth.getUser();
@@ -46,9 +46,9 @@ export async function startAffiliateAction(formData: FormData) {
   const { engine } = await clipEngine(admin, data.user.id).catch(() => ({ engine: DEFAULT_CLIP_ENGINE }));
   const shotSeconds = engine === "META" ? SHOT_SECONDS.META : SHOT_SECONDS.GOOGLE;
   const lengths = lengthsFor(shotSeconds);
-  // The maker changed since the page loaded: take the nearest length it can make.
+  // The maker changed since the page loaded: take the nearest length it can make. 14 Dec (Lucky): no length given = one take.
   const lengthSeconds = (lengths.includes(parsed.data.lengthSeconds as ClipLength) ? parsed.data.lengthSeconds
-    : lengths.reduce((best, l) => Math.abs(l - parsed.data.lengthSeconds) < Math.abs(best - parsed.data.lengthSeconds) ? l : best, lengths[lengths.length - 1])) as ClipLength;
+    : parsed.data.lengthSeconds ? lengths.reduce((best, l) => Math.abs(l - parsed.data.lengthSeconds) < Math.abs(best - parsed.data.lengthSeconds) ? l : best, lengths[0]) : lengths[0]) as ClipLength;
   const result = await startAffiliateRun(admin, data.user.id, { tiktokAccountId: parsed.data.tiktokAccountId, count: parsed.data.count, lengthSeconds, shotSeconds });
   if (!result.ranked) done("ยังไม่มีสินค้าที่ได้ค่าคอม กด “เริ่ม” ใน Chrome ที่มีส่วนขยาย ViralFlow และล็อกอิน TikTok ไว้ ระบบจะอ่านโชว์เคสให้ก่อน");
   done([
