@@ -704,8 +704,122 @@ def cmd_status(_: list[str]) -> None:
     print("โหมด:", get_mode(), "| โพสต์วันนี้:", len(today), "|", why)
 
 
+# ---------------------------------------------------------------- ViralFlow web (14 Dec, Lucky: link phone mode to the web)
+# The ClipMaker worker (farm.mjs) starts these: it passes the web address and its own token in the environment and
+# writes the web's phone state from its one-minute check to out/web-state.json. Nothing here polls the web by itself.
+WEB_STATE = OUT / "web-state.json"
+WEB_SENT = OUT / "web-sync-sent.json"
+WEB_CLIPS = OUT / "web-clips"  # clips downloaded for phone jobs (only when the PC has no copy); kept 3 days
+PLATFORM_COMMANDS = {"tiktok": "tiktok-post", "facebook": "fb-post", "shopee": "shopee-post"}
+
+
+def web_call(action: str, body: dict | None = None) -> dict:
+    import os
+    import urllib.request
+    portal, token = os.environ.get("VF_PORTAL", ""), os.environ.get("VF_WORKER_TOKEN", "")
+    if not portal or not token:
+        raise RuntimeError("ไม่มีที่อยู่เว็บ/โทเคน (ต้องเริ่มจากโปรแกรม ClipMaker)")
+    req = urllib.request.Request(f"{portal}/api/flow-worker/{action}", method="POST" if body is not None else "GET",
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"authorization": f"Bearer {token}", "content-type": "application/json",
+                                          "x-flow-worker": "self-update-1", "user-agent": "viralflow-phone-agent"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read().decode() or "{}")
+
+
+def apply_web_accounts(devices: list[dict]) -> None:
+    """Account lists typed on the web win over the PC's own list (once the web has any)."""
+    reg = registry(); changed = False
+    for dev in devices:
+        accts = {k: v for k, v in (dev.get("accounts") or {}).items() if v}
+        if accts and reg.get(dev["serial"], {}).get("accounts") != accts:
+            reg.setdefault(dev["serial"], {})["accounts"] = accts; changed = True
+    if changed:
+        save_registry(reg)
+        log("web: updated phone accounts from the web")
+
+
+def cmd_web_sync(_: list[str]) -> None:
+    """Tell the web which phones are plugged in: only when the list changed, or every 6 hours."""
+    serials = list_serials()
+    if any(s not in registry() for s in serials):
+        cmd_devices([])  # a new phone: one-time inventory (installs the uiautomator helper)
+    reg = registry()
+    devices = [{"serial": s, "brand": e.get("brand"), "model": e.get("model"), "connected": s in serials,
+                "apps": {k: bool(v) for k, v in (e.get("apps") or {}).items()}, "accounts": e.get("accounts") or {}}
+               for s, e in reg.items()]
+    if not devices:
+        return
+    payload = json.dumps(devices, sort_keys=True, ensure_ascii=False)
+    sent = json.loads(WEB_SENT.read_text(encoding="utf-8")) if WEB_SENT.exists() else {}
+    fresh = sent.get("payload") == payload and time.time() - sent.get("at", 0) < 6 * 3600
+    if fresh:
+        return
+    answer = web_call("phone-devices", {"devices": devices})
+    WEB_SENT.write_text(json.dumps({"payload": payload, "at": time.time()}, ensure_ascii=False), encoding="utf-8")
+    apply_web_accounts(answer.get("devices", []))
+    print(f"web: sent {len(devices)} phone(s)")
+
+
+def job_video(job: dict) -> Path:
+    local = job.get("localPath")
+    if local and Path(local).exists():
+        return Path(local)
+    WEB_CLIPS.mkdir(parents=True, exist_ok=True)
+    for old in WEB_CLIPS.glob("*.mp4"):
+        if time.time() - old.stat().st_mtime > 3 * 86400:
+            old.unlink(missing_ok=True)
+    cached = WEB_CLIPS / f"{job['clip_id']}.mp4"
+    if not cached.exists():
+        import urllib.request
+        url = web_call("phone-clip", {"jobId": job["id"]})["url"]
+        part = cached.with_suffix(".part")
+        urllib.request.urlretrieve(url, part)
+        part.replace(cached)
+    return cached
+
+
+def cmd_web_run(_: list[str]) -> None:
+    """Queued phone jobs from the web, one at a time. Practice only: never passes --live until Lucky turns it on."""
+    state = json.loads(WEB_STATE.read_text(encoding="utf-8")) if WEB_STATE.exists() else {}
+    apply_web_accounts(state.get("devices", []))
+    jobs = state.get("jobs", [])
+    serials = set(list_serials()) if jobs else set()
+    for i, job in enumerate(jobs):
+        def report(status: str, note: str = "") -> None:
+            try:
+                web_call("phone-job", {"jobId": job["id"], "status": status, **({"note": note[:300]} if note else {})})
+            except Exception as e:  # the next minute's check sends the job again if it is still queued
+                log(f"web: report {status} failed: {e}")
+        if get_mode() != "phone":
+            report("FAILED", "คอมอยู่โหมดคอม (pc): สลับเป็นโหมดมือถือก่อน"); continue
+        platform, account = job["platform"], job["account"]
+        serial = find_phone("", platform, account)
+        if not serial:
+            report("FAILED", f"ไม่พบมือถือที่ล็อกอิน {platform}:{account}"); continue
+        if serial not in serials:
+            report("FAILED", f"มือถือ {serial} ไม่ได้เสียบอยู่"); continue
+        report("RUNNING")
+        try:
+            video = job_video(job)
+        except Exception as e:
+            report("FAILED", f"โหลดคลิปไม่สำเร็จ: {e}"); continue
+        caption = job.get("caption") or ""
+        log(f"web job {job['id'][:8]}: {platform}:{account} on {serial} (practice)")
+        r = subprocess.run([sys.executable, __file__, "--device", serial, "--account", account, PLATFORM_COMMANDS[platform],
+                            str(video), caption], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        lines = [l for l in (r.stdout + "\n" + r.stderr).splitlines() if l.strip()]
+        if r.returncode == 0:
+            report("DRY_RUN_OK", "ซ้อมถึงปุ่มโพสต์แล้วถอยออก (ยังไม่โพสต์จริง)")
+        else:
+            report("FAILED", lines[-1] if lines else f"exit {r.returncode}")
+        if i < len(jobs) - 1:
+            time.sleep(random.uniform(60, 180))
+
+
 COMMANDS = {"mode": cmd_mode, "check": cmd_check, "dump": cmd_dump, "meta-clip": cmd_meta_clip,
-            "tiktok-post": cmd_tiktok_post, "fb-post": cmd_fb_post, "shopee-post": cmd_shopee_post, "devices": cmd_devices, "all": cmd_all, "assign": cmd_assign, "accounts": cmd_accounts, "post-as": cmd_post_as, "status": cmd_status}
+            "tiktok-post": cmd_tiktok_post, "fb-post": cmd_fb_post, "shopee-post": cmd_shopee_post, "devices": cmd_devices, "all": cmd_all, "assign": cmd_assign, "accounts": cmd_accounts, "post-as": cmd_post_as, "status": cmd_status,
+            "web-sync": cmd_web_sync, "web-run": cmd_web_run}
 
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):

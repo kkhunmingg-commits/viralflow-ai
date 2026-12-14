@@ -1,0 +1,48 @@
+import { z } from "zod";
+
+/** Phone mode: Android phones on USB, driven by the owner's PC worker (workers/phone-usb). */
+export const PHONE_PLATFORMS = ["tiktok", "facebook", "shopee"] as const;
+export type PhonePlatform = (typeof PHONE_PLATFORMS)[number];
+export const phonePlatformLabels: Record<PhonePlatform, string> = { tiktok: "TikTok", facebook: "Facebook", shopee: "Shopee Video" };
+
+export type PhoneJobStatus = "QUEUED" | "RUNNING" | "DRY_RUN_OK" | "POSTED" | "FAILED" | "CANCELLED";
+export const phoneJobStatusLabels: Record<PhoneJobStatus, string> = {
+  QUEUED: "รอคอม/มือถือ", RUNNING: "มือถือกำลังทำ", DRY_RUN_OK: "ซ้อมผ่าน (ยังไม่โพสต์จริง)", POSTED: "โพสต์แล้ว",
+  FAILED: "ไม่สำเร็จ", CANCELLED: "ยกเลิกแล้ว",
+};
+/** Jobs a single owner may have waiting at once; the phones post slowly on purpose. */
+export const MAX_QUEUED_PHONE_JOBS = 20;
+
+const account = z.string().trim().min(1).max(80).transform(value => value.replace(/^@/, ""));
+const accountList = z.array(account).max(10);
+export const phoneAccountsSchema = z.object({ tiktok: accountList.optional(), facebook: accountList.optional(), shopee: accountList.optional() });
+export type PhoneAccounts = z.infer<typeof phoneAccountsSchema>;
+
+/** What the worker reports about the phones it can see (sent only when something changed, or every 30 minutes). */
+export const phoneDevicesSchema = z.object({
+  devices: z.array(z.object({
+    serial: z.string().regex(/^[A-Za-z0-9._:-]{3,64}$/),
+    brand: z.string().max(40).nullish(), model: z.string().max(60).nullish(),
+    apps: z.record(z.string().max(20), z.boolean()).optional(),
+    accounts: phoneAccountsSchema.optional(),
+    connected: z.boolean(),
+  })).max(50),
+});
+
+export const phoneJobUpdateSchema = z.object({
+  jobId: z.uuid(),
+  status: z.enum(["RUNNING", "DRY_RUN_OK", "POSTED", "FAILED"]),
+  note: z.string().max(300).optional(),
+});
+export const phoneJobRefSchema = z.object({ jobId: z.uuid() });
+
+export const queuePhoneJobSchema = z.object({
+  clipId: z.uuid(),
+  target: z.string().regex(/^(tiktok|facebook|shopee):.{1,80}$/),
+  caption: z.string().max(2200).default(""),
+});
+
+/** "tiktok, @a, b" → ["a","b"] for the phone page's account fields. */
+export function parseAccountField(value: FormDataEntryValue | null): string[] {
+  return String(value ?? "").split(/[,\n]/).map(part => part.trim().replace(/^@/, "")).filter(Boolean).slice(0, 10);
+}

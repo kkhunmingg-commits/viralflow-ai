@@ -10,7 +10,8 @@ export const dynamic = "force-dynamic";
 
 const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 const KNOWN = new Set(["FLOW_ACCOUNT_UNAVAILABLE", "PRODUCT_IMAGE_UNAVAILABLE", "CLIP_NOT_GENERATING", "UPLOADED_VIDEO_MISSING", "INVALID_MP4",
-  "CHECKSUM_MISMATCH", "NOT_PORTRAIT_9_16", "DUPLICATE_VIDEO", "CLIP_NOT_RECOVERABLE", "PRODUCT_CLIP_NOT_FOUND"]);
+  "CHECKSUM_MISMATCH", "NOT_PORTRAIT_9_16", "DUPLICATE_VIDEO", "CLIP_NOT_RECOVERABLE", "PRODUCT_CLIP_NOT_FOUND",
+  "PHONE_JOB_NOT_FOUND", "CLIP_NOT_IN_LIBRARY", "VIDEO_UNAVAILABLE"]);
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers });
 
 /** Endpoints for each owner's local Flow worker (workers/flow-browser/farm.mjs). The token decides whose queue it serves. */
@@ -58,8 +59,11 @@ export async function GET(request: Request, context: { params: Promise<{ action:
   after(() => import("@/features/channel-girl/service").then(m => m.tickGirl(admin, auth.owner)).catch(() => {}));
   // 9 Dec (Lucky): while Meta AI alone makes the clips (Chrome extension), the PC's Flow worker gets no Google account.
   const { clipEngine, googleMakesClips } = await import("@/features/flow-farm/meta-ai");
-  const accounts = await workerAccounts(admin, auth.owner);
-  return reply({ accounts: googleMakesClips((await clipEngine(admin, auth.owner)).engine) ? accounts : [] });
+  // 14 Dec phone mode rides on this same check: phones, their accounts and queued phone posts (only for owners with phones).
+  const [accounts, phone] = await Promise.all([workerAccounts(admin, auth.owner),
+    import("@/features/phone-usb/service").then(m => m.workerPhoneState(admin, auth.owner)).catch(() => null)]);
+  const flow = googleMakesClips((await clipEngine(admin, auth.owner)).engine) ? accounts : [];
+  return reply(phone ? { accounts: flow, phone } : { accounts: flow });
 }
 
 export async function POST(request: Request, context: { params: Promise<{ action: string }> }) {
@@ -116,6 +120,20 @@ export async function POST(request: Request, context: { params: Promise<{ action
         const done = await markSavedLocally(admin, owner, savedLocallySchema.parse(body));
         after(() => freeCloudCopies(admin, owner).catch(() => {}));
         return reply(done);
+      }
+      // Phone mode (workers/phone-usb): sent only when the phones changed, a job moves on, or a clip is missing on the PC.
+      case "phone-devices": {
+        const [{ phoneDevicesSchema }, { syncPhoneDevices }] = await Promise.all([import("@/features/phone-usb/contracts"), import("@/features/phone-usb/service")]);
+        const devices = await syncPhoneDevices(admin, owner, phoneDevicesSchema.parse(body).devices);
+        return reply({ devices: devices.map(device => ({ serial: device.serial, accounts: device.accounts })) });
+      }
+      case "phone-job": {
+        const [{ phoneJobUpdateSchema }, { updatePhoneJob }] = await Promise.all([import("@/features/phone-usb/contracts"), import("@/features/phone-usb/service")]);
+        return reply(await updatePhoneJob(admin, owner, phoneJobUpdateSchema.parse(body)));
+      }
+      case "phone-clip": {
+        const [{ phoneJobRefSchema }, { phoneJobClipUrl }] = await Promise.all([import("@/features/phone-usb/contracts"), import("@/features/phone-usb/service")]);
+        return reply(await phoneJobClipUrl(admin, owner, phoneJobRefSchema.parse(body).jobId));
       }
       default: return reply({ error: "not_found" }, 404);
     }

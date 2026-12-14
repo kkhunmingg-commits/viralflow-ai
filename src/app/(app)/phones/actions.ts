@@ -1,0 +1,60 @@
+"use server";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { z } from "zod";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { createClient } from "@/lib/supabase/server";
+import { enforceOwnerMutationRateLimit } from "@/lib/security/rate-limit";
+import { PHONE_PLATFORMS, parseAccountField, queuePhoneJobSchema } from "@/features/phone-usb/contracts";
+import { cancelPhoneJob, queuePhoneJob, removePhoneDevice, setPhoneDevice } from "@/features/phone-usb/service";
+
+async function owner() {
+  const client = await createClient(), { data, error } = await client.auth.getUser();
+  if (error || !data.user) redirect("/login?next=/phones");
+  await enforceOwnerMutationRateLimit("phones", data.user.id);
+  return data.user.id;
+}
+function done(message: string): never {
+  revalidatePath("/phones");
+  redirect(`/phones?msg=${encodeURIComponent(message)}`);
+}
+const id = (formData: FormData) => z.uuid().parse(formData.get("id"));
+
+/** Name the phone and list the accounts it is signed in to on each platform. */
+export async function savePhoneAction(formData: FormData) {
+  const ownerId = await owner();
+  const label = String(formData.get("label") ?? "").trim().slice(0, 60) || null;
+  const accounts = Object.fromEntries(PHONE_PLATFORMS.map(platform => [platform, parseAccountField(formData.get(platform))]));
+  try { await setPhoneDevice(createAdminClient(), ownerId, id(formData), { label, accounts }); }
+  catch { done("บันทึกมือถือไม่สำเร็จ ลองใหม่อีกครั้ง"); }
+  done("บันทึกมือถือแล้ว คอมจะได้รายชื่อบัญชีใหม่ภายใน 1 นาที");
+}
+
+export async function removePhoneAction(formData: FormData) {
+  const ownerId = await owner();
+  try { await removePhoneDevice(createAdminClient(), ownerId, id(formData)); }
+  catch { done("ลบมือถือไม่สำเร็จ"); }
+  done("ลบมือถือออกจากรายการแล้ว (เสียบใหม่เมื่อไหร่ ระบบจะเพิ่มกลับให้เอง)");
+}
+
+/** A practice run: the phone fills in the post up to the Post button, then backs out. Nothing is posted. */
+export async function queuePhoneJobAction(formData: FormData) {
+  const parsed = queuePhoneJobSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) done("เลือกคลิปและบัญชีบนมือถือก่อน");
+  const ownerId = await owner();
+  try { await queuePhoneJob(createAdminClient(), ownerId, parsed.data); }
+  catch (error) {
+    const code = error instanceof Error ? error.message : "";
+    done(code === "PHONE_QUEUE_FULL" ? "คิวมือถือเต็ม (20 งาน) รอให้มือถือทำงานเก่าก่อน"
+      : code === "CLIP_NOT_IN_LIBRARY" ? "คลิปนี้ไม่อยู่ในคลังแล้ว"
+      : code === "PHONE_ACCOUNT_UNKNOWN" ? "ไม่พบบัญชีนี้บนมือถือ ใส่ชื่อบัญชีในการ์ดมือถือก่อน" : "ส่งงานไปมือถือไม่สำเร็จ");
+  }
+  done("ส่งงานซ้อมไปมือถือแล้ว คอมจะเริ่มภายใน 1–2 นาที (ยังไม่โพสต์จริง)");
+}
+
+export async function cancelPhoneJobAction(formData: FormData) {
+  const ownerId = await owner();
+  try { await cancelPhoneJob(createAdminClient(), ownerId, id(formData)); }
+  catch { done("ยกเลิกไม่สำเร็จ"); }
+  done("ยกเลิกงานแล้ว");
+}

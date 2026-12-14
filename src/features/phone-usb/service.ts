@@ -1,0 +1,128 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { clipSignedUrl } from "@/features/flow-farm/service";
+import { MAX_QUEUED_PHONE_JOBS, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobStatus, type PhonePlatform } from "./contracts";
+
+function check<T>(result: { data: T; error: { message: string } | null }, code: string): T {
+  if (result.error) throw new Error(code);
+  return result.data;
+}
+
+export interface PhoneDevice {
+  id: string; serial: string; label: string | null; brand: string | null; model: string | null;
+  apps: Record<string, boolean>; accounts: PhoneAccounts; connected: boolean; last_seen_at: string;
+}
+export interface PhoneJob {
+  id: string; clip_id: string; platform: PhonePlatform; account: string; live: boolean; status: PhoneJobStatus;
+  note: string | null; created_at: string; finished_at: string | null;
+}
+const DEVICE_COLUMNS = "id,serial,label,brand,model,apps,accounts,connected,last_seen_at";
+const JOB_COLUMNS = "id,clip_id,platform,account,live,status,note,created_at,finished_at";
+
+export async function listPhones(client: SupabaseClient, owner: string) {
+  return check(await client.from("phone_devices").select(DEVICE_COLUMNS).eq("owner_id", owner).order("created_at"), "phones_unavailable") as PhoneDevice[];
+}
+
+export async function listPhoneJobs(client: SupabaseClient, owner: string, limit = 30) {
+  return check(await client.from("phone_post_jobs").select(JOB_COLUMNS).eq("owner_id", owner).order("created_at", { ascending: false }).limit(limit),
+    "phone_jobs_unavailable") as PhoneJob[];
+}
+
+/** Every "platform:account" a clip can be sent to, from the owner's phones. */
+export function phoneTargets(devices: PhoneDevice[]) {
+  const seen = new Set<string>(), targets: { value: string; platform: PhonePlatform; account: string; phone: string }[] = [];
+  for (const device of devices) for (const platform of PHONE_PLATFORMS) for (const account of device.accounts?.[platform] ?? []) {
+    const value = `${platform}:${account}`;
+    if (seen.has(value)) continue;
+    seen.add(value);
+    targets.push({ value, platform, account, phone: device.label || device.model || device.serial });
+  }
+  return targets;
+}
+
+/**
+ * Rides on the worker's existing one-minute check: phones and their accounts (so web edits reach the PC) and the next
+ * queued jobs. Owners without phones cost one tiny indexed read.
+ */
+export async function workerPhoneState(admin: SupabaseClient, owner: string) {
+  const devices = check(await admin.from("phone_devices").select("serial,accounts,updated_at").eq("owner_id", owner), "phones_unavailable") as
+    { serial: string; accounts: PhoneAccounts; updated_at: string }[];
+  if (!devices.length) return null;
+  const jobs = check(await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,live").eq("owner_id", owner).eq("status", "QUEUED")
+    .order("created_at").limit(3), "phone_jobs_unavailable") as { id: string; clip_id: string; platform: string; account: string; caption: string; live: boolean }[];
+  // Product clips are already kept on the PC (D:\ViralFlowAI\clip-library): the worker uses that copy instead of downloading.
+  const clipIds = [...new Set(jobs.map(job => job.clip_id))];
+  const local = clipIds.length ? check(await admin.from("flow_clips").select("id,local_path").eq("owner_id", owner).in("id", clipIds), "flow_clips_unavailable") as
+    { id: string; local_path: string | null }[] : [];
+  const paths = new Map(local.map(row => [row.id, row.local_path]));
+  return { devices, jobs: jobs.map(job => ({ ...job, localPath: paths.get(job.clip_id) ?? null })) };
+}
+
+/** The worker's report of the phones it sees. Accounts typed on the PC fill an empty web list; after that the web list wins. */
+export async function syncPhoneDevices(admin: SupabaseClient, owner: string, devices: {
+  serial: string; brand?: string | null; model?: string | null; apps?: Record<string, boolean>; accounts?: PhoneAccounts; connected: boolean;
+}[], now = new Date()) {
+  const stored = check(await admin.from("phone_devices").select("serial,accounts").eq("owner_id", owner), "phones_unavailable") as { serial: string; accounts: PhoneAccounts }[];
+  const known = new Map(stored.map(row => [row.serial, row.accounts]));
+  const stamp = now.toISOString();
+  for (const device of devices) {
+    const prior = known.get(device.serial);
+    const empty = !prior || Object.values(prior).every(list => !list?.length);
+    const row = {
+      owner_id: owner, serial: device.serial, brand: device.brand ?? null, model: device.model ?? null, apps: device.apps ?? {},
+      connected: device.connected, last_seen_at: stamp, updated_at: stamp,
+      ...(empty && device.accounts ? { accounts: device.accounts } : {}),
+    };
+    check(await admin.from("phone_devices").upsert(row, { onConflict: "owner_id,serial" }), "phone_not_saved");
+  }
+  const reported = new Set(devices.map(device => device.serial));
+  const gone = stored.map(row => row.serial).filter(serial => !reported.has(serial));
+  if (gone.length) check(await admin.from("phone_devices").update({ connected: false }).eq("owner_id", owner).in("serial", gone), "phone_not_saved");
+  return listPhones(admin, owner);
+}
+
+export async function setPhoneDevice(admin: SupabaseClient, owner: string, id: string, patch: { label?: string | null; accounts?: PhoneAccounts }) {
+  check(await admin.from("phone_devices").update({ ...patch, updated_at: new Date().toISOString() }).eq("owner_id", owner).eq("id", id), "phone_not_saved");
+}
+
+export async function removePhoneDevice(admin: SupabaseClient, owner: string, id: string) {
+  check(await admin.from("phone_devices").delete().eq("owner_id", owner).eq("id", id), "phone_not_saved");
+}
+
+/** Queues a practice run (live = false): the phone goes all the way to the Post button and backs out. */
+export async function queuePhoneJob(admin: SupabaseClient, owner: string, input: { clipId: string; target: string; caption: string }) {
+  const [platform, ...rest] = input.target.split(":");
+  const account = rest.join(":");
+  const devices = await listPhones(admin, owner);
+  if (!phoneTargets(devices).some(target => target.platform === platform && target.account === account)) throw new Error("PHONE_ACCOUNT_UNKNOWN");
+  const clip = check(await admin.from("flow_clips").select("id,caption,hashtags").eq("owner_id", owner).eq("id", input.clipId).in("status", ["READY", "SCHEDULED"]).maybeSingle(),
+    "flow_clips_unavailable") as { id: string; caption: string | null; hashtags: string[] | null } | null;
+  if (!clip) throw new Error("CLIP_NOT_IN_LIBRARY");
+  const caption = input.caption.trim() || [clip.caption ?? "", (clip.hashtags ?? []).join(" ")].filter(Boolean).join("\n").slice(0, 2200);
+  const waiting = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]);
+  if (waiting.error) throw new Error("phone_jobs_unavailable");
+  if ((waiting.count ?? 0) >= MAX_QUEUED_PHONE_JOBS) throw new Error("PHONE_QUEUE_FULL");
+  check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: input.clipId, platform, account, caption, live: false }),
+    "phone_job_not_saved");
+}
+
+export async function cancelPhoneJob(admin: SupabaseClient, owner: string, id: string) {
+  check(await admin.from("phone_post_jobs").update({ status: "CANCELLED", updated_at: new Date().toISOString(), finished_at: new Date().toISOString() })
+    .eq("owner_id", owner).eq("id", id).eq("status", "QUEUED"), "phone_job_not_saved");
+}
+
+/** The worker's progress on one job. A job only moves forward: QUEUED → RUNNING → a final state. */
+export async function updatePhoneJob(admin: SupabaseClient, owner: string, input: { jobId: string; status: "RUNNING" | "DRY_RUN_OK" | "POSTED" | "FAILED"; note?: string }) {
+  const from = input.status === "RUNNING" ? ["QUEUED"] : ["QUEUED", "RUNNING"];
+  const finished = input.status === "RUNNING" ? null : new Date().toISOString();
+  const updated = check(await admin.from("phone_post_jobs").update({ status: input.status, note: input.note ?? null, updated_at: new Date().toISOString(), finished_at: finished })
+    .eq("owner_id", owner).eq("id", input.jobId).in("status", from).select("id"), "phone_job_not_saved") as { id: string }[];
+  return { ok: updated.length > 0 };
+}
+
+/** A short download link for the clip of a job, for the worker when the PC no longer has its own copy. */
+export async function phoneJobClipUrl(admin: SupabaseClient, owner: string, jobId: string) {
+  const job = check(await admin.from("phone_post_jobs").select("clip_id").eq("owner_id", owner).eq("id", jobId).maybeSingle(), "phone_jobs_unavailable") as { clip_id: string } | null;
+  if (!job) throw new Error("PHONE_JOB_NOT_FOUND");
+  return { url: await clipSignedUrl(admin, owner, job.clip_id, true) };
+}
