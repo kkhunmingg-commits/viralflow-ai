@@ -51,7 +51,7 @@ export async function startAffiliateAction(formData: FormData) {
   const admin = createAdminClient();
   // Supabase Free has 1 GB of files: never queue clips that could fill it.
   const used = await storageUsedBytes(admin);
-  if (used !== null && used > CLOUD_STOP_BYTES) done(`พื้นที่คลาวด์ใช้ไป ${Math.round(used / 1e6)} MB จาก 1,000 MB (ฟรี) ระบบหยุดทำคลิปใหม่ไว้ก่อน เปิดคอมให้เครื่องสร้างคลิปเก็บคลิปลง D: แล้วกด “โพสต์แล้ว” หรือ “ไม่ผ่าน” ที่คลิปเก่า พื้นที่จะคืนเอง`);
+  if (used !== null && used > CLOUD_STOP_BYTES) done(`พื้นที่คลาวด์ใช้ไป ${Math.round(used / 1e6)} MB จาก 1,000 MB (ฟรี) ระบบหยุดทำคลิปใหม่ไว้ก่อน เปิดคอมไว้ให้เก็บคลิปลง D: (เกิน 90% ระบบย้ายคลิปไปเก็บในคอมเอง) พื้นที่จะคืนเอง`);
   // 10 Dec (Lucky): the account's own presenter (or random), remembered for every later clip of the account.
   if (parsed.data.presenter !== undefined) await setAccountPresenter(admin, data.user.id, parsed.data.tiktokAccountId,
     parsed.data.presenter === "RANDOM" ? null : parsed.data.presenter).catch(() => {});

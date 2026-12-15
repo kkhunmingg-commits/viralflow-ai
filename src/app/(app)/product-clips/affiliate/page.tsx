@@ -7,7 +7,7 @@ import { StudioBar, StudioHeader, StudioPage, StudioSteps } from "@/components/s
 import { clipEngine } from "@/features/flow-farm/meta-ai";
 import { DEFAULT_CLIP_ENGINE, type ClipEngine } from "@/features/flow-farm/meta-ai-contracts";
 import { affiliateBoard, MAX_PER_RUN, needsClip, REST_DAYS, type RankedProduct, type RestingProduct } from "@/features/affiliate/auto";
-import { CLOUD_LIMIT_BYTES, CLOUD_STOP_BYTES, storageUsedBytes } from "@/features/affiliate/library";
+import { CLOUD_LIMIT_BYTES, CLOUD_LOCAL_BYTES, CLOUD_STOP_BYTES, storageUsedBytes } from "@/features/affiliate/library";
 import { listProductClips, tickProductClips, type ProductClipView } from "@/features/product-links/service";
 import { lengthsFor, scenesFor, SHOT_SECONDS } from "@/features/product-links/script";
 import { socialReadiness } from "@/features/social-publish/config";
@@ -100,7 +100,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
       {storage !== null && <>
         <div className={full ? "aff-meter full" : "aff-meter"} role="meter" aria-valuemin={0} aria-valuemax={CLOUD_LIMIT_BYTES} aria-valuenow={storage}
           aria-label="พื้นที่คลาวด์ฟรีที่ใช้"><span style={{ width: `${Math.min(100, (storage / CLOUD_LIMIT_BYTES) * 100)}%` }} /></div>
-        <p className="aff-muted">☁ คลาวด์ฟรี {mb(storage)} / {mb(CLOUD_LIMIT_BYTES)} MB · {full ? "เต็มเกือบหมด หยุดทำคลิปใหม่ไว้ก่อน" : "ลบเองเมื่อโพสต์แล้ว"}</p>
+        <p className="aff-muted">☁ คลาวด์ฟรี {mb(storage)} / {mb(CLOUD_LIMIT_BYTES)} MB · {full ? "เต็มเกือบหมด หยุดทำคลิปใหม่ไว้ก่อน" : storage >= CLOUD_LOCAL_BYTES ? "เกิน 90% · คลิปใหม่เก็บในคอมแทน" : "ลบเองเมื่อโพสต์แล้ว · เกิน 90% ย้ายไปเก็บในคอม"}</p>
       </>}
     </>}>กดเริ่มครั้งเดียว ระบบหาสินค้าที่ได้ค่าคอม จัดอันดับ ทำคลิปไล่จากตัวที่ดีที่สุด แล้วพักไว้ในคลังรอคุณเลือกโพสต์</StudioHeader>
     <StudioBar owner={owner} back={BACK} />

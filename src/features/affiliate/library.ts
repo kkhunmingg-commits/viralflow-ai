@@ -5,13 +5,19 @@ import { z } from "zod";
 /**
  * 9 Dec (Lucky: "the clip library must never fill the server or cost money; keep it somewhere safe"): finished product
  * clips are kept on the owner's computer, D:\ViralFlowAI\clip-library. The PC worker asks here (every 10 minutes) for
- * clips it has not saved yet, downloads each, checks its SHA-256 and reports where it is. 14 Dec: the cloud copy goes as
- * soon as the computer has it (see freeCloudCopies), and the computer deletes its copy once the clip is posted or deleted.
- * Supabase Free has 1 GB of file storage; ViralFlow stops queueing new clips above CLOUD_STOP_BYTES.
+ * clips it has not saved yet, downloads each, checks its SHA-256 and reports where it is. The cloud copy goes once the
+ * clip is posted / rejected, or as soon as the computer has it when the cloud is 90 % full (see freeCloudCopies); the
+ * computer deletes its copy once the clip is posted or deleted.
+ * Supabase Free has 1 GB of file storage: from 90 % clips live on the computer only; above 97 % no new clips start.
  */
 const BUCKET = "video-assets";
 export const CLOUD_LIMIT_BYTES = 1_000_000_000;
-export const CLOUD_STOP_BYTES = 800_000_000;
+/** 15 Dec (Lucky): clips stay on the cloud as before; from 90 % full, a clip the computer has saved leaves the cloud. */
+export const CLOUD_LOCAL_BYTES = 900_000_000;
+/** Last guard: no new clips at all (the takes still pass through the cloud). */
+export const CLOUD_STOP_BYTES = 970_000_000;
+const KEEP_AFTER_LOCAL_MS = 7 * 24 * 3600_000;
+const DONE_STATUSES = ["PUBLISHED", "REJECTED"];
 
 export const savedLocallySchema = z.object({
   clipId: z.uuid(),
@@ -49,23 +55,27 @@ export async function markSavedLocally(admin: SupabaseClient, owner: string, inp
 }
 
 /**
- * 14 Dec (Lucky): the cloud is only a short hop. As soon as the computer has saved a finished clip (checksum checked),
- * its cloud copy goes, unless it is being posted right now; the clip stays READY and plays from the computer. The
- * takes a finished clip was cut from go too. Returns how many files went.
+ * 15 Dec (Lucky: "keep clips on the server as before, but from 90 % switch to the computer"): a finished clip's cloud
+ * copy stays until it is posted or rejected (or a week after the computer saved it), as before 14 Dec. Once the cloud
+ * is 90 % full, every clip the computer has saved leaves the cloud at once and plays from that computer. Never while
+ * it is being posted; the clip stays READY either way. The takes a finished clip was cut from go too.
  */
 export async function freeCloudCopies(admin: SupabaseClient, owner: string, now = new Date()) {
+  const used = await storageUsedBytes(admin).catch(() => null);
+  const nearlyFull = used !== null && used >= CLOUD_LOCAL_BYTES;
   const at = now.toISOString();
   let gone = 0;
-  const saved = (await admin.from("flow_clips").select("id,batch_id,storage_path").eq("owner_id", owner).eq("kind", "PRODUCT_CLIP")
+  const saved = (await admin.from("flow_clips").select("id,batch_id,storage_path,local_saved_at").eq("owner_id", owner).eq("kind", "PRODUCT_CLIP")
     .eq("status", "READY").not("local_saved_at", "is", null).not("storage_path", "is", null).limit(50)).data as
-    Array<{ id: string; batch_id: string | null; storage_path: string }> | null;
+    Array<{ id: string; batch_id: string | null; storage_path: string; local_saved_at: string | null }> | null;
   if (saved?.length) {
     const jobIds = [...new Set(saved.map(s => s.batch_id).filter((v): v is string => !!v))];
     const jobs = jobIds.length ? ((await admin.from("product_link_clips").select("id,status,final_clip_id").eq("owner_id", owner).in("id", jobIds)).data as
       Array<{ id: string; status: string; final_clip_id: string | null }> | null) ?? [] : [];
     const statusOf = new Map(jobs.map(j => [j.final_clip_id, j.status]));
     // A clip being posted right now keeps its cloud file until the post is done.
-    const drop = saved.filter(s => statusOf.get(s.id) !== "PUBLISHING");
+    const drop = saved.filter(s => statusOf.get(s.id) !== "PUBLISHING" && (nearlyFull || DONE_STATUSES.includes(statusOf.get(s.id) ?? "")
+      || (s.local_saved_at && now.getTime() - Date.parse(s.local_saved_at) > KEEP_AFTER_LOCAL_MS)));
     if (drop.length) {
       // The row is changed first: a file is only removed once the database knows the clip lives on the computer.
       const moved = ((await admin.from("flow_clips").update({ storage_path: null, file_deleted_at: at, updated_at: at }).eq("owner_id", owner)
