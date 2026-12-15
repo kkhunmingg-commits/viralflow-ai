@@ -37,7 +37,7 @@ export async function affiliateBoard(admin: SupabaseClient, owner: string, now =
   const passedAt = (p: { clip_id: string | null; product_id: string }) => (p.clip_id ? byClip.get(p.clip_id) : undefined) ?? byProduct.get(p.product_id);
   const resting = products.filter(p => passedAt(p)).map(p => ({ id: p.id, title: p.title, backAt: new Date(Date.parse(passedAt(p)!) + REST_DAYS * 86_400_000).toISOString() }))
     .sort((a, b) => a.backAt.localeCompare(b.backAt));
-  // 15 Dec (Lucky): ranked by how likely each product is to sell (sellScore), commission only breaks ties.
+  // 15 Dec 21:15 (Lucky): quality first (reviews, discount, sales, stock), then commission (see sellScore).
   // 11 Dec (Lucky): no supplements or skincare (violation risk), varied kinds, a slightly different order each day.
   const open = products.filter(p => !passedAt(p)), safe = open.filter(p => !riskyKind(p.title));
   const picks = spreadKinds(chooseMostSellable(safe.length >= RANK_SIZE ? safe : open, RANK_SIZE * 8, { seed: daySeed(now) }), RANK_SIZE)

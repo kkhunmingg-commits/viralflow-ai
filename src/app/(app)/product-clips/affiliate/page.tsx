@@ -151,7 +151,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
     <section className="aff-section" id="aff-rank" aria-labelledby="aff-rank-title">
       <header className="aff-section-head"><div><p className="aff-kicker">ขั้นที่ 1 · ได้ค่าคอมทุกตัว</p>
         <h2 id="aff-rank-title">อันดับสินค้าน่าขาย</h2></div>
-        <p className="aff-muted">จัดตามโอกาสขายได้: ยอดขายจริงมากสุด แล้วรีวิว ส่วนลดจริง ราคาที่ซื้อง่าย (ค่าคอมใช้ตัดสินเมื่อสูสี) · อัปเดตทุกชั่วโมง · ร้านละ 1 ตัว · ตัวที่คลิปผ่านแล้วพัก {REST_DAYS} วัน</p></header>
+        <p className="aff-muted">ของดีก่อน: รีวิว ส่วนลดจริง ยอดขาย สต็อก แล้วค่าคอมยิ่งเยอะยิ่งดี (ของไม่ดีไม่ขึ้นแม้ค่าคอมสูง) · ราคาถูกถึงแพงคละกัน · อัปเดตทุกชั่วโมง · ร้านละ 1 ตัว · ตัวที่คลิปผ่านแล้วพัก {REST_DAYS} วัน</p></header>
       <RefreshButton lastPull={lastPull ? bangkokTime(lastPull) : null} lastPullAt={lastPull} />
       {ranking.length ? <>
         <ol className="aff-grid">{top.map(r => <ProductCard key={r.product.id} r={r} />)}</ol>

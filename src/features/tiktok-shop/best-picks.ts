@@ -163,24 +163,50 @@ function rotate(ranked: BestPick[], count: number, fresh: Freshness): BestPick[]
 }
 
 /**
- * 15 Dec (Lucky: "pick the products most likely to sell"): how likely a product is to sell, with commission only as a
- * small tie-break (every showcase product pays). Real sales and rating weigh most, then a real discount and an easy price.
+ * 15 Dec 21:15 (Lucky: "any price is fine, cheap or expensive, but reviews must be good, the shop good, the discount very
+ * good, enough stock to be worth a clip; the more commission the better, but never a poor product just for commission").
+ * Two steps, so commission can never lift a poor product:
+ *   1. quality 0..1 = rating 35 % + real discount 25 % + proven sales 15 % + review count 10 % + stock 15 %
+ *      (unknown rating counts as average-low, unknown stock as some); a product under AFFILIATE_QUALITY_MIN is left out
+ *      while enough good ones exist.
+ *   2. score = quality x (1 + 0.6 x commission), commission on a log scale (฿1,000+ a sale = full).
+ * The shop's own rating is not in the data ViralFlow reads (showcase list and product page), so it is not used yet.
  */
-export function sellScore(p: TikTokShopProduct) {
-  const price = p.price ?? 5_000;
-  const promo = Math.min(discountPct(p), 60) / 60;
-  const sells = p.sold_count && p.sold_count > 0 ? Math.min(1, Math.log10(1 + p.sold_count) / 4.5) : 0;   // ~30k sold = full
-  const trust = p.rating != null ? Math.max(0, Math.min(1, (p.rating - 4) / 0.8)) : 0.3;
-  const priceFit = price >= 100 && price <= 800 ? 1 : price <= 1_500 ? 0.8 : price <= 3_000 ? 0.55 : 0.3;
-  const depth = p.stock ? Math.min(1, Math.log10(1 + p.stock) / 4.5) : 0.3;
-  const likely = 0.45 * sells + 0.15 * trust + 0.15 * promo + 0.15 * priceFit + 0.05 * depth + 0.05 * (isRepeatType(p) ? 1 : 0);
-  return likely * (1 + 0.1 * Math.min(p.commission ?? 0, 600) / 600);
+export const AFFILIATE_QUALITY_MIN = 0.45;
+export const AFFILIATE_RATING_MIN = 4.3;
+export const AFFILIATE_STOCK_MIN = 50;
+export function qualityScore(p: TikTokShopProduct) {
+  const rating = p.rating != null ? Math.max(0, Math.min(1, (p.rating - 4) / 0.9)) : 0.35;             // 4.9+ = full
+  const promo = Math.min(discountPct(p), 60) / 60;                                                      // 60 % off = full
+  const sells = p.sold_count && p.sold_count > 0 ? Math.min(1, Math.log10(1 + p.sold_count) / 4) : 0;    // 10k sold = full
+  const reviews = p.review_count && p.review_count > 0 ? Math.min(1, Math.log10(1 + p.review_count) / 3) : 0; // 1k reviews = full
+  const stock = p.stock != null ? Math.min(1, Math.log10(1 + p.stock) / 3) : 0.4;                       // 1k in stock = full
+  return 0.35 * rating + 0.25 * promo + 0.15 * sells + 0.10 * reviews + 0.15 * stock;
 }
-/** The products most likely to sell (same pool, rotation and one-per-shop rule as "smart"). */
+export const commissionScore = (p: TikTokShopProduct) => Math.min(1, Math.log10(1 + Math.max(0, p.commission ?? 0)) / 3);
+export function sellScore(p: TikTokShopProduct) {
+  return qualityScore(p) * (1 + 0.6 * commissionScore(p));
+}
+/** Affiliate clips: any price (฿50 to ฿50,000), good reviews, enough stock, a real discount (70 %+ "discounts" are fake). */
+export function affiliateWorthy(p: TikTokShopProduct) {
+  if (!p.in_showcase || !p.commission || p.commission <= 0 || p.price == null || p.price < 50 || p.price > 50_000) return false;
+  if (p.commission > p.price * 0.5 || discountPct(p) > 70) return false;
+  if (p.rating != null && p.rating < AFFILIATE_RATING_MIN) return false;
+  if (p.stock != null && p.stock < AFFILIATE_STOCK_MIN) return false;
+  return true;
+}
+/** Price bands, so the list has cheap and expensive products side by side. */
+const band = (p: TikTokShopProduct) => (p.price ?? 0) < 300 ? 0 : (p.price ?? 0) < 1_500 ? 1 : 2;
 export function chooseMostSellable(products: TikTokShopProduct[], count = BEST_PICK_COUNT, fresh?: Freshness): BestPick[] {
-  const ranked = smartPool(products).map(p => ({ product: p, score: sellScore(p), reason: reasonFor(p) }))
-    .sort((a, b) => b.score - a.score || (b.product.sold_count ?? 0) - (a.product.sold_count ?? 0));
-  return fresh ? rotate(ranked, count, fresh) : distinct(ranked, count);
+  const pool = products.filter(affiliateWorthy);
+  const good = pool.filter(p => qualityScore(p) >= AFFILIATE_QUALITY_MIN);
+  const ranked = (good.length >= Math.min(count, 30) ? good : pool).map(p => ({ product: p, score: sellScore(p), reason: reasonFor(p) }))
+    .sort((a, b) => b.score - a.score || (b.product.commission ?? 0) - (a.product.commission ?? 0));
+  const picked = fresh ? rotate(ranked, count, fresh) : distinct(ranked, count);
+  // No price band takes more than half of the list while the others have candidates.
+  const cap = Math.ceil(picked.length / 2), per = [0, 0, 0], out: BestPick[] = [], rest: BestPick[] = [];
+  for (const pick of picked) { const b = band(pick.product); if (per[b] < cap) { out.push(pick); per[b]++; } else rest.push(pick); }
+  return [...out, ...rest];
 }
 
 /** The top `count` sellable products under the price policy; at most one per shop and no near-duplicate titles. */
