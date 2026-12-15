@@ -534,7 +534,8 @@ async function main() {
     await startLocalClipServer().catch(error => stamp(`คลังคลิปในคอม: ${message(error)}`));
     // Product pages are read on their own loop, so a long Flow pass never keeps a pasted link waiting.
     void lookupLoop(settings);
-    setInterval(() => { phoneWatch(settings).catch(() => {}); }, 20_000);
+    // unref: the watch must never keep an old copy alive after a self-update (15 Dec: it did, and nothing restarted it).
+    setInterval(() => { phoneWatch(settings).catch(() => {}); }, 20_000).unref();
     for (;;) {
       if (Date.now() - checkedAt >= 10 * 60_000) {
         checkedAt = Date.now();
@@ -552,5 +553,7 @@ async function main() {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === join(here, "farm.mjs")) {
-  main().catch(error => { console.error(message(error)); process.exitCode = 1; });
+  // A --watch run that returns (self-update) must end, so run-hidden.vbs starts the new code; nothing may keep it alive.
+  main().catch(error => { console.error(message(error)); process.exitCode = 1; })
+    .finally(() => { if (command === "--watch") setTimeout(() => process.exit(), 5_000).unref?.(); });
 }
