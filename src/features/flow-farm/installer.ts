@@ -6,7 +6,9 @@ import { createHash } from "node:crypto";
 
 export const INSTALLER_VERSION = "1.0.3";
 /** The worker files the installed copy runs; farm.mjs imports only these. */
-export const INSTALLED_WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs"] as const;
+export const INSTALLED_WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"] as const;
+/** 15 Dec (Lucky: one installer, phone mode ready): the phone agent ships with the worker, which sets up its runtime. */
+const OTHER_DIR: Partial<Record<(typeof INSTALLED_WORKER_FILES)[number], string>> = { "phone_agent.py": join("..", "phone-usb") };
 /** The files the version hashes: the set every installed worker knows (one from before extension.mjs must still update). */
 export const VERSION_WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"] as const;
 const MARKER = "#PS1START#";
@@ -72,7 +74,7 @@ export function zipOne(name: string, content: string, now = new Date()) {
 /** Reads setup.ps1 and the worker files from the deployed bundle (traced by next.config's outputFileTracingIncludes). */
 export async function installerSources(root = join(process.cwd(), "workers", "flow-browser")) {
   const script = await readFile(join(root, "installer", "setup.ps1"), "utf8");
-  const files = Object.fromEntries(await Promise.all(INSTALLED_WORKER_FILES.map(async name => [name, await readFile(join(root, name), "utf8")])));
+  const files = Object.fromEntries(await Promise.all(INSTALLED_WORKER_FILES.map(async name => [name, await readFile(join(root, OTHER_DIR[name] ?? "", name), "utf8")])));
   return { script, files };
 }
 

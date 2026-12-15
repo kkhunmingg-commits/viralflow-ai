@@ -37,7 +37,9 @@ ACCOUNT = ""  # set by --account: which platform account on the phone to post as
 LEDGER = OUT / "post-ledger.json"  # one ledger for all phones; limits are per platform account
 DEVICES_FILE = OUT / "devices.json"
 CONFIG = HERE / "config.json"
-MODE_FILE = HERE.parent / "work-mode.json"  # shared switch: {"mode": "pc"|"phone"}
+# Shared switch {"mode": "pc"|"phone"}: beside the repo's workers on the dev PC; in its own folder where the ViralFlow
+# clip maker installed phone mode by itself (15 Dec), where the web's "ทำงานด้วย มือถือ" choice is what matters.
+MODE_FILE = HERE.parent / "work-mode.json" if HERE.name == "phone-usb" else HERE / "work-mode.json"
 
 ADB_CANDIDATES = [
     HERE / "platform-tools" / "adb.exe",

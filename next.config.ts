@@ -26,10 +26,10 @@ const nextConfig: NextConfig = {
     // Real-media composer: Thai caption font. ffmpeg/ffprobe are traced from their imports (4 Dec: an explicit include doubled
     // them and split the build into more functions than Vercel Hobby allows).
     // The Windows installer embeds the Flow worker and its setup script.
-    "/api/flow-installer": ["./workers/flow-browser/*.mjs", "./workers/flow-browser/installer/setup.ps1"],
+    "/api/flow-installer": ["./workers/flow-browser/*.mjs", "./workers/flow-browser/installer/setup.ps1", "./workers/phone-usb/phone_agent.py"],
     // The installed worker pulls its own files from here (self-update).
     // Drama Studio takes last frames and cuts episodes in this route's background work.
-    "/api/flow-worker/[action]": ["./workers/flow-browser/*.mjs", "./workers/flow-browser/installer/setup.ps1", "./assets/fonts/**"],
+    "/api/flow-worker/[action]": ["./workers/flow-browser/*.mjs", "./workers/flow-browser/installer/setup.ps1", "./workers/phone-usb/phone_agent.py", "./assets/fonts/**"],
     "/drama": ["./assets/fonts/**"],
     // The drama tab lives in the clip page; its buttons move a series on, which may check a shot.
     "/post": ["./assets/fonts/**"],

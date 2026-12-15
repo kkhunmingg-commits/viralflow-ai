@@ -144,7 +144,8 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 // extension.mjs existed hashes those five, and must still accept the update (so a change to extension.mjs alone ships
 // with a touch of farm.mjs, e.g. EXTENSION_REV below).
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
-const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs"];
+const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
+export const PHONE_AGENT_REV = 1; // 15 Dec: phone_agent.py ships with the worker (YouTube Shorts added)
 export const EXTENSION_REV = 27; // 14 Dec: extension 1.11.19 (post/Meta AI check every 3 min, Vercel free quota)
 export function workerVersion(files) {
   const hash = createHash("sha256");
@@ -172,10 +173,10 @@ async function selfUpdate(settings, current) {
   if (workerVersion(bundle.files) !== bundle.version) return false;
   const { spawnSync } = await import("node:child_process");
   // ".mjs" keeps the staged copy an ES module for node --check.
-  const staged = name => join(here, `${name.replace(/\.mjs$/, "")}.next.mjs`);
+  const staged = name => join(here, name.endsWith(".mjs") ? `${name.replace(/\.mjs$/, "")}.next.mjs` : `${name}.next`);
   for (const name of WORKER_FILES) {
     await writeFile(staged(name), bundle.files[name], "utf8");
-    if (spawnSync(process.execPath, ["--check", staged(name)]).status !== 0) throw new Error(`UPDATE_SYNTAX_${name}`);
+    if (name.endsWith(".mjs") && spawnSync(process.execPath, ["--check", staged(name)]).status !== 0) throw new Error(`UPDATE_SYNTAX_${name}`);
   }
   for (const name of WORKER_FILES) await rename(staged(name), join(here, name));
   stamp(`อัปเดตตัวเองจากเว็บ ${current} → ${bundle.version} เริ่มใหม่ในอีก 1 นาที`);
@@ -333,7 +334,56 @@ let lastSummary = "";
  * have it (D:\ViralFlowAI\workers\phone-usb, or PHONE_AGENT_DIR). The phone agent gets the web's phone state from
  * this worker's own check and runs one job batch at a time; computers without it do nothing here.
  */
-const phoneDir = () => resolve(process.env.PHONE_AGENT_DIR || (process.platform === "win32" ? "D:\\ViralFlowAI\\workers\\phone-usb" : join(here, "..", "phone-usb")));
+const DEV_PHONE_DIR = "D:\\ViralFlowAI\\workers\\phone-usb";
+let phoneDirCache = "";
+const phoneDir = () => phoneDirCache || resolve(process.env.PHONE_AGENT_DIR || (process.platform === "win32" ? DEV_PHONE_DIR : join(here, "..", "phone-usb")));
+/**
+ * 15 Dec (Lucky: "one installer, ready to use"): a computer the installer set up gets phone mode by itself. Once per start,
+ * in the background: phone_agent.py (shipped with the worker files), Google's ADB (platform-tools) and a private Python
+ * with uiautomator2 (through uv), all in D:\ViralFlowPhone when there is a D: drive (C: is often full), else next to the
+ * worker. Everything is free and comes from Google, GitHub and PyPI (no ViralFlow server traffic). ~120 MB once.
+ */
+let phoneSetupStarted = false;
+async function ensurePhoneRuntime() {
+  if (phoneSetupStarted || process.platform !== "win32" || process.env.FLOW_INSTALLED !== "1" || process.env.PHONE_AGENT_DIR) return;
+  phoneSetupStarted = true;
+  const exists = path => access(path).then(() => true, () => false);
+  // The owner's own PC keeps its repo copy (the one calibrated by hand).
+  if (await exists(join(DEV_PHONE_DIR, ".venv", "Scripts", "python.exe"))) return;
+  const dir = (await exists("D:\\")) ? "D:\\ViralFlowPhone" : join(here, "phone");
+  await mkdir(join(dir, "out"), { recursive: true });
+  const { spawnSync } = await import("node:child_process");
+  const run = (file, args, env = {}) => {
+    const r = spawnSync(file, args, { cwd: dir, windowsHide: true, encoding: "utf8", timeout: 20 * 60_000, env: { ...process.env, ...env } });
+    if (r.status !== 0) throw new Error(`${file.split("\\").pop()} ${args[0]}: ${(r.stderr || r.stdout || r.error?.message || "").trim().slice(-300)}`);
+  };
+  const fetchZip = async (url, into) => {
+    const zip = join(dir, "download.zip"), response = await fetch(url, { redirect: "follow" });
+    if (!response.ok) throw new Error(`download ${response.status} ${url}`);
+    await writeFile(zip, Buffer.from(await response.arrayBuffer()));
+    await mkdir(into, { recursive: true });
+    run(join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe"), ["-xf", zip, "-C", into]);
+    await rm(zip, { force: true });
+  };
+  // The agent itself: the copy shipped with this worker, refreshed whenever it changes.
+  const agent = await readFile(join(here, "phone_agent.py"), "utf8").catch(() => "");
+  if (!agent) return;
+  if ((await readFile(join(dir, "phone_agent.py"), "utf8").catch(() => "")) !== agent) await writeFile(join(dir, "phone_agent.py"), agent, "utf8");
+  // Phone mode is chosen on the web (Affiliate: ทำงานด้วย มือถือ); the agent's own switch stays on here.
+  if (!(await exists(join(dir, "work-mode.json")))) await writeFile(join(dir, "work-mode.json"), JSON.stringify({ mode: "phone" }));
+  const python = join(dir, ".venv", "Scripts", "python.exe");
+  if ((await exists(join(dir, "platform-tools", "adb.exe"))) && (await exists(python))) { phoneDirCache = dir; return; }
+  stamp(`โหมดมือถือ: กำลังติดตั้งครั้งแรก (ADB + Python) ที่ ${dir} ประมาณ 3-10 นาที`);
+  if (!(await exists(join(dir, "platform-tools", "adb.exe")))) await fetchZip("https://dl.google.com/android/repository/platform-tools-latest-windows.zip", dir);
+  const uv = join(dir, "uv", "uv.exe");
+  if (!(await exists(uv))) await fetchZip("https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip", join(dir, "uv"));
+  const uvEnv = { UV_PYTHON_INSTALL_DIR: join(dir, "python"), UV_CACHE_DIR: join(dir, "cache"), UV_NO_CONFIG: "1" };
+  if (!(await exists(python))) run(uv, ["venv", "--python", "3.12", "--seed", join(dir, ".venv")], uvEnv);
+  run(uv, ["pip", "install", "--python", python, "uiautomator2==3.11.1"], uvEnv);
+  await rm(join(dir, "cache"), { recursive: true, force: true }).catch(() => {});
+  phoneDirCache = dir;
+  stamp("โหมดมือถือ: ติดตั้งเสร็จแล้ว เสียบมือถือ Android (เปิด USB debugging) แล้วเว็บจะเห็นภายใน 10 นาที");
+}
 let phoneChild = null;
 async function phoneAgent(settings, command, state) {
   if (phoneChild) return false;
@@ -456,6 +506,7 @@ async function main() {
         try { await libraryPass(settings); } catch (error) { stamp(`คลังคลิปในคอม: ${message(error)}`); }
         // Phones plugged in or out reach the web here (the agent sends only when the list changed).
         try { await phoneAgent(settings, "web-sync"); } catch (error) { stamp(`โหมดมือถือ: ${message(error)}`); }
+        if (!phoneSetupStarted) ensurePhoneRuntime().catch(error => { phoneSetupStarted = false; stamp(`โหมดมือถือ: ติดตั้งไม่สำเร็จ ${message(error)} (ลองใหม่ใน 10 นาที)`); });
       }
       try { await pass(settings, false); } catch (error) { stamp(`รอบนี้ผิดพลาด: ${message(error)}`); }
       await new Promise(done => setTimeout(done, settings.watchSeconds * 1000));
