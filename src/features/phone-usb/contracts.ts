@@ -1,9 +1,9 @@
 import { z } from "zod";
 
 /** Phone mode: Android phones on USB, driven by the owner's PC worker (workers/phone-usb). */
-export const PHONE_PLATFORMS = ["tiktok", "facebook", "shopee"] as const;
+export const PHONE_PLATFORMS = ["tiktok", "facebook", "shopee", "youtube"] as const;
 export type PhonePlatform = (typeof PHONE_PLATFORMS)[number];
-export const phonePlatformLabels: Record<PhonePlatform, string> = { tiktok: "TikTok", facebook: "Facebook", shopee: "Shopee Video" };
+export const phonePlatformLabels: Record<PhonePlatform, string> = { tiktok: "TikTok", facebook: "Facebook", shopee: "Shopee Video", youtube: "YouTube Shorts" };
 
 export type PhoneJobStatus = "QUEUED" | "RUNNING" | "DRY_RUN_OK" | "POSTED" | "FAILED" | "CANCELLED";
 export const phoneJobStatusLabels: Record<PhoneJobStatus, string> = {
@@ -15,7 +15,7 @@ export const MAX_QUEUED_PHONE_JOBS = 20;
 
 const account = z.string().trim().min(1).max(80).transform(value => value.replace(/^@/, ""));
 const accountList = z.array(account).max(10);
-export const phoneAccountsSchema = z.object({ tiktok: accountList.optional(), facebook: accountList.optional(), shopee: accountList.optional() });
+export const phoneAccountsSchema = z.object({ tiktok: accountList.optional(), facebook: accountList.optional(), shopee: accountList.optional(), youtube: accountList.optional() });
 export type PhoneAccounts = z.infer<typeof phoneAccountsSchema>;
 
 /** What the worker reports about the phones it can see (sent only when something changed, or every 30 minutes). */
@@ -38,7 +38,7 @@ export const phoneJobRefSchema = z.object({ jobId: z.uuid() });
 
 export const queuePhoneJobSchema = z.object({
   clipId: z.uuid(),
-  target: z.string().regex(/^(tiktok|facebook|shopee):.{1,80}$/),
+  target: z.string().regex(/^(tiktok|facebook|shopee|youtube):.{1,80}$/),
   caption: z.string().max(2200).default(""),
 });
 

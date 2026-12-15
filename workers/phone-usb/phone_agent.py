@@ -667,6 +667,91 @@ def cmd_shopee_post(args: list[str]) -> None:
     log(f"POSTED to Shopee Video: {video.name}")
 
 
+def shorts_title(caption: str, most: int = 100) -> str:
+    """YouTube Shorts take one title line of at most 100 characters: the first line, then hashtags while they fit."""
+    lines = [l.strip() for l in caption.splitlines() if l.strip()]
+    if not lines:
+        return ""
+    title = lines[0][:most]
+    tags = [w for l in lines[1:] for w in l.split() if w.startswith("#")]
+    for t in tags:
+        if len(title) + 1 + len(t) > most:
+            break
+        title += " " + t
+    return title
+
+
+def cmd_yt_post(args: list[str]) -> None:
+    """YouTube Shorts upload. Calibrated 2026-12-15 on channel Kairisza Ai, Thai UI."""
+    require_phone_mode()
+    live = "--live" in args
+    args = [a for a in args if a != "--live"]
+    if len(args) < 2:
+        sys.exit('ใช้: yt-post <ไฟล์วิดีโอ> "<แคปชัน>" [--live]')
+    video, caption = Path(args[0]), shorts_title(args[1])
+    if not video.exists():
+        sys.exit(f"ไม่พบไฟล์ {video}")
+    if live:
+        ok, why = next_allowed("youtube", ACCOUNT)
+        if not ok:
+            sys.exit(f"ยังไม่โพสต์: {why}")
+    d = connect()
+    account = account_for("youtube")
+    push_to_gallery(video)
+    d.screen_on(); d.unlock()
+    d.app_start("com.google.android.youtube", stop=True); time.sleep(random.uniform(8, 12))
+    w, h = d.window_size()
+
+    def fail(name, msg):
+        dump(d, f"yt-{name}"); back_out(d, discard=("ทิ้ง", "ทิ้งฉบับร่าง", "ยกเลิกการอัปโหลด", "Discard")); sys.exit(f"{msg} (ภาพหน้าจออยู่ใน out\\dumps)")
+
+    for _ in range(random.randint(1, 2)):  # look at the feed a moment first
+        d.swipe(w * 0.5, h * 0.7, w * 0.5, h * 0.35, duration=random.uniform(0.25, 0.5)); time.sleep(random.uniform(3, 6))
+    if not tap_any(d, ["สร้าง", "Create"], timeout=10):
+        fail("create", "หาปุ่มสร้างไม่เจอ")
+    human_pause("long")
+    for _ in range(3):  # camera / microphone: only this time
+        if not tap_any(d, ["เฉพาะครั้งนี้", "Only this time"], timeout=3, desc=False):
+            break
+        human_pause()
+    tap_any(d, ["เริ่มใหม่", "Start over"], timeout=3, desc=False)  # an old draft left from an earlier try
+    if d(textContains="สร้างช่อง").exists:
+        fail("channel", "บัญชี YouTube นี้ยังไม่มีช่อง")
+    human_pause("long")
+    tile = d(description=video.name)
+    if not tile.wait(timeout=10):
+        fail("gallery", f"ไม่เจอวิดีโอ {video.name} ในแกลเลอรี")
+    tile.click(); human_pause()
+    if not tap_any(d, ["ถัดไป", "Next"], timeout=10):
+        fail("pick", "เลือกวิดีโอไม่ได้")
+    time.sleep(random.uniform(6, 9))
+    if not tap_any(d, ["ถัดไป", "Next"], timeout=20):
+        fail("editor", "หน้าแก้ไขไม่ขึ้น")
+    human_pause("long")
+    box = d(className="android.widget.EditText")
+    if not box.wait(timeout=15):
+        fail("caption", "หาช่องคำบรรยายไม่เจอ")
+    box.click(); human_pause()
+    type_human(d, caption)
+    if not caption_matches(d, caption):
+        dump(d, "caption-mismatch"); back_out(d, discard=("ทิ้ง", "ทิ้งฉบับร่าง", "Discard"))
+        sys.exit("คำบรรยายในช่องไม่ตรงกับที่ส่งไป (แอปแก้ข้อความระหว่างพิมพ์) ไม่ไปต่อ")
+    hide_keyboard(d); human_pause()
+    post = d(text="อัปโหลด Shorts")
+    if not post.exists:
+        post = d(description="อัปโหลด Shorts")
+    dump(d, "yt-before-post")
+    if not post.exists:
+        fail("post-btn", "หาปุ่มอัปโหลด Shorts ไม่เจอ")
+    if not live:
+        back_out(d, discard=("ทิ้ง", "ทิ้งฉบับร่าง", "Discard"))
+        log("YOUTUBE DRY RUN ok: reached the Upload Shorts button with the title typed; discarded.")
+        return
+    human_pause(); post.click(); time.sleep(random.uniform(15, 25))
+    record_post("youtube", account, video)
+    log(f"POSTED to YouTube Shorts: {video.name}")
+
+
 def cmd_devices(_: list[str]) -> None:
     """One-time setup per phone, remembered in out/devices.json. Safe to run again any time."""
     global SERIAL
@@ -766,7 +851,7 @@ def cmd_status(_: list[str]) -> None:
 WEB_STATE = OUT / "web-state.json"
 WEB_SENT = OUT / "web-sync-sent.json"
 WEB_CLIPS = OUT / "web-clips"  # clips downloaded for phone jobs (only when the PC has no copy); kept 3 days
-PLATFORM_COMMANDS = {"tiktok": "tiktok-post", "facebook": "fb-post", "shopee": "shopee-post"}
+PLATFORM_COMMANDS = {"tiktok": "tiktok-post", "facebook": "fb-post", "shopee": "shopee-post", "youtube": "yt-post"}
 
 
 def web_call(action: str, body: dict | None = None) -> dict:
@@ -882,7 +967,7 @@ def cmd_web_run(_: list[str]) -> None:
 
 
 COMMANDS = {"mode": cmd_mode, "check": cmd_check, "dump": cmd_dump, "meta-clip": cmd_meta_clip,
-            "tiktok-post": cmd_tiktok_post, "fb-post": cmd_fb_post, "shopee-post": cmd_shopee_post, "devices": cmd_devices, "all": cmd_all, "assign": cmd_assign, "accounts": cmd_accounts, "post-as": cmd_post_as, "status": cmd_status,
+            "tiktok-post": cmd_tiktok_post, "fb-post": cmd_fb_post, "shopee-post": cmd_shopee_post, "yt-post": cmd_yt_post, "devices": cmd_devices, "all": cmd_all, "assign": cmd_assign, "accounts": cmd_accounts, "post-as": cmd_post_as, "status": cmd_status,
             "web-sync": cmd_web_sync, "web-run": cmd_web_run}
 
 if __name__ == "__main__":
