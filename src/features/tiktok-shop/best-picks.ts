@@ -162,6 +162,27 @@ function rotate(ranked: BestPick[], count: number, fresh: Freshness): BestPick[]
   return fresh_.length >= count ? fresh_ : [...fresh_, ...distinct(scored.filter(isUsed), count - fresh_.length, fresh_)];
 }
 
+/**
+ * 15 Dec (Lucky: "pick the products most likely to sell"): how likely a product is to sell, with commission only as a
+ * small tie-break (every showcase product pays). Real sales and rating weigh most, then a real discount and an easy price.
+ */
+export function sellScore(p: TikTokShopProduct) {
+  const price = p.price ?? 5_000;
+  const promo = Math.min(discountPct(p), 60) / 60;
+  const sells = p.sold_count && p.sold_count > 0 ? Math.min(1, Math.log10(1 + p.sold_count) / 4.5) : 0;   // ~30k sold = full
+  const trust = p.rating != null ? Math.max(0, Math.min(1, (p.rating - 4) / 0.8)) : 0.3;
+  const priceFit = price >= 100 && price <= 800 ? 1 : price <= 1_500 ? 0.8 : price <= 3_000 ? 0.55 : 0.3;
+  const depth = p.stock ? Math.min(1, Math.log10(1 + p.stock) / 4.5) : 0.3;
+  const likely = 0.45 * sells + 0.15 * trust + 0.15 * promo + 0.15 * priceFit + 0.05 * depth + 0.05 * (isRepeatType(p) ? 1 : 0);
+  return likely * (1 + 0.1 * Math.min(p.commission ?? 0, 600) / 600);
+}
+/** The products most likely to sell (same pool, rotation and one-per-shop rule as "smart"). */
+export function chooseMostSellable(products: TikTokShopProduct[], count = BEST_PICK_COUNT, fresh?: Freshness): BestPick[] {
+  const ranked = smartPool(products).map(p => ({ product: p, score: sellScore(p), reason: reasonFor(p) }))
+    .sort((a, b) => b.score - a.score || (b.product.sold_count ?? 0) - (a.product.sold_count ?? 0));
+  return fresh ? rotate(ranked, count, fresh) : distinct(ranked, count);
+}
+
 /** The top `count` sellable products under the price policy; at most one per shop and no near-duplicate titles. */
 export function chooseBest(products: TikTokShopProduct[], count = BEST_PICK_COUNT, policy: PickPolicy = DEFAULT_PICK_POLICY, fresh?: Freshness): BestPick[] {
   // smart: a 70%+ "discount" is an inflated original price, not a real deal: such listings are skipped
