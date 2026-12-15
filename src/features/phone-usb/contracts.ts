@@ -19,6 +19,14 @@ export const phoneAccountsSchema = z.object({ tiktok: accountList.optional(), fa
 export type PhoneAccounts = z.infer<typeof phoneAccountsSchema>;
 
 /** What the worker reports about the phones it can see (sent only when something changed, or every 30 minutes). */
+/** 15 Dec: what the computer's phone mode is doing (sent by the worker only when it changes). */
+export const phoneStatusSchema = z.object({
+  setup: z.enum(["none", "installing", "ready", "failed"]),
+  note: z.string().max(200).default(""),
+  phones: z.array(z.object({ serial: z.string().max(64), state: z.string().max(20) })).max(10).default([]),
+});
+export type PhoneStatus = z.infer<typeof phoneStatusSchema> & { at: string };
+
 export const phoneDevicesSchema = z.object({
   devices: z.array(z.object({
     serial: z.string().regex(/^[A-Za-z0-9._:-]{3,64}$/),

@@ -92,6 +92,7 @@ export function portalApi({ portal, token }, fetchImpl = fetch) {
     /** 14 Dec: the same call, with the clips this computer should delete from its drive (posted / deleted on the web). */
     libraryAll: async () => { const data = await call("library").catch(() => ({ clips: [], remove: [] })); return { clips: data.clips ?? [], remove: data.remove ?? [] }; },
     libraryRemoved: body => call("library-removed", body),
+    phoneStatus: body => call("phone-status", body),
     librarySaved: body => call("library-saved", body),
     /** Live step for the web page. Never stops the work: an older server without the endpoint just ignores it. */
     progress: (clipId, stage, detail) => call("progress", { ...(clipId ? { clipId } : {}), stage, ...(detail ? { detail: String(detail).slice(0, 120) } : {}) }).catch(() => {}),
@@ -344,12 +345,24 @@ const phoneDir = () => phoneDirCache || resolve(process.env.PHONE_AGENT_DIR || (
  * worker. Everything is free and comes from Google, GitHub and PyPI (no ViralFlow server traffic). ~120 MB once.
  */
 let phoneSetupStarted = false;
+/**
+ * 15 Dec (Lucky: "customers can't open cmd"): what this computer's phone mode is doing, for the web page to explain in
+ * plain Thai (installing, waiting for the "allow" tap on the phone, no phone found...). Sent only when it changes.
+ */
+const phoneStatus = { setup: "none", note: "", phones: [] };
+let phoneStatusSent = "", phoneSettings = null;
+function setPhoneStatus(change) {
+  Object.assign(phoneStatus, change);
+  const body = JSON.stringify(phoneStatus);
+  if (!phoneSettings || body === phoneStatusSent) return;
+  portalApi(phoneSettings).phoneStatus(phoneStatus).then(() => { phoneStatusSent = body; }).catch(() => {});
+}
 async function ensurePhoneRuntime() {
   if (phoneSetupStarted || process.platform !== "win32" || process.env.FLOW_INSTALLED !== "1" || process.env.PHONE_AGENT_DIR) return;
   phoneSetupStarted = true;
   const exists = path => access(path).then(() => true, () => false);
   // The owner's own PC keeps its repo copy (the one calibrated by hand).
-  if (await exists(join(DEV_PHONE_DIR, ".venv", "Scripts", "python.exe"))) return;
+  if (await exists(join(DEV_PHONE_DIR, ".venv", "Scripts", "python.exe"))) { setPhoneStatus({ setup: "ready", note: "" }); return; }
   const dir = (await exists("D:\\")) ? "D:\\ViralFlowPhone" : join(here, "phone");
   await mkdir(join(dir, "out"), { recursive: true });
   const { spawnSync } = await import("node:child_process");
@@ -372,7 +385,8 @@ async function ensurePhoneRuntime() {
   // Phone mode is chosen on the web (Affiliate: ทำงานด้วย มือถือ); the agent's own switch stays on here.
   if (!(await exists(join(dir, "work-mode.json")))) await writeFile(join(dir, "work-mode.json"), JSON.stringify({ mode: "phone" }));
   const python = join(dir, ".venv", "Scripts", "python.exe");
-  if ((await exists(join(dir, "platform-tools", "adb.exe"))) && (await exists(python))) { phoneDirCache = dir; return; }
+  if ((await exists(join(dir, "platform-tools", "adb.exe"))) && (await exists(python))) { phoneDirCache = dir; setPhoneStatus({ setup: "ready", note: "" }); return; }
+  setPhoneStatus({ setup: "installing", note: "" });
   stamp(`โหมดมือถือ: กำลังติดตั้งครั้งแรก (ADB + Python) ที่ ${dir} ประมาณ 3-10 นาที`);
   if (!(await exists(join(dir, "platform-tools", "adb.exe")))) await fetchZip("https://dl.google.com/android/repository/platform-tools-latest-windows.zip", dir);
   const uv = join(dir, "uv", "uv.exe");
@@ -382,6 +396,7 @@ async function ensurePhoneRuntime() {
   run(uv, ["pip", "install", "--python", python, "uiautomator2==3.11.1"], uvEnv);
   await rm(join(dir, "cache"), { recursive: true, force: true }).catch(() => {});
   phoneDirCache = dir;
+  setPhoneStatus({ setup: "ready", note: "" });
   stamp("โหมดมือถือ: ติดตั้งเสร็จแล้ว เสียบมือถือ Android (เปิด USB debugging) แล้วเว็บจะเห็นภายใน 10 นาที");
 }
 let phoneChild = null;
@@ -412,8 +427,11 @@ async function phoneWatch(settings) {
   const { execFile } = await import("node:child_process");
   const out = await new Promise(done => execFile(adb, ["devices"], { windowsHide: true, timeout: 15_000 }, (error, stdout) => done(error ? null : String(stdout))));
   if (out == null) return;
-  const now = out.split(/\r?\n/).slice(1).map(line => line.trim()).filter(Boolean).sort().join("|");
+  const lines = out.split(/\r?\n/).slice(1).map(line => line.trim()).filter(line => line && !line.startsWith("*"));
+  const now = lines.sort().join("|");
   if (now === phonesSeen) return;
+  phoneSettings = settings;
+  setPhoneStatus({ phones: lines.slice(0, 10).map(line => { const [serial, state] = line.split(/\s+/); return { serial: serial.slice(0, 64), state: (state ?? "").slice(0, 20) }; }) });
   if (await phoneAgent(settings, "web-sync")) { if (phonesSeen !== null || now) stamp(`โหมดมือถือ: มือถือที่เสียบเปลี่ยน (${now || "ไม่มี"}) แจ้งเว็บแล้ว`); phonesSeen = now; }
 }
 let phoneAccountsSeen = "";
@@ -524,7 +542,8 @@ async function main() {
         try { await libraryPass(settings); } catch (error) { stamp(`คลังคลิปในคอม: ${message(error)}`); }
         // Phones plugged in or out reach the web here (the agent sends only when the list changed).
         try { await phoneAgent(settings, "web-sync"); } catch (error) { stamp(`โหมดมือถือ: ${message(error)}`); }
-        if (!phoneSetupStarted) ensurePhoneRuntime().catch(error => { phoneSetupStarted = false; stamp(`โหมดมือถือ: ติดตั้งไม่สำเร็จ ${message(error)} (ลองใหม่ใน 10 นาที)`); });
+        phoneSettings = settings;
+        if (!phoneSetupStarted) ensurePhoneRuntime().catch(error => { phoneSetupStarted = false; setPhoneStatus({ setup: "failed", note: message(error).slice(0, 180) }); stamp(`โหมดมือถือ: ติดตั้งไม่สำเร็จ ${message(error)} (ลองใหม่ใน 10 นาที)`); });
       }
       try { await pass(settings, false); } catch (error) { stamp(`รอบนี้ผิดพลาด: ${message(error)}`); }
       await new Promise(done => setTimeout(done, settings.watchSeconds * 1000));

@@ -22,7 +22,7 @@ import { accountPresenters } from "@/features/product-links/presenter-choice";
 import { RefreshButton } from "./refresh-button";
 import { LinkTools } from "./link-tools";
 import { setWorkDeviceAction, startAffiliateAction } from "./actions";
-import { listPhones } from "@/features/phone-usb/service";
+import { listPhones, phoneHelp, readPhoneStatus } from "@/features/phone-usb/service";
 import { ManualPick, type PickFilter } from "./manual-pick";
 import { TIKTOK_PULL_URLS } from "@/features/tiktok-shop/categories";
 import { PhonePostPanel } from "./phone-post-panel";
@@ -65,6 +65,8 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
   const viaPhone = engineState.device === "PHONE";
   const plugged = viaPhone ? (await listPhones(client, owner).catch(() => [])).filter(phone => phone.connected) : [];
   const phoneMissing = viaPhone && plugged.length === 0;
+  // 15 Dec (Lucky: "customers can't open cmd"): the computer says what is wrong, in plain Thai.
+  const phoneProblem = phoneMissing ? phoneHelp(await readPhoneStatus(admin, owner)) : null;
   const { ranking, resting } = board;
   const accounts = ((accountsResult.data ?? []) as Array<{ id: string; display_name: string; username: string | null; is_mock: boolean | null }>)
     .filter(a => process.env.NODE_ENV !== "production" || !a.is_mock);
@@ -119,7 +121,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
             <b>📱 มือถือ · ครบเครื่องกว่า</b><span>ทำคลิปและโพสต์ได้ทุกที่ TikTok · Shopee · Facebook Reels · YouTube ต้องเสียบมือถือ Android กับคอมด้วยสาย USB</span></button></form>
       </div>
       {viaPhone && (phoneMissing
-        ? <p className="aff-warn">ยังไม่มีมือถือเสียบอยู่ เสียบมือถือ Android เข้าคอมด้วยสาย USB (เปิด USB debugging แล้วกด “อนุญาต” บนมือถือ) ระบบจะเห็นภายในประมาณ 10 นาที <Link href="/phones" prefetch={false}>ตั้งค่ามือถือ →</Link></p>
+        ? <p className="aff-warn">ยังไม่เห็นมือถือ · {phoneProblem} <Link href="/phones" prefetch={false}>ตั้งค่ามือถือ →</Link></p>
         : <p className="aff-muted">เสียบอยู่: {plugged.map(phone => phone.label || phone.model || phone.serial).join(" · ")} · <Link href="/phones" prefetch={false}>ตั้งค่ามือถือและบัญชี →</Link></p>)}
     </section>
 

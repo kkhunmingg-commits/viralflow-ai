@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { clipSignedUrl } from "@/features/flow-farm/service";
-import { MAX_QUEUED_PHONE_JOBS, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobStatus, type PhonePlatform } from "./contracts";
+import { clipSignedUrl, readStateFile, saveStateFile } from "@/features/flow-farm/service";
+import { MAX_QUEUED_PHONE_JOBS, PHONE_PLATFORMS, type PhoneAccounts, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
 
 function check<T>(result: { data: T; error: { message: string } | null }, code: string): T {
   if (result.error) throw new Error(code);
@@ -127,4 +127,27 @@ export async function phoneJobClipUrl(admin: SupabaseClient, owner: string, jobI
   const job = check(await admin.from("phone_post_jobs").select("clip_id").eq("owner_id", owner).eq("id", jobId).maybeSingle(), "phone_jobs_unavailable") as { clip_id: string } | null;
   if (!job) throw new Error("PHONE_JOB_NOT_FOUND");
   return { url: await clipSignedUrl(admin, owner, job.clip_id, true) };
+}
+
+const statusPath = (owner: string) => `owner/${owner}/phone-status.json`;
+export async function savePhoneStatus(admin: SupabaseClient, owner: string, status: Omit<PhoneStatus, "at">, now = new Date()) {
+  await saveStateFile(admin, statusPath(owner), { ...status, at: now.toISOString() }, "phone_status_not_saved");
+}
+export async function readPhoneStatus(admin: SupabaseClient, owner: string) {
+  return readStateFile<PhoneStatus>(admin, statusPath(owner)).catch(() => null);
+}
+
+/** One plain-Thai line for the owner: what is wrong with phone mode on their computer and what to do. */
+export function phoneHelp(status: PhoneStatus | null, now = new Date()): string {
+  const usb = "เปิดการแก้จุดบกพร่อง USB ในมือถือ: ตั้งค่า → เกี่ยวกับโทรศัพท์ → แตะ “หมายเลขบิลด์” 7 ครั้ง → กลับไปที่ ตัวเลือกสำหรับนักพัฒนา → เปิด “การแก้จุดบกพร่อง USB”";
+  if (!status || now.getTime() - Date.parse(status.at) > 7 * 86_400_000)
+    return "โปรแกรม ViralFlow ในคอมยังไม่ได้รายงาน: เปิดคอมที่ลงโปรแกรมไว้ (ถ้ายังไม่เคยลง กด “ตัวติดตั้ง Windows” ด้านบน) ครั้งแรกโปรแกรมจะอัปเดตและติดตั้งโหมดมือถือเองภายใน 10–20 นาที";
+  if (status.setup === "installing") return "คอมกำลังติดตั้งโหมดมือถือครั้งแรก (3–10 นาที) เสียบมือถือรอไว้ได้เลย";
+  if (status.setup === "failed") return `ติดตั้งโหมดมือถือในคอมไม่สำเร็จ ระบบจะลองใหม่เองใน 10 นาที (เช็กว่าคอมต่อเน็ตอยู่) · ${status.note}`;
+  if (status.setup !== "ready") return "คอมกำลังเตรียมโหมดมือถือ รอสักครู่แล้วรีเฟรชหน้านี้";
+  const states = status.phones.map(phone => phone.state);
+  if (states.includes("unauthorized")) return "คอมเห็นมือถือแล้ว แต่ยังไม่ได้อนุญาต: ดูที่จอมือถือ ติ๊ก “อนุญาตจากคอมพิวเตอร์นี้เสมอ” แล้วกด “อนุญาต” (ถ้าไม่ขึ้น ถอดสายแล้วเสียบใหม่)";
+  if (states.includes("offline")) return "มือถือหลุดการเชื่อมต่อ: ถอดสายแล้วเสียบใหม่ ปลดล็อกหน้าจอมือถือไว้";
+  if (states.includes("device")) return "คอมเห็นมือถือแล้ว กำลังส่งข้อมูลขึ้นเว็บ รีเฟรชหน้านี้ในอีกครึ่งนาที";
+  return `คอมพร้อมแล้วแต่ยังไม่เจอมือถือ: ${usb} · เสียบสายแล้วเลือกโหมด USB เป็น “ถ่ายโอนไฟล์” · ถ้ายังไม่เจอ ลองสายอื่น (บางสายชาร์จได้อย่างเดียว)`;
 }

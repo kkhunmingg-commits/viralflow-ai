@@ -133,6 +133,11 @@ export async function POST(request: Request, context: { params: Promise<{ action
         const devices = await syncPhoneDevices(admin, owner, phoneDevicesSchema.parse(body).devices);
         return reply({ devices: devices.map(device => ({ serial: device.serial, accounts: device.accounts })) });
       }
+      case "phone-status": {
+        const [{ phoneStatusSchema }, { savePhoneStatus }] = await Promise.all([import("@/features/phone-usb/contracts"), import("@/features/phone-usb/service")]);
+        await savePhoneStatus(admin, owner, phoneStatusSchema.parse(body));
+        return reply({ ok: true });
+      }
       case "phone-job": {
         const [{ phoneJobUpdateSchema }, { updatePhoneJob }] = await Promise.all([import("@/features/phone-usb/contracts"), import("@/features/phone-usb/service")]);
         return reply(await updatePhoneJob(admin, owner, phoneJobUpdateSchema.parse(body)));
