@@ -399,6 +399,23 @@ async function phoneAgent(settings, command, state) {
   phoneChild.on("exit", done); phoneChild.on("error", done);
   return true;
 }
+/**
+ * 15 Dec (Lucky: "plugging a phone in should not take 10 minutes"): every 20 s this computer asks its own ADB which
+ * phones are plugged in (local only, no web call) and tells the web at once when that list changed.
+ */
+let phonesSeen = null;
+async function phoneWatch(settings) {
+  const dir = phoneDir(), adbs = [join(dir, "platform-tools", "adb.exe"), join(process.env.LOCALAPPDATA ?? "", "Android", "Sdk", "platform-tools", "adb.exe")];
+  let adb = "";
+  for (const candidate of adbs) if (await access(candidate).then(() => true, () => false)) { adb = candidate; break; }
+  if (!adb) return;
+  const { execFile } = await import("node:child_process");
+  const out = await new Promise(done => execFile(adb, ["devices"], { windowsHide: true, timeout: 15_000 }, (error, stdout) => done(error ? null : String(stdout))));
+  if (out == null) return;
+  const now = out.split(/\r?\n/).slice(1).map(line => line.trim()).filter(Boolean).sort().join("|");
+  if (now === phonesSeen) return;
+  if (await phoneAgent(settings, "web-sync")) { if (phonesSeen !== null || now) stamp(`โหมดมือถือ: มือถือที่เสียบเปลี่ยน (${now || "ไม่มี"}) แจ้งเว็บแล้ว`); phonesSeen = now; }
+}
 let phoneAccountsSeen = "";
 function handPhoneState(settings, state) {
   // Python starts only for queued jobs or when the web's account lists changed, not every minute.
@@ -499,6 +516,7 @@ async function main() {
     await startLocalClipServer().catch(error => stamp(`คลังคลิปในคอม: ${message(error)}`));
     // Product pages are read on their own loop, so a long Flow pass never keeps a pasted link waiting.
     void lookupLoop(settings);
+    setInterval(() => { phoneWatch(settings).catch(() => {}); }, 20_000);
     for (;;) {
       if (Date.now() - checkedAt >= 10 * 60_000) {
         checkedAt = Date.now();
