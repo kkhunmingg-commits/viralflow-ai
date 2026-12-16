@@ -876,13 +876,14 @@ def shopee_copy_link(d) -> str:
             bar = d(resourceIdMatches=".*search.*")
         if not bar.exists:
             raise RuntimeError("no Shopee search bar")
-        bar[0].click()
-        box = d(className="android.widget.EditText")
-        if not box.wait(timeout=8):
-            raise RuntimeError("Shopee search box did not open")
+        bar[0].click(); time.sleep(3)
+        snap(d, "sl-0b-search")
         words = query.split()
         q = " ".join(words[:5]) if len(words) > 5 else query
-        box[0].click(); d.send_keys(q[:60], clear=True); human_pause(); d.press("enter"); time.sleep(random.uniform(6, 8))
+        box = d(classNameMatches=".*EditText.*")
+        if box.wait(timeout=6):
+            box[0].click(); time.sleep(0.5)
+        d.send_keys(q[:60], clear=True); human_pause(); d.press("enter"); time.sleep(random.uniform(6, 8))
         snap(d, "sl-1-results")
         w, h = d.window_size()
         prices = [p for p in d(textStartsWith="฿") if p.info["bounds"]["top"] > h * 0.25]
@@ -904,6 +905,7 @@ def shopee_copy_link(d) -> str:
         log(f"Shopee link from the app: {link or 'none'}")
     except Exception as e:
         log(f"Shopee link failed: {e}")
+        snap(d, f"sl-err {str(e)[:60]}")
     if back_pkg:
         d.app_start(back_pkg); time.sleep(3)
     return link
