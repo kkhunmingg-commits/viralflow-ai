@@ -142,6 +142,11 @@ export async function POST(request: Request, context: { params: Promise<{ action
         const [{ phoneJobUpdateSchema }, { updatePhoneJob }] = await Promise.all([import("@/features/phone-usb/contracts"), import("@/features/phone-usb/service")]);
         return reply(await updatePhoneJob(admin, owner, phoneJobUpdateSchema.parse(body)));
       }
+      case "phone-dump": {
+        const [{ phoneDumpSchema }, { savePhoneDump }] = await Promise.all([import("@/features/phone-usb/contracts"), import("@/features/phone-usb/service")]);
+        await savePhoneDump(admin, owner, phoneDumpSchema.parse(body));
+        return reply({ ok: true });
+      }
       case "phone-clip": {
         const [{ phoneJobRefSchema }, { phoneJobClipUrl }] = await Promise.all([import("@/features/phone-usb/contracts"), import("@/features/phone-usb/service")]);
         return reply(await phoneJobClipUrl(admin, owner, phoneJobRefSchema.parse(body).jobId));

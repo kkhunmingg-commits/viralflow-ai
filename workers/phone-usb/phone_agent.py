@@ -276,10 +276,131 @@ def screen_words(d, limit: int = 150) -> str:
     return f" · บนจอเห็น: {out[:limit]}" if out else ""
 
 
+def compact_layout(xml: str) -> str:
+    """One line per element that has a label or can be tapped: class | text | description | id | clickable | bounds."""
+    import re
+    out = []
+    for m in re.finditer(r"<node ([^>]*)>", xml):
+        a = dict(re.findall(r'([\w-]+)="([^"]*)"', m.group(1)))
+        text, desc, rid = a.get("text", ""), a.get("content-desc", ""), a.get("resource-id", "").split("/")[-1]
+        clk = a.get("clickable") == "true"
+        if not (text or desc or clk):
+            continue
+        out.append("|".join([a.get("class", "").split(".")[-1], text[:60], desc[:60], rid[:30], "C" if clk else "", a.get("bounds", "")]))
+    return "\n".join(out)
+
+
+def upload_screen(name: str, xml: str) -> None:
+    """16 Dec: send what the phone shows to the web (only for jobs from the web), so screens can be read without the PC."""
+    import os
+    if not os.environ.get("VF_PORTAL"):
+        return
+    try:
+        layout = compact_layout(xml)
+        words = ", ".join(dict.fromkeys(l.split("|")[1] or l.split("|")[2] for l in layout.splitlines() if (l.split("|")[1] or l.split("|")[2])))
+        web_call("phone-dump", {"name": name[:80], "words": words[:4000], "xml": layout[:120000]})
+    except Exception as e:
+        log(f"web: screen upload failed: {e}")
+
+
+def snap(d, name: str) -> None:
+    """A screen at one step, sent to the web for calibration (no screenshot file kept)."""
+    try:
+        upload_screen(name, d.dump_hierarchy())
+    except Exception:
+        pass
+
+
+def job_product() -> dict:
+    """The clip's product, from the web job (VF_PRODUCT): tiktokId, title, query, shopeeItemId, shopeeTitle, shopeeLink."""
+    import os
+    try:
+        return json.loads(os.environ.get("VF_PRODUCT") or "{}") or {}
+    except ValueError:
+        return {}
+
+
+def tap_exact(d, texts: list[str], timeout: float = 8) -> bool:
+    """Tap an element whose text or description is exactly one of texts (no partial matches)."""
+    end = time.time() + timeout
+    while time.time() < end:
+        for t in texts:
+            for sel in (d(text=t), d(description=t)):
+                if sel.exists:
+                    human_pause()
+                    try:
+                        sel.click()
+                    except Exception:
+                        continue
+                    log(f"tap '{t}'")
+                    return True
+        time.sleep(0.8)
+    return False
+
+
+def search_and_pick(d, query: str, add_words: list[str], tag: str, fail) -> None:
+    """Type the product name in the screen's search box, then tap the first result's add button."""
+    box = d(className="android.widget.EditText")
+    if box.wait(timeout=8):
+        box.click(); human_pause()
+        d.send_keys(query[:40], clear=True); human_pause()
+        d.press("enter"); time.sleep(random.uniform(4, 6))
+    snap(d, f"{tag}-results")
+    for t in add_words:
+        sel = d(text=t)
+        if sel.exists:
+            human_pause(); sel[0].click(); log(f"tap first '{t}'"); human_pause("long")
+            return
+    fail(f"{tag}-add", "หาปุ่มเพิ่มสินค้าในผลค้นหาไม่เจอ")
+
+
+def tiktok_add_product(d, product: dict, fail) -> None:
+    """16 Dec (Lucky): pin the clip's product as the basket: Add link → Products → search the showcase → Add → confirm."""
+    if not (product.get("tiktokId") or product.get("title")):
+        return
+    w, h = d.window_size()
+    snap(d, "tt-prod-0-post")
+    if not tap_exact(d, ["เพิ่มลิงก์", "Add link", "เพิ่มสินค้า", "Add product", "ลิงก์", "Link"], timeout=6):
+        d.swipe(w * 0.5, h * 0.7, w * 0.5, h * 0.4, duration=0.3); time.sleep(1)
+        if not tap_exact(d, ["เพิ่มลิงก์", "Add link", "เพิ่มสินค้า", "Add product", "ลิงก์", "Link"], timeout=6):
+            fail("prod-link", "หาปุ่มเพิ่มลิงก์ (ปักตะกร้า) ไม่เจอ")
+    human_pause("long"); snap(d, "tt-prod-1-link")
+    tap_exact(d, ["สินค้า", "Products", "Product", "โชว์เคส", "Showcase"], timeout=6)
+    human_pause("long"); snap(d, "tt-prod-2-products")
+    search_and_pick(d, product.get("query") or product.get("title", ""), ["เพิ่ม", "Add"], "tt-prod-3", fail)
+    snap(d, "tt-prod-4-name")
+    tap_exact(d, ["เพิ่ม", "Add", "เสร็จ", "Done", "ยืนยัน", "Confirm", "บันทึก", "Save"], timeout=8)
+    human_pause("long")
+    for _ in range(2):  # back on the post screen?
+        if d(text="โพสต์", className="android.widget.Button").exists or d(text="Post", className="android.widget.Button").exists:
+            break
+        snap(d, "tt-prod-5-after"); d.press("back"); human_pause()
+    snap(d, "tt-prod-6-post")
+    log("TikTok: product added as basket")
+
+
+def shopee_add_product(d, product: dict, fail) -> None:
+    """16 Dec (Lucky): tag the Shopee product on the Shopee Video post (search by its Shopee name, else the TikTok name)."""
+    query = product.get("shopeeTitle") or product.get("query") or product.get("title")
+    if not query:
+        return
+    snap(d, "sp-prod-0-post")
+    if not tap_exact(d, ["เพิ่มสินค้า", "แท็กสินค้า", "Add products", "Add product", "สินค้า"], timeout=8):
+        fail("prod-add", "หาปุ่มเพิ่มสินค้าไม่เจอ")
+    human_pause("long"); snap(d, "sp-prod-1")
+    search_and_pick(d, query, ["เพิ่ม", "Add", "เลือก"], "sp-prod-2", fail)
+    snap(d, "sp-prod-3")
+    tap_any(d, ["ยืนยัน", "เสร็จ", "Done", "Confirm", "เพิ่มสินค้า ("], timeout=8, desc=False)
+    human_pause("long"); snap(d, "sp-prod-4-post")
+    log("Shopee: product tagged")
+
+
 def dump(d, name: str) -> Path:
     stamp = f"{datetime.now():%Y%m%d-%H%M%S}-{name}"
     d.screenshot(str(DUMPS / f"{stamp}.png"))
-    (DUMPS / f"{stamp}.xml").write_text(d.dump_hierarchy(), encoding="utf-8")
+    xml = d.dump_hierarchy()
+    (DUMPS / f"{stamp}.xml").write_text(xml, encoding="utf-8")
+    upload_screen(name, xml)
     log(f"dump saved: {DUMPS / stamp}.png/.xml")
     return DUMPS / stamp
 
@@ -513,6 +634,7 @@ def cmd_tiktok_post(args: list[str]) -> None:
         dump(d, "tiktok-caption-mismatch"); back_out(d)
         sys.exit("คำบรรยายในช่องไม่ตรงกับที่ส่งไป (แอปแก้ข้อความระหว่างพิมพ์) ไม่ไปต่อ")
     human_pause(); d.press("back"); human_pause()
+    tiktok_add_product(d, job_product(), fail)
     post_btn = d(text="โพสต์", className="android.widget.Button")
     if not post_btn.exists:
         post_btn = d(text="Post", className="android.widget.Button")
@@ -694,6 +816,7 @@ def cmd_shopee_post(args: list[str]) -> None:
     else:
         d.press("back")
     human_pause()
+    shopee_add_product(d, job_product(), fail)
     post = d(text="โพสต์")
     dump(d, "shopee-before-post")
     if not post.exists:
@@ -705,6 +828,67 @@ def cmd_shopee_post(args: list[str]) -> None:
     human_pause(); post.click(); time.sleep(random.uniform(15, 25))
     record_post("shopee", account, video)
     log(f"POSTED to Shopee Video: {video.name}")
+
+
+def cmd_ig_post(args: list[str]) -> None:
+    """16 Dec: Instagram Reel upload (first version, screens sent to the web for calibration)."""
+    require_phone_mode()
+    live = "--live" in args
+    args = [a for a in args if a != "--live"]
+    if len(args) < 2:
+        sys.exit('ใช้: ig-post <ไฟล์วิดีโอ> "<แคปชัน>" [--live]')
+    video, caption = Path(args[0]), args[1]
+    if not video.exists():
+        sys.exit(f"ไม่พบไฟล์ {video}")
+    d = connect()
+    account = account_for("instagram")
+    push_to_gallery(video)
+    d.screen_on(); d.unlock()
+    d.app_start("com.instagram.android", stop=True); time.sleep(random.uniform(8, 12))
+    w, h = d.window_size()
+
+    def fail(name, msg):
+        words = screen_words(d); dump(d, f"ig-{name}"); back_out(d); sys.exit(f"{msg}{words}")
+
+    tap_any(d, ["ไม่ใช่ตอนนี้", "Not now"], timeout=3, desc=False)
+    snap(d, "ig-0-home")
+    if not tap_exact(d, ["สร้าง", "Create", "โพสต์ใหม่", "New post", "กล้อง", "Camera"], timeout=8):
+        fail("create", "หาปุ่มสร้าง (+) ไม่เจอ")
+    human_pause("long")
+    for _ in range(3):
+        if not tap_any(d, ["เฉพาะครั้งนี้", "Only this time", "อนุญาต", "Allow"], timeout=3, desc=False):
+            break
+    snap(d, "ig-1-create")
+    tap_exact(d, ["รีล", "REEL", "Reel", "REELS"], timeout=6); human_pause("long")
+    snap(d, "ig-2-reel")
+    tile = pick_clickable(d, lambda b: b[1] > h * 0.25 and b[0] < w * 0.05 and (b[2] - b[0]) > w * 0.2, "")
+    d.click(*(tile or (int(w * 0.17), int(h * 0.42)))); human_pause("long")
+    snap(d, "ig-3-picked")
+    if not tap_any(d, ["ถัดไป", "Next"], timeout=10):
+        fail("pick", "เลือกวิดีโอแล้วไม่เจอปุ่มถัดไป")
+    time.sleep(random.uniform(5, 8)); snap(d, "ig-4-editor")
+    tap_any(d, ["ถัดไป", "Next"], timeout=15); human_pause("long")
+    snap(d, "ig-5-share")
+    box = d(className="android.widget.EditText")
+    if not box.wait(timeout=15):
+        fail("caption", "หาช่องแคปชันไม่เจอ")
+    box.click(); human_pause()
+    type_human(d, caption)
+    human_pause(); d.press("back"); human_pause()
+    snap(d, "ig-6-before-share")
+    share = None
+    for sel in (d(text="แชร์"), d(description="แชร์"), d(text="Share"), d(description="Share")):
+        if sel.exists:
+            share = sel; break
+    if share is None:
+        fail("share-btn", "หาปุ่มแชร์ไม่เจอ")
+    if not live:
+        back_out(d, discard=("ทิ้ง", "ละทิ้ง", "Discard", "ทิ้งรีล", "เริ่มใหม่"))
+        log("IG DRY RUN ok: reached Share with caption typed; discarded.")
+        return
+    human_pause(); share.click(); time.sleep(random.uniform(15, 25))
+    record_post("instagram", account, video)
+    log(f"POSTED to Instagram: {video.name}")
 
 
 def shorts_title(caption: str, most: int = 100) -> str:
@@ -805,7 +989,7 @@ def cmd_devices(_: list[str]) -> None:
         SERIAL = s
         d = connect()  # first connect installs the small uiautomator helper on the phone
         apps = {name: first_installed(d, pk) for name, pk in [
-            ("tiktok", TIKTOK_PACKAGES), ("facebook", ["com.facebook.katana"]),
+            ("tiktok", TIKTOK_PACKAGES), ("facebook", ["com.facebook.katana"]), ("instagram", ["com.instagram.android"]),
             ("youtube", ["com.google.android.youtube"]), ("shopee", ["com.shopee.th"]), ("meta_ai", META_AI_PACKAGES)]}
         info = d.device_info
         known[s] = {**known.get(s, {}), "model": info.get("model"), "brand": info.get("brand"), "android": info.get("version"),
@@ -893,7 +1077,7 @@ def cmd_status(_: list[str]) -> None:
 WEB_STATE = OUT / "web-state.json"
 WEB_SENT = OUT / "web-sync-sent.json"
 WEB_CLIPS = OUT / "web-clips"  # clips downloaded for phone jobs (only when the PC has no copy); kept 3 days
-PLATFORM_COMMANDS = {"tiktok": "tiktok-post", "facebook": "fb-post", "shopee": "shopee-post", "youtube": "yt-post"}
+PLATFORM_COMMANDS = {"tiktok": "tiktok-post", "facebook": "fb-post", "instagram": "ig-post", "shopee": "shopee-post", "youtube": "yt-post"}
 
 
 def web_call(action: str, body: dict | None = None) -> dict:
@@ -995,7 +1179,8 @@ def cmd_web_run(_: list[str]) -> None:
         log(f"web job {job['id'][:8]}: {platform}:{account} on {serial} ({'LIVE' if live else 'practice'})")
         try:
             r = subprocess.run([sys.executable, __file__, "--device", serial, "--account", account, PLATFORM_COMMANDS[platform],
-                            str(video), caption, *(["--live"] if live else [])], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                            str(video), caption, *(["--live"] if live else [])],
+                            env={**__import__("os").environ, "VF_PRODUCT": json.dumps(job.get("product") or {}, ensure_ascii=False)}, capture_output=True, text=True, encoding="utf-8", errors="replace",
                             timeout=15 * 60)
         except subprocess.TimeoutExpired:
             adb("-s", serial, "shell", "input", "keyevent", "KEYCODE_HOME")
@@ -1010,7 +1195,7 @@ def cmd_web_run(_: list[str]) -> None:
 
 
 COMMANDS = {"mode": cmd_mode, "check": cmd_check, "dump": cmd_dump, "meta-clip": cmd_meta_clip,
-            "tiktok-post": cmd_tiktok_post, "fb-post": cmd_fb_post, "shopee-post": cmd_shopee_post, "yt-post": cmd_yt_post, "devices": cmd_devices, "all": cmd_all, "assign": cmd_assign, "accounts": cmd_accounts, "post-as": cmd_post_as, "status": cmd_status,
+            "tiktok-post": cmd_tiktok_post, "fb-post": cmd_fb_post, "shopee-post": cmd_shopee_post, "ig-post": cmd_ig_post, "yt-post": cmd_yt_post, "devices": cmd_devices, "all": cmd_all, "assign": cmd_assign, "accounts": cmd_accounts, "post-as": cmd_post_as, "status": cmd_status,
             "web-sync": cmd_web_sync, "web-run": cmd_web_run}
 
 if __name__ == "__main__":

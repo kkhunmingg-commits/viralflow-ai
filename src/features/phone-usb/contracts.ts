@@ -1,9 +1,9 @@
 import { z } from "zod";
 
 /** Phone mode: Android phones on USB, driven by the owner's PC worker (workers/phone-usb). */
-export const PHONE_PLATFORMS = ["tiktok", "facebook", "shopee", "youtube"] as const;
+export const PHONE_PLATFORMS = ["tiktok", "facebook", "instagram", "shopee", "youtube"] as const;
 export type PhonePlatform = (typeof PHONE_PLATFORMS)[number];
-export const phonePlatformLabels: Record<PhonePlatform, string> = { tiktok: "TikTok", facebook: "Facebook", shopee: "Shopee Video", youtube: "YouTube Shorts" };
+export const phonePlatformLabels: Record<PhonePlatform, string> = { tiktok: "TikTok", facebook: "Facebook", instagram: "Instagram", shopee: "Shopee Video", youtube: "YouTube Shorts" };
 
 export type PhoneJobStatus = "QUEUED" | "RUNNING" | "DRY_RUN_OK" | "POSTED" | "FAILED" | "CANCELLED";
 export const phoneJobStatusLabels: Record<PhoneJobStatus, string> = {
@@ -15,7 +15,7 @@ export const MAX_QUEUED_PHONE_JOBS = 20;
 
 const account = z.string().trim().min(1).max(80).transform(value => value.replace(/^@/, ""));
 const accountList = z.array(account).max(10);
-export const phoneAccountsSchema = z.object({ tiktok: accountList.optional(), facebook: accountList.optional(), shopee: accountList.optional(), youtube: accountList.optional() });
+export const phoneAccountsSchema = z.object({ tiktok: accountList.optional(), facebook: accountList.optional(), instagram: accountList.optional(), shopee: accountList.optional(), youtube: accountList.optional() });
 export type PhoneAccounts = z.infer<typeof phoneAccountsSchema>;
 
 /** What the worker reports about the phones it can see (sent only when something changed, or every 30 minutes). */
@@ -43,10 +43,14 @@ export const phoneJobUpdateSchema = z.object({
   note: z.string().max(300).optional(),
 });
 export const phoneJobRefSchema = z.object({ jobId: z.uuid() });
+/** 16 Dec: what the phone's screen showed at a step, so the web side can see the phone (kept: the newest 60). */
+export const phoneDumpSchema = z.object({ name: z.string().max(80), words: z.string().max(4000).default(""), xml: z.string().max(120000).default("") });
+/** The product a phone post carries: TikTok basket, Shopee Video product tag, link in Facebook / Instagram / YouTube. */
+export interface PhoneJobProduct { tiktokId?: string; title?: string; query?: string; shopeeItemId?: string; shopeeTitle?: string; shopeeLink?: string }
 
 export const queuePhoneJobSchema = z.object({
   clipId: z.uuid(),
-  target: z.string().regex(/^(tiktok|facebook|shopee|youtube):.{1,80}$/),
+  target: z.string().regex(/^(tiktok|facebook|instagram|shopee|youtube):.{1,80}$/),
   caption: z.string().max(2200).default(""),
 });
 

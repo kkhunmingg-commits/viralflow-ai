@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { clipSignedUrl, readStateFile, saveStateFile } from "@/features/flow-farm/service";
-import { MAX_QUEUED_PHONE_JOBS, PHONE_PLATFORMS, type PhoneAccounts, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
+import { MAX_QUEUED_PHONE_JOBS, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
 
 function check<T>(result: { data: T; error: { message: string } | null }, code: string): T {
   if (result.error) throw new Error(code);
@@ -48,7 +48,7 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string) {
   const devices = check(await admin.from("phone_devices").select("serial,accounts,updated_at").eq("owner_id", owner), "phones_unavailable") as
     { serial: string; accounts: PhoneAccounts; updated_at: string }[];
   if (!devices.length) return null;
-  const jobs = check(await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,live").eq("owner_id", owner).eq("status", "QUEUED")
+  const jobs = check(await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,live,product").eq("owner_id", owner).eq("status", "QUEUED")
     .order("created_at").limit(3), "phone_jobs_unavailable") as { id: string; clip_id: string; platform: string; account: string; caption: string; live: boolean }[];
   // Product clips are already kept on the PC (D:\ViralFlowAI\clip-library): the worker uses that copy instead of downloading.
   const clipIds = [...new Set(jobs.map(job => job.clip_id))];
@@ -102,11 +102,22 @@ export async function queuePhoneJob(admin: SupabaseClient, owner: string, input:
   if (!clip) throw new Error("CLIP_NOT_IN_LIBRARY");
   // Product clip captions already end with their tags: add only the tags that are missing.
   const base = clip.caption ?? "", tags = (clip.hashtags ?? []).filter(tag => !base.includes(tag)).join(" ");
-  const caption = input.caption.trim() || [base, tags].filter(Boolean).join("\n").slice(0, 2200);
+  let caption = input.caption.trim() || [base, tags].filter(Boolean).join("\n").slice(0, 2200);
+  // 16 Dec (Lucky): the clip's product goes with the post: TikTok basket, Shopee product tag, Shopee link elsewhere.
+  const made = (await admin.from("product_link_clips").select("platform,external_id,title,script").eq("owner_id", owner).eq("final_clip_id", input.clipId)
+    .order("created_at", { ascending: false }).limit(1).maybeSingle()).data as { platform: string; external_id: string | null; title: string; script: { caption?: string; shortName?: string; shopee?: { itemId: string; title: string; link: string } } } | null;
+  let product: PhoneJobProduct | null = null;
+  if (made) {
+    const { shopeeQuery, shopeeSocialText } = await import("@/features/product-links/shopee-match");
+    const shopee = made.script.shopee;
+    product = { ...(made.platform === "TIKTOK" && made.external_id ? { tiktokId: made.external_id } : {}), title: made.title.slice(0, 200), query: shopeeQuery(made.title),
+      ...(shopee ? { shopeeItemId: shopee.itemId, shopeeTitle: shopee.title.slice(0, 200), shopeeLink: shopee.link } : {}) };
+    if (shopee && ["facebook", "instagram", "youtube"].includes(platform)) caption = shopeeSocialText(made.script.caption ?? caption, shopee).caption.slice(0, 2200);
+  }
   const waiting = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]);
   if (waiting.error) throw new Error("phone_jobs_unavailable");
   if ((waiting.count ?? 0) >= MAX_QUEUED_PHONE_JOBS) throw new Error("PHONE_QUEUE_FULL");
-  check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: input.clipId, platform, account, caption, live }),
+  check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: input.clipId, platform, account, caption, live, product }),
     "phone_job_not_saved");
 }
 
@@ -129,6 +140,13 @@ export async function phoneJobClipUrl(admin: SupabaseClient, owner: string, jobI
   const job = check(await admin.from("phone_post_jobs").select("clip_id").eq("owner_id", owner).eq("id", jobId).maybeSingle(), "phone_jobs_unavailable") as { clip_id: string } | null;
   if (!job) throw new Error("PHONE_JOB_NOT_FOUND");
   return { url: await clipSignedUrl(admin, owner, job.clip_id, true) };
+}
+
+/** 16 Dec: one screen the phone saw (labels + a trimmed layout); only the newest 60 are kept. */
+export async function savePhoneDump(admin: SupabaseClient, owner: string, dump: { name: string; words: string; xml: string }) {
+  check(await admin.from("phone_dumps").insert({ owner_id: owner, ...dump }), "phone_dump_not_saved");
+  const old = (await admin.from("phone_dumps").select("id").eq("owner_id", owner).order("created_at", { ascending: false }).range(60, 200)).data as { id: number }[] | null;
+  if (old?.length) await admin.from("phone_dumps").delete().in("id", old.map(row => row.id));
 }
 
 const statusPath = (owner: string) => `owner/${owner}/phone-status.json`;
