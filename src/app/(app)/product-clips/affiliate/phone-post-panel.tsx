@@ -28,7 +28,7 @@ export async function PhonePostPanel({ client, owner, ready }: { client: Supabas
       : <p className="aff-muted">เสียบอยู่: {plugged.map(phone => phone.label || phone.model || phone.serial).join(" · ")}</p>}
     <form action={setPhoneLiveAction} className={live ? "aff-scheduled" : "aff-later"}>
       <input type="hidden" name="back" value={BACK} /><input type="hidden" name="live" value={live ? "0" : "1"} />
-      <span>{live ? "🔴 โหมดโพสต์จริง: มือถือกดโพสต์จริง (บัญชีละไม่เกิน 2 คลิป/วัน เว้น 4 ชม. ไม่โพสต์ 00:00–08:00)" : "โหมดซ้อม: มือถือกรอกโพสต์ถึงปุ่มโพสต์แล้วถอยออก ยังไม่โพสต์จริง"}</span>
+      <span>{live ? "🔴 โหมดโพสต์จริง: มือถือกดโพสต์จริง (TikTok บัญชีละไม่เกิน 2 คลิป/วัน เว้น 4 ชม. ไม่โพสต์ 00:00–08:00 · FB, YouTube ไม่จำกัด)" : "โหมดซ้อม: มือถือกรอกโพสต์ถึงปุ่มโพสต์แล้วถอยออก ยังไม่โพสต์จริง"}</span>
       <button className={live ? "aff-link" : "aff-btn primary"} type="submit">{live ? "กลับเป็นโหมดซ้อม" : "เปิดโพสต์จริงผ่านมือถือ"}</button>
     </form>
     {plugged.length > 0 && targets.length === 0 && <p className="aff-warn">ยังไม่ได้ใส่ชื่อบัญชีในมือถือ <Link href="/phones">ตั้งค่ามือถือ →</Link></p>}

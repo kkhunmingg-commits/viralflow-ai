@@ -291,7 +291,10 @@ def ledger() -> list[dict]:
 
 
 def next_allowed(platform: str = "", account: str = "") -> tuple[bool, str]:
-    """Pacing is per platform account (each account has its own 2/day and 4 h gap)."""
+    """Pacing is per platform account (each account has its own 2/day and 4 h gap). TikTok only: 16 Dec, Lucky lifted
+    the limits on Facebook, YouTube and Shopee (only a link is posted there)."""
+    if platform and platform != "tiktok":
+        return True, "โพสต์ได้"
     c = cfg()
     now = datetime.now()
     posts = [datetime.fromisoformat(p["at"]) for p in ledger() if p.get("live")
