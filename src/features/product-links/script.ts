@@ -62,7 +62,10 @@ export interface ProductClipScript {
   presenterIndex?: number | null;
   /** 10 Dec: the same product found in Shopee Affiliate with a commission (TikTok Shop clips): its link goes on Facebook / Instagram / YouTube. */
   shopee?: ShopeeMatch;
+  /** 16 Dec (Lucky): an approved clip set to post later, by itself; on the computer (TikTok + ticked socials) or the phone. */
+  schedule?: PostSchedule;
 }
+export interface PostSchedule { at: string; device: "PC" | "PHONE"; socials: string[]; phoneTargets: string[] }
 export interface ScriptInput {
   platform: ProductPlatform; link: string; title: string; facts: string[]; imageCount: number; lengthSeconds: ClipLength;
   /** Seconds per take of the clip maker (8 = Google Flow, 10 = Meta AI); default 8. */

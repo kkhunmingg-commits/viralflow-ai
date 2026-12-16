@@ -3,7 +3,7 @@ import { PLATFORM_LABEL } from "@/features/product-links/link";
 import { SOCIAL_LABEL, SOCIAL_PLATFORMS } from "@/features/social-publish/config";
 import { postErrorLabel } from "@/features/social-publish/publishers";
 import { ClipPhoneActions } from "../../post/clip-phone-actions";
-import { deleteProductClipAction, markProductClipPostedAction, postTikTokAction, remakeProductClipAction, reviewProductClipAction } from "../actions";
+import { deleteProductClipAction, markProductClipPostedAction, postTikTokAction, remakeProductClipAction, reviewProductClipAction, scheduleClipsAction, unscheduleClipAction } from "../actions";
 import { bangkokTime, STATUS_TH } from "../clip-cards";
 import { shopeeQuery } from "@/features/product-links/shopee-match";
 import { ShopeeMatchBox } from "./shopee-match-box";
@@ -76,6 +76,10 @@ export function AffiliateClipCard({ job, ready, price, phone }: { job: ProductCl
         </div>
       </form>}
 
+      {job.status === "APPROVED" && job.script.schedule && <form action={unscheduleClipAction} className="aff-scheduled">
+        <input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
+        <span>⏰ ตั้งเวลาโพสต์เอง {bangkokTime(job.script.schedule.at)} น. · {job.script.schedule.device === "PHONE" ? "ผ่านมือถือ" : "ผ่านคอม (TikTok" + (job.script.schedule.socials.length ? " + " + job.script.schedule.socials.map(s => SOCIAL_LABEL[s as keyof typeof SOCIAL_LABEL] ?? s).join(" · ") : "") + ")"}</span>
+        <button className="aff-link danger" type="submit">ยกเลิกเวลา</button></form>}
       {job.status === "APPROVED" && <div className="aff-actions">
         <p className="aff-hint">เปิดหน้านี้ในมือถือ กด “แชร์” แล้วเลือกแอป TikTok (แคปชันคัดลอกให้แล้ว) จากนั้นปักตะกร้าสินค้าตัวเดียวกัน · Shopee Video: บันทึกวิดีโอแล้วอัปในแอป Shopee</p>
         {cloud && job.final_clip_id && <ClipPhoneActions clipId={job.final_clip_id} caption={job.script.caption} />}
@@ -86,11 +90,13 @@ export function AffiliateClipCard({ job, ready, price, phone }: { job: ProductCl
           {phone.length ? <fieldset className="aff-targets"><legend>โพสต์ผ่านมือถือไปที่</legend>{phone.map(t => <label key={t.value} className="aff-toggle">
             <input type="checkbox" name="target" value={t.value} defaultChecked={t.value.startsWith("tiktok:")} /><span>{t.label}</span></label>)}</fieldset>
             : <p className="aff-warn">ยังไม่มีมือถือเชื่อมต่อ หรือยังไม่ได้ใส่ชื่อบัญชีในมือถือ</p>}
-          <button className="aff-btn primary" type="submit" disabled={!phone.length}>📱 โพสต์ผ่านมือถือ (ซ้อม)</button></form>}
+          <button className="aff-btn primary" type="submit" disabled={!phone.length}>📱 โพสต์ผ่านมือถือ (ซ้อม)</button>
+          {!job.script.schedule && <LaterFields jobId={job.id} device="PHONE" disabled={!phone.length} />}</form>}
         {!phone && tiktok && cloud && job.external_id && <form action={postTikTokAction} className="aff-postall"><input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
           {<fieldset className="aff-targets"><legend>{job.script.shopee ? "โพสต์ต่อด้วยลิงก์ค่าคอม Shopee ไปที่" : "โพสต์ต่อไปที่ (ยังไม่มีลิงก์ Shopee: โพสต์คลิปกับแคปชัน)"}</legend>{SOCIAL_PLATFORMS.map(p => <label key={p} className="aff-toggle">
             <input type="checkbox" name="target" value={p} defaultChecked /><span>{SOCIAL_LABEL[p]}{ready.includes(p) ? "" : " · Chrome"}</span></label>)}</fieldset>}
-          <button className="aff-btn primary" type="submit">▶ โพสต์ TikTok + ปักตะกร้าออโต้ · และทุกแพลตฟอร์มที่ติ๊ก</button></form>}
+          <button className="aff-btn primary" type="submit">▶ โพสต์เลย: TikTok + ปักตะกร้าออโต้ · และทุกแพลตฟอร์มที่ติ๊ก</button>
+          {!job.script.schedule && <LaterFields jobId={job.id} device="PC" />}</form>}
         <div className="aff-buttons">
           <form action={markProductClipPostedAction}><input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
             <button className="aff-btn primary" type="submit">✓ โพสต์แล้ว</button></form>
@@ -117,4 +123,39 @@ function Remake({ job }: { job: ProductClipView }) {
 function Delete({ job }: { job: ProductClipView }) {
   return <form action={deleteProductClipAction}><input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
     <button className="aff-btn ghost danger" type="submit">ลบ</button></form>;
+}
+
+/** 16 Dec (Lucky): one clip, posted by itself in N hours (the same ticked places as "โพสต์เลย"). */
+function LaterFields({ jobId, device, disabled }: { jobId: string; device: "PC" | "PHONE"; disabled?: boolean }) {
+  return <span className="aff-later">
+    <input type="hidden" name="id" value={jobId} /><input type="hidden" name="device" value={device} /><input type="hidden" name="gapHours" value="1" />
+    <label>หรือโพสต์เองในอีก <input name="startHours" type="number" inputMode="decimal" min={0} max={336} step={0.5} defaultValue={2} aria-label="อีกกี่ชั่วโมง" /> ชั่วโมง</label>
+    <button className="aff-btn ghost" type="submit" formAction={scheduleClipsAction} disabled={disabled}>⏰ ตั้งเวลา</button>
+  </span>;
+}
+
+/**
+ * 16 Dec (Lucky): schedule several passed clips at once: the first in N hours, then one every M hours, so the
+ * channel is not flooded. Computer: TikTok with the basket + ticked platforms; phone mode: the ticked phone accounts.
+ */
+export function BatchSchedule({ jobs, phone }: { jobs: ProductClipView[]; phone?: PhoneTargetOption[] }) {
+  const open = jobs.filter(job => job.status === "APPROVED" && !job.script.schedule && job.final_clip_id && (phone || (job.platform === "TIKTOK" && job.external_id && job.final?.cloud !== false)));
+  if (open.length < 2) return null;
+  return <details className="aff-batch">
+    <summary>⏰ ตั้งเวลารวมหลายคลิป ({open.length} คลิปที่ผ่านแล้ว ยังไม่ได้ตั้งเวลา)</summary>
+    <form action={scheduleClipsAction} className="aff-actions">
+      <input type="hidden" name="back" value={BACK} /><input type="hidden" name="device" value={phone ? "PHONE" : "PC"} />
+      <fieldset className="aff-targets"><legend>คลิปที่จะตั้งเวลา (เรียงตามนี้)</legend>{open.map(job => <label key={job.id} className="aff-toggle">
+        <input type="checkbox" name="id" value={job.id} defaultChecked /><span>{job.script.shortName ?? job.title}</span></label>)}</fieldset>
+      {phone ? <fieldset className="aff-targets"><legend>โพสต์ผ่านมือถือไปที่</legend>{phone.map(t => <label key={t.value} className="aff-toggle">
+          <input type="checkbox" name="phoneTarget" value={t.value} defaultChecked={t.value.startsWith("tiktok:")} /><span>{t.label}</span></label>)}</fieldset>
+        : <fieldset className="aff-targets"><legend>TikTok + ปักตะกร้า และโพสต์ต่อไปที่</legend>{SOCIAL_PLATFORMS.map(p => <label key={p} className="aff-toggle">
+          <input type="checkbox" name="target" value={p} defaultChecked /><span>{SOCIAL_LABEL[p]}</span></label>)}</fieldset>}
+      <p className="aff-later">
+        <label>คลิปแรกในอีก <input name="startHours" type="number" inputMode="decimal" min={0} max={336} step={0.5} defaultValue={1} aria-label="คลิปแรกในอีกกี่ชั่วโมง" /> ชั่วโมง</label>
+        <label>แล้วเว้นคลิปละ <input name="gapHours" type="number" inputMode="decimal" min={0.25} max={72} step={0.25} defaultValue={3} aria-label="เว้นคลิปละกี่ชั่วโมง" /> ชั่วโมง</label>
+      </p>
+      <button className="aff-btn primary" type="submit">⏰ ตั้งเวลารวม</button>
+    </form>
+  </details>;
 }

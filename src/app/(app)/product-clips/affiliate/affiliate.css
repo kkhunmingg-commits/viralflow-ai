@@ -247,3 +247,9 @@
 .aff-phone-state.ok{color:#bbf7d0;background:rgba(34,197,94,.2)}
 .aff-device-option.on{border-color:#8165ed;background:linear-gradient(110deg,rgba(129,101,237,.22),rgba(86,125,231,.18))}
 @media (max-width:640px){.aff-device-options{grid-template-columns:1fr}}
+
+.aff-later{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:8px;font-size:.86rem;color:var(--aff-muted)}
+.aff-later input{width:72px;margin:0 4px;padding:5px 8px;border-radius:8px;border:1px solid #36425b;background:#0f1520;color:#fff;font:inherit}
+.aff-scheduled{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0;padding:8px 12px;border-radius:12px;background:rgba(129,101,237,.16);color:#ddd6fe;font-size:.88rem}
+.aff-batch{margin:0 0 14px;padding:10px 14px;border:1px solid #36425b;border-radius:14px;background:#0f1520}
+.aff-batch summary{cursor:pointer;font-weight:600;color:#fff}

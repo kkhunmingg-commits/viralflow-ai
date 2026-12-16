@@ -12,7 +12,7 @@ import type { ProductCapture } from "./capture";
 import { detailsFromBrowser, LOOKUP_MAX_ATTEMPTS, lookupErrorLabel, type LookupResult, type LookupState } from "./browser-lookup";
 import { factCandidates } from "./source";
 import { accountPresenter } from "./presenter-choice";
-import { productCaption, writeProductClip, type ClipLength, type ProductClipScript, type ShotSeconds } from "./script";
+import { productCaption, writeProductClip, type ClipLength, type PostSchedule, type ProductClipScript, type ShotSeconds } from "./script";
 import { shopeeSocialText, type ShopeeMatch } from "./shopee-match";
 import { buildProductSubtitles } from "./subtitles";
 
@@ -305,6 +305,7 @@ async function save(admin: SupabaseClient, owner: string, id: string, patch: Rec
 }
 
 export async function tickProductClips(admin: SupabaseClient, owner: string, now = new Date()) {
+  await runDueSchedules(admin, owner, now).catch(error => console.error("[product-clips] schedules failed", error));
   const result = await admin.from("product_link_clips").select(COLUMNS).eq("owner_id", owner).in("status", ["PRODUCING", "ASSEMBLING", "PUBLISHING"]).limit(20);
   if (result.error) return { jobs: 0 }; // migration not applied yet
   const jobs = (result.data ?? []) as ProductClipJob[];
@@ -619,4 +620,56 @@ export async function cancelStaleProductQueue(admin: SupabaseClient, owner: stri
   await admin.from("product_link_clips").update({ status: "FAILED", error: "ยกเลิกอัตโนมัติ: คิวค้างข้ามวัน (สั่งทำใหม่ได้)", updated_at: now.toISOString() })
     .eq("owner_id", owner).eq("status", "PRODUCING").in("id", old.map(job => job.id));
   return old.length;
+}
+
+/**
+ * 16 Dec (Lucky): clips made with Play wait in the library; after "ผ่าน" each one is posted now, or later by itself:
+ * one clip in N hours, or several at once, the first in N hours and the rest spaced M hours apart so posts are not
+ * too close together. The time is kept on the clip; the worker's regular one-minute check posts it when it is due.
+ */
+export const SCHEDULE_MAX_HOURS = 24 * 14;
+export interface ScheduleChoice { device: "PC" | "PHONE"; socials: SocialPlatform[]; phoneTargets: string[] }
+export function scheduleTimes(count: number, startHours: number, gapHours: number, now = new Date()) {
+  if (!(startHours >= 0 && startHours <= SCHEDULE_MAX_HOURS) || !(gapHours >= 0.25 && gapHours <= 72)) throw new Error("SCHEDULE_HOURS_INVALID");
+  return Array.from({ length: count }, (_, i) => new Date(now.getTime() + (startHours + i * gapHours) * 3_600_000));
+}
+export async function scheduleProductClips(admin: SupabaseClient, owner: string, ids: string[], startHours: number, gapHours: number, choice: ScheduleChoice, now = new Date()) {
+  const unique = [...new Set(ids)].slice(0, 50);
+  if (!unique.length) throw new Error("NOTHING_TO_SCHEDULE");
+  const times = scheduleTimes(unique.length, startHours, gapHours, now);
+  for (const [i, id] of unique.entries()) {
+    const job = await loadJob(admin, owner, id);
+    if (job.status !== "APPROVED") throw new Error("NOT_APPROVED");
+    const schedule: PostSchedule = { at: times[i].toISOString(), device: choice.device, socials: [...new Set(choice.socials)], phoneTargets: [...new Set(choice.phoneTargets)].slice(0, 8) };
+    await save(admin, owner, id, { script: { ...job.script, schedule }, updated_at: new Date(now.getTime() - LOCK_MS).toISOString() });
+  }
+  return times;
+}
+export async function unscheduleProductClip(admin: SupabaseClient, owner: string, id: string) {
+  const job = await loadJob(admin, owner, id);
+  const { schedule: _old, ...rest } = job.script;
+  void _old;
+  await save(admin, owner, id, { script: rest });
+}
+async function runDueSchedules(admin: SupabaseClient, owner: string, now: Date) {
+  const due = (await admin.from("product_link_clips").select("id").eq("owner_id", owner).eq("status", "APPROVED")
+    .lte("script->schedule->>at", now.toISOString()).limit(5)).data as Array<{ id: string }> | null;
+  for (const { id } of due ?? []) {
+    const job = await loadJob(admin, owner, id);
+    const schedule = job.script.schedule;
+    if (!schedule || Date.parse(schedule.at) > now.getTime() || !(await lock(admin, owner, job, now))) continue;
+    const { schedule: _done, ...rest } = job.script;
+    void _done;
+    await save(admin, owner, id, { script: rest });
+    try {
+      if (schedule.device === "PHONE") {
+        const phone = await import("@/features/phone-usb/service");
+        for (const target of schedule.phoneTargets) await phone.queuePhoneJob(admin, owner, { clipId: job.final_clip_id ?? "", target, caption: job.script.caption ?? "" }).catch(() => {});
+      } else {
+        await postProductClipToTikTok(admin, owner, id, schedule.socials.filter((t): t is SocialPlatform => (SOCIAL_PLATFORMS as string[]).includes(t)), now);
+      }
+    } catch (error) {
+      await save(admin, owner, id, { error: `โพสต์ตามเวลาไม่สำเร็จ (${error instanceof Error ? error.message : "ERROR"}) กดโพสต์เองได้`.slice(0, 480) });
+    }
+  }
 }

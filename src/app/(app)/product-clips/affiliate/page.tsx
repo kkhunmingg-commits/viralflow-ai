@@ -14,7 +14,7 @@ import { socialReadiness } from "@/features/social-publish/config";
 import { discountPct } from "@/features/tiktok-shop/best-picks";
 import { fmtCount } from "@/features/tiktok-shop/items";
 import { bangkokTime, STATUS_TH } from "../clip-cards";
-import { AffiliateClipCard, type PhoneTargetOption } from "./clip-card";
+import { AffiliateClipCard, BatchSchedule, type PhoneTargetOption } from "./clip-card";
 import { deleteProductClipAction } from "../actions";
 import { StartButton } from "./start-button";
 import { AccountPresenterFields } from "./account-presenter";
@@ -194,6 +194,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
         <li><b>2 · Shopee Video</b><span>บันทึกวิดีโอแล้วอัปในแอป Shopee พร้อมเพิ่มสินค้า</span></li>
         <li><b>3 · Reels · YouTube</b><span>โพสต์ออโต้ผ่าน Chrome พร้อมลิงก์สินค้า</span></li>
       </ol>}
+      <BatchSchedule jobs={ready} phone={phoneOptions} />
       {ready.length ? <div className="aff-clip-list">{ready.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} phone={phoneOptions} price={job.external_id ? priceOf.get(job.external_id) ?? null : null} />)}</div>
         : <Empty icon="🚀" text="คลิปที่กดผ่านแล้วจะมาอยู่ตรงนี้ เปิดหน้านี้ในมือถือเพื่อแชร์ไปแอปได้เลย" />}
     </section>
