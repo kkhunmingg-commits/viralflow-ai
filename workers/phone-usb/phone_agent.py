@@ -892,10 +892,16 @@ def shopee_copy_link(d) -> str:
         b = prices[0].info["bounds"]
         d.click((b["left"] + b["right"]) // 2, max(int(h * 0.2), b["top"] - 250)); time.sleep(random.uniform(6, 8))
         snap(d, "sl-2-product", picture=True)
+        if d(className="android.widget.SeekBar").exists:
+            # 16 Dec (seen): the first result is often a Shopee video; its product strip opens the product page
+            d.click(int(w * 0.45), int(h * 0.80)); time.sleep(random.uniform(6, 8))
+            snap(d, "sl-2b-product", picture=True)
         if not tap_exact(d, ["แชร์", "Share"], timeout=4):
             for sel in (d(descriptionContains="แชร์"), d(descriptionContains="share"), d(resourceIdMatches=".*share.*")):
                 if sel.exists:
                     sel[0].click(); break
+            else:
+                d.click(int(w * 0.86), int(h * 0.085))  # share arrow, top right of the product page
         time.sleep(3); snap(d, "sl-3-share", picture=True)
         if tap_any(d, ["คัดลอกลิงก์", "Copy link", "คัดลอก"], timeout=6):
             time.sleep(2)
