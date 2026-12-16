@@ -956,7 +956,7 @@ def cmd_ig_post(args: list[str]) -> None:
     if share is None:
         fail("share-btn", "หาปุ่มแชร์ไม่เจอ")
     if not live:
-        if (share.info.get("text") or "") in ("ถัดไป", "Next"):  # not the publish button yet: look at the next screen too
+        if (share.info.get("text") or share.info.get("contentDescription") or "") in ("ถัดไป", "Next"):  # not the publish button yet: look at the next screen too
             human_pause(); share.click(); time.sleep(random.uniform(5, 7)); snap(d, "ig-7-dry-next")
             if d(text="แชร์").exists or d(description="แชร์").exists or d(text="Share").exists:
                 log("IG DRY RUN: final Share button seen")
