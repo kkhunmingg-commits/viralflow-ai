@@ -876,6 +876,14 @@ def fb_add_link(d, fail) -> None:
     if name and boxes.count > 1:
         boxes[1].click(); human_pause(); d.send_keys(name, clear=True); human_pause()
     snap(d, "fb-link-3")
+    if d(descriptionContains="ข้อผิดพลาด").exists or d(textContains="โดเมนที่ได้รับการอนุมัติ").exists:
+        # Facebook takes only links of its approved affiliate domains: leave the link out rather than lose the post
+        log(f"FB: link refused by Facebook ({link}), posting without it")
+        for _ in range(3):
+            if d(text="แชร์เลย").exists or d(description="แชร์เลย").exists:
+                break
+            d.press("back"); time.sleep(2)
+        return
     for _ in range(2):  # "บันทึก" on the link form, then on the product-link list
         if not tap_exact(d, ["บันทึก", "Save", "เสร็จ", "Done"], timeout=5):
             break
