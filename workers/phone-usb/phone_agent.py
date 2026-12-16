@@ -202,7 +202,10 @@ def tap_any(d, texts: list[str], timeout: float = 10, desc: bool = True) -> bool
             for sel in ([d(text=t), d(textContains=t)] + ([d(description=t), d(descriptionContains=t)] if desc else [])):
                 if sel.exists:
                     human_pause()
-                    sel.click()
+                    try:
+                        sel.click()
+                    except Exception:  # 16 Dec: a pop-up that closed between seeing and tapping it
+                        continue
                     log(f"tap '{t}'")
                     return True
         time.sleep(0.8)
@@ -255,6 +258,22 @@ def caption_matches(d, caption: str) -> bool:
         return True  # cannot read it on this screen: do not block the run on that
     norm = lambda t: "".join(t.split())
     return norm(caption) in norm(got)
+
+
+def screen_words(d, limit: int = 150) -> str:
+    """16 Dec: the labels on screen, for a failure note the web can show (the screenshot stays on the PC)."""
+    import re
+    try:
+        xml = d.dump_hierarchy()
+    except Exception:
+        return ""
+    words: list[str] = []
+    for m in re.finditer(r'(?:text|content-desc)="([^"]{1,40})"', xml):
+        w = m.group(1).strip()
+        if w and w not in words:
+            words.append(w)
+    out = ", ".join(words)
+    return f" · บนจอเห็น: {out[:limit]}" if out else ""
 
 
 def dump(d, name: str) -> Path:
@@ -339,7 +358,7 @@ def cmd_meta_clip(args: list[str]) -> None:
     w, h = d.window_size()
 
     def fail(name, msg):
-        dump(d, f"meta-{name}"); d.press("home"); sys.exit(f"{msg} (ภาพหน้าจออยู่ใน out\\dumps)")
+        words = screen_words(d); dump(d, f"meta-{name}"); d.press("home"); sys.exit(f"{msg}{words}")
 
     started = int(time.time()) - 5
     d.screen_on(); d.unlock()
@@ -431,7 +450,7 @@ def cmd_tiktok_post(args: list[str]) -> None:
     if not pkg:
         sys.exit("ไม่พบแอป TikTok บนมือถือ")
     # push the clip into the phone gallery
-    remote = f"/sdcard/DCIM/ViralFlow/{video.name}"
+    remote = f"/sdcard/DCIM/ViralFlow/{gallery_name(video)}"
     adb("shell", "mkdir -p /sdcard/DCIM/ViralFlow")
     adb("push", str(video), remote, check=True)
     adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", f"file://{remote}")
@@ -446,8 +465,8 @@ def cmd_tiktok_post(args: list[str]) -> None:
         d.swipe(w * 0.5, h * 0.75, w * 0.5, h * 0.25, duration=random.uniform(0.2, 0.45))
         time.sleep(random.uniform(3, 9))
     def fail(name: str, msg: str):
-        dump(d, f"tiktok-{name}"); d.press("home")
-        sys.exit(f"{msg} (ภาพหน้าจออยู่ใน out\\dumps)")
+        words = screen_words(d); dump(d, f"tiktok-{name}"); d.press("home")
+        sys.exit(f"{msg}{words}")
 
     # 1. "สร้าง" (+) in the bottom bar (calibrated on OPPO CPH1969, TikTok Thai UI, 2026-12-14)
     plus = d(description="สร้าง")
@@ -513,8 +532,14 @@ def cmd_tiktok_post(args: list[str]) -> None:
     log(f"POSTED to TikTok: {video.name}")
 
 
+def gallery_name(video: Path) -> str:
+    """16 Dec: a plain name in the gallery (Thai, spaces and "·" in the file name kept YouTube from finding the tile)."""
+    import hashlib
+    return f"vf_{hashlib.sha1(video.name.encode('utf-8')).hexdigest()[:12]}.mp4"
+
+
 def push_to_gallery(video: Path) -> str:
-    remote = f"/sdcard/DCIM/ViralFlow/{video.name}"
+    remote = f"/sdcard/DCIM/ViralFlow/{gallery_name(video)}"
     adb("shell", "mkdir -p /sdcard/DCIM/ViralFlow")
     adb("push", str(video), remote, check=True)
     adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", f"file://{remote}")
@@ -553,7 +578,7 @@ def cmd_fb_post(args: list[str]) -> None:
     w, h = d.window_size()
 
     def fail(name, msg):
-        dump(d, f"fb-{name}"); back_out(d); sys.exit(f"{msg} (ภาพหน้าจออยู่ใน out\\dumps)")
+        words = screen_words(d); dump(d, f"fb-{name}"); back_out(d); sys.exit(f"{msg}{words}")
 
     for _ in range(random.randint(1, 2)):  # scroll the feed a bit first
         d.swipe(w * 0.5, h * 0.7, w * 0.5, h * 0.35, duration=random.uniform(0.25, 0.5)); time.sleep(random.uniform(3, 7))
@@ -582,9 +607,19 @@ def cmd_fb_post(args: list[str]) -> None:
     if not tap_any(d, ["ถัดไป"], timeout=10):
         fail("next", "หาปุ่มถัดไปไม่เจอ")
     human_pause("long")
-    post = d(description="โพสต์", className="android.widget.Button")
+    post = None
+    end = time.time() + 12
+    while post is None and time.time() < end:  # 16 Dec: "โพสต์" or "แชร์", as a description or as text
+        for sel in (d(description="โพสต์", className="android.widget.Button"), d(text="โพสต์", className="android.widget.Button"), d(description="โพสต์"),
+                    d(text="โพสต์"), d(text="แชร์", className="android.widget.Button"), d(description="แชร์", className="android.widget.Button"),
+                    d(text="แชร์ตอนนี้"), d(text="Post"), d(text="Share"), d(description="Share now")):
+            if sel.exists:
+                post = sel
+                break
+        else:
+            time.sleep(1)
     dump(d, "fb-before-post")
-    if not post.wait(timeout=10):
+    if post is None:
         fail("post-btn", "หาปุ่มโพสต์ไม่เจอ")
     if not live:
         back_out(d)
@@ -617,7 +652,7 @@ def cmd_shopee_post(args: list[str]) -> None:
     w, h = d.window_size()
 
     def fail(name, msg):
-        dump(d, f"shopee-{name}"); back_out(d); sys.exit(f"{msg} (ภาพหน้าจออยู่ใน out\\dumps)")
+        words = screen_words(d); dump(d, f"shopee-{name}"); back_out(d); sys.exit(f"{msg}{words}")
 
     if not tap_any(d, ["Live & Video"], timeout=10, desc=False):
         fail("tab", "หาแท็บ Live & Video ไม่เจอ")
@@ -705,7 +740,7 @@ def cmd_yt_post(args: list[str]) -> None:
     w, h = d.window_size()
 
     def fail(name, msg):
-        dump(d, f"yt-{name}"); back_out(d, discard=("ทิ้ง", "ทิ้งฉบับร่าง", "ยกเลิกการอัปโหลด", "Discard")); sys.exit(f"{msg} (ภาพหน้าจออยู่ใน out\\dumps)")
+        words = screen_words(d); dump(d, f"yt-{name}"); back_out(d, discard=("ทิ้ง", "ทิ้งฉบับร่าง", "ยกเลิกการอัปโหลด", "Discard")); sys.exit(f"{msg}{words}")
 
     for _ in range(random.randint(1, 2)):  # look at the feed a moment first
         d.swipe(w * 0.5, h * 0.7, w * 0.5, h * 0.35, duration=random.uniform(0.25, 0.5)); time.sleep(random.uniform(3, 6))
@@ -720,8 +755,10 @@ def cmd_yt_post(args: list[str]) -> None:
     if d(textContains="สร้างช่อง").exists:
         fail("channel", "บัญชี YouTube นี้ยังไม่มีช่อง")
     human_pause("long")
-    tile = d(description=video.name)
+    tile = d(description=gallery_name(video))
     if not tile.wait(timeout=10):
+        tile = d(descriptionContains=gallery_name(video)[:15])
+    if not tile.exists:
         fail("gallery", f"ไม่เจอวิดีโอ {video.name} ในแกลเลอรี")
     tile.click(); human_pause()
     if not tap_any(d, ["ถัดไป", "Next"], timeout=10):
