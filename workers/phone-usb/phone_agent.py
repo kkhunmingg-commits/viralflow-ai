@@ -811,6 +811,7 @@ def cmd_fb_post(args: list[str]) -> None:
         fail("next", "หาปุ่มถัดไปไม่เจอ")
     human_pause("long")
     snap(d, "fb-4-after-next")
+    fb_add_link(d, fail)
     post = None
     end = time.time() + 12
     while post is None and time.time() < end:  # 16 Dec: "โพสต์" or "แชร์", as a description or as text
@@ -832,6 +833,59 @@ def cmd_fb_post(args: list[str]) -> None:
     human_pause(); post.click(); time.sleep(random.uniform(10, 20))
     record_post("facebook", account, video)
     log(f"POSTED to Facebook: {video.name}")
+
+
+def shopee_link_for_job(d) -> str:
+    """16 Dec (Lucky): the Shopee commission link for this clip: the one the web matched, else a Shopee link
+    copied on the phone."""
+    link = (job_product().get("shopeeLink") or "").strip()
+    if link:
+        return link
+    try:
+        clip = (d.clipboard or "").strip()
+    except Exception:
+        clip = ""
+    import re
+    m = re.search(r"https?://(?:s\.shopee\.co\.th|shp\.ee|shope\.ee|shopee\.co\.th)/\S+", clip)
+    return m.group(0) if m else ""
+
+
+def fb_add_link(d, fail) -> None:
+    """16 Dec (Lucky's screens): Reels > เพิ่มสินค้า > สร้างลิงก์ที่กำหนดเอง > URL (+ name) > บันทึก."""
+    link = shopee_link_for_job(d)
+    if not link:
+        log("FB: no Shopee link for this clip, posting without a product link")
+        return
+    w, h = d.window_size()
+    found = False
+    for _ in range(4):
+        if tap_exact(d, ["เพิ่มสินค้า", "Add products", "Add product"], timeout=3):
+            found = True; break
+        d.swipe(w * 0.5, h * 0.75, w * 0.5, h * 0.4, duration=0.3); time.sleep(1)
+    if not found:
+        fail("fb-prod", "หาปุ่มเพิ่มสินค้าในหน้า Reels ไม่เจอ")
+    time.sleep(random.uniform(3, 5)); snap(d, "fb-link-1")
+    if not tap_exact(d, ["สร้างลิงก์ที่กำหนดเอง", "Create custom link"], timeout=8):
+        fail("fb-custom", "หาเมนูสร้างลิงก์ที่กำหนดเองไม่เจอ")
+    time.sleep(random.uniform(2, 4)); snap(d, "fb-link-2")
+    boxes = d(className="android.widget.EditText")
+    if not boxes.wait(timeout=8):
+        fail("fb-url", "หาช่อง URL ไม่เจอ")
+    boxes[0].click(); human_pause(); d.send_keys(link, clear=True); human_pause()
+    name = (job_product().get("shopeeTitle") or job_product().get("title") or "")[:40].strip()
+    if name and boxes.count > 1:
+        boxes[1].click(); human_pause(); d.send_keys(name, clear=True); human_pause()
+    snap(d, "fb-link-3")
+    for _ in range(2):  # "บันทึก" on the link form, then on the product-link list
+        if not tap_exact(d, ["บันทึก", "Save", "เสร็จ", "Done"], timeout=5):
+            break
+        time.sleep(random.uniform(3, 4))
+        if d(text="แชร์เลย").exists or d(description="แชร์เลย").exists:
+            break
+    snap(d, "fb-link-4")
+    if not (d(text="แชร์เลย").exists or d(description="แชร์เลย").exists):
+        d.press("back"); time.sleep(2)
+    log("FB: Shopee link added to the Reel")
 
 
 def cmd_shopee_post(args: list[str]) -> None:
