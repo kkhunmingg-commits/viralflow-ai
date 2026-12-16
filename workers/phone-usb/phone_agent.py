@@ -960,7 +960,7 @@ def job_video(job: dict) -> Path:
 
 
 def cmd_web_run(_: list[str]) -> None:
-    """Queued phone jobs from the web, one at a time. Practice only: never passes --live until Lucky turns it on."""
+    """Queued phone jobs from the web, one at a time. A job posts for real only when the web marked it live (16 Dec, Lucky's switch)."""
     state = json.loads(WEB_STATE.read_text(encoding="utf-8")) if WEB_STATE.exists() else {}
     apply_web_accounts(state.get("devices", []))
     jobs = state.get("jobs", [])
@@ -988,17 +988,18 @@ def cmd_web_run(_: list[str]) -> None:
         # The library caption may already end with its tags, and the web adds them again: keep each line once.
         seen: set[str] = set()
         caption = "\n".join(l for l in caption.split("\n") if not l.strip() or not (l.strip() in seen or seen.add(l.strip())))
-        log(f"web job {job['id'][:8]}: {platform}:{account} on {serial} (practice)")
+        live = bool(job.get("live"))
+        log(f"web job {job['id'][:8]}: {platform}:{account} on {serial} ({'LIVE' if live else 'practice'})")
         try:
             r = subprocess.run([sys.executable, __file__, "--device", serial, "--account", account, PLATFORM_COMMANDS[platform],
-                            str(video), caption], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                            str(video), caption, *(["--live"] if live else [])], capture_output=True, text=True, encoding="utf-8", errors="replace",
                             timeout=15 * 60)
         except subprocess.TimeoutExpired:
             adb("-s", serial, "shell", "input", "keyevent", "KEYCODE_HOME")
             report("FAILED", "มือถือค้างเกิน 15 นาที (หน้าจอดับหรือแอปค้าง) ลองใหม่อีกครั้ง"); continue
         lines = [l for l in (r.stdout + "\n" + r.stderr).splitlines() if l.strip()]
         if r.returncode == 0:
-            report("DRY_RUN_OK", "ซ้อมถึงปุ่มโพสต์แล้วถอยออก (ยังไม่โพสต์จริง)")
+            report("POSTED", "โพสต์จริงแล้ว") if live else report("DRY_RUN_OK", "ซ้อมถึงปุ่มโพสต์แล้วถอยออก (ยังไม่โพสต์จริง)")
         else:
             report("FAILED", lines[-1] if lines else f"exit {r.returncode}")
         if i < len(jobs) - 1:

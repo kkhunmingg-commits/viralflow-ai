@@ -91,6 +91,8 @@ export async function removePhoneDevice(admin: SupabaseClient, owner: string, id
 
 /** Queues a practice run (live = false): the phone goes all the way to the Post button and backs out. */
 export async function queuePhoneJob(admin: SupabaseClient, owner: string, input: { clipId: string; target: string; caption: string }) {
+  // 16 Dec: real posting once the owner switched it on (Affiliate phone panel); practice runs until then.
+  const live = await import("@/features/flow-farm/meta-ai").then(m => m.clipEngine(admin, owner)).then(e => e.phoneLive, () => false);
   const [platform, ...rest] = input.target.split(":");
   const account = rest.join(":");
   const devices = await listPhones(admin, owner);
@@ -104,7 +106,7 @@ export async function queuePhoneJob(admin: SupabaseClient, owner: string, input:
   const waiting = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]);
   if (waiting.error) throw new Error("phone_jobs_unavailable");
   if ((waiting.count ?? 0) >= MAX_QUEUED_PHONE_JOBS) throw new Error("PHONE_QUEUE_FULL");
-  check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: input.clipId, platform, account, caption, live: false }),
+  check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: input.clipId, platform, account, caption, live }),
     "phone_job_not_saved");
 }
 

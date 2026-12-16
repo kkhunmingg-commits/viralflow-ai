@@ -3,7 +3,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ProductClipView } from "@/features/product-links/service";
 import { phoneJobStatusLabels, phonePlatformLabels } from "@/features/phone-usb/contracts";
 import { listPhoneJobs, listPhones, phoneTargets } from "@/features/phone-usb/service";
-import { cancelPhoneJobAction, queuePhoneJobAction } from "../../phones/actions";
+import { clipEngine } from "@/features/flow-farm/meta-ai";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { cancelPhoneJobAction, queuePhoneJobAction, setPhoneLiveAction } from "../../phones/actions";
 
 const BACK = "/product-clips/affiliate#aff-post";
 const when = (iso: string) => new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", dateStyle: "short", timeStyle: "short" }).format(new Date(iso));
@@ -13,7 +15,8 @@ const when = (iso: string) => new Intl.DateTimeFormat("th-TH", { timeZone: "Asia
  * phone plugged into the PC over USB; until one is, the send buttons stay off. Practice runs only for now.
  */
 export async function PhonePostPanel({ client, owner, ready }: { client: SupabaseClient; owner: string; ready: ProductClipView[] }) {
-  const [phones, jobs] = await Promise.all([listPhones(client, owner).catch(() => []), listPhoneJobs(client, owner, 10).catch(() => [])]);
+  const [phones, jobs, live] = await Promise.all([listPhones(client, owner).catch(() => []), listPhoneJobs(client, owner, 10).catch(() => []),
+    clipEngine(createAdminClient(), owner).then(e => e.phoneLive, () => false)]);
   const plugged = phones.filter(phone => phone.connected);
   const targets = phoneTargets(plugged);
   const clips = ready.filter(job => job.final_clip_id);
@@ -22,7 +25,12 @@ export async function PhonePostPanel({ client, owner, ready }: { client: Supabas
   return <div className="aff-phone">
     {plugged.length === 0
       ? <p className="aff-warn">ยังไม่มีมือถือเสียบอยู่ เสียบมือถือ Android เข้าคอมที่เปิดโปรแกรม ClipMaker ด้วยสาย USB (เปิด USB debugging แล้วกด “อนุญาต” บนมือถือ) ระบบจะเห็นมือถือภายในประมาณ 10 นาที</p>
-      : <p className="aff-muted">เสียบอยู่: {plugged.map(phone => phone.label || phone.model || phone.serial).join(" · ")} · โหมดซ้อม: มือถือกรอกโพสต์ถึงปุ่มโพสต์แล้วถอยออก ยังไม่โพสต์จริง</p>}
+      : <p className="aff-muted">เสียบอยู่: {plugged.map(phone => phone.label || phone.model || phone.serial).join(" · ")}</p>}
+    <form action={setPhoneLiveAction} className={live ? "aff-scheduled" : "aff-later"}>
+      <input type="hidden" name="back" value={BACK} /><input type="hidden" name="live" value={live ? "0" : "1"} />
+      <span>{live ? "🔴 โหมดโพสต์จริง: มือถือกดโพสต์จริง (บัญชีละไม่เกิน 2 คลิป/วัน เว้น 4 ชม. ไม่โพสต์ 00:00–08:00)" : "โหมดซ้อม: มือถือกรอกโพสต์ถึงปุ่มโพสต์แล้วถอยออก ยังไม่โพสต์จริง"}</span>
+      <button className={live ? "aff-link" : "aff-btn primary"} type="submit">{live ? "กลับเป็นโหมดซ้อม" : "เปิดโพสต์จริงผ่านมือถือ"}</button>
+    </form>
     {plugged.length > 0 && targets.length === 0 && <p className="aff-warn">ยังไม่ได้ใส่ชื่อบัญชีในมือถือ <Link href="/phones">ตั้งค่ามือถือ →</Link></p>}
 
     {plugged.length > 0 && targets.length > 0 && (clips.length
@@ -33,7 +41,7 @@ export async function PhonePostPanel({ client, owner, ready }: { client: Supabas
             <input type="hidden" name="caption" value={job.script.caption ?? ""} />
             <input type="hidden" name="back" value={BACK} />
             <select name="target" aria-label="โพสต์ด้วยบัญชี">{targets.map(t => <option key={t.value} value={t.value}>{phonePlatformLabels[t.platform]} · {t.account}</option>)}</select>
-            <button className="aff-btn" type="submit">📱 ส่งไปมือถือ (ซ้อม)</button>
+            <button className="aff-btn" type="submit">📱 ส่งไปมือถือ{live ? " (โพสต์จริง)" : " (ซ้อม)"}</button>
           </form>
         </li>)}</ul>
       : <p className="aff-muted">ยังไม่มีคลิปพร้อมโพสต์</p>)}

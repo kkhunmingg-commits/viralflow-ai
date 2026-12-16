@@ -56,7 +56,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
   const [board, clips, engineState, accountsResult, lastPullResult, storage, presenters] = await Promise.all([
     affiliateBoard(admin, owner).catch(() => ({ ranking: [] as RankedProduct[], resting: [] as RestingProduct[] })),
     listProductClips(client, owner).catch(() => [] as ProductClipView[]),
-    clipEngine(admin, owner).catch(() => ({ engine: DEFAULT_CLIP_ENGINE as ClipEngine, metaLogin: null, device: "PC" as const })),
+    clipEngine(admin, owner).catch(() => ({ engine: DEFAULT_CLIP_ENGINE as ClipEngine, metaLogin: null, device: "PC" as const, phoneLive: false })),
     client.from("tiktok_accounts").select("id,display_name,username,is_mock").eq("owner_id", owner).is("hidden_at", null).order("created_at", { ascending: true }),
     client.from("tiktok_shop_products").select("showcase_seen_at").eq("owner_id", owner).eq("in_showcase", true).order("showcase_seen_at", { ascending: false, nullsFirst: false }).limit(1).maybeSingle(),
     storageUsedBytes(admin).catch(() => null),
@@ -195,7 +195,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
         <li><b>3 · Reels · YouTube</b><span>โพสต์ออโต้ผ่าน Chrome พร้อมลิงก์สินค้า</span></li>
       </ol>}
       <BatchSchedule jobs={ready} phone={phoneOptions} />
-      {ready.length ? <div className="aff-clip-list">{ready.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} phone={phoneOptions} price={job.external_id ? priceOf.get(job.external_id) ?? null : null} />)}</div>
+      {ready.length ? <div className="aff-clip-list">{ready.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} phone={phoneOptions} phoneLive={engineState.phoneLive} price={job.external_id ? priceOf.get(job.external_id) ?? null : null} />)}</div>
         : <Empty icon="🚀" text="คลิปที่กดผ่านแล้วจะมาอยู่ตรงนี้ เปิดหน้านี้ในมือถือเพื่อแชร์ไปแอปได้เลย" />}
     </section>
 

@@ -1,4 +1,5 @@
 "use server";
+import { clipEngine, setPhoneLive } from "@/features/flow-farm/meta-ai";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -52,12 +53,13 @@ export async function sendClipToPhonesAction(formData: FormData) {
   const targets = [...new Set(formData.getAll("target").map(String))].filter(t => queuePhoneJobSchema.shape.target.safeParse(t).success).slice(0, 8);
   if (!clipId.success || targets.length === 0) done("ติ๊กบัญชีบนมือถืออย่างน้อย 1 บัญชีก่อน", formData);
   const ownerId = await owner(), admin = createAdminClient(), failed: string[] = [];
+  const live = (await clipEngine(admin, ownerId).catch(() => null))?.phoneLive === true;
   for (const target of targets) {
     try { await queuePhoneJob(admin, ownerId, { clipId: clipId.data, target, caption }); }
     catch (error) { failed.push(`${target.split(":")[0]}: ${error instanceof Error && error.message === "CLIP_NOT_IN_LIBRARY" ? "คลิปไม่อยู่ในคลังแล้ว" : error instanceof Error && error.message === "PHONE_QUEUE_FULL" ? "คิวมือถือเต็ม" : "ส่งไม่สำเร็จ"}`); }
   }
   if (failed.length === targets.length) done(`ส่งเข้ามือถือไม่สำเร็จ (${failed.join(" · ")})`, formData);
-  done(`ส่งเข้ามือถือแล้ว ${targets.length - failed.length} บัญชี มือถือจะเริ่มทำภายใน 1–3 นาที (โหมดซ้อม ยังไม่โพสต์จริง)${failed.length ? ` · ไม่สำเร็จ: ${failed.join(" · ")}` : ""}`, formData);
+  done(`ส่งเข้ามือถือแล้ว ${targets.length - failed.length} บัญชี มือถือจะเริ่มทำภายใน 1–3 นาที ${live ? "(โพสต์จริง)" : "(โหมดซ้อม ยังไม่โพสต์จริง)"}${failed.length ? ` · ไม่สำเร็จ: ${failed.join(" · ")}` : ""}`, formData);
 }
 
 /** A practice run: the phone fills in the post up to the Post button, then backs out. Nothing is posted. */
@@ -72,7 +74,16 @@ export async function queuePhoneJobAction(formData: FormData) {
       : code === "CLIP_NOT_IN_LIBRARY" ? "คลิปนี้ไม่อยู่ในคลังแล้ว"
       : code === "PHONE_ACCOUNT_UNKNOWN" ? "ไม่พบบัญชีนี้บนมือถือ ใส่ชื่อบัญชีในการ์ดมือถือก่อน" : "ส่งงานไปมือถือไม่สำเร็จ", formData);
   }
-  done("ส่งงานซ้อมไปมือถือแล้ว คอมจะเริ่มภายในประมาณ 3–5 นาที (ยังไม่โพสต์จริง)", formData);
+  const live = (await clipEngine(createAdminClient(), ownerId).catch(() => null))?.phoneLive === true;
+  done(live ? "ส่งงานโพสต์จริงไปมือถือแล้ว คอมจะเริ่มภายในประมาณ 3–5 นาที" : "ส่งงานซ้อมไปมือถือแล้ว คอมจะเริ่มภายในประมาณ 3–5 นาที (ยังไม่โพสต์จริง)", formData);
+}
+
+/** 16 Dec (Lucky: "ถ้าผ่าน เปลี่ยนปุ่มเป็นโพสต์จริง"): phone jobs post for real, or go back to practice runs. */
+export async function setPhoneLiveAction(formData: FormData) {
+  const live = formData.get("live") === "1";
+  try { await setPhoneLive(createAdminClient(), await owner(), live); }
+  catch { done("บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง", formData); }
+  done(live ? "เปิดโพสต์จริงผ่านมือถือแล้ว งานที่ส่งจากนี้ มือถือจะกดโพสต์จริง" : "กลับเป็นโหมดซ้อมแล้ว มือถือจะทำถึงปุ่มโพสต์แล้วถอยออก", formData);
 }
 
 export async function cancelPhoneJobAction(formData: FormData) {

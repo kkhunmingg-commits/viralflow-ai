@@ -22,7 +22,7 @@ const BACK = "/product-clips/affiliate";
 const TONE: Record<string, string> = { REVIEW: "review", APPROVED: "ready", PUBLISHED: "done", PUBLISHING: "work", REJECTED: "muted", FAILED: "muted" };
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
-export function AffiliateClipCard({ job, ready, price, phone }: { job: ProductClipView; ready: string[]; price?: number | null; phone?: PhoneTargetOption[] }) {
+export function AffiliateClipCard({ job, ready, price, phone, phoneLive }: { job: ProductClipView; ready: string[]; price?: number | null; phone?: PhoneTargetOption[]; phoneLive?: boolean }) {
   const name = job.script.shortName ?? job.title;
   const shots = job.script.shots ?? [];
   const cloud = job.final?.cloud !== false && !!job.final_clip_id;
@@ -90,7 +90,7 @@ export function AffiliateClipCard({ job, ready, price, phone }: { job: ProductCl
           {phone.length ? <fieldset className="aff-targets"><legend>โพสต์ผ่านมือถือไปที่</legend>{phone.map(t => <label key={t.value} className="aff-toggle">
             <input type="checkbox" name="target" value={t.value} defaultChecked /><span>{t.label}</span></label>)}</fieldset>
             : <p className="aff-warn">ยังไม่มีมือถือเชื่อมต่อ หรือยังไม่ได้ใส่ชื่อบัญชีในมือถือ</p>}
-          <button className="aff-btn primary" type="submit" disabled={!phone.length}>📱 โพสต์ผ่านมือถือ (ซ้อม)</button>
+          <button className="aff-btn primary" type="submit" disabled={!phone.length}>📱 โพสต์ผ่านมือถือ{phoneLive ? " (โพสต์จริง)" : " (ซ้อม)"}</button>
           {!job.script.schedule && <LaterFields jobId={job.id} device="PHONE" disabled={!phone.length} />}</form>}
         {!phone && tiktok && cloud && job.external_id && <form action={postTikTokAction} className="aff-postall"><input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
           {<fieldset className="aff-targets"><legend>{job.script.shopee ? "โพสต์ต่อด้วยลิงก์ค่าคอม Shopee ไปที่" : "โพสต์ต่อไปที่ (ยังไม่มีลิงก์ Shopee: โพสต์คลิปกับแคปชัน)"}</legend>{SOCIAL_PLATFORMS.map(p => <label key={p} className="aff-toggle">

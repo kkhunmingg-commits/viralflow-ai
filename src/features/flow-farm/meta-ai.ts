@@ -14,7 +14,7 @@ import { CLIP_ENGINES, DEFAULT_CLIP_ENGINE, type ClipEngine, type MetaLogin } fr
  */
 /** 14 Dec (Lucky): where the owner works: the computer (Chrome / Flow) or an Android phone on USB (makes and posts everywhere). */
 export type WorkDevice = "PC" | "PHONE";
-interface EngineFile { engine: ClipEngine; metaLogin?: MetaLogin; device?: WorkDevice }
+interface EngineFile { engine: ClipEngine; metaLogin?: MetaLogin; device?: WorkDevice; phoneLive?: boolean }
 const enginePath = (owner: string) => {
   if (!/^[0-9a-f-]{36}$/i.test(owner)) throw new Error("INVALID_OWNER");
   return `owner/${owner}/clip-engine.json`;
@@ -23,25 +23,32 @@ const enginePath = (owner: string) => {
 async function engineFile(admin: SupabaseClient, owner: string): Promise<EngineFile> {
   const file = await readStateFile<EngineFile>(admin, enginePath(owner)).catch(() => null);
   return { engine: file && CLIP_ENGINES.includes(file.engine) ? file.engine : DEFAULT_CLIP_ENGINE, ...(file?.metaLogin ? { metaLogin: file.metaLogin } : {}),
-    ...(file?.device === "PHONE" ? { device: "PHONE" as const } : {}) };
+    ...(file?.device === "PHONE" ? { device: "PHONE" as const } : {}), ...(file?.phoneLive ? { phoneLive: true } : {}) };
 }
 export async function clipEngine(admin: SupabaseClient, owner: string) {
   const file = await engineFile(admin, owner);
-  return { engine: file.engine, metaLogin: file.metaLogin ?? null, device: file.device ?? "PC" as WorkDevice };
+  return { engine: file.engine, metaLogin: file.metaLogin ?? null, device: file.device ?? "PC" as WorkDevice, phoneLive: file.phoneLive === true };
 }
 export async function setWorkDevice(admin: SupabaseClient, owner: string, device: WorkDevice) {
   const file = await engineFile(admin, owner);
   await saveStateFile(admin, enginePath(owner), { ...file, device }, "clip_engine_not_saved");
 }
+/** 16 Dec (Lucky: "ถ้าผ่าน เปลี่ยนปุ่มเป็นโพสต์จริง"): phone jobs post for real instead of practice runs. */
+export async function setPhoneLive(admin: SupabaseClient, owner: string, live: boolean) {
+  const file = await engineFile(admin, owner);
+  const { phoneLive: _old, ...rest } = file;
+  void _old;
+  await saveStateFile(admin, enginePath(owner), live ? { ...rest, phoneLive: true } : rest, "clip_engine_not_saved");
+}
 export async function setClipEngine(admin: SupabaseClient, owner: string, engine: ClipEngine) {
   const file = await engineFile(admin, owner);
   // Switching Meta AI on again means the owner looked at the sign-in: let the extension try once more.
   const metaLogin = engine !== "GOOGLE" && file.metaLogin?.state === "FAILED" ? undefined : file.metaLogin;
-  await saveStateFile(admin, enginePath(owner), { engine, ...(metaLogin ? { metaLogin } : {}), ...(file.device ? { device: file.device } : {}) }, "clip_engine_not_saved");
+  await saveStateFile(admin, enginePath(owner), { engine, ...(metaLogin ? { metaLogin } : {}), ...(file.device ? { device: file.device } : {}), ...(file.phoneLive ? { phoneLive: true } : {}) }, "clip_engine_not_saved");
 }
 export async function setMetaLogin(admin: SupabaseClient, owner: string, login: Omit<MetaLogin, "checkedAt"> | null, now = new Date()) {
   const file = await engineFile(admin, owner);
-  const next: EngineFile = { engine: file.engine, ...(file.device ? { device: file.device } : {}), ...(login ? { metaLogin: { ...login, note: login.note?.slice(0, 200) ?? null, checkedAt: now.toISOString() } } : {}) };
+  const next: EngineFile = { engine: file.engine, ...(file.device ? { device: file.device } : {}), ...(file.phoneLive ? { phoneLive: true } : {}), ...(login ? { metaLogin: { ...login, note: login.note?.slice(0, 200) ?? null, checkedAt: now.toISOString() } } : {}) };
   await saveStateFile(admin, enginePath(owner), next, "clip_engine_not_saved");
 }
 
