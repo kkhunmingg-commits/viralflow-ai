@@ -347,10 +347,10 @@ def search_and_pick(d, query: str, add_words: list[str], tag: str, fail) -> None
         d.press("enter"); time.sleep(random.uniform(4, 6))
     snap(d, f"{tag}-results")
     for t in add_words:
-        sel = d(text=t)
-        if sel.exists:
-            human_pause(); sel[0].click(); log(f"tap first '{t}'"); human_pause("long")
-            return
+        for sel in (d(description=t), d(text=t)):  # TikTok's add buttons carry only a description ("button_add_product")
+            if sel.exists:
+                human_pause(); sel[0].click(); log(f"tap first '{t}'"); human_pause("long")
+                return
     fail(f"{tag}-add", "หาปุ่มเพิ่มสินค้าในผลค้นหาไม่เจอ")
 
 
@@ -367,7 +367,7 @@ def tiktok_add_product(d, product: dict, fail) -> None:
     human_pause("long"); snap(d, "tt-prod-1-link")
     tap_exact(d, ["สินค้า", "Products", "Product", "โชว์เคส", "Showcase"], timeout=6)
     human_pause("long"); snap(d, "tt-prod-2-products")
-    search_and_pick(d, product.get("query") or product.get("title", ""), ["เพิ่ม", "Add"], "tt-prod-3", fail)
+    search_and_pick(d, product.get("query") or product.get("title", ""), ["button_add_product", " เพิ่ม", "เพิ่ม", "Add"], "tt-prod-3", fail)
     snap(d, "tt-prod-4-name")
     tap_exact(d, ["เพิ่ม", "Add", "เสร็จ", "Done", "ยืนยัน", "Confirm", "บันทึก", "Save"], timeout=8)
     human_pause("long")
