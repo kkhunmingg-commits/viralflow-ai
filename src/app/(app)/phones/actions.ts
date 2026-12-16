@@ -42,6 +42,24 @@ export async function removePhoneAction(formData: FormData) {
   done("ลบมือถือออกจากรายการแล้ว (เสียบใหม่เมื่อไหร่ ระบบจะเพิ่มกลับให้เอง)", formData);
 }
 
+/**
+ * 16 Dec (Lucky pressed the auto-post on a clip in phone mode and nothing reached the phone): one clip to every ticked
+ * phone account at once. Practice runs only until Lucky says real posting may start.
+ */
+export async function sendClipToPhonesAction(formData: FormData) {
+  const clipId = z.uuid().safeParse(formData.get("clipId"));
+  const caption = String(formData.get("caption") ?? "").slice(0, 2200);
+  const targets = [...new Set(formData.getAll("target").map(String))].filter(t => queuePhoneJobSchema.shape.target.safeParse(t).success).slice(0, 8);
+  if (!clipId.success || targets.length === 0) done("ติ๊กบัญชีบนมือถืออย่างน้อย 1 บัญชีก่อน", formData);
+  const ownerId = await owner(), admin = createAdminClient(), failed: string[] = [];
+  for (const target of targets) {
+    try { await queuePhoneJob(admin, ownerId, { clipId: clipId.data, target, caption }); }
+    catch (error) { failed.push(`${target.split(":")[0]}: ${error instanceof Error && error.message === "CLIP_NOT_IN_LIBRARY" ? "คลิปไม่อยู่ในคลังแล้ว" : error instanceof Error && error.message === "PHONE_QUEUE_FULL" ? "คิวมือถือเต็ม" : "ส่งไม่สำเร็จ"}`); }
+  }
+  if (failed.length === targets.length) done(`ส่งเข้ามือถือไม่สำเร็จ (${failed.join(" · ")})`, formData);
+  done(`ส่งเข้ามือถือแล้ว ${targets.length - failed.length} บัญชี มือถือจะเริ่มทำภายใน 1–3 นาที (โหมดซ้อม ยังไม่โพสต์จริง)${failed.length ? ` · ไม่สำเร็จ: ${failed.join(" · ")}` : ""}`, formData);
+}
+
 /** A practice run: the phone fills in the post up to the Post button, then backs out. Nothing is posted. */
 export async function queuePhoneJobAction(formData: FormData) {
   const parsed = queuePhoneJobSchema.safeParse(Object.fromEntries(formData));

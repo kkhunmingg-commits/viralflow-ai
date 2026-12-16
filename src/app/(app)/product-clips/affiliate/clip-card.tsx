@@ -8,6 +8,10 @@ import { bangkokTime, STATUS_TH } from "../clip-cards";
 import { shopeeQuery } from "@/features/product-links/shopee-match";
 import { ShopeeMatchBox } from "./shopee-match-box";
 import { localClipUrl } from "@/features/affiliate/local-clip";
+import { sendClipToPhonesAction } from "../../phones/actions";
+
+/** 16 Dec: in phone mode, the accounts on the plugged-in phones ("tiktok:lunarissie" → "TikTok · lunarissie"). */
+export type PhoneTargetOption = { value: string; label: string };
 
 /**
  * 9 Dec (Lucky: "the product part is still off — make it beautiful, professional, every menu there"): one clip card for
@@ -18,7 +22,7 @@ const BACK = "/product-clips/affiliate";
 const TONE: Record<string, string> = { REVIEW: "review", APPROVED: "ready", PUBLISHED: "done", PUBLISHING: "work", REJECTED: "muted", FAILED: "muted" };
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
-export function AffiliateClipCard({ job, ready, price }: { job: ProductClipView; ready: string[]; price?: number | null }) {
+export function AffiliateClipCard({ job, ready, price, phone }: { job: ProductClipView; ready: string[]; price?: number | null; phone?: PhoneTargetOption[] }) {
   const name = job.script.shortName ?? job.title;
   const shots = job.script.shots ?? [];
   const cloud = job.final?.cloud !== false && !!job.final_clip_id;
@@ -76,7 +80,14 @@ export function AffiliateClipCard({ job, ready, price }: { job: ProductClipView;
         <p className="aff-hint">เปิดหน้านี้ในมือถือ กด “แชร์” แล้วเลือกแอป TikTok (แคปชันคัดลอกให้แล้ว) จากนั้นปักตะกร้าสินค้าตัวเดียวกัน · Shopee Video: บันทึกวิดีโอแล้วอัปในแอป Shopee</p>
         {cloud && job.final_clip_id && <ClipPhoneActions clipId={job.final_clip_id} caption={job.script.caption} />}
         {tiktok && <ShopeeMatchBox jobId={job.id} query={shopeeQuery(job.title)} title={job.title} price={price ?? null} match={job.script.shopee ?? null} />}
-        {tiktok && cloud && job.external_id && <form action={postTikTokAction} className="aff-postall"><input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
+        {phone && job.final_clip_id && <form action={sendClipToPhonesAction} className="aff-postall">
+          <input type="hidden" name="clipId" value={job.final_clip_id} /><input type="hidden" name="caption" value={job.script.caption ?? ""} />
+          <input type="hidden" name="back" value="/product-clips/affiliate#aff-post" />
+          {phone.length ? <fieldset className="aff-targets"><legend>โพสต์ผ่านมือถือไปที่</legend>{phone.map(t => <label key={t.value} className="aff-toggle">
+            <input type="checkbox" name="target" value={t.value} defaultChecked={t.value.startsWith("tiktok:")} /><span>{t.label}</span></label>)}</fieldset>
+            : <p className="aff-warn">ยังไม่มีมือถือเชื่อมต่อ หรือยังไม่ได้ใส่ชื่อบัญชีในมือถือ</p>}
+          <button className="aff-btn primary" type="submit" disabled={!phone.length}>📱 โพสต์ผ่านมือถือ (ซ้อม)</button></form>}
+        {!phone && tiktok && cloud && job.external_id && <form action={postTikTokAction} className="aff-postall"><input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
           {job.script.shopee && <fieldset className="aff-targets"><legend>โพสต์ต่อด้วยลิงก์ค่าคอม Shopee ไปที่</legend>{SOCIAL_PLATFORMS.map(p => <label key={p} className="aff-toggle">
             <input type="checkbox" name="target" value={p} defaultChecked /><span>{SOCIAL_LABEL[p]}{ready.includes(p) ? "" : " · Chrome"}</span></label>)}</fieldset>}
           <button className="aff-btn primary" type="submit">▶ โพสต์ TikTok + ปักตะกร้าออโต้{job.script.shopee ? " · และทุกแพลตฟอร์มที่ติ๊ก" : ""}</button></form>}

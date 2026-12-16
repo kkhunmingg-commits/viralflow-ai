@@ -14,7 +14,7 @@ import { socialReadiness } from "@/features/social-publish/config";
 import { discountPct } from "@/features/tiktok-shop/best-picks";
 import { fmtCount } from "@/features/tiktok-shop/items";
 import { bangkokTime, STATUS_TH } from "../clip-cards";
-import { AffiliateClipCard } from "./clip-card";
+import { AffiliateClipCard, type PhoneTargetOption } from "./clip-card";
 import { deleteProductClipAction } from "../actions";
 import { StartButton } from "./start-button";
 import { AccountPresenterFields } from "./account-presenter";
@@ -22,7 +22,8 @@ import { accountPresenters } from "@/features/product-links/presenter-choice";
 import { RefreshButton } from "./refresh-button";
 import { LinkTools } from "./link-tools";
 import { setWorkDeviceAction, startAffiliateAction } from "./actions";
-import { listPhones, phoneHelp, readPhoneStatus } from "@/features/phone-usb/service";
+import { listPhones, phoneHelp, phoneTargets, readPhoneStatus } from "@/features/phone-usb/service";
+import { phonePlatformLabels } from "@/features/phone-usb/contracts";
 import { ManualPick, type PickFilter } from "./manual-pick";
 import { TIKTOK_PULL_URLS } from "@/features/tiktok-shop/categories";
 import { PhonePostPanel } from "./phone-post-panel";
@@ -67,6 +68,8 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
   const plugged = (await listPhones(client, owner).catch(() => [])).filter(phone => phone.connected);
   const phoneNames = plugged.map(phone => phone.label || [phone.brand, phone.model].filter(Boolean).join(" ") || "มือถือ Android").join(" · ");
   const phoneMissing = viaPhone && plugged.length === 0;
+  const phoneOptions: PhoneTargetOption[] | undefined = viaPhone
+    ? phoneTargets(plugged).map(t => ({ value: t.value, label: `${phonePlatformLabels[t.platform]} · ${t.account}` })) : undefined;
   // 15 Dec (Lucky: "customers can't open cmd"): the computer says what is wrong, in plain Thai.
   const phoneProblem = phoneMissing ? phoneHelp(await readPhoneStatus(admin, owner)) : null;
   const { ranking, resting } = board;
@@ -191,7 +194,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
         <li><b>2 · Shopee Video</b><span>บันทึกวิดีโอแล้วอัปในแอป Shopee พร้อมเพิ่มสินค้า</span></li>
         <li><b>3 · Reels · YouTube</b><span>โพสต์ออโต้ผ่าน Chrome พร้อมลิงก์สินค้า</span></li>
       </ol>}
-      {ready.length ? <div className="aff-clip-list">{ready.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} price={job.external_id ? priceOf.get(job.external_id) ?? null : null} />)}</div>
+      {ready.length ? <div className="aff-clip-list">{ready.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} phone={phoneOptions} price={job.external_id ? priceOf.get(job.external_id) ?? null : null} />)}</div>
         : <Empty icon="🚀" text="คลิปที่กดผ่านแล้วจะมาอยู่ตรงนี้ เปิดหน้านี้ในมือถือเพื่อแชร์ไปแอปได้เลย" />}
     </section>
 
