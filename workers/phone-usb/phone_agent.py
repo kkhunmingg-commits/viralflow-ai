@@ -250,6 +250,15 @@ def limit_hashtags(caption: str, most: int) -> str:
     return "\n".join(" ".join(line.split()) if "#" in line or not line.strip() else line for line in out.split("\n")).strip()
 
 
+def short_caption(caption: str, most: int) -> str:
+    """The caption's text lines (no hashtags), cut at a word near `most` characters."""
+    body = " ".join(l.strip() for l in caption.splitlines() if l.strip() and not l.strip().startswith("#"))
+    if len(body) <= most:
+        return body
+    cut = body[:most]
+    return (cut[:cut.rfind(" ")] if cut.rfind(" ") > most // 2 else cut).strip()
+
+
 def caption_matches(d, caption: str) -> bool:
     """The field holds the caption (spaces and line breaks ignored); some editors show it only after typing ends."""
     try:
@@ -720,10 +729,12 @@ def cmd_fb_post(args: list[str]) -> None:
     if not pick.wait(timeout=10):
         fail("picker", "หาปุ่มเลือกรูป/วิดีโอไม่เจอ")
     human_pause(); pick.click(); human_pause("long")
+    snap(d, "fb-1-gallery")
     tile = d(descriptionStartsWith="วิดีโอ, รายการที่ 1")
     if not tile.wait(timeout=10):
         fail("gallery", "ไม่เจอวิดีโอล่าสุดในแกลเลอรี")
     tile.click(); human_pause("long")
+    snap(d, "fb-2-composer")
     box = d(className="android.widget.EditText")
     if not box.wait(timeout=10):
         fail("caption", "หาช่องข้อความไม่เจอ")
@@ -735,9 +746,11 @@ def cmd_fb_post(args: list[str]) -> None:
     human_pause()
     if d(text="เรียบร้อย").exists:
         d(text="เรียบร้อย").click(); human_pause()
+    snap(d, "fb-3-typed")
     if not tap_any(d, ["ถัดไป"], timeout=10):
         fail("next", "หาปุ่มถัดไปไม่เจอ")
     human_pause("long")
+    snap(d, "fb-4-after-next")
     post = None
     end = time.time() + 12
     while post is None and time.time() < end:  # 16 Dec: "โพสต์" or "แชร์", as a description or as text
@@ -768,7 +781,7 @@ def cmd_shopee_post(args: list[str]) -> None:
     args = [a for a in args if a != "--live"]
     if len(args) < 2:
         sys.exit('ใช้: shopee-post <ไฟล์วิดีโอ> "<แคปชัน>" [--live]')
-    video, caption = Path(args[0]), args[1]
+    video, caption = Path(args[0]), short_caption(args[1], 150)  # 16 Dec: Shopee Video cuts long captions
     if not video.exists():
         sys.exit(f"ไม่พบไฟล์ {video}")
     if live:
