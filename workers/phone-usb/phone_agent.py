@@ -313,11 +313,21 @@ def upload_screen(name: str, xml: str) -> None:
 
 
 def snap(d, name: str) -> None:
-    """A screen at one step, sent to the web for calibration (no screenshot file kept)."""
+    """A screen at one step, sent to the web for calibration (no screenshot file kept). A screen with no labels
+    (TikTok's web-like pages) goes as a small picture instead, so it can still be read."""
     try:
-        upload_screen(name, d.dump_hierarchy())
-    except Exception:
-        pass
+        xml = d.dump_hierarchy()
+        if len(compact_layout(xml).splitlines()) <= 6:
+            import base64, io, os
+            if os.environ.get("VF_PORTAL"):
+                img = d.screenshot()
+                img = img.convert("RGB").resize((360, int(360 * img.height / img.width)))
+                buf = io.BytesIO(); img.save(buf, "JPEG", quality=45)
+                web_call("phone-dump", {"name": name[:80], "words": "(ภาพหน้าจอ)", "xml": "IMG:" + base64.b64encode(buf.getvalue()).decode()[:119990]})
+                return
+        upload_screen(name, xml)
+    except Exception as e:
+        log(f"snap {name} failed: {e}")
 
 
 def job_product() -> dict:
