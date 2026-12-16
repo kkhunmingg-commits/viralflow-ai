@@ -45,6 +45,19 @@ export async function setMetaLogin(admin: SupabaseClient, owner: string, login: 
   await saveStateFile(admin, enginePath(owner), next, "clip_engine_not_saved");
 }
 
+/**
+ * 16 Dec (Lucky: Meta AI sat "paused" from one bad answer the night before while meta.ai was fine): a pause lasts one
+ * hour, then the extension simply tries the next clip again; a failure pauses it for another hour.
+ */
+export const META_RETRY_MS = 60 * 60_000;
+export const metaPaused = (login: MetaLogin | null | undefined, now = new Date()) =>
+  login?.state === "FAILED" && now.getTime() - Date.parse(login.checkedAt) < META_RETRY_MS;
+/** A clip Meta AI finished clears an old pause, so the page stops showing it. */
+export async function clearMetaPause(admin: SupabaseClient, owner: string, now = new Date()) {
+  const file = await engineFile(admin, owner);
+  if (file.metaLogin?.state === "FAILED") await setMetaLogin(admin, owner, { state: "READY", note: null }, now);
+}
+
 /** Google Flow's PC worker gets no accounts while Meta AI alone makes the clips. */
 export const googleMakesClips = (engine: ClipEngine) => engine !== "META";
 /** After the PC worker's pass, clips no Google account can make are skipped, unless Meta AI is still making clips. */
@@ -56,7 +69,7 @@ export const skipWhenGoogleIsOut = (engine: ClipEngine) => engine === "GOOGLE";
  */
 export async function claimMetaClip(admin: SupabaseClient, owner: string) {
   const { engine, metaLogin } = await engineFile(admin, owner);
-  if (engine === "GOOGLE" || metaLogin?.state === "FAILED") return null;
+  if (engine === "GOOGLE" || metaPaused(metaLogin)) return null;
   await expireStaleGenerating(admin, owner);
   const result = await admin.rpc("claim_meta_clip", { p_owner: owner, p_any: engine === "META", p_picture_mark: FACE_PICTURE_MARK, p_lease_seconds: 1500 });
   if (result.error) {

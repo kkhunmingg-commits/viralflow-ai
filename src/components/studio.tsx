@@ -97,7 +97,7 @@ export async function StudioBar({ owner, back }: { owner: string; back: StudioBa
       </form>
       {engine !== "GOOGLE" && metaLogin?.state === "FAILED" && <form action={clipEngineAction} className="studio-bar-warn">
         <input type="hidden" name="back" value={back} />
-        <span>Meta AI หยุดไว้: {flowErrorLabel(metaLogin.note) ?? "ล็อกอินไม่สำเร็จ"}</span>
+        <span>Meta AI หยุดไว้: {flowErrorLabel(metaLogin.note) ?? "ล็อกอินไม่สำเร็จ"} · ระบบลองใหม่เองทุก 1 ชั่วโมง หรือกดลองใหม่ได้เลย</span>
         <button className="studio-link" type="submit" name="retry" value="1">ล็อกอิน meta.ai แล้ว ลองใหม่</button></form>}
     </div>
     {engine === "META" ? <div className={metaLogin?.state === "FAILED" ? "studio-bar-item warn" : "studio-bar-item ok"}>

@@ -92,6 +92,7 @@ async function metaReport(owner: string, input: unknown) {
     if (report.action === "upload-url") return NextResponse.json({ ok: true, ...await farm.clipUploadUrl(admin, owner, report.clipId) }, { headers: noStore });
     if (report.action === "complete") {
       const done = await farm.completeClip(admin, owner, report);
+      after(() => meta.clearMetaPause(admin, owner).catch(() => {}));
       // A finished drama shot, product take or presenter take moves its series/clip/presenter on, as after Flow.
       after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, owner)).catch(() => {}));
       after(() => import("@/features/product-links/service").then(m => m.tickProductClips(admin, owner)).catch(() => {}));
