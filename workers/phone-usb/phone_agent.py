@@ -852,9 +852,7 @@ def shopee_link_for_job(d) -> str:
         clip = ""
     import re
     m = re.search(r"https?://(?:s\.shopee\.co\.th|shp\.ee|shope\.ee)/\S+", clip)
-    if m:
-        return m.group(0)
-    return shopee_copy_link(d)
+    return m.group(0) if m else ""
 
 
 def shopee_copy_link(d) -> str:

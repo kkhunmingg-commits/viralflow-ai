@@ -14,6 +14,8 @@ import { socialReadiness } from "@/features/social-publish/config";
 import { discountPct } from "@/features/tiktok-shop/best-picks";
 import { fmtCount } from "@/features/tiktok-shop/items";
 import { bangkokTime, STATUS_TH } from "../clip-cards";
+import { ShopeeMatchBox } from "./shopee-match-box";
+import { shopeeQuery } from "@/features/product-links/shopee-match";
 import { AffiliateClipCard, BatchSchedule, type PhoneTargetOption } from "./clip-card";
 import { deleteProductClipAction } from "../actions";
 import { StartButton } from "./start-button";
@@ -93,6 +95,14 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
   const full = storage !== null && storage > CLOUD_STOP_BYTES;
   const top = ranking.slice(0, 12), rest = ranking.slice(12);
 
+  // 16 Dec (Lucky: "the Shopee commission link comes from matching the TikTok product"): every made TikTok clip with no
+  // Shopee match yet looks itself up in the background (extension tab, one at a time), not only clips still in review,
+  // so the phone's Facebook / Instagram / YouTube posts carry the link.
+  const unmatchedRows = ((await admin.from("product_link_clips").select("id,title,external_id").eq("owner_id", owner).eq("platform", "TIKTOK")
+    .in("status", ["REVIEW", "APPROVED", "PUBLISHED"]).is("script->shopee", null).order("created_at", { ascending: false }).limit(15)).data ?? []) as Array<{ id: string; title: string; external_id: string | null }>;
+  const unmatchedIds = unmatchedRows.map(r => r.external_id).filter((id): id is string => !!id);
+  const unmatchedPrice = new Map((unmatchedIds.length ? ((await client.from("tiktok_shop_products").select("product_id,price").eq("owner_id", owner).in("product_id", unmatchedIds)).data ?? []) as Array<{ product_id: string; price: number | null }> : [])
+    .map(r => [r.product_id, r.price === null ? null : Number(r.price)]));
   const scheduled = ready.filter(j => j.script.schedule).sort((a, b) => (a.script.schedule?.at ?? "").localeCompare(b.script.schedule?.at ?? ""));
   const toPost = ready.filter(j => !j.script.schedule);
 
@@ -116,6 +126,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
       </>}
     </>}>กด ▶ สร้างคลิปพักไว้กี่คลิปก็ได้ → ตรวจแล้วกดผ่านทีละคลิป → โพสต์เลย หรือตั้งเวลา (คลิปเดียว หรือหลายคลิปเว้นระยะ) ระบบโพสต์ให้เองเมื่อถึงเวลา</StudioHeader>
     <StudioBar owner={owner} back={BACK} />
+    {unmatchedRows.length > 0 && <div hidden aria-hidden="true">{unmatchedRows.map(r => <ShopeeMatchBox key={r.id} jobId={r.id} query={shopeeQuery(r.title)} title={r.title} price={r.external_id ? unmatchedPrice.get(r.external_id) ?? null : null} match={null} />)}</div>}
     <StudioSteps steps={steps.map(s => ({ href: s.href, title: s.title, value: s.value, unit: s.unit, hint: s.hint, on: s.value > 0 }))} />
 
     {msg && <p className="aff-toast" role="status">{msg.slice(0, 500)}</p>}
