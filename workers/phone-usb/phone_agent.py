@@ -331,19 +331,19 @@ def upload_screen(name: str, xml: str) -> None:
         log(f"web: screen upload failed: {e}")
 
 
-def snap(d, name: str) -> None:
+def snap(d, name: str, picture: bool = False) -> None:
     """A screen at one step, sent to the web for calibration (no screenshot file kept). A screen with no labels
     (TikTok's web-like pages) goes as a small picture instead, so it can still be read."""
     try:
         xml = d.dump_hierarchy()
-        if len(compact_layout(xml).splitlines()) <= 6:
-            import base64, io, os
-            if os.environ.get("VF_PORTAL"):
-                img = d.screenshot()
-                img = img.convert("RGB").resize((360, int(360 * img.height / img.width)))
-                buf = io.BytesIO(); img.save(buf, "JPEG", quality=45)
-                web_call("phone-dump", {"name": name[:80], "words": "(ภาพหน้าจอ)", "xml": "IMG:" + base64.b64encode(buf.getvalue()).decode()[:119990]})
-                return
+        if picture or len(compact_layout(xml).splitlines()) <= 6:
+            import base64, io
+            img = d.screenshot()
+            img = img.convert("RGB").resize((360, int(360 * img.height / img.width)))
+            buf = io.BytesIO(); img.save(buf, "JPEG", quality=50)
+            data = base64.b64encode(buf.getvalue()).decode()
+            if len(data) < 119990:
+                web_call("phone-dump", {"name": (name + " (ภาพ)")[:80], "words": "(ภาพหน้าจอ)", "xml": "IMG:" + data})
         upload_screen(name, xml)
     except Exception as e:
         log(f"snap {name} failed: {e}")
@@ -884,19 +884,19 @@ def shopee_copy_link(d) -> str:
         if box.wait(timeout=6):
             box[0].click(); time.sleep(0.5)
         d.send_keys(q[:60], clear=True); human_pause(); d.press("enter"); time.sleep(random.uniform(6, 8))
-        snap(d, "sl-1-results")
+        snap(d, "sl-1-results", picture=True)
         w, h = d.window_size()
         prices = [p for p in d(textStartsWith="฿") if p.info["bounds"]["top"] > h * 0.25]
         if not prices:
             raise RuntimeError("no Shopee results")
         b = prices[0].info["bounds"]
         d.click((b["left"] + b["right"]) // 2, max(int(h * 0.2), b["top"] - 250)); time.sleep(random.uniform(6, 8))
-        snap(d, "sl-2-product")
+        snap(d, "sl-2-product", picture=True)
         if not tap_exact(d, ["แชร์", "Share"], timeout=4):
             for sel in (d(descriptionContains="แชร์"), d(descriptionContains="share"), d(resourceIdMatches=".*share.*")):
                 if sel.exists:
                     sel[0].click(); break
-        time.sleep(3); snap(d, "sl-3-share")
+        time.sleep(3); snap(d, "sl-3-share", picture=True)
         if tap_any(d, ["คัดลอกลิงก์", "Copy link", "คัดลอก"], timeout=6):
             time.sleep(2)
             m = re.search(r"https?://(?:s\.shopee\.co\.th|shp\.ee|shope\.ee)/\S+", d.clipboard or "")
