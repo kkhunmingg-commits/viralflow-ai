@@ -88,7 +88,7 @@ export function AffiliateClipCard({ job, ready, price, phone }: { job: ProductCl
           <input type="hidden" name="clipId" value={job.final_clip_id} /><input type="hidden" name="caption" value={job.script.caption ?? ""} />
           <input type="hidden" name="back" value="/product-clips/affiliate#aff-post" />
           {phone.length ? <fieldset className="aff-targets"><legend>โพสต์ผ่านมือถือไปที่</legend>{phone.map(t => <label key={t.value} className="aff-toggle">
-            <input type="checkbox" name="target" value={t.value} defaultChecked={t.value.startsWith("tiktok:")} /><span>{t.label}</span></label>)}</fieldset>
+            <input type="checkbox" name="target" value={t.value} defaultChecked /><span>{t.label}</span></label>)}</fieldset>
             : <p className="aff-warn">ยังไม่มีมือถือเชื่อมต่อ หรือยังไม่ได้ใส่ชื่อบัญชีในมือถือ</p>}
           <button className="aff-btn primary" type="submit" disabled={!phone.length}>📱 โพสต์ผ่านมือถือ (ซ้อม)</button>
           {!job.script.schedule && <LaterFields jobId={job.id} device="PHONE" disabled={!phone.length} />}</form>}
@@ -148,7 +148,7 @@ export function BatchSchedule({ jobs, phone }: { jobs: ProductClipView[]; phone?
       <fieldset className="aff-targets"><legend>คลิปที่จะตั้งเวลา (เรียงตามนี้)</legend>{open.map(job => <label key={job.id} className="aff-toggle">
         <input type="checkbox" name="id" value={job.id} defaultChecked /><span>{job.script.shortName ?? job.title}</span></label>)}</fieldset>
       {phone ? <fieldset className="aff-targets"><legend>โพสต์ผ่านมือถือไปที่</legend>{phone.map(t => <label key={t.value} className="aff-toggle">
-          <input type="checkbox" name="phoneTarget" value={t.value} defaultChecked={t.value.startsWith("tiktok:")} /><span>{t.label}</span></label>)}</fieldset>
+          <input type="checkbox" name="phoneTarget" value={t.value} defaultChecked /><span>{t.label}</span></label>)}</fieldset>
         : <fieldset className="aff-targets"><legend>TikTok + ปักตะกร้า และโพสต์ต่อไปที่</legend>{SOCIAL_PLATFORMS.map(p => <label key={p} className="aff-toggle">
           <input type="checkbox" name="target" value={p} defaultChecked /><span>{SOCIAL_LABEL[p]}</span></label>)}</fieldset>}
       <p className="aff-later">
