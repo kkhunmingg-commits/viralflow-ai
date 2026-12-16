@@ -359,11 +359,17 @@ def tap_exact(d, texts: list[str], timeout: float = 8) -> bool:
 
 def search_and_pick(d, query: str, add_words: list[str], tag: str, fail) -> None:
     """Type the product name in the screen's search box, then tap the first result's add button."""
-    box = d(className="android.widget.EditText")
-    if box.wait(timeout=8):
-        box.click(); human_pause()
-        d.send_keys(query[:40], clear=True); human_pause()
-        d.press("enter"); time.sleep(random.uniform(4, 6))
+    words = query.split()
+    tries = [query[:40]] + [" ".join(words[:n]) for n in (3, 2) if len(words) > n]
+    for q in tries:  # 16 Dec (Shopee): the long name finds nothing, a shorter one does
+        box = d(className="android.widget.EditText")
+        if box.wait(timeout=8):
+            box.click(); human_pause()
+            d.send_keys(q, clear=True); human_pause()
+            d.press("enter"); time.sleep(random.uniform(4, 6))
+        if not (d(textContains="ไม่พบผลการค้นหา").exists or d(textContains="No results").exists):
+            break
+        log(f"no results for '{q}', trying shorter")
     snap(d, f"{tag}-results")
     for t in add_words:
         for sel in (d(description=t), d(text=t)):  # TikTok's add buttons carry only a description ("button_add_product")
@@ -937,16 +943,32 @@ def cmd_ig_post(args: list[str]) -> None:
     human_pause("long")
     snap(d, "ig-6-before-share")
     share = None
-    for sel in (d(text="แชร์"), d(description="แชร์"), d(text="Share"), d(description="Share")):
+    for sel in (d(resourceIdMatches=".*:id/share_button"), d(text="แชร์"), d(description="แชร์"), d(text="Share"), d(description="Share")):
         if sel.exists:
             share = sel; break
     if share is None:
         fail("share-btn", "หาปุ่มแชร์ไม่เจอ")
     if not live:
+        if (share.info.get("text") or "") in ("ถัดไป", "Next"):  # not the publish button yet: look at the next screen too
+            human_pause(); share.click(); time.sleep(random.uniform(5, 7)); snap(d, "ig-7-dry-next")
+            if d(text="แชร์").exists or d(description="แชร์").exists or d(text="Share").exists:
+                log("IG DRY RUN: final Share button seen")
+            elif d(resourceIdMatches=".*:id/share_button").exists:
+                pass
+            else:
+                fail("share-final", "กดถัดไปแล้วไม่เห็นปุ่มแชร์สุดท้าย")
+            d.press("back"); human_pause()
         back_out(d, discard=("ทิ้ง", "ละทิ้ง", "Discard", "ทิ้งรีล", "เริ่มใหม่"))
         log("IG DRY RUN ok: reached Share with caption typed; discarded.")
         return
-    human_pause(); share.click(); time.sleep(random.uniform(15, 25))
+    human_pause(); share.click(); time.sleep(random.uniform(6, 9))
+    snap(d, "ig-7-after-share")
+    # 16 Dec: the bottom button reads "ถัดไป"; a last screen may follow with the real Share / "not now" prompts
+    for _ in range(3):
+        if not tap_exact(d, ["แชร์", "Share", "ไม่ใช่ตอนนี้", "Not now", "ตกลง", "OK"], timeout=4):
+            break
+        time.sleep(random.uniform(4, 6)); snap(d, "ig-8-after")
+    time.sleep(random.uniform(10, 15))
     record_post("instagram", account, video)
     log(f"POSTED to Instagram: {video.name}")
 
