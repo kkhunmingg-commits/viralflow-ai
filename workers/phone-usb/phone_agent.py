@@ -867,13 +867,27 @@ def cmd_ig_post(args: list[str]) -> None:
     snap(d, "ig-1-create")
     tap_exact(d, ["รีล", "REEL", "Reel", "REELS"], timeout=6); human_pause("long")
     snap(d, "ig-2-reel")
-    tile = pick_clickable(d, lambda b: b[1] > h * 0.25 and b[0] < w * 0.05 and (b[2] - b[0]) > w * 0.2, "")
-    d.click(*(tile or (int(w * 0.17), int(h * 0.42)))); human_pause("long")
+    # 16 Dec (seen on the phone): the newest video is already ticked ("เลือกแล้ว ..."); the first grid cell is the camera.
+    thumbs = d(resourceIdMatches=".*gallery_grid_item_thumbnail")
+    if thumbs.exists and not (thumbs[0].info.get("contentDescription") or "").startswith("เลือกแล้ว"):
+        thumbs[0].click(); human_pause("long")
     snap(d, "ig-3-picked")
-    if not tap_any(d, ["ถัดไป", "Next"], timeout=10):
-        fail("pick", "เลือกวิดีโอแล้วไม่เจอปุ่มถัดไป")
-    time.sleep(random.uniform(5, 8)); snap(d, "ig-4-editor")
-    tap_any(d, ["ถัดไป", "Next"], timeout=15); human_pause("long")
+
+    def next_step(name: str) -> None:
+        btn = d(resourceIdMatches=".*next_button.*")
+        if not btn.wait(timeout=10):
+            if not tap_exact(d, ["ถัดไป", "Next"], timeout=5):
+                fail(name, "หาปุ่มถัดไปไม่เจอ")
+        else:
+            human_pause(); btn.click()
+        time.sleep(random.uniform(5, 8)); snap(d, f"ig-{name}")
+
+    next_step("4-after-pick")
+    for i in range(3):  # edit screen(s) until the caption box shows
+        if d(className="android.widget.EditText").exists:
+            break
+        tap_any(d, ["ตกลง", "OK"], timeout=2, desc=False)
+        next_step(f"5-next{i}")
     snap(d, "ig-5-share")
     box = d(className="android.widget.EditText")
     if not box.wait(timeout=15):
