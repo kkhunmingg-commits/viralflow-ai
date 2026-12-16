@@ -88,9 +88,9 @@ export function AffiliateClipCard({ job, ready, price, phone }: { job: ProductCl
             : <p className="aff-warn">ยังไม่มีมือถือเชื่อมต่อ หรือยังไม่ได้ใส่ชื่อบัญชีในมือถือ</p>}
           <button className="aff-btn primary" type="submit" disabled={!phone.length}>📱 โพสต์ผ่านมือถือ (ซ้อม)</button></form>}
         {!phone && tiktok && cloud && job.external_id && <form action={postTikTokAction} className="aff-postall"><input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
-          {job.script.shopee && <fieldset className="aff-targets"><legend>โพสต์ต่อด้วยลิงก์ค่าคอม Shopee ไปที่</legend>{SOCIAL_PLATFORMS.map(p => <label key={p} className="aff-toggle">
+          {<fieldset className="aff-targets"><legend>{job.script.shopee ? "โพสต์ต่อด้วยลิงก์ค่าคอม Shopee ไปที่" : "โพสต์ต่อไปที่ (ยังไม่มีลิงก์ Shopee: โพสต์คลิปกับแคปชัน)"}</legend>{SOCIAL_PLATFORMS.map(p => <label key={p} className="aff-toggle">
             <input type="checkbox" name="target" value={p} defaultChecked /><span>{SOCIAL_LABEL[p]}{ready.includes(p) ? "" : " · Chrome"}</span></label>)}</fieldset>}
-          <button className="aff-btn primary" type="submit">▶ โพสต์ TikTok + ปักตะกร้าออโต้{job.script.shopee ? " · และทุกแพลตฟอร์มที่ติ๊ก" : ""}</button></form>}
+          <button className="aff-btn primary" type="submit">▶ โพสต์ TikTok + ปักตะกร้าออโต้ · และทุกแพลตฟอร์มที่ติ๊ก</button></form>}
         <div className="aff-buttons">
           <form action={markProductClipPostedAction}><input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
             <button className="aff-btn primary" type="submit">✓ โพสต์แล้ว</button></form>

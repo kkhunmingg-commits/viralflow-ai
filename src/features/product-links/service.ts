@@ -514,9 +514,9 @@ export async function postProductClipToTikTok(admin: SupabaseClient, owner: stri
   if (job.platform !== "TIKTOK" || !job.external_id) throw new Error("NOT_TIKTOK_PRODUCT");
   const clip = job.final_clip_id ? (await admin.from("flow_clips").select("storage_path").eq("owner_id", owner).eq("id", job.final_clip_id).maybeSingle()).data as { storage_path: string | null } | null : null;
   if (!clip?.storage_path) throw new Error("CLIP_FILE_GONE");
-  // Facebook / Instagram / YouTube only with a checked Shopee commission link: without one there is nothing to earn from there.
-  const extra = job.script.shopee ? [...new Set(socials)].filter(t => (SOCIAL_PLATFORMS as string[]).includes(t)) : [];
-  if (socials.length && !job.script.shopee) throw new Error("NO_SHOPEE_MATCH");
+  // 16 Dec (Lucky: auto-post from the computer goes everywhere): Facebook / Instagram / YouTube get the clip every time,
+  // with the Shopee commission link when one was matched, and the clip's own caption when not.
+  const extra = [...new Set(socials)].filter(t => (SOCIAL_PLATFORMS as string[]).includes(t));
   const ready = socialReadiness(owner).ready, targets: PostPlatform[] = ["TIKTOK", ...extra];
   // A place that already has this clip (an earlier try where only TikTok failed) is not posted to twice.
   const posts = targets.map(t => job.posts.find(p => p.platform === t && p.status === "DONE") ?? newPost(t, now, t !== "TIKTOK" && ready.includes(t) ? "API" : "BROWSER"));
