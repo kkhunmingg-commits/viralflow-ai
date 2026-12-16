@@ -539,8 +539,12 @@ def ensure_tiktok_account(d, username: str) -> None:
     if d(text=f"@{username}").exists:
         log(f"TikTok already @{username}"); tap_any(d, ["หน้าหลัก", "Home"], timeout=5); human_pause(); return
     handle = d(textStartsWith="@")
-    if not handle.wait(timeout=12):  # 16 Dec: the profile can load slowly
-        tap_any(d, ["โปรไฟล์", "Profile"], timeout=5); human_pause("long")
+    if not handle.wait(timeout=12):  # 16 Dec: the profile can load slowly, or open scrolled down past the @name
+        w, h = d.window_size()
+        for _ in range(3):
+            d.swipe(w * 0.5, h * 0.3, w * 0.5, h * 0.85, duration=0.25); time.sleep(1)
+        if d(text=f"@{username}").exists:
+            log(f"TikTok already @{username}"); tap_any(d, ["หน้าหลัก", "Home"], timeout=5); human_pause(); return
     if not handle.wait(timeout=12):
         words = screen_words(d); dump(d, "tt-handle"); sys.exit(f"หาชื่อบัญชี TikTok ไม่เจอ{words}")
     b = handle.info["bounds"]
