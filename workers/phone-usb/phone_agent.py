@@ -999,8 +999,13 @@ def cmd_ig_post(args: list[str]) -> None:
     human_pause(); share.click(); time.sleep(random.uniform(6, 9))
     snap(d, "ig-7-after-share")
     # 16 Dec: the bottom button reads "ถัดไป"; a last screen may follow with the real Share / "not now" prompts
+    # 16 Dec (first live post): only the "เกี่ยวกับ Reels" sheet's own Share button; a plain "แชร์" tap after posting
+    # opened the share sheet of the new reel in the feed.
     for _ in range(3):
-        if not tap_exact(d, ["แชร์", "Share", "ไม่ใช่ตอนนี้", "Not now", "ตกลง", "OK"], timeout=4):
+        nux = d(resourceIdMatches=".*clips_nux_sheet_share_button")
+        if nux.exists:
+            human_pause(); nux.click()
+        elif not tap_exact(d, ["ไม่ใช่ตอนนี้", "Not now"], timeout=3):
             break
         time.sleep(random.uniform(4, 6)); snap(d, "ig-8-after")
     time.sleep(random.uniform(10, 15))
