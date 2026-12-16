@@ -818,7 +818,9 @@ def cmd_shopee_post(args: list[str]) -> None:
         words = screen_words(d); dump(d, f"shopee-{name}"); back_out(d); sys.exit(f"{msg}{words}")
 
     if not tap_any(d, ["Live & Video"], timeout=10, desc=False):
-        fail("tab", "หาแท็บ Live & Video ไม่เจอ")
+        d.app_start("com.shopee.th"); time.sleep(random.uniform(10, 14))  # 16 Dec: the first start sometimes stays on the home screen
+        if not tap_any(d, ["Live & Video"], timeout=10, desc=False):
+            fail("tab", "หาแท็บ Live & Video ไม่เจอ")
     time.sleep(random.uniform(6, 12))  # watch a moment like a person
     d.click(int(w * 0.926), int(h * 0.077)); human_pause("long")  # create (+) icon, top-right
     for _ in range(3):
@@ -929,7 +931,10 @@ def cmd_ig_post(args: list[str]) -> None:
         fail("caption", "หาช่องแคปชันไม่เจอ")
     box.click(); human_pause()
     type_human(d, caption)
-    human_pause(); d.press("back"); human_pause()
+    human_pause()
+    if not tap_exact(d, ["เสร็จ", "Done", "ตกลง", "OK"], timeout=4):  # 16 Dec: "เสร็จ" closes the caption editor
+        d.press("back")
+    human_pause("long")
     snap(d, "ig-6-before-share")
     share = None
     for sel in (d(text="แชร์"), d(description="แชร์"), d(text="Share"), d(description="Share")):
