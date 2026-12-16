@@ -394,9 +394,15 @@ def shopee_add_product(d, product: dict, fail) -> None:
     if not query:
         return
     snap(d, "sp-prod-0-post")
-    if not tap_exact(d, ["เพิ่มสินค้า", "แท็กสินค้า", "Add products", "Add product", "สินค้า"], timeout=8):
+    # 16 Dec (seen on the phone): the tappable part is the "แตะเพื่อเพิ่มสินค้า ›" row, not the "เพิ่มสินค้า" title.
+    row = d(resourceIdMatches=".*ll_add_product_symbol")
+    if row.exists:
+        human_pause(); row.click()
+    elif not tap_exact(d, ["แตะเพื่อเพิ่มสินค้า", "Add products", "Add product"], timeout=8):
         fail("prod-add", "หาปุ่มเพิ่มสินค้าไม่เจอ")
-    human_pause("long"); snap(d, "sp-prod-1")
+    time.sleep(random.uniform(4, 6)); snap(d, "sp-prod-1")
+    if d(resourceIdMatches=".*et_caption").exists:
+        fail("prod-open", "กดเพิ่มสินค้าแล้วหน้าเลือกสินค้าไม่เปิด")
     search_and_pick(d, query, ["เพิ่ม", "Add", "เลือก"], "sp-prod-2", fail)
     snap(d, "sp-prod-3")
     tap_any(d, ["ยืนยัน", "เสร็จ", "Done", "Confirm", "เพิ่มสินค้า ("], timeout=8, desc=False)
@@ -555,6 +561,9 @@ def ensure_tiktok_account(d, username: str) -> None:
         if d(text=f"@{username}").exists:
             log(f"TikTok already @{username}"); tap_any(d, ["หน้าหลัก", "Home"], timeout=5); human_pause(); return
     if not handle.wait(timeout=12):
+        if len(phone_accounts(SERIAL, "tiktok")) <= 1:  # 16 Dec: newer TikTok hides the @name; one account = nothing to switch
+            log(f"TikTok: @name not shown, the phone has one TikTok account: going on as @{username}")
+            tap_any(d, ["หน้าหลัก", "Home"], timeout=5); human_pause(); return
         words = screen_words(d); dump(d, "tt-handle"); sys.exit(f"หาชื่อบัญชี TikTok ไม่เจอ{words}")
     b = handle.info["bounds"]
     d.click((b["left"] + b["right"]) // 2, b["top"] - (b["bottom"] - b["top"]))  # display name above @handle opens the switcher
@@ -754,7 +763,7 @@ def cmd_fb_post(args: list[str]) -> None:
     post = None
     end = time.time() + 12
     while post is None and time.time() < end:  # 16 Dec: "โพสต์" or "แชร์", as a description or as text
-        for sel in (d(description="โพสต์", className="android.widget.Button"), d(text="โพสต์", className="android.widget.Button"), d(description="โพสต์"),
+        for sel in (d(description="แชร์เลย"), d(text="แชร์เลย"), d(description="โพสต์", className="android.widget.Button"), d(text="โพสต์", className="android.widget.Button"), d(description="โพสต์"),
                     d(text="โพสต์"), d(text="แชร์", className="android.widget.Button"), d(description="แชร์", className="android.widget.Button"),
                     d(text="แชร์ตอนนี้"), d(text="Post"), d(text="Share"), d(description="Share now")):
             if sel.exists:
@@ -887,6 +896,7 @@ def cmd_ig_post(args: list[str]) -> None:
     snap(d, "ig-3-picked")
 
     def next_step(name: str) -> None:
+        tap_any(d, ["เฉพาะครั้งนี้", "Only this time"], timeout=2, desc=False)  # camera / microphone prompt
         btn = d(resourceIdMatches=".*next_button.*")
         if not btn.wait(timeout=10):
             if not tap_exact(d, ["ถัดไป", "Next"], timeout=5):
@@ -896,10 +906,12 @@ def cmd_ig_post(args: list[str]) -> None:
         time.sleep(random.uniform(5, 8)); snap(d, f"ig-{name}")
 
     next_step("4-after-pick")
-    for i in range(3):  # edit screen(s) until the caption box shows
+    for i in range(5):  # edit screen(s) until the caption box shows
         if d(className="android.widget.EditText").exists:
             break
         tap_any(d, ["ตกลง", "OK"], timeout=2, desc=False)
+        if tap_any(d, ["เฉพาะครั้งนี้", "Only this time"], timeout=2, desc=False):
+            human_pause("long"); continue
         next_step(f"5-next{i}")
     snap(d, "ig-5-share")
     box = d(className="android.widget.EditText")
