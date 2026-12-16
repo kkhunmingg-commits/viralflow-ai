@@ -529,7 +529,7 @@ export async function postProductClipToTikTok(admin: SupabaseClient, owner: stri
 /** 10 Dec: keeps (or clears) the Shopee Affiliate offer the owner's Chrome matched to a TikTok Shop clip's product. */
 export async function saveShopeeMatch(admin: SupabaseClient, owner: string, id: string, match: Omit<ShopeeMatch, "at"> | null, now = new Date()) {
   const job = await loadJob(admin, owner, id);
-  if (!["REVIEW", "APPROVED"].includes(job.status)) throw new Error("NOT_APPROVED");
+  if (!["REVIEW", "APPROVED", "PUBLISHED"].includes(job.status)) throw new Error("NOT_APPROVED");
   if (job.platform !== "TIKTOK") throw new Error("NOT_TIKTOK_PRODUCT");
   const { shopee: _old, ...rest } = job.script;
   void _old;
