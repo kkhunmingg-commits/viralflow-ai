@@ -393,13 +393,20 @@ def tiktok_add_product(d, product: dict, fail) -> None:
     tap_exact(d, ["สินค้า", "Products", "Product", "โชว์เคส", "Showcase"], timeout=6)
     human_pause("long"); snap(d, "tt-prod-2-products")
     search_and_pick(d, product.get("query") or product.get("title", ""), ["button_add_product", " เพิ่ม", "เพิ่ม", "Add"], "tt-prod-3", fail)
-    snap(d, "tt-prod-4-name")
-    tap_exact(d, ["เพิ่ม", "Add", "เสร็จ", "Done", "ยืนยัน", "Confirm", "บันทึก", "Save"], timeout=8)
-    human_pause("long")
-    for _ in range(2):  # back on the post screen?
-        if d(text="โพสต์", className="android.widget.Button").exists or d(text="Post", className="android.widget.Button").exists:
-            break
-        snap(d, "tt-prod-5-after"); d.press("back"); human_pause()
+    time.sleep(random.uniform(3, 5)); snap(d, "tt-prod-4-name")
+    # 16 Dec (seen on the phone): a name screen opens with the keyboard up; its "เพิ่ม" button
+    # (description "edit_anchor_add_button") sits at the bottom, under the keyboard.
+    addb = d(descriptionContains="edit_anchor_add_button")
+    if not addb.exists and d(resourceIdMatches=".*edit_anchor_name_input").exists:
+        d.press("back"); time.sleep(1.5)  # hides the keyboard only
+    if addb.wait(timeout=5):
+        human_pause(); addb.click(); log("TikTok: product name confirmed")
+    else:
+        tap_exact(d, ["เพิ่ม", "Add", "เสร็จ", "Done", "ยืนยัน", "Confirm", "บันทึก", "Save"], timeout=6)
+    time.sleep(random.uniform(4, 6))
+    snap(d, "tt-prod-5-after")
+    if d(descriptionContains="button_add_product").exists or d(resourceIdMatches=".*edit_anchor_name_input").exists:
+        fail("prod-confirm", "ยืนยันสินค้าไม่สำเร็จ ยังค้างหน้าเลือกสินค้า")
     snap(d, "tt-prod-6-post")
     log("TikTok: product added as basket")
 
