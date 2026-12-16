@@ -63,7 +63,9 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
   ]);
   // 14 Dec (Lucky): the owner works either on the computer or on an Android phone plugged in over USB (picked at the top).
   const viaPhone = engineState.device === "PHONE";
-  const plugged = viaPhone ? (await listPhones(client, owner).catch(() => [])).filter(phone => phone.connected) : [];
+  // 16 Dec (Lucky): the phone card always says whether a phone is connected, in either mode (one small query per visit).
+  const plugged = (await listPhones(client, owner).catch(() => [])).filter(phone => phone.connected);
+  const phoneNames = plugged.map(phone => phone.label || [phone.brand, phone.model].filter(Boolean).join(" ") || "มือถือ Android").join(" · ");
   const phoneMissing = viaPhone && plugged.length === 0;
   // 15 Dec (Lucky: "customers can't open cmd"): the computer says what is wrong, in plain Thai.
   const phoneProblem = phoneMissing ? phoneHelp(await readPhoneStatus(admin, owner)) : null;
@@ -118,11 +120,12 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
             <b>💻 คอม</b><span>ทำคลิปด้วย Chrome / Google Flow · โพสต์ Reels และ YouTube ผ่าน Chrome</span></button></form>
         <form action={setWorkDeviceAction}><input type="hidden" name="device" value="PHONE" />
           <button type="submit" className={viaPhone ? "aff-device-option on" : "aff-device-option"} aria-pressed={viaPhone}>
-            <b>📱 มือถือ · ครบเครื่องกว่า</b><span>ทำคลิปและโพสต์ได้ทุกที่ TikTok · Shopee · Facebook Reels · YouTube ต้องเสียบมือถือ Android กับคอมด้วยสาย USB</span></button></form>
+            <b>📱 มือถือ · ครบเครื่องกว่า</b><span>ทำคลิปและโพสต์ได้ทุกที่ TikTok · Shopee · Facebook Reels · YouTube ต้องเสียบมือถือ Android กับคอมด้วยสาย USB</span>
+            <em className={plugged.length ? "aff-phone-state ok" : "aff-phone-state"}>{plugged.length ? `● เชื่อมต่อแล้ว · ${phoneNames}` : "○ ยังไม่เชื่อมต่อมือถือ"}</em></button></form>
       </div>
       {viaPhone && (phoneMissing
         ? <p className="aff-warn">ยังไม่เห็นมือถือ · {phoneProblem} <Link href="/phones" prefetch={false}>ตั้งค่ามือถือ →</Link></p>
-        : <p className="aff-muted">เสียบอยู่: {plugged.map(phone => phone.label || phone.model || phone.serial).join(" · ")} · <Link href="/phones" prefetch={false}>ตั้งค่ามือถือและบัญชี →</Link></p>)}
+        : <p className="aff-muted">เสียบอยู่: {phoneNames} · <Link href="/phones" prefetch={false}>ตั้งค่ามือถือและบัญชี →</Link></p>)}
     </section>
 
     <section className="aff-start-card" aria-labelledby="aff-start">
