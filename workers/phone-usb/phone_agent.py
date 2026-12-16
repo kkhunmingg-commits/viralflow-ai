@@ -871,18 +871,25 @@ def shopee_copy_link(d) -> str:
         d.app_start("com.shopee.th", stop=True); time.sleep(random.uniform(9, 12))
         tap_any(d, ["ปิด", "Close"], timeout=2, desc=True)
         snap(d, "sl-0-home")
-        bar = d(resourceIdMatches=".*search.*")
-        if bar.exists:
-            bar[0].click()
-        else:
-            w, h = d.window_size(); d.click(int(w * 0.45), int(h * 0.075))
-        time.sleep(2)
+        bar = d(resourceIdMatches=".*search_prefill_click")
+        if not bar.exists:
+            bar = d(resourceIdMatches=".*search.*")
+        if not bar.exists:
+            raise RuntimeError("no Shopee search bar")
+        bar[0].click()
+        box = d(className="android.widget.EditText")
+        if not box.wait(timeout=8):
+            raise RuntimeError("Shopee search box did not open")
         words = query.split()
-        q = " ".join(words[:4]) if len(words) > 4 else query
-        d.send_keys(q[:60], clear=True); human_pause(); d.press("enter"); time.sleep(random.uniform(5, 7))
+        q = " ".join(words[:5]) if len(words) > 5 else query
+        box[0].click(); d.send_keys(q[:60], clear=True); human_pause(); d.press("enter"); time.sleep(random.uniform(6, 8))
         snap(d, "sl-1-results")
         w, h = d.window_size()
-        d.click(int(w * 0.27), int(h * 0.42)); time.sleep(random.uniform(5, 7))  # first result card
+        prices = [p for p in d(textStartsWith="฿") if p.info["bounds"]["top"] > h * 0.25]
+        if not prices:
+            raise RuntimeError("no Shopee results")
+        b = prices[0].info["bounds"]
+        d.click((b["left"] + b["right"]) // 2, max(int(h * 0.2), b["top"] - 250)); time.sleep(random.uniform(6, 8))
         snap(d, "sl-2-product")
         if not tap_exact(d, ["แชร์", "Share"], timeout=4):
             for sel in (d(descriptionContains="แชร์"), d(descriptionContains="share"), d(resourceIdMatches=".*share.*")):
