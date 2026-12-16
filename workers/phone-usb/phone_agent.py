@@ -774,6 +774,8 @@ def cmd_fb_post(args: list[str]) -> None:
     account = account_for("facebook")
     push_to_gallery(video)
     d.screen_on(); d.unlock()
+    global _FB_LINK
+    _FB_LINK = shopee_link_for_job(d)  # before Facebook opens: getting it may visit the Shopee app
     d.app_start("com.facebook.katana", stop=True); time.sleep(random.uniform(8, 12))
     w, h = d.window_size()
 
@@ -835,6 +837,9 @@ def cmd_fb_post(args: list[str]) -> None:
     log(f"POSTED to Facebook: {video.name}")
 
 
+_FB_LINK = ""
+
+
 def shopee_link_for_job(d) -> str:
     """16 Dec (Lucky): the Shopee commission link for this clip: the one the web matched, else a Shopee link
     copied on the phone."""
@@ -846,13 +851,60 @@ def shopee_link_for_job(d) -> str:
     except Exception:
         clip = ""
     import re
-    m = re.search(r"https?://(?:s\.shopee\.co\.th|shp\.ee|shope\.ee|shopee\.co\.th)/\S+", clip)
-    return m.group(0) if m else ""
+    m = re.search(r"https?://(?:s\.shopee\.co\.th|shp\.ee|shope\.ee)/\S+", clip)
+    if m:
+        return m.group(0)
+    return shopee_copy_link(d)
+
+
+def shopee_copy_link(d) -> str:
+    """16 Dec (Lucky: the commission link comes from Shopee itself): open the clip's product in the Shopee app and
+    take its share link (the app gives an affiliate's own s.shopee.co.th link). Comes back to the app it left."""
+    import re
+    product = job_product()
+    query = product.get("shopeeTitle") or product.get("query") or product.get("title") or ""
+    if not query:
+        return ""
+    back_pkg = d.app_current().get("package")
+    link = ""
+    try:
+        d.app_start("com.shopee.th", stop=True); time.sleep(random.uniform(9, 12))
+        tap_any(d, ["ปิด", "Close"], timeout=2, desc=True)
+        snap(d, "sl-0-home")
+        bar = d(resourceIdMatches=".*search.*")
+        if bar.exists:
+            bar[0].click()
+        else:
+            w, h = d.window_size(); d.click(int(w * 0.45), int(h * 0.075))
+        time.sleep(2)
+        words = query.split()
+        q = " ".join(words[:4]) if len(words) > 4 else query
+        d.send_keys(q[:60], clear=True); human_pause(); d.press("enter"); time.sleep(random.uniform(5, 7))
+        snap(d, "sl-1-results")
+        w, h = d.window_size()
+        d.click(int(w * 0.27), int(h * 0.42)); time.sleep(random.uniform(5, 7))  # first result card
+        snap(d, "sl-2-product")
+        if not tap_exact(d, ["แชร์", "Share"], timeout=4):
+            for sel in (d(descriptionContains="แชร์"), d(descriptionContains="share"), d(resourceIdMatches=".*share.*")):
+                if sel.exists:
+                    sel[0].click(); break
+        time.sleep(3); snap(d, "sl-3-share")
+        if tap_any(d, ["คัดลอกลิงก์", "Copy link", "คัดลอก"], timeout=6):
+            time.sleep(2)
+            m = re.search(r"https?://(?:s\.shopee\.co\.th|shp\.ee|shope\.ee)/\S+", d.clipboard or "")
+            link = m.group(0) if m else ""
+        snap(d, "sl-4-done")
+        log(f"Shopee link from the app: {link or 'none'}")
+    except Exception as e:
+        log(f"Shopee link failed: {e}")
+    if back_pkg:
+        d.app_start(back_pkg); time.sleep(3)
+    return link
 
 
 def fb_add_link(d, fail) -> None:
     """16 Dec (Lucky's screens): Reels > เพิ่มสินค้า > สร้างลิงก์ที่กำหนดเอง > URL (+ name) > บันทึก."""
-    link = shopee_link_for_job(d)
+    link = _FB_LINK
     if not link:
         log("FB: no Shopee link for this clip, posting without a product link")
         return
