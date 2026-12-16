@@ -46,6 +46,31 @@ export function ShopeeMatchBox({ jobId, query, title, price, match }: { jobId: s
     return () => { window.removeEventListener("vf-shopee-result", onResult); if (timer.current) window.clearTimeout(timer.current); };
   }, [jobId, router]);
 
+  // 16 Dec (Lucky: the Shopee link must already be there when the phone posts): an approved clip with no link looks
+  // itself up once per browser session, one clip at a time, in the extension's background Shopee Affiliate tab.
+  useEffect(() => {
+    if (match) return;
+    const key = `vf-shopee-auto:${jobId}`;
+    let cancelled = false;
+    const wait = window.setTimeout(() => {
+      if (cancelled || document.documentElement.dataset.vfExtension !== "1" || sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, "1");
+      const w = window as unknown as { __vfShopeeQueue?: Promise<void> };
+      w.__vfShopeeQueue = (w.__vfShopeeQueue ?? Promise.resolve()).then(() => new Promise<void>(done => {
+        if (cancelled) return done();
+        const finish = (event: Event) => {
+          try { if (JSON.parse(String((event as CustomEvent).detail ?? "{}")).job !== jobId) return; } catch { return; }
+          window.removeEventListener("vf-shopee-result", finish); window.clearTimeout(limit); done();
+        };
+        const limit = window.setTimeout(() => { window.removeEventListener("vf-shopee-result", finish); done(); }, 150_000);
+        window.addEventListener("vf-shopee-result", finish);
+        search();
+      }));
+    }, 2500);
+    return () => { cancelled = true; window.clearTimeout(wait); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobId, match]);
+
   function search() {
     setNote(null);
     if (document.documentElement.dataset.vfExtension !== "1") { setNote(WHY.EXTENSION); return; }
