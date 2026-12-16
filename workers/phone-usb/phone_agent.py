@@ -48,6 +48,24 @@ ADB_CANDIDATES = [
 
 TIKTOK_PACKAGES = ["com.ss.android.ugc.trill", "com.zhiliaoapp.musically"]
 META_AI_PACKAGES = ["com.facebook.stella", "com.meta.ai", "com.facebook.metaai"]
+PLACEHOLDER_ACCOUNT = "บัญชีในมือถือ"  # an app is logged in but its account name could not be read: posting still works
+APP_PACKAGES = TIKTOK_PACKAGES + META_AI_PACKAGES + ["com.facebook.katana", "com.instagram.android",
+                                                     "com.google.android.youtube", "com.shopee.th"]
+_THAI_DONE: set[str] = set()
+
+
+def force_thai_apps() -> None:
+    """16 Dec (Lucky: a new phone must work without retraining): every step looks for Thai button names, so set the
+    apps to Thai on any phone, whatever the phone's own language (Android 13+ per-app language; older phones need
+    the phone itself in Thai)."""
+    if SERIAL in _THAI_DONE:
+        return
+    _THAI_DONE.add(SERIAL)
+    for pkg in APP_PACKAGES:
+        try:
+            adb("shell", "cmd", "locale", "set-app-locales", pkg, "--locales", "th-TH")
+        except Exception:
+            pass
 
 for d in (CLIPS, DUMPS, LOGS):
     d.mkdir(parents=True, exist_ok=True)
@@ -128,6 +146,7 @@ def connect():
         time.sleep(1.5)
     adb("shell", "wm", "dismiss-keyguard")
     time.sleep(1)
+    force_thai_apps()
     d = u2.connect(SERIAL)
     d.implicitly_wait(8)
     return d
@@ -578,6 +597,8 @@ def cmd_meta_clip(args: list[str]) -> None:
 
 def ensure_tiktok_account(d, username: str) -> None:
     """Switch TikTok to @username via Profile > name > สลับบัญชี (each account logged in once on the phone)."""
+    if not username or username == PLACEHOLDER_ACCOUNT:  # name not known: post as whoever is logged in
+        return
     if not tap_any(d, ["โปรไฟล์", "Profile"], timeout=10):
         dump(d, "tt-profile"); sys.exit("เปิดหน้าโปรไฟล์ TikTok ไม่ได้")
     human_pause("long")
@@ -1074,6 +1095,32 @@ def cmd_yt_post(args: list[str]) -> None:
     log(f"POSTED to YouTube Shorts: {video.name}")
 
 
+def read_account_name(d, platform: str, pkg: str) -> str:
+    """16 Dec: a new phone fills its own account names (Lucky should never type them). Best effort; "" = not readable."""
+    import re
+    try:
+        if platform == "instagram":
+            d.app_start(pkg, stop=True); time.sleep(10)
+            for node in re.findall(r'content-desc="([^"]*)"', d.dump_hierarchy()):
+                if node.startswith("สตอรี่ของ ") and ", 0 จาก" in node:
+                    return node.split(",")[0].replace("สตอรี่ของ ", "").strip()
+        elif platform == "tiktok":
+            d.app_start(pkg, stop=True); time.sleep(10)
+            if tap_any(d, ["โปรไฟล์", "Profile"], timeout=8):
+                time.sleep(4)
+                h = d(textStartsWith="@")
+                if h.wait(timeout=8):
+                    return h.get_text().lstrip("@").strip()
+    except Exception as e:
+        log(f"read {platform} account failed: {e}")
+    finally:
+        try:
+            d.press("home")
+        except Exception:
+            pass
+    return ""
+
+
 def cmd_devices(_: list[str]) -> None:
     """One-time setup per phone, remembered in out/devices.json. Safe to run again any time."""
     global SERIAL
@@ -1088,7 +1135,11 @@ def cmd_devices(_: list[str]) -> None:
             ("tiktok", TIKTOK_PACKAGES), ("facebook", ["com.facebook.katana"]), ("instagram", ["com.instagram.android"]),
             ("youtube", ["com.google.android.youtube"]), ("shopee", ["com.shopee.th"]), ("meta_ai", META_AI_PACKAGES)]}
         info = d.device_info
-        known[s] = {**known.get(s, {}), "model": info.get("model"), "brand": info.get("brand"), "android": info.get("version"),
+        accounts = dict(known.get(s, {}).get("accounts") or {})
+        for platform in ("tiktok", "facebook", "instagram", "youtube", "shopee"):
+            if apps.get(platform) and not accounts.get(platform):
+                accounts[platform] = [read_account_name(d, platform, apps[platform]) or PLACEHOLDER_ACCOUNT]
+        known[s] = {**known.get(s, {}), "accounts": accounts, "model": info.get("model"), "brand": info.get("brand"), "android": info.get("version"),
                     "screen": list(d.window_size()), "apps": apps, "last_seen": datetime.now().isoformat(timespec="seconds"),
                     "first_seen": known.get(s, {}).get("first_seen", datetime.now().isoformat(timespec="seconds"))}
         print(f"{s}  {info.get('brand')} {info.get('model')}  " + "  ".join(f"{k}:{'มี' if v else '-'}" for k, v in apps.items()))
