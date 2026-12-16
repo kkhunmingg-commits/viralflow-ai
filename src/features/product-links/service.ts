@@ -595,3 +595,28 @@ export async function deleteProductClip(admin: SupabaseClient, owner: string, id
   if (photos.length) await admin.storage.from(BUCKET).remove(photos).catch(() => {});
   check(await admin.from("product_link_clips").delete().eq("owner_id", owner).eq("id", id), "product_clip_not_saved");
 }
+
+/**
+ * 16 Dec (Lucky: "ลบคิวเก่าออกทุกวันเลย ถ้าคิวค้าง"): product clips still being made from an earlier Bangkok day (and at
+ * least 6 hours old) are cancelled with their unmade scenes, so a stuck queue never comes back to life the next day.
+ * Runs on the clip claims that already happen, at most once an hour per owner per server; nothing is deleted.
+ */
+export const STALE_QUEUE_MIN_AGE_MS = 6 * 3_600_000;
+const staleSweepAt = new Map<string, number>();
+export function staleQueueCutoff(now = new Date()) {
+  const dayStart = Date.parse(`${bangkokDate(now)}T00:00:00+07:00`);
+  return new Date(Math.min(dayStart, now.getTime() - STALE_QUEUE_MIN_AGE_MS));
+}
+export async function cancelStaleProductQueue(admin: SupabaseClient, owner: string, now = new Date()) {
+  if (now.getTime() - (staleSweepAt.get(owner) ?? 0) < 3_600_000) return 0;
+  staleSweepAt.set(owner, now.getTime());
+  const old = (await admin.from("product_link_clips").select("id,shot_clip_ids").eq("owner_id", owner).eq("status", "PRODUCING")
+    .lt("created_at", staleQueueCutoff(now).toISOString())).data as Array<{ id: string; shot_clip_ids: string[] }> | null;
+  if (!old?.length) return 0;
+  const shots = old.flatMap(job => job.shot_clip_ids ?? []);
+  if (shots.length) await admin.from("flow_clips").update({ status: "DISCARDED", lease_until: null, updated_at: now.toISOString() })
+    .eq("owner_id", owner).in("id", shots).in("status", ["QUEUED", "GENERATING"]);
+  await admin.from("product_link_clips").update({ status: "FAILED", error: "ยกเลิกอัตโนมัติ: คิวค้างข้ามวัน (สั่งทำใหม่ได้)", updated_at: now.toISOString() })
+    .eq("owner_id", owner).eq("status", "PRODUCING").in("id", old.map(job => job.id));
+  return old.length;
+}

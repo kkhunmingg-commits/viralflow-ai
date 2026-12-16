@@ -274,6 +274,7 @@ export async function setLoginState(admin: SupabaseClient, owner: string, input:
 
 export async function claimClip(admin: SupabaseClient, owner: string, flowAccountId: string) {
   await expireStaleGenerating(admin, owner);
+  await import("@/features/product-links/service").then(m => m.cancelStaleProductQueue(admin, owner)).catch(() => 0);
   if ((await flowLogins(admin, owner))[flowAccountId]?.state !== "READY") throw new Error("FLOW_ACCOUNT_UNAVAILABLE");
   const result = await admin.rpc("claim_flow_clip", { p_owner: owner, p_flow_account: flowAccountId, p_lease_seconds: 1200 });
   if (result.error) throw new Error(result.error.message.includes("FLOW_ACCOUNT_UNAVAILABLE") ? "FLOW_ACCOUNT_UNAVAILABLE" : "claim_failed");

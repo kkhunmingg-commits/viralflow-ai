@@ -71,6 +71,7 @@ export async function claimMetaClip(admin: SupabaseClient, owner: string) {
   const { engine, metaLogin } = await engineFile(admin, owner);
   if (engine === "GOOGLE" || metaPaused(metaLogin)) return null;
   await expireStaleGenerating(admin, owner);
+  await import("@/features/product-links/service").then(m => m.cancelStaleProductQueue(admin, owner)).catch(() => 0);
   const result = await admin.rpc("claim_meta_clip", { p_owner: owner, p_any: engine === "META", p_picture_mark: FACE_PICTURE_MARK, p_lease_seconds: 1500 });
   if (result.error) {
     // Database not updated yet (migration missing): stay quiet, Google Flow still works.
