@@ -359,6 +359,12 @@ def tap_exact(d, texts: list[str], timeout: float = 8) -> bool:
 
 def search_and_pick(d, query: str, add_words: list[str], tag: str, fail) -> None:
     """Type the product name in the screen's search box, then tap the first result's add button."""
+    def got_it():  # 16 Dec: TikTok sometimes lays a one-time tips sheet ("เข้าใจแล้ว") over the product list
+        for t in ("เข้าใจแล้ว", "Got it"):
+            for sel in (d(description=t), d(text=t), d(descriptionContains=" " + t)):
+                if sel.exists:
+                    sel[0].click(); log(f"closed tips '{t}'"); time.sleep(1.5); return
+    got_it()
     words = query.split()
     tries = [query[:40]] + [" ".join(words[:n]) for n in (3, 2) if len(words) > n]
     for q in tries:  # 16 Dec (Shopee): the long name finds nothing, a shorter one does
@@ -370,6 +376,7 @@ def search_and_pick(d, query: str, add_words: list[str], tag: str, fail) -> None
         if not (d(textContains="ไม่พบผลการค้นหา").exists or d(textContains="No results").exists):
             break
         log(f"no results for '{q}', trying shorter")
+    got_it()
     snap(d, f"{tag}-results")
     for t in add_words:
         for sel in (d(description=t), d(text=t)):  # TikTok's add buttons carry only a description ("button_add_product")
