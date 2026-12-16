@@ -404,7 +404,7 @@ def tiktok_add_product(d, product: dict, fail) -> None:
     # 16 Dec (seen on the phone): a name screen opens with the keyboard up; its "เพิ่ม" button
     # (description "edit_anchor_add_button") sits at the bottom, under the keyboard.
     addb = d(descriptionContains="edit_anchor_add_button")
-    if not addb.exists and d(resourceIdMatches=".*edit_anchor_name_input").exists:
+    if not addb.exists and (d(descriptionContains="edit_anchor_name_input").exists or d(resourceIdMatches=".*edit_anchor_name_input").exists):
         d.press("back"); time.sleep(1.5)  # hides the keyboard only
     if addb.wait(timeout=5):
         human_pause(); addb.click(); log("TikTok: product name confirmed")
@@ -412,7 +412,7 @@ def tiktok_add_product(d, product: dict, fail) -> None:
         tap_exact(d, ["เพิ่ม", "Add", "เสร็จ", "Done", "ยืนยัน", "Confirm", "บันทึก", "Save"], timeout=6)
     time.sleep(random.uniform(4, 6))
     snap(d, "tt-prod-5-after")
-    if d(descriptionContains="button_add_product").exists or d(resourceIdMatches=".*edit_anchor_name_input").exists:
+    if d(descriptionContains="button_add_product").exists or (d(descriptionContains="edit_anchor_name_input").exists or d(resourceIdMatches=".*edit_anchor_name_input").exists):
         fail("prod-confirm", "ยืนยันสินค้าไม่สำเร็จ ยังค้างหน้าเลือกสินค้า")
     snap(d, "tt-prod-6-post")
     log("TikTok: product added as basket")
