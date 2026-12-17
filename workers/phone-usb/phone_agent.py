@@ -214,8 +214,46 @@ def first_installed(d, packages: list[str]) -> str | None:
     return next((p for p in packages if p in have), None)
 
 
-def tap_any(d, texts: list[str], timeout: float = 10, desc: bool = True) -> bool:
+def reader_blind(d) -> bool:
+    """17 Dec (seen many times after the phone was plugged in again): the screen reader sometimes returns only the
+    status and navigation bars, so no button can be found. True when a read holds nothing of the app."""
+    import re as _re
+    try:
+        xml = d.dump_hierarchy()
+        h = d.window_size()[1]
+    except Exception:
+        return True
+    for m in _re.finditer(r'bounds="\[\d+,(\d+)\]\[\d+,(\d+)\]"', xml):
+        top, bottom = int(m.group(1)), int(m.group(2))
+        if top > h * 0.06 and bottom < h * 0.92 and bottom - top > 10:
+            return False
+    return True
+
+
+def restart_reader(d) -> None:
+    """Restart the phone's screen reader (uiautomator) when it went blind; best effort."""
+    log("screen reader blind: restarting it")
+    try:
+        if hasattr(d, "reset_uiautomator"):
+            d.reset_uiautomator()
+        else:
+            d.uiautomator.stop(); time.sleep(2); d.uiautomator.start()
+    except Exception as e:
+        log(f"reader restart failed: {e}")
+    time.sleep(4)
+
+
+def tap_any(d, texts: list[str], timeout: float = 10, desc: bool = True, _again: bool = True) -> bool:
     """Tap the first element whose text or content-description matches one of texts (Thai or English)."""
+    if _tap_any(d, texts, timeout, desc):
+        return True
+    if _again and reader_blind(d):
+        restart_reader(d)
+        return _tap_any(d, texts, max(timeout, 6), desc)
+    return False
+
+
+def _tap_any(d, texts: list[str], timeout: float, desc: bool) -> bool:
     end = time.time() + timeout
     while time.time() < end:
         for t in texts:
@@ -339,7 +377,8 @@ def snap(d, name: str, picture: bool = False) -> None:
         xml = d.dump_hierarchy()
         lines = compact_layout(xml).splitlines()
         # 17 Dec: a read that holds only the status bar (nothing below the top 8 % of the screen) also goes as a picture.
-        low = [ln for ln in lines if (m := re.search(r"\]\[\d+,(\d+)\]", ln)) and int(m.group(1)) > d.window_size()[1] * 0.08]
+        hh = d.window_size()[1]
+        low = [ln for ln in lines if (m := re.search(r"\[\d+,(\d+)\]\[\d+,(\d+)\]", ln)) and int(m.group(2)) > hh * 0.08 and int(m.group(1)) < hh * 0.92]
         if picture or len(lines) <= 6 or not low:
             import base64, io
             img = d.screenshot()
@@ -364,6 +403,15 @@ def job_product() -> dict:
 
 def tap_exact(d, texts: list[str], timeout: float = 8) -> bool:
     """Tap an element whose text or description is exactly one of texts (no partial matches)."""
+    if _tap_exact(d, texts, timeout):
+        return True
+    if reader_blind(d):
+        restart_reader(d)
+        return _tap_exact(d, texts, max(timeout, 6))
+    return False
+
+
+def _tap_exact(d, texts: list[str], timeout: float) -> bool:
     end = time.time() + timeout
     while time.time() < end:
         for t in texts:
@@ -732,12 +780,15 @@ def cmd_tiktok_post(args: list[str]) -> None:
     # with only the status bar for a while; one instant look then missed the Post button. Look again for up to 20 s.
     post_btn = d(text="โพสต์", className="android.widget.Button")
     end = time.time() + 20
+    restarted = False
     while time.time() < end:
         for t in ("โพสต์", "Post"):
             sel = d(text=t, className="android.widget.Button")
             if sel.exists:
                 post_btn = sel; break
         else:
+            if not restarted and time.time() > end - 12 and reader_blind(d):
+                restart_reader(d); restarted = True; end += 10
             time.sleep(1.5); continue
         break
     dump(d, "tiktok-before-post")
@@ -1729,8 +1780,8 @@ def cmd_web_run(_: list[str]) -> None:
         if serial not in serials:
             report("FAILED", f"มือถือ {serial} ไม่ได้เสียบอยู่"); continue
         report("RUNNING")
-        try:
-            video = job_video(job)
+        try:  # a comment-only job (17 Dec) needs no video
+            video = Path(__file__) if (job.get("product") or {}).get("commentOnly") else job_video(job)
         except Exception as e:
             report("FAILED", f"โหลดคลิปไม่สำเร็จ: {e}"); continue
         caption = job.get("caption") or ""
