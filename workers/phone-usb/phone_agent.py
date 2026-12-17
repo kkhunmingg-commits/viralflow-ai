@@ -1431,13 +1431,12 @@ def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
     w, h = d.window_size()
     # 17 Dec (seen): the grid is newest first, three across; a failed upload shows as a "ฉบับร่าง" draft tile in
     # front. Tap the first tile that is not a draft (by place: the tiles' labels are not always readable).
-    drafts = 0
-    for t in ("ฉบับร่าง", "Draft"):
-        sel = d(text=t)
-        if sel.exists:
-            drafts = sel.count
-    col = min(drafts, 2)
-    d.click(int(w * (0.165, 0.5, 0.835)[col]), int(h * 0.584))
+    is_draft = lambda: any(sel.exists for sel in (d(textContains="ฉบับร่าง"), d(descriptionContains="ฉบับร่าง"), d(textContains="Drafts")))
+    for col in range(3):
+        d.click(int(w * (0.165, 0.5, 0.835)[col]), int(h * 0.584)); time.sleep(4)
+        if not is_draft():
+            break
+        log("YouTube: that tile is the drafts folder, trying the next one"); d.press("back"); time.sleep(3)
     time.sleep(6)
     for t in ("ปัดขึ้นเพื่อไปยังวิดีโอถัดไป", "Swipe up"):  # a one-time tips layer over the first Short
         tip = d(textContains=t)
