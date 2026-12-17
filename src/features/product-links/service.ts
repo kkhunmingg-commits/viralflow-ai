@@ -673,3 +673,31 @@ async function runDueSchedules(admin: SupabaseClient, owner: string, now: Date) 
     }
   }
 }
+
+/**
+ * 17 Dec (Lucky: "search Shopee by itself as soon as the clip is made, no button"): the extension's regular check takes
+ * one made TikTok clip with no Shopee link and looks it up in Shopee Affiliate in the background. A clip is handed out
+ * once per 12 hours (a lookup that found nothing waits before it is tried again).
+ */
+export async function claimShopeeLookup(admin: SupabaseClient, owner: string, now = new Date()) {
+  const rows = ((await admin.from("product_link_clips").select("id,title,external_id,script").eq("owner_id", owner).eq("platform", "TIKTOK")
+    .in("status", ["REVIEW", "APPROVED", "PUBLISHED"]).is("script->shopee", null)
+    .gte("created_at", new Date(now.getTime() - 30 * 86_400_000).toISOString()).order("created_at", { ascending: false }).limit(20)).data ?? []) as
+    Array<{ id: string; title: string; external_id: string | null; script: Record<string, unknown> & { shopeeTry?: { at?: string } } }>;
+  const next = rows.find(r => !r.script.shopeeTry?.at || now.getTime() - Date.parse(r.script.shopeeTry.at) > 12 * 3_600_000);
+  if (!next) return null;
+  await admin.from("product_link_clips").update({ script: { ...next.script, shopeeTry: { at: now.toISOString() } } }).eq("owner_id", owner).eq("id", next.id);
+  const price = next.external_id ? ((await admin.from("tiktok_shop_products").select("price").eq("owner_id", owner).eq("product_id", next.external_id).maybeSingle()).data as { price: number | null } | null)?.price ?? null : null;
+  const { shopeeQuery } = await import("./shopee-match");
+  return { job: next.id, query: shopeeQuery(next.title), title: next.title, price: price === null ? null : Number(price) };
+}
+
+/** The background lookup's answer: a match is saved like the page's; nothing found is noted so it waits 12 hours. */
+export async function reportShopeeLookup(admin: SupabaseClient, owner: string, id: string, result: { ok?: boolean; error?: string; match?: unknown; seen?: number; paying?: number }, now = new Date()) {
+  const { shopeeMatchSchema } = await import("./shopee-match");
+  const parsed = result.ok ? shopeeMatchSchema.safeParse(result.match) : null;
+  if (parsed?.success) { await saveShopeeMatch(admin, owner, id, parsed.data, now); return true; }
+  const job = await loadJob(admin, owner, id);
+  await save(admin, owner, id, { script: { ...job.script, shopeeTry: { at: now.toISOString(), error: String(result.error ?? "BAD_MATCH").slice(0, 80), seen: result.seen ?? null, paying: result.paying ?? null } } });
+  return false;
+}

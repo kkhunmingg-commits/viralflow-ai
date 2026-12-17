@@ -5,7 +5,7 @@ import { z } from "zod";
  * found again in Shopee Affiliate by the owner's Chrome. Only an offer that shows a commission rate, whose name and
  * price are close to the TikTok product, is kept; its short commission link goes on Facebook / Instagram / YouTube.
  */
-export const SHOPEE_MIN_NAME = 45, SHOPEE_MIN_PRICE = 60;
+export const SHOPEE_MIN_NAME = 30, SHOPEE_MIN_PRICE = 60;
 export const shopeeMatchSchema = z.object({
   itemId: z.string().regex(/^\d{4,24}$/),
   title: z.string().trim().min(2).max(200),

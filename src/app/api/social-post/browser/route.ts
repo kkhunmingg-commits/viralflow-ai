@@ -44,7 +44,11 @@ export async function GET(request: NextRequest) {
       // product-clips page closed nothing ticked it. The idle extension's regular check ticks it too (same request).
       if (!meta) after(() => import("@/features/product-links/service").then(m => m.tickProductClips(admin, owner)).catch(() => {}));
     }
-    return NextResponse.json({ ok: true, signedIn: true, task, meta }, { headers: noStore });
+    // 17 Dec (Lucky): the same check hands an idle extension one made clip to find in Shopee Affiliate (no extra calls).
+    let shopee = null;
+    if (request.nextUrl.searchParams.get("shopee") === "1")
+      shopee = await import("@/features/product-links/service").then(m => m.claimShopeeLookup(admin, owner)).catch(error => { console.error("[social-post/browser] shopee claim failed", error); return null; });
+    return NextResponse.json({ ok: true, signedIn: true, task, meta, shopee }, { headers: noStore });
   } catch (error) {
     console.error("[social-post/browser] next failed", error);
     return NextResponse.json({ ok: false, signedIn: true, task: null }, { status: 500, headers: noStore });
@@ -64,6 +68,7 @@ export async function POST(request: NextRequest) {
   if (!owner) return NextResponse.json({ ok: false }, { status: 401, headers: noStore });
   const body = await request.json().catch(() => null) as { meta?: unknown } | null;
   if (body && typeof body === "object" && "meta" in body) return metaReport(owner, body.meta);
+  if (body && typeof body === "object" && "shopee" in body) return shopeeReport(owner, (body as { shopee?: unknown }).shopee);
   const parsed = reportSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ ok: false }, { status: 400, headers: noStore });
   try {
@@ -110,5 +115,20 @@ async function metaReport(owner: string, input: unknown) {
     if (/^[A-Z_]+$/.test(code)) return NextResponse.json({ ok: false, error: code }, { status: 409, headers: noStore });
     console.error("[social-post/browser] meta report failed", error);
     return NextResponse.json({ ok: false, error: "server_error" }, { status: 500, headers: noStore });
+  }
+}
+
+/** 17 Dec: what the extension's background Shopee Affiliate lookup found for a clip. */
+const shopeeReportSchema = z.object({ job: z.uuid(), result: z.object({ ok: z.boolean().optional(), error: z.string().max(200).optional(), match: z.unknown().optional(), seen: z.number().int().optional(), paying: z.number().int().optional() }) });
+async function shopeeReport(owner: string, input: unknown) {
+  const parsed = shopeeReportSchema.safeParse(input);
+  if (!parsed.success) return NextResponse.json({ ok: false }, { status: 400, headers: noStore });
+  try {
+    const { reportShopeeLookup } = await import("@/features/product-links/service");
+    const saved = await reportShopeeLookup(createAdminClient(), owner, parsed.data.job, parsed.data.result);
+    return NextResponse.json({ ok: saved }, { headers: noStore });
+  } catch (error) {
+    console.error("[social-post/browser] shopee report failed", error);
+    return NextResponse.json({ ok: false }, { status: 500, headers: noStore });
   }
 }

@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.22";
+export const EXTENSION_VERSION = "1.11.23";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -287,10 +287,19 @@ function background({ portal, start }) {
     // The same check asks for a Meta AI clip when none is being made (no extra calls to ViralFlow).
     const metaIdle = !(await get("metaJob")) && !((await get("metaPauseUntil")) > Date.now());
     try {
-      const response = await fetch(api + (metaIdle ? "?meta=1" : ""), { credentials: "include", headers: { "x-viralflow-extension": "1" }, cache: "no-store" });
+      // 17 Dec (Lucky: find the Shopee link by itself as soon as the clip is made): the same check also asks for one
+      // made clip that still has no Shopee commission link, when no Shopee Affiliate lookup is running.
+      const saffIdle = !(await get("saff"));
+      const query = [metaIdle ? "meta=1" : "", saffIdle ? "shopee=1" : ""].filter(Boolean).join("&");
+      const response = await fetch(api + (query ? "?" + query : ""), { credentials: "include", headers: { "x-viralflow-extension": "1" }, cache: "no-store" });
       body = await response.json();
     } catch { return; }
     if (metaIdle && body && body.meta && body.meta.id) await metaStart(body.meta);
+    if (body && body.shopee && body.shopee.job && !(await get("saff"))) {
+      const ask = body.shopee;
+      const tab = await chrome.tabs.create({ url: "https://affiliate.shopee.co.th/offer/product_offer", active: false });
+      await store.set({ saff: { tabId: tab.id, vfTab: null, auto: true, at: Date.now(), job: String(ask.job).slice(0, 40), query: String(ask.query || "").slice(0, 120), title: String(ask.title || ask.query || "").slice(0, 300), price: Number(ask.price) || null } });
+    }
     const task = body && body.task;
     if (!task || !start[task.platform]) return;
     const tab = await chrome.tabs.create({ url: start[task.platform], active: true });
@@ -450,7 +459,7 @@ function background({ portal, start }) {
       // 10 Dec (Lucky: one product on every platform): find the clip's product in Shopee Affiliate and take its commission link.
       if (msg.type === "vf-saff-search") {
         const old = await get("saff");
-        if (old && Date.now() - old.at < 90_000) return { ok: false, busy: true };
+        if (old && Date.now() - old.at < (old.auto ? 180_000 : 90_000)) return { ok: false, busy: true };
         if (old) chrome.tabs.remove(old.tabId).catch(() => {});
         const tab = await chrome.tabs.create({ url: "https://affiliate.shopee.co.th/offer/product_offer", active: false, openerTabId: tabId });
         await store.set({ saff: { tabId: tab.id, vfTab: tabId, at: Date.now(), job: String(msg.job || "").slice(0, 40), query: String(msg.query || "").slice(0, 120), title: String(msg.title || msg.query || "").slice(0, 300), price: Number(msg.price) || null } });
@@ -461,7 +470,9 @@ function background({ portal, start }) {
         const job = await get("saff");
         if (!job || job.tabId !== tabId) return { ok: false };
         await store.remove("saff");
-        chrome.tabs.sendMessage(job.vfTab, { type: "vf-saff-result", job: job.job, result: msg.result || { ok: false, error: "UI" } }).catch(() => {});
+        if (job.auto) {
+          await fetch(api, { method: "POST", credentials: "include", headers: { "content-type": "application/json", "x-viralflow-extension": "1" }, body: JSON.stringify({ shopee: { job: job.job, result: msg.result || { ok: false, error: "UI" } } }) }).catch(() => {});
+        } else chrome.tabs.sendMessage(job.vfTab, { type: "vf-saff-result", job: job.job, result: msg.result || { ok: false, error: "UI" } }).catch(() => {});
         setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), 1500);
         return { ok: true };
       }
@@ -1986,10 +1997,12 @@ function shopeeAffiliatePage() {
     let same = 0; wanted.forEach(t => { if (have.has(t)) same++; });
     const spec = wanted.size && have.size ? same / Math.min(wanted.size, have.size) : 1;
     const ratio = price && item.price ? Math.min(price, item.price) / Math.max(price, item.price) : null;
-    return { name, spec, ratio, total: name * 0.6 + spec * 0.1 + (ratio === null ? 0.15 : ratio * 0.3) };
+    return { name, spec, ratio, hasSpec: wanted.size > 0 && have.size > 0, total: name * 0.6 + spec * 0.1 + (ratio === null ? 0.15 : ratio * 0.3) };
   }
   /** Strict on purpose (Lucky: "check as well as possible"): same name, same specs, a price in the same range, and a commission. */
-  const passes = (s, item) => item.rate > 0 && s.name >= 0.45 && s.spec >= 0.5 && (s.ratio === null || s.ratio >= 0.6);
+  // 17 Dec: a shared model code with a close price is the same product even when the shop words the name differently.
+  const passes = (s, item) => item.rate > 0 && s.spec >= 0.5 && (s.ratio === null || s.ratio >= 0.6)
+    && (s.name >= 0.45 || (s.name >= 0.3 && s.spec === 1 && s.hasSpec && s.ratio !== null && s.ratio >= 0.8));
   function cards() {
     return all(".AffiliateItemCard").map(card => {
       const href = (card.querySelector("a") || {}).getAttribute ? card.querySelector("a").getAttribute("href") || "" : "";
@@ -2033,11 +2046,21 @@ function shopeeAffiliatePage() {
         }
         return { list, ranked: list.map(item => ({ item, s: score(wantedTitle, task.price, item) })).filter(x => passes(x.s, x.item)).sort((x, y) => y.s.total - x.s.total) };
       }
-      let found = await search(task.query);
-      // Nothing close: once more with only the first words of the name (long names find nothing in Shopee's search).
-      const shorter = task.query.split(" ").slice(0, 3).join(" ").slice(0, 28).trim();
-      if (!found.ranked.length && shorter.length >= 6 && shorter !== task.query) { const again = await search(shorter); if (again.ranked.length || !found.list.length) found = again; }
-      const { list, ranked } = found, best = ranked[0];
+      // 17 Dec (Lucky: "it is there but the system says not found"): try several searches and rank everything seen:
+      // the name, its first words, brand + model code, the first two words.
+      const words = task.query.split(" ").filter(Boolean);
+      const model = words.filter(w => /\d/.test(w) && /[a-z]/i.test(w));
+      const queries = [task.query, words.slice(0, 3).join(" ").slice(0, 28).trim(), [words[0], ...model].filter((w, i, a) => w && a.indexOf(w) === i).join(" "), words.slice(0, 2).join(" ")]
+        .filter((q, i, a) => q && q.length >= 4 && a.indexOf(q) === i);
+      const seen = new Map();
+      let ranked = [];
+      for (const q of queries) {
+        const got = await search(q);
+        got.list.forEach(item => seen.set(item.id, item));
+        ranked = [...seen.values()].map(item => ({ item, s: score(wantedTitle, task.price, item) })).filter(x => passes(x.s, x.item)).sort((x, y) => y.s.total - x.s.total);
+        if (ranked.length && ranked[0].s.total >= 0.7) break;
+      }
+      const list = [...seen.values()], best = ranked[0];
       // Not clearly the same product with a commission: say so instead of linking something else.
       if (!best) return done({ ok: false, error: "NO_MATCH", seen: list.length, paying: list.filter(item => item.rate > 0).length });
       const get = best.item.card.querySelector(".AffiliateItemCard__getlinkBtn") || all("button", best.item.card).find(b => /เอา\s*ลิงก์|Get\s*link/i.test(text(b)));
