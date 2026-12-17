@@ -1572,24 +1572,26 @@ def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
     if not opened:
         d.click(int(w * 0.906), int(h * 0.519))  # the comments icon on the right-hand column
     time.sleep(4); snap(d, "ytc-5-comments", picture=True)
-    if not tap_any(d, ["เพิ่มความคิดเห็น...", "เพิ่มความคิดเห็น", "Add a comment...", "Add a comment"], timeout=6):
+    pin_only = bool(job_product().get("pinOnly")) and live  # 17 Dec: our comment is already there, only pin it
+    if not pin_only and not tap_any(d, ["เพิ่มความคิดเห็น...", "เพิ่มความคิดเห็น", "Add a comment...", "Add a comment"], timeout=6):
         box = d(className="android.widget.EditText")
         if box.exists:
             box.click()
         else:
             d.click(int(w * 0.45), int(h * 0.935))  # the "add a comment" bar at the bottom of the sheet
-    time.sleep(3)
-    box = d(className="android.widget.EditText")
-    if box.wait(timeout=4):
-        box.set_text(text)
-    else:
-        d.send_keys(text)
-    time.sleep(2)
-    snap(d, "ytc-6-typed", picture=True)
+    if not pin_only:
+        time.sleep(3)
+        box = d(className="android.widget.EditText")
+        if box.wait(timeout=4):
+            box.set_text(text)
+        else:
+            d.send_keys(text)
+        time.sleep(2)
+        snap(d, "ytc-6-typed", picture=True)
     if not live:
         log("YouTube comment: dry run, not sent"); d.press("back"); d.press("back"); d.press("back"); return True
-    sent = False
-    for sel in (d(description="แสดงความคิดเห็น"), d(description="ส่ง"), d(description="Send"), d(descriptionContains="ความคิดเห็น", className="android.widget.ImageView"), d(resourceIdMatches=".*send.*")):
+    sent = pin_only
+    for sel in () if pin_only else (d(description="แสดงความคิดเห็น"), d(description="ส่ง"), d(description="Send"), d(descriptionContains="ความคิดเห็น", className="android.widget.ImageView"), d(resourceIdMatches=".*send.*")):
         if sel.exists:
             sel[0].click(); sent = True; break
     if not sent:  # 17 Dec (seen): the red send arrow sits at the right end of the comment bar, above the keyboard
@@ -1604,11 +1606,11 @@ def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
     else:  # 17 Dec (seen): the reader cannot see the sheet; our new comment is the first one, its ⋮ at the right
         d.click(int(w * 0.937), int(h * 0.387))
     time.sleep(2.5); snap(d, "ytc-8-menu", picture=True)
-    if tap_any(d, ["ปักหมุด", "Pin"], timeout=5, desc=False):
-        time.sleep(2); tap_any(d, ["ปักหมุด", "Pin"], timeout=5, desc=False)
-        time.sleep(3); snap(d, "ytc-9-pinned", picture=True); log("YouTube: Shopee comment pinned")
-    else:
-        snap(d, "ytc-err-pin", picture=True); log("YouTube: pin item not found, comment left unpinned"); d.press("back")
+    if not tap_any(d, ["ปักหมุด", "Pin"], timeout=5, desc=False, _again=False):
+        d.click(int(w * 0.47), int(h * 0.451))  # 17 Dec (seen): "ปักหมุด" is the first item of the menu
+    time.sleep(2.5); snap(d, "ytc-8b-confirm", picture=True)
+    tap_any(d, ["ปักหมุด", "Pin"], timeout=5, desc=False, _again=False)  # the confirm dialog, when readable
+    time.sleep(3); snap(d, "ytc-9-pinned", picture=True); log("YouTube: Shopee comment pin tapped")
     d.press("back"); d.press("back")
     return True
 
