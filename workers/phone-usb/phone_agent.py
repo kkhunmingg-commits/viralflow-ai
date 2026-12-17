@@ -718,6 +718,9 @@ def cmd_tiktok_post(args: list[str]) -> None:
     remote = f"/sdcard/DCIM/ViralFlow/{gallery_name(video)}"
     adb("shell", "mkdir -p /sdcard/DCIM/ViralFlow")
     adb("push", str(video), remote, check=True)
+    # 17 Dec (seen): adb push keeps the clip's own (older) date, so the gallery sorted it below newer files and
+    # YouTube's picker could not see it. Date it now so it is always the first tile.
+    adb("shell", "touch", remote)
     adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", f"file://{remote}")
     log(f"pushed {video.name} -> {remote}")
     d.screen_on(); d.unlock()
@@ -820,6 +823,9 @@ def push_to_gallery(video: Path) -> str:
     remote = f"/sdcard/DCIM/ViralFlow/{gallery_name(video)}"
     adb("shell", "mkdir -p /sdcard/DCIM/ViralFlow")
     adb("push", str(video), remote, check=True)
+    # 17 Dec (seen): adb push keeps the clip's own (older) date, so the gallery sorted it below newer files and
+    # YouTube's picker could not see it. Date it now so it is always the first tile.
+    adb("shell", "touch", remote)
     adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", f"file://{remote}")
     log(f"pushed {video.name} -> {remote}")
     return remote
@@ -1422,6 +1428,11 @@ def cmd_yt_post(args: list[str]) -> None:
     human_pause("long")
     tile = d(description=gallery_name(video))
     if not tile.wait(timeout=10):
+        tile = d(descriptionContains=gallery_name(video)[:15])
+    for _ in range(4):  # an older-dated clip sits further down the gallery
+        if tile.exists:
+            break
+        d.swipe(w * 0.5, h * 0.75, w * 0.5, h * 0.35, duration=0.4); time.sleep(2)
         tile = d(descriptionContains=gallery_name(video)[:15])
     if not tile.exists:
         fail("gallery", f"ไม่เจอวิดีโอ {video.name} ในแกลเลอรี")
