@@ -1429,23 +1429,15 @@ def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
     tap_any(d, ["Shorts"], timeout=6, desc=False); time.sleep(4)
     snap(d, "ytc-3-shorts", picture=True)
     w, h = d.window_size()
-    # 17 Dec (seen): the grid is newest first, a failed upload shows as a "ฉบับร่าง" draft tile, and the first
-    # matching element is not always the top-left one: take the top-left tile that shows a view count.
-    tiles = []
-    for sel in (d(descriptionContains="การดู"), d(textContains="การดู"), d(descriptionContains="views")):
-        for i in range(sel.count):
-            try:
-                b = sel[i].info["bounds"]
-            except Exception:
-                continue
-            if b["top"] > h * 0.3:
-                tiles.append((b["top"] // 50, b["left"], (b["left"] + b["right"]) // 2, (b["top"] + b["bottom"]) // 2))
-        if tiles:
-            break
-    if not tiles:
-        snap(d, "ytc-err-tiles", picture=True); return False
-    tiles.sort()
-    d.click(tiles[0][2], tiles[0][3])
+    # 17 Dec (seen): the grid is newest first, three across; a failed upload shows as a "ฉบับร่าง" draft tile in
+    # front. Tap the first tile that is not a draft (by place: the tiles' labels are not always readable).
+    drafts = 0
+    for t in ("ฉบับร่าง", "Draft"):
+        sel = d(text=t)
+        if sel.exists:
+            drafts = sel.count
+    col = min(drafts, 2)
+    d.click(int(w * (0.165, 0.5, 0.835)[col]), int(h * 0.584))
     time.sleep(6)
     for t in ("ปัดขึ้นเพื่อไปยังวิดีโอถัดไป", "Swipe up"):  # a one-time tips layer over the first Short
         tip = d(textContains=t)
