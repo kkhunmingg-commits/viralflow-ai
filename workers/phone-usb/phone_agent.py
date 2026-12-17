@@ -390,6 +390,11 @@ def search_and_pick(d, query: str, add_words: list[str], tag: str, fail) -> None
     got_it()
     words = query.split()
     tries = [query[:40]] + [" ".join(words[:n]) for n in (3, 2) if len(words) > n]
+    # 17 Dec (seen live: "Thames โซฟาเบด" finds nothing, "Thames BEDDY" does): brand + model words, then the model alone.
+    model = [w for w in words[1:] if (any(c.isdigit() for c in w) and any(c.isalpha() for c in w)) or (len(w) >= 3 and w.isascii() and w.isupper())]
+    if words and model:
+        tries += [" ".join([words[0]] + model[:2]), " ".join(model[:2])]
+    tries = [t for i, t in enumerate(tries) if t and t not in tries[:i]]
     for q in tries:  # 16 Dec (Shopee): the long name finds nothing, a shorter one does
         box = d(className="android.widget.EditText")
         if box.wait(timeout=8):
