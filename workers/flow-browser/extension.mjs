@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.23";
+export const EXTENSION_VERSION = "1.11.24";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -1994,7 +1994,9 @@ function shopeeAffiliatePage() {
     let shared = 0; a.forEach(g => { if (b.has(g)) shared++; });
     const name = Math.min(a.size, b.size) ? shared / Math.min(a.size, b.size) : 0;
     const wanted = specs(title), have = specs(item.title);
-    let same = 0; wanted.forEach(t => { if (have.has(t)) same++; });
+    // 17 Dec (seen: TikTok "CM1480B/W", Shopee "CM1480"): a model code with a colour/version letter added is the same model.
+    const like = (x, y) => x === y || (Math.min(x.length, y.length) >= 4 && /\d/.test(x.slice(0, 4) + y.slice(0, 4)) && (x.startsWith(y) || y.startsWith(x)) && Math.abs(x.length - y.length) <= 2);
+    let same = 0; wanted.forEach(t => { if ([...have].some(h => like(t, h))) same++; });
     const spec = wanted.size && have.size ? same / Math.min(wanted.size, have.size) : 1;
     const ratio = price && item.price ? Math.min(price, item.price) / Math.max(price, item.price) : null;
     return { name, spec, ratio, hasSpec: wanted.size > 0 && have.size > 0, total: name * 0.6 + spec * 0.1 + (ratio === null ? 0.15 : ratio * 0.3) };
