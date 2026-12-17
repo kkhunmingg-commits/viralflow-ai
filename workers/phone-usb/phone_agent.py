@@ -1156,6 +1156,9 @@ def cmd_ig_post(args: list[str]) -> None:
 
 
 
+IG_STICKER_STYLE = 0  # how many taps on the link sticker (0 = IG default white style)
+
+
 def ig_story_leave(d) -> None:
     """Back out of the story editor, throwing the draft away; stops at Instagram's home (never leaves the app)."""
     for _ in range(5):
@@ -1173,7 +1176,8 @@ def ig_story_link(d, live: bool) -> None:
         log("IG Story: no Shopee link for this clip, skipped")
         return
     product = job_product()
-    label = "ดูสินค้าใน Shopee"
+    label = "🛒 ดูสินค้าใน Shopee"
+    style_taps = IG_STICKER_STYLE  # each tap on the sticker switches IG's colour style
     try:
         d.app_start("com.instagram.android", stop=True); time.sleep(random.uniform(8, 11))
         tap_any(d, ["ไม่ใช่ตอนนี้", "Not now"], timeout=3, desc=False)
@@ -1246,6 +1250,13 @@ def ig_story_link(d, live: bool) -> None:
             if sel.exists:
                 b = sel[0].info["bounds"]; sx, sy = (b["left"] + b["right"]) // 2, (b["top"] + b["bottom"]) // 2; break
         d.drag(sx, sy, w0 // 2, int(h0 * 0.70), 0.6); time.sleep(2)
+        cx, cy = w0 // 2, int(h0 * 0.70)
+        if not live:  # 17 Dec (Lucky: make it look nicer): show every colour style once, then come back to style 0
+            for i in range(1, 5):
+                d.click(cx, cy); time.sleep(1.5); snap(d, f"igs-style-{i}", picture=True)
+            # 4 taps after 4 styles returns to the first; then apply the chosen one below
+        for _ in range(style_taps):
+            d.click(cx, cy); time.sleep(1.2)
         snap(d, "igs-6-sticker", picture=True)
         share = None
         for sel in (d(textContains="สตอรี่ของคุณ"), d(descriptionContains="สตอรี่ของคุณ"), d(textContains="Your story"), d(descriptionContains="Your story")):
