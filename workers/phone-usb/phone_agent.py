@@ -1075,6 +1075,11 @@ def cmd_ig_post(args: list[str]) -> None:
         if not tap_any(d, ["เฉพาะครั้งนี้", "Only this time", "อนุญาต", "Allow"], timeout=3, desc=False):
             break
     snap(d, "ig-1-create")
+    # 17 Dec (seen): after a Story, Create opens on the story camera; its "โพสต์" mode leads back to the gallery
+    if d(descriptionContains="ชัตเตอร์").exists or d(descriptionContains="Shutter").exists:
+        if not tap_exact(d, ["รีล", "REEL", "Reel", "REELS"], timeout=3):
+            tap_exact(d, ["โพสต์", "POST", "Post"], timeout=4)
+        human_pause("long"); snap(d, "ig-1b-mode")
     tap_exact(d, ["รีล", "REEL", "Reel", "REELS"], timeout=6); human_pause("long")
     snap(d, "ig-2-reel")
     # 16 Dec (seen on the phone): the newest video is already ticked ("เลือกแล้ว ..."); the first grid cell is the camera.
