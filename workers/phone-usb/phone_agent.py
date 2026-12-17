@@ -1151,6 +1151,15 @@ def cmd_ig_post(args: list[str]) -> None:
 
 
 
+def ig_story_leave(d) -> None:
+    """Back out of the story editor, throwing the draft away; stops at Instagram's home (never leaves the app)."""
+    for _ in range(5):
+        if d(resourceIdMatches=".*:id/feed_tab").exists or d.app_current().get("package") != "com.instagram.android":
+            return
+        d.press("back"); time.sleep(1.8)
+        tap_any(d, ["ทิ้ง", "ละทิ้ง", "Discard", "ทิ้งสตอรี่"], timeout=2, desc=False)
+
+
 def ig_story_link(d, live: bool) -> None:
     """17 Dec (Lucky: a link people can tap on Instagram, free): after the Reel, the same clip goes to the Story with a
     link sticker to the clip's Shopee commission link. Never fails the Reel; dry run backs out before sharing."""
@@ -1194,13 +1203,17 @@ def ig_story_link(d, live: bool) -> None:
         if sticker is None:
             raise RuntimeError("no sticker button")
         sticker[0].click(); time.sleep(3)
+        w0, h0 = d.window_size()
         snap(d, "igs-3-stickers", picture=True)
-        if not tap_exact(d, ["ลิงก์", "LINK", "Link"], timeout=4):
-            box = d(className="android.widget.EditText")
-            if box.exists:
-                box[0].click(); d.send_keys("ลิงก์", clear=True); time.sleep(3)
-            if not tap_any(d, ["ลิงก์", "LINK", "Link"], timeout=5):
-                raise RuntimeError("no link sticker")
+        chip = d(description="สติกเกอร์ลิงก์")
+        if not chip.exists:
+            chip = d(descriptionContains="Link sticker")
+        if not chip.exists:
+            d.swipe(w0 // 2, int(h0 * 0.75), w0 // 2, int(h0 * 0.45), 0.3); time.sleep(1.5)
+            chip = d(description="สติกเกอร์ลิงก์")
+        if not chip.exists:
+            raise RuntimeError("no link sticker")
+        chip[0].click()
         time.sleep(3)
         snap(d, "igs-4-link", picture=True)
         boxes = d(className="android.widget.EditText")
@@ -1225,7 +1238,7 @@ def ig_story_link(d, live: bool) -> None:
             raise RuntimeError("no Your story button")
         if not live:
             log(f"IG Story DRY RUN ok: link sticker {link} ready; discarded")
-            back_out(d, discard=("ทิ้ง", "ละทิ้ง", "Discard", "ทิ้งสตอรี่"))
+            ig_story_leave(d)
             return
         human_pause(); share[0].click(); time.sleep(random.uniform(10, 14))
         snap(d, "igs-7-shared")
@@ -1233,7 +1246,7 @@ def ig_story_link(d, live: bool) -> None:
     except Exception as e:
         log(f"IG Story skipped: {e}")
         snap(d, f"igs-err {str(e)[:50]}", picture=True)
-        back_out(d, discard=("ทิ้ง", "ละทิ้ง", "Discard", "ทิ้งสตอรี่"))
+        ig_story_leave(d)
 
 
 def shorts_title(caption: str, most: int = 100) -> str:
