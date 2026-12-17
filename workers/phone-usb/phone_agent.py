@@ -1500,6 +1500,29 @@ def cmd_yt_post(args: list[str]) -> None:
         log(f"YouTube comment failed: {e}")
 
 
+def yt_short_id(handle: str, expect: str) -> str:
+    """The id of the channel's Short whose title starts like expect (newest first), from YouTube's public feed."""
+    import urllib.request
+    norm = lambda t: re.sub(r"\s+", "", __import__("html").unescape(t))[:14]
+    hdr = {"User-Agent": "Mozilla/5.0", "Accept-Language": "th"}
+    try:
+        page = urllib.request.urlopen(urllib.request.Request(f"https://www.youtube.com/@{handle.lstrip('@')}", headers=hdr), timeout=20).read().decode("utf-8", "replace")
+        m = re.search(r'"(?:channelId|externalId)":"(UC[\w-]{22})"', page)
+        if not m:
+            return ""
+        feed = urllib.request.urlopen(urllib.request.Request(f"https://www.youtube.com/feeds/videos.xml?channel_id={m.group(1)}", headers=hdr), timeout=20).read().decode("utf-8", "replace")
+    except Exception as e:
+        log(f"YouTube feed: {e}"); return ""
+    entries = re.findall(r"<yt:videoId>([\w-]+)</yt:videoId>.*?<title>(.*?)</title>", feed, re.S)
+    if not expect:
+        return entries[0][0] if entries else ""
+    want = norm(expect)
+    for vid, title in entries:
+        if want and norm(title)[:len(want)] == want:
+            return vid
+    return ""
+
+
 def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
     """17 Dec (Lucky: "comment"): on the channel's newest Short, comment the Shopee link and pin it.
     YouTube has not let anyone tap links in Shorts since 2023: viewers see and copy it. Dry run stops before sending."""
@@ -1507,64 +1530,27 @@ def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
     if not link:
         log("YouTube comment: no Shopee link for this clip"); return False
     text = f"🛒 สั่งซื้อสินค้าในคลิปที่ Shopee (ก๊อปลิงก์ไปเปิด): {link}"
-    d.app_start("com.google.android.youtube", stop=True); time.sleep(random.uniform(8, 10))
-    snap(d, "ytc-0-home", picture=True)
-    if not tap_any(d, ["คุณ", "You", "ช่องของคุณ"], timeout=8):
-        snap(d, "ytc-err-you", picture=True); return False
-    time.sleep(4); snap(d, "ytc-1-you", picture=True)
-    if not tap_any(d, ["วิดีโอของคุณ", "Your videos"], timeout=8):
-        tap_any(d, ["ดูช่อง", "View channel", "ช่องของคุณ", "Your channel"], timeout=6)
-    time.sleep(5); snap(d, "ytc-2-videos", picture=True)
-    tap_any(d, ["Shorts"], timeout=6, desc=False); time.sleep(4)
-    snap(d, "ytc-3-shorts", picture=True)
+    # 17 Dec (seen: the phone's screen reader is often blind in YouTube, so finding the Short by tapping the channel
+    # grid opened the wrong video or an ad): look the Short up in the channel's public feed by its title and open it
+    # straight by its address. New uploads can take a few minutes to show in the feed.
+    vid = ""
+    for attempt in range(12):
+        vid = yt_short_id(ACCOUNT or "KairiszaAi", expect)
+        if vid or not expect:
+            break
+        log("YouTube: the new Short is not in the channel feed yet, waiting"); time.sleep(30)
+    if not vid:
+        log(f"YouTube comment: could not find the Short '{expect[:30]}' in the channel feed"); return False
+    adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", f"https://www.youtube.com/shorts/{vid}", "com.google.android.youtube")
+    time.sleep(10)
     w, h = d.window_size()
-    # 17 Dec (seen): the grid is newest first, three across; a failed upload shows as a "ฉบับร่าง" draft tile in
-    # front. Tap the first tile that is not a draft (by place: the tiles' labels are not always readable).
-    is_draft = lambda: any(sel.exists for sel in (d(textContains="ฉบับร่าง"), d(descriptionContains="ฉบับร่าง"), d(textContains="Drafts")))
-    # 17 Dec: a missed comment on an older Short names it by place, 0 = newest (the first two rows of the grid).
-    skip = int(job_product().get("tileIndex") or 0)
-    for slot in range(6):
-        d.click(int(w * (0.165, 0.5, 0.835)[slot % 3]), int(h * (0.584, 0.845)[slot // 3])); time.sleep(4)
-        if not is_draft():
-            if skip <= 0:
-                break
-            skip -= 1; log("YouTube: skipping a newer Short"); d.press("back"); time.sleep(3); continue
-        log("YouTube: that tile is the drafts folder, trying the next one"); d.press("back"); time.sleep(3)
-    time.sleep(6)
     for t in ("ปัดขึ้นเพื่อไปยังวิดีโอถัดไป", "Swipe up"):  # a one-time tips layer over the first Short
         tip = d(textContains=t)
         if tip.exists:
             tip.click(); time.sleep(2); log("YouTube: closed swipe tip")
-    # 17 Dec (seen): a just-uploaded Short opens with YouTube's share sheet over it, which swallows every tap.
-    # The screen reader often cannot see that sheet, so tap the dimmed video above it (closes it; with no sheet
-    # the tap only pauses the Short, which is harmless).
     if any(sel.exists for sel in (d(text="คัดลอกลิงก์"), d(text="Quick Share"), d(text="Copy link"))):
         d.press("back"); time.sleep(2.5); log("YouTube: closed the share sheet")
-    else:
-        d.click(int(w * 0.5), int(h * 0.22)); time.sleep(2.5)
     snap(d, "ytc-4-short", picture=True)
-    if expect:
-        # 17 Dec (seen: the Short that opened was an older one): swipe through the channel's Shorts until the title
-        # matches this clip's (newer ones first: swipe down), never comment on another clip.
-        # 17 Dec (seen): YouTube's Shorts player often hides its labels from screen reads. When nothing on it can be
-        # read (not even the channel name), trust the newest tile (this runs right after our own upload) instead.
-        readable = any(sel.exists for sel in (d(textContains="@"), d(descriptionContains="ความคิดเห็น"), d(descriptionContains="ถูกใจ")))
-        mine = lambda: (not readable) or d(textContains=expect[:12]).exists or d(descriptionContains=expect[:12]).exists
-        if not readable:
-            log("YouTube: Shorts player not readable, using the newest Short")
-        moves = ["down"] * 3 + ["up"] * 8
-        for move in moves:
-            if mine():
-                break
-            if move == "down":
-                d.swipe(w // 2, int(h * 0.35), w // 2, int(h * 0.75), 0.25)
-            else:
-                d.swipe(w // 2, int(h * 0.75), w // 2, int(h * 0.3), 0.25)
-            time.sleep(3)
-        if not mine():
-            log(f"YouTube comment: could not find the Short '{expect[:30]}'")
-            snap(d, "ytc-err-notours", picture=True); d.press("back"); return False
-        snap(d, "ytc-4b-found", picture=True)
     opened = False
     for sel in (d(description="ความคิดเห็น"), d(descriptionStartsWith="ความคิดเห็น"), d(descriptionContains="ความคิดเห็น"), d(descriptionContains="omment")):
         if sel.exists:
