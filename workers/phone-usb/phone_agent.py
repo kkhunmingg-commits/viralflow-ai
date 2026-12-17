@@ -1500,6 +1500,9 @@ def cmd_yt_post(args: list[str]) -> None:
         log(f"YouTube comment failed: {e}")
 
 
+YT_PIN = False  # 17 Dec: see yt_pin_comment
+
+
 def yt_short_id(handle: str, expect: str) -> str:
     """The id of the channel's Short whose title starts like expect (newest first), from YouTube's public feed."""
     import urllib.request
@@ -1583,6 +1586,11 @@ def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
     if not sent:  # 17 Dec (seen): the red send arrow sits at the right end of the comment bar, above the keyboard
         d.click(int(w * 0.913), int(h * 0.49))
     time.sleep(6); snap(d, "ytc-7-sent", picture=True)
+    # 17 Dec (seen): pinning needs the channel's "advanced features" (a one-time identity check by the owner);
+    # until Lucky turns that on, leave the comment unpinned (it is the first comment anyway).
+    if not YT_PIN:
+        log("YouTube: comment posted (pinning is off until the channel has advanced features)")
+        d.press("back"); d.press("back"); return True
     # pin: the comment's own ⋮ menu → ปักหมุด → confirm
     menu = d(descriptionContains="ตัวเลือกเพิ่มเติม")
     if not menu.exists:
