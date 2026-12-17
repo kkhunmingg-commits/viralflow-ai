@@ -88,6 +88,8 @@ export interface NewProductClip {
   imageUrls: string[]; uploads: Uint8Array[];
   /** A remake reuses the photos already saved. */
   imagePaths?: string[]; variant?: number;
+  /** The marketplace's own category when known (TikTok Shop: "เฟอร์นิเจอร์"). */
+  category?: string | null;
 }
 
 /** Saves the photos and writes the script. Throws SCRIPT_REJECTED / NO_USABLE_IMAGE. */
@@ -101,8 +103,10 @@ async function prepare(admin: SupabaseClient, owner: string, id: string, input: 
   if (!paths.length) throw new Error("NO_USABLE_IMAGE");
   const presenterIndex = await accountPresenter(admin, owner, input.tiktokAccountId).catch(() => null);
   const script = writeProductClip({ platform: input.platform, link: input.link, title: input.title, facts: input.facts, imageCount: paths.length,
-    lengthSeconds: input.lengthSeconds, variant: input.variant, presenterIndex, sceneSeed: crypto.getRandomValues(new Uint32Array(1))[0], shotSeconds: input.shotSeconds ?? (input.lengthSeconds % 8 === 0 ? 8 : 10) });
+    lengthSeconds: input.lengthSeconds, variant: input.variant, presenterIndex, category: input.category, sceneSeed: crypto.getRandomValues(new Uint32Array(1))[0], shotSeconds: input.shotSeconds ?? (input.lengthSeconds % 8 === 0 ? 8 : 10) });
   if (script.compliance.status === "REJECT") throw new Error("SCRIPT_REJECTED");
+  // 17 Dec (Lucky: furniture clips were flagged): no clip of a furniture product whose listing gives no size.
+  if (script.furniture && !script.furniture.size) throw new Error("FURNITURE_SIZE_MISSING");
   return { paths, script };
 }
 
@@ -130,7 +134,7 @@ export async function createProductClip(admin: SupabaseClient, owner: string, in
 // ---------------------------------------------------------------- Read the product page on the owner's computer
 
 /** Facts for an automatic clip: the seller's own feature lines (the script screens them again). */
-export const autoFacts = (description: string) => factCandidates(description, 8);
+export const autoFacts = (description: string, title = "") => factCandidates(description, 8, title);
 
 /**
  * The marketplace refused the server: the clip waits (status PRODUCING, no shots yet) until the owner's Flow worker
@@ -205,7 +209,7 @@ export async function finishProductLookup(admin: SupabaseClient, owner: string, 
   if (!details.title) return giveUpOrRetry("NO_TITLE");
   const uploads = (result.images ?? []).map(i => decodeImage(i.base64)).filter((b): b is Uint8Array<ArrayBuffer> => !!b && !!imageType(b));
   const input: NewProductClip = { tiktokAccountId: job.tiktok_account_id, platform: job.platform, source: "MANUAL_LINK", link: job.link, productUrl: details.productUrl,
-    externalId: details.externalId ?? job.external_id, title: details.title, facts: autoFacts(details.description), lengthSeconds: job.length_seconds,
+    externalId: details.externalId ?? job.external_id, title: details.title, facts: autoFacts(details.description, details.title), lengthSeconds: job.length_seconds,
     imageUrls: uploads.length ? [] : details.imageUrls.filter(allowedImageUrl), uploads };
   let prepared;
   try { prepared = await prepare(admin, owner, job.id, input); }
@@ -213,7 +217,8 @@ export async function finishProductLookup(admin: SupabaseClient, owner: string, 
     const code = error instanceof Error ? error.message : "SCRIPT_FAILED";
     if (code === "NO_USABLE_IMAGE") return giveUpOrRetry("NO_IMAGES");
     await save(admin, owner, job.id, { status: "FAILED", script: { lookup: { ...lookup, state: "FAILED", note: code } }, title: details.title,
-      error: code === "SCRIPT_REJECTED" ? "ข้อมูลหน้าร้านมีคำกล่าวอ้างที่ห้ามใช้ ระบบไม่สร้างคลิปนี้" : `เขียนสคริปต์ไม่สำเร็จ: ${code}`.slice(0, 480), updated_at: now.toISOString() });
+      error: code === "SCRIPT_REJECTED" ? "ข้อมูลหน้าร้านมีคำกล่าวอ้างที่ห้ามใช้ ระบบไม่สร้างคลิปนี้"
+        : code === "FURNITURE_SIZE_MISSING" ? "สินค้าเฟอร์นิเจอร์แต่หน้าร้านไม่บอกขนาด กว้าง × ยาว × สูง ระบบไม่สร้างคลิปนี้ (กันโดนละเมิด): สร้างใหม่แบบกรอกเอง แล้วพิมพ์ขนาดในช่องรายละเอียด" : `เขียนสคริปต์ไม่สำเร็จ: ${code}`.slice(0, 480), updated_at: now.toISOString() });
     return { status: "FAILED" as const };
   }
   const { paths, script } = prepared;

@@ -4,7 +4,7 @@ import { type BestPick, chooseMostSellable } from "@/features/tiktok-shop/best-p
 import { sellableShowcase } from "@/features/tiktok-shop/catalog";
 import { factsFromTitle } from "@/features/tiktok-shop/items";
 import { createProductClip } from "@/features/product-links/service";
-import { scenesFor, type ClipLength, type ShotSeconds } from "@/features/product-links/script";
+import { furnitureDimensions, isFurniture, scenesFor, type ClipLength, type ShotSeconds } from "@/features/product-links/script";
 import { daySeed, riskyKind, spreadKinds } from "./variety";
 
 /**
@@ -67,17 +67,21 @@ export const needsClip = (p: RankedProduct) => !p.clipStatus || RETRY_STATUSES.h
 export async function startAffiliateRun(admin: SupabaseClient, owner: string,
   input: { tiktokAccountId: string; count: number; lengthSeconds: ClipLength; shotSeconds: ShotSeconds }, now = new Date()) {
   const ranking = await affiliateRanking(admin, owner, now);
-  const todo = ranking.filter(needsClip).slice(0, Math.max(1, Math.min(MAX_PER_RUN, input.count)));
+  // 17 Dec (Lucky): a furniture product whose name gives no width × length × height is skipped (its clip would be
+  // flagged), so it never takes the place of a product that can be made.
+  const noSize = (p: RankedProduct) => isFurniture(p.product.title, p.product.category) && !furnitureDimensions(p.product.title);
+  const todo = ranking.filter(p => needsClip(p) && !noSize(p)).slice(0, Math.max(1, Math.min(MAX_PER_RUN, input.count)));
   let made = 0; const failed: string[] = []; const titles: string[] = [];
+  for (const pick of ranking.filter(p => needsClip(p) && noSize(p)).slice(0, 3)) failed.push(`#${pick.rank} ${pick.product.title.slice(0, 30)} (เฟอร์นิเจอร์ไม่มีขนาด ก×ย×ส ข้ามไป)`);
   for (const pick of todo) {
     const p = pick.product;
     try {
       const clip = await createProductClip(admin, owner, { tiktokAccountId: input.tiktokAccountId, platform: "TIKTOK", source: "TIKTOK_SHOP", link: p.product_url,
-        productUrl: p.product_url, externalId: p.product_id, title: p.title, facts: factsFromTitle(p.title, 6), lengthSeconds: input.lengthSeconds,
+        productUrl: p.product_url, externalId: p.product_id, title: p.title, facts: factsFromTitle(p.title, 6), lengthSeconds: input.lengthSeconds, category: p.category,
         shotSeconds: input.shotSeconds, imageUrls: p.image_url ? [p.image_url] : [], uploads: [] }, now);
       await admin.from("tiktok_shop_products").update({ clip_id: clip.id, updated_at: now.toISOString() }).eq("owner_id", owner).eq("id", p.id);
       made++; titles.push(`#${pick.rank} ${p.title.slice(0, 30)}`);
-    } catch { failed.push(`#${pick.rank} ${p.title.slice(0, 30)}`); }
+    } catch (error) { failed.push(`#${pick.rank} ${p.title.slice(0, 30)}${error instanceof Error && error.message === "FURNITURE_SIZE_MISSING" ? " (เฟอร์นิเจอร์ไม่มีขนาด ก×ย×ส)" : ""}`); }
   }
   return { ranked: ranking.length, made, failed, titles, scenes: scenesFor(input.lengthSeconds, input.shotSeconds) };
 }

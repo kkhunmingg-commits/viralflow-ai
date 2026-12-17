@@ -1,4 +1,5 @@
 import { parseProductLink, productIdFromUrl, sameMarketplace, type ParsedLink, type ProductPlatform } from "./link";
+import { dimensionsWritten, furnitureDimensions, isFurniture } from "./script";
 
 /**
  * Where product details come from. Today: the product page behind the pasted link (MANUAL_LINK), which the owner
@@ -86,7 +87,11 @@ export function readProductPage(html: string) {
 }
 
 /** Facts worth checking from a seller description: short lines, one claim each, never the shop's sales talk. */
-export function factCandidates(description: string, max = 8): string[] {
+export function factCandidates(description: string, max = 8, title = ""): string[] {
+  // 17 Dec (Lucky): a furniture listing's width × length × height comes first, wherever the seller wrote it (it is often
+  // far down the description, or split over lines by "ซม.").
+  const dims = title && isFurniture(title) ? furnitureDimensions(description) ?? furnitureDimensions(description.replace(/\n+/g, " ")) : null;
+  if (dims) return [dimensionsWritten(dims), ...factCandidates(description, max - 1).filter(f => !furnitureDimensions(f))];
   const parts = description.split(/[\n\r•●▪︎✓✔️✅★☆⭐️|]+|(?<=[.!])\s+|\s{2,}/).map(p => p.replace(/^[\s\-–*:#]+/, "").trim()).filter(Boolean);
   const seen = new Set<string>(), out: string[] = [];
   for (const part of parts) {

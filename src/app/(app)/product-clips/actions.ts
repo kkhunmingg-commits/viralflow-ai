@@ -30,6 +30,7 @@ const KNOWN: Record<string, string> = {
   ...linkErrorLabel,
   account_not_found: "ไม่พบบัญชี TikTok นี้",
   NO_USABLE_IMAGE: "ไม่มีรูปสินค้าที่ใช้ได้ เลือกรูปจากหน้าร้าน หรืออัปโหลดรูป JPG/PNG/WebP อย่างน้อย 1 รูป",
+  FURNITURE_SIZE_MISSING: "สินค้าเฟอร์นิเจอร์ต้องบอกขนาด กว้าง × ยาว × สูง ให้ชัด (กันโดนละเมิด) แต่ข้อมูลสินค้าไม่มีขนาด: พิมพ์เพิ่มในช่องรายละเอียด เช่น “กว้าง 100 ยาว 200 สูง 70 ซม.” แล้วลองใหม่",
   SCRIPT_REJECTED: "ข้อความมีคำกล่าวอ้างที่ห้ามใช้ ลบข้อมูลที่อ้างสรรพคุณ/การรักษา/รับประกันผลออกแล้วลองใหม่",
   NOT_TIKTOK_PRODUCT: "คลิปนี้ไม่ได้มาจากสินค้าในโชว์เคส TikTok จึงปักตะกร้าออโต้ไม่ได้", CLIP_FILE_GONE: "ไฟล์คลิปบนคลาวด์ถูกลบไปแล้ว ใช้ไฟล์ในคอม (D:) โพสต์จากมือถือแทน",
   NO_SHOPEE_MATCH: "คลิปนี้ยังไม่มีลิงก์ค่าคอม Shopee กด “หาใน Shopee” ก่อน แล้วค่อยโพสต์ Facebook / Instagram / YouTube", ALREADY_POSTED: "คลิปนี้โพสต์ครบทุกที่ที่เลือกแล้ว",
@@ -46,7 +47,7 @@ export async function previewLinkAction(link: string): Promise<PreviewResult> {
   await owner();
   try { parseProductLink(String(link ?? "").slice(0, 1500)); } catch (error) { return { ok: false, message: label(error) ?? "ลิงก์นี้ใช้ไม่ได้" }; }
   const details = await lookupProduct(String(link).slice(0, 1500));
-  return { ok: true, details, facts: factCandidates(details.description) };
+  return { ok: true, details, facts: factCandidates(details.description, 8, details.title) };
 }
 
 const createSchema = z.object({
@@ -114,7 +115,7 @@ export async function startProductClipAction(formData: FormData) {
     const details = await lookupProduct(link.link);
     if (details.title && details.images.length) {
       const { script } = await createProductClip(admin, ownerId, { tiktokAccountId: parsed.data.tiktokAccountId, platform: link.platform, source: details.source,
-        link: link.link, productUrl: details.productUrl, externalId: details.externalId, title: details.title, facts: autoFacts(details.description),
+        link: link.link, productUrl: details.productUrl, externalId: details.externalId, title: details.title, facts: autoFacts(details.description, details.title),
         lengthSeconds: parsed.data.lengthSeconds, imageUrls: details.images.slice(0, 4), uploads: [] });
       made = { shortName: script.shortName, shots: script.shots.length };
     }

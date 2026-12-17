@@ -62,6 +62,8 @@ export interface ProductClipScript {
   presenterIndex?: number | null;
   /** 10 Dec: the same product found in Shopee Affiliate with a commission (TikTok Shop clips): its link goes on Facebook / Instagram / YouTube. */
   shopee?: ShopeeMatch;
+  /** 17 Dec (Lucky): a furniture product and the size its listing gives (null: none found, the clip is not made). */
+  furniture?: { size: string | null };
   /** 16 Dec (Lucky): an approved clip set to post later, by itself; on the computer (TikTok + ticked socials) or the phone. */
   schedule?: PostSchedule;
 }
@@ -78,6 +80,8 @@ export interface ScriptInput {
   presenterIndex?: number | null;
   /** Picks the scene (a desk/workspace or a room that suits the product); random per clip, so clips of one product differ. */
   sceneSeed?: number;
+  /** The marketplace's own category when known (TikTok Shop: "เฟอร์นิเจอร์"). */
+  category?: string | null;
 }
 
 const ROLE_TH: Record<ShotRole, string> = { HERO: "โชว์สินค้า", HOOK: "เปิดเรื่อง", DETAIL: "ซูมรายละเอียด", IN_USE: "มุมใช้งาน", OVERVIEW: "มุมกว้างอีกด้าน", CLOSE: "ปิดท้าย + ลิงก์",
@@ -444,14 +448,15 @@ const FALLBACK: Partial<Record<ShotRole, string>> = { HERO: "ตัวจริ�
   LIFESTYLE: "ใช้ทุกวันจริง ๆ นะ ง่ายมากอะ", OVERVIEW: "อีกมุมนึง สวยไปอีกแบบอะ" };
 
 export function shotPrompt(input: { title: string; style: SetStyle; role: ShotRole; position: number; total: number; narration: string; trend?: TrendFormat; setTouch?: string;
-  presenter?: string; pose?: string; nextRole?: ShotRole; shotSeconds?: ShotSeconds }) {
+  presenter?: string; pose?: string; nextRole?: ShotRole; shotSeconds?: ShotSeconds; category?: string | null; exactSize?: Dimensions | null; details?: string[] }) {
   const take = input.shotSeconds ?? 8, speechEnd = take - 2, cutAt = take - 1;
   if (take === 10) return metaShotPrompt(input);
   const shot = ROLE_SHOT[input.role], s = input.style, first = input.position === 0, last = input.position === input.total - 1;
   const person = PERSON_ROLES.includes(input.role) && input.presenter;
   return [
     `Use the attached reference image as the exact product (${input.title}). The reference may be a shop banner: take only the product from it and ignore its background, badges, colour swatches and any words printed around the product. Show only this product itself: leave out anything else in the reference photo (spatula, spoon, brush, puff, box, cable or other bundled extra). The video never shows the reference photo itself: the very first frame is already the real set in motion. Photoreal vertical 9:16 video, ${take} seconds, one continuous take.`,
-    sizeLine(productSize(input.title), !!person, input.title),
+    sizeLine(productSize(input.title, input.category), !!person, input.title, input.exactSize),
+    ...(input.details?.length ? [productDetailsLine(input.details)] : []),
     // The first second decides whether people keep watching: open on the format's scroll-stopping beat, already in motion.
     ...(first && input.trend && !person ? [`OPENING (first second, made to stop the scroll on Reels/Shorts/TikTok): ${input.trend.opening}. Never start on a still frame.`] : []),
     ...(first && person ? ["OPENING (first second, made to stop the scroll): the presenter is already talking straight into the lens with eye contact and lively expression, product coming up beside the face. Never start on a still frame."] : []),
@@ -473,6 +478,10 @@ export function shotPrompt(input: { title: string; style: SetStyle; role: ShotRo
   ].join("\n");
 }
 
+/** 17 Dec (Lucky): furniture shows the real product's own details from the listing (Thai, as the seller wrote them). */
+const productDetailsLine = (details: string[]) =>
+  `PRODUCT DETAILS (from the real listing; show them truthfully, invent nothing else): ${details.map(d => d.replace(/\s+/g, " ").trim()).join(" · ")}.`;
+
 /** Meta AI's composer takes about 2,000 characters (the extension cuts there). */
 export const META_PROMPT_MAX = 1900;
 /**
@@ -489,7 +498,8 @@ export const META_PROMPT_MAX = 1900;
 export type ProductSize = "SMALL" | "MEDIUM" | "LARGE";
 const LARGE_ITEM = /ทีวี|โทรทัศน์|\btv\b|smart\s*tv|มอนิเตอร์|monitor|ตู้เย็น|เครื่องซักผ้า|เครื่องอบผ้า|โซฟา|sofa|เตียง|ที่นอน|mattress|ฟูก|โต๊ะ|\bdesk\b|เก้าอี้|chair|ตู้|ชั้นวาง|shelf|ลู่วิ่ง|treadmill|จักรยาน|bicycle|\bbike\b|เครื่องสั่น|vibration|เครื่องออกกำลัง|แอร์|เครื่องปรับอากาศ|พัดลมตั้งพื้น|พัดลมไอเย็น|เครื่องฟอกอากาศ|air\s*purifier|หุ่นยนต์|robot|กระเป๋าเดินทาง|luggage|suitcase|carry\s*on|เครื่องชั่งน้ำหนัก|body\s*scale|รถเข็น|stroller|ราวตากผ้า|บันได|ladder|\b(3[2-9]|[4-9]\d)\s*(นิ้ว|inch|")/i;
 const SMALL_ITEM = /ลิป|lip|หวี|\bcomb\b|แปรง|brush|หูฟัง|earbud|earphone|power\s*bank|พาวเวอร์แบงค์|ครีม|cream|เซรั่ม|serum|คุชชั่น|cushion|มาสคาร่า|mascara|น้ำหอม|perfume|นาฬิกา|watch|แหวน|\bring\b|สร้อย|ต่างหู|เคสโทรศัพท์|phone\s*case|สายชาร์จ|cable|ปากกา|\bpen\b|ไฟฉาย|พวงกุญแจ|แว่น|glasses|สบู่|soap|ขวด|bottle|มือถือ|smartphone|เมาส์|mouse/i;
-export const productSize = (title: string): ProductSize => LARGE_ITEM.test(title) ? "LARGE" : SMALL_ITEM.test(title) ? "SMALL" : "MEDIUM";
+export const productSize = (title: string, category?: string | null): ProductSize =>
+  LARGE_ITEM.test(title) ? "LARGE" : SMALL_ITEM.test(title) ? "SMALL" : isFurniture(title, category) ? "LARGE" : "MEDIUM";
 /**
  * 12 Dec (Lucky: TikTok rules, furniture and other large products say their rough size so the clip is not misleading).
  * Only a number the product name or its facts really give: W×D(×H) with a unit, inch sizes (a list of sizes is said as
@@ -514,9 +524,80 @@ export function sizeToSay(title: string, facts: string[] = []) {
   return "ขนาดดูในรายละเอียดสินค้าได้เลย";
 }
 
+/**
+ * 17 Dec (Lucky: furniture clips were flagged as violations): a furniture product (sofa, bed, mattress, table, chair,
+ * cabinet, shelf…) says its real width × length × height, clearly, from the listing's own numbers: spoken in the first
+ * take, written in the caption, and given to the video maker so the picture keeps those proportions. A furniture
+ * product whose listing gives no size is not made into a clip (createProductClip refuses it) instead of guessing.
+ */
+const FURNITURE = /โซฟา|sofa|couch|เตียง|\bbed\b|ที่นอน|mattress|ฟูก|topper|ท็อปเปอร์|โต๊ะ|\bdesk\b|\btable\b|เก้าอี้|chair|สตูล|\bstool\b|ม้านั่ง|\bbench\b|ตู้(?!เย็น|อบ|กดน้ำ|ปลา|ไมโคร|แช่|เซฟ)|wardrobe|cabinet|ชั้นวาง|\bshel(?:f|ves)\b|ชั้นหนังสือ|bookcase|bean\s*bag|บีนแบ[็ค]|เฟอร์นิเจอร์|furniture|ราวแขวน(?:ผ้า)?|dresser|เปลเด็ก|\bcrib\b/i;
+const NOT_FURNITURE = /ผ้าปู|ปลอก|ผ้าห่ม|ผ้านวม|ผ้าคลุม|bed\s*sheet|ตั้งโต๊ะ|เบาะรอง|โคมไฟ|lamp|พัดลม|เกมส์?กระดาน|table\s*tennis|ปิงปอง|ตุ๊กตา|ของเล่น|โมเดล|จิ๋ว|miniature/i;
+export const isFurniture = (title: string, category?: string | null) =>
+  /เฟอร์นิเจอร์|furniture/i.test(category ?? "") || (FURNITURE.test(title.normalize("NFC")) && !NOT_FURNITURE.test(title.normalize("NFC")));
+
+type SizeLabel = "กว้าง" | "ยาว" | "ลึก" | "สูง";
+export interface Dimensions { parts: Array<{ label: SizeLabel | null; value: string }>; unit: "ซม." | "ม." | "มม." }
+const DIM_NUM = String.raw`(\d+(?:\.\d+)?)`;
+const DIM_UNIT = String.raw`(เซนติเมตร|ซม\.?|cm|เซน|มม\.?|mm|เมตร|ม\.|m)(?![a-zA-Z]|[ก-ฮ])`;
+const toUnit = (u: string | undefined): Dimensions["unit"] | null => !u ? null : /มม|mm/i.test(u) ? "มม." : /^(เมตร|ม\.|m)$/i.test(u) ? "ม." : "ซม.";
+const LABELS: Array<[SizeLabel, string]> = [["กว้าง", String.raw`กว้าง|(?<![A-Za-z])(?:W|Width)(?![A-Za-z])`], ["ยาว", String.raw`ยาว|(?<![A-Za-z])(?:L|Length)(?![A-Za-z])`],
+  ["ลึก", String.raw`ลึก|(?<![A-Za-z])(?:D|Depth)(?![A-Za-z])`], ["สูง", String.raw`สูง|หนา|(?<![A-Za-z])(?:H|Height|Thickness)(?![A-Za-z])`]];
+const HEADER_TOKEN: Record<string, SizeLabel> = { "กว้าง": "กว้าง", "ก": "กว้าง", "w": "กว้าง", "ยาว": "ยาว", "ย": "ยาว", "l": "ยาว", "ลึก": "ลึก", "ล": "ลึก", "d": "ลึก", "สูง": "สูง", "ส": "สูง", "h": "สูง" };
+const plausible = (values: number[]) => values.every(v => v >= 1 && v <= 400) && values.some(v => v >= 30);
+
+/** Width, length (or depth) and height as the listing writes them, or null when it gives no clear size. Never guessed. */
+export function furnitureDimensions(text: string): Dimensions | null {
+  const lines = text.normalize("NFC").split(/\n+/).map(l => l.trim()).filter(Boolean);
+  for (const line of lines) {
+    // "กว้าง 100 ยาว 200 สูง 70 ซม." / "W100 x D60 x H75 cm"
+    const found: Dimensions["parts"] = [];
+    let unit: Dimensions["unit"] | null = null;
+    for (const [label, re] of LABELS) {
+      const m = new RegExp(String.raw`(?:${re})\s*[:：=]?\s*(?:ประมาณ\s*)?${DIM_NUM}\s*(?:${DIM_UNIT})?`, "i").exec(line);
+      if (!m || found.some(p => p.label === label)) continue;
+      if (label === "ลึก" && found.some(p => p.label === "ยาว")) continue;
+      found.push({ label, value: m[1] }); unit ??= toUnit(m[2]);
+    }
+    if (found.length >= 2) {
+      unit ??= toUnit(new RegExp(DIM_UNIT, "i").exec(line)?.[1]);
+      if (!unit && plausible(found.map(p => Number(p.value)))) unit = "ซม.";
+      if (unit) {
+        const order: SizeLabel[] = ["กว้าง", "ยาว", "ลึก", "สูง"];
+        return { parts: found.sort((a, b) => order.indexOf(a.label!) - order.indexOf(b.label!)), unit };
+      }
+    }
+    // "200x100x70 ซม." with an optional header "(ยาว x กว้าง x สูง)" / "กxยxส" / "WxDxH" on the same line.
+    const dims = new RegExp(String.raw`${DIM_NUM}\s*[x×*]\s*${DIM_NUM}(?:\s*[x×*]\s*${DIM_NUM})?\s*(?:${DIM_UNIT})?`, "i").exec(line);
+    if (dims) {
+      const values = [dims[1], dims[2], dims[3]].filter((v): v is string => !!v);
+      const u = toUnit(dims[4]) ?? toUnit(new RegExp(DIM_UNIT, "i").exec(line.slice(dims.index))?.[1]) ?? (values.length === 3 && plausible(values.map(Number)) && /ขนาด|size/i.test(line) ? "ซม." : null);
+      if (!u) continue;
+      const header = /(กว้าง|ยาว|ลึก|สูง|ก|ย|ล|ส|W|L|D|H)\s*[x×*]\s*(กว้าง|ยาว|ลึก|สูง|ก|ย|ล|ส|W|L|D|H)(?:\s*[x×*]\s*(กว้าง|ยาว|ลึก|สูง|ก|ย|ล|ส|W|L|D|H))?(?![0-9])/i.exec(line.replace(dims[0], " "));
+      const labels = header ? [header[1], header[2], header[3]].filter(Boolean).map(t => HEADER_TOKEN[t!.toLowerCase()]) : [];
+      const named = labels.length === values.length && new Set(labels).size === labels.length;
+      return { parts: values.map((value, i) => ({ label: named ? labels[i] : null, value })), unit: u };
+    }
+  }
+  return null;
+}
+const UNIT_SAID: Record<Dimensions["unit"], string> = { "ซม.": "เซนติเมตร", "ม.": "เมตร", "มม.": "มิลลิเมตร" };
+const LABEL_EN: Record<SizeLabel, string> = { "กว้าง": "width", "ยาว": "length", "ลึก": "depth", "สูง": "height" };
+/** Spoken: "ขนาด กว้าง 100 ยาว 200 สูง 70 เซนติเมตร" (unlabelled numbers keep the listing's order: "200 คูณ 100 คูณ 70"). */
+export const dimensionsSaid = (d: Dimensions) => d.parts.every(p => p.label)
+  ? `ขนาด ${d.parts.map(p => `${p.label} ${p.value}`).join(" ")} ${UNIT_SAID[d.unit]}` : `ขนาด ${d.parts.map(p => p.value).join(" คูณ ")} ${UNIT_SAID[d.unit]}`;
+/** Written: "ขนาด กว้าง 100 × ยาว 200 × สูง 70 ซม." (the caption line and the fact kept with the clip). */
+export const dimensionsWritten = (d: Dimensions) => `ขนาด ${d.parts.map(p => p.label ? `${p.label} ${p.value}` : p.value).join(" × ")} ${d.unit}`;
+/** For the video maker: "width 100 cm × length 200 cm × height 70 cm". */
+export function dimensionsEnglish(d: Dimensions) {
+  const unit = d.unit === "ม." ? "m" : d.unit === "มม." ? "mm" : "cm";
+  return d.parts.every(p => p.label) ? d.parts.map(p => `${LABEL_EN[p.label!]} ${p.value} ${unit}`).join(" × ") : `${d.parts.map(p => p.value).join(" × ")} ${unit}`;
+}
+const toCm = (d: Dimensions, v: string) => Number(v) * (d.unit === "ม." ? 100 : d.unit === "มม." ? 0.1 : 1);
+
 /** The first line after the opening, so a long prompt never loses it. The short Meta AI prompt reads its first word. */
-export function sizeLine(size: ProductSize, person: boolean, title = "") {
-  const scale = size === "LARGE" ? ` ${scaleFor(title)}` : "";
+export function sizeLine(size: ProductSize, person: boolean, title = "", exact?: Dimensions | null) {
+  // 17 Dec (Lucky): furniture with its listed width × length × height keeps exactly those proportions.
+  const scale = size === "LARGE" ? ` ${exact ? `Real size from the listing: ${dimensionsEnglish(exact)} (${bodyScale(Math.max(...exact.parts.map(p => toCm(exact, p.value))))}); keep exactly these proportions.` : scaleFor(title)}` : "";
   if (size === "LARGE") return `SIZE: LARGE. The product is shown at real-life scale${person ? " next to the presenter" : ""}, standing where it belongs (on the floor or its stand); ${person ? "the presenter does not hold or lift it, only points at it and touches it" : "nobody holds or lifts it"}.${scale} True real-world size, never miniature, never shrunk to fit her hands or a tabletop; a floor item stands on the floor, never on a table.`;
   if (size === "SMALL") return `SIZE: SMALL. A small item at its true real-life size, held in ${person ? "the presenter's hand" : "one hand"}.`;
   return `SIZE: MEDIUM. Shown at its true real-life size; it rests on the table${person ? " beside the presenter, who touches it" : ", a hand touches it"} and may lift it briefly. True real-world size next to her hand, never miniature, never shrunk.`;
@@ -527,9 +608,10 @@ export function sizeLine(size: ProductSize, person: boolean, title = "") {
  * from real numbers in the name when there are any (W×D×H, screen or suitcase inches, feet, metres), otherwise from what
  * that kind of product usually is. Never a number the product does not give.
  */
+const bodyScale = (cm: number) => cm >= 165 ? "longer than she is tall" : cm >= 120 ? "almost as long as she is tall" : cm >= 80 ? "reaching about her waist if stood on end" : cm >= 45 ? "wider than her shoulders" : "about the length of her forearm";
 export function scaleFor(title: string) {
   const text = title.normalize("NFC");
-  const body = (cm: number) => cm >= 165 ? "longer than she is tall" : cm >= 120 ? "almost as long as she is tall" : cm >= 80 ? "reaching about her waist if stood on end" : cm >= 45 ? "wider than her shoulders" : "about the length of her forearm";
+  const body = bodyScale;
   const dims = text.match(/(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)(?:\s*[x×*]\s*(\d+(?:\.\d+)?))?\s*(ซม|cm|เซน|เมตร|m(?![a-z]))/i);
   if (dims) {
     const toCm = (v: string) => Number(v) * (/เมตร|^m$/i.test(dims[4]) ? 100 : 1);
@@ -562,18 +644,20 @@ export function scaleFor(title: string) {
   return "Its true size against her body, as it really is.";
 }
 
-export function metaShotPrompt(input: { title: string; style: SetStyle; role: ShotRole; position: number; total: number; narration: string; presenter?: string; pose?: string; nextRole?: ShotRole }) {
+export function metaShotPrompt(input: { title: string; style: SetStyle; role: ShotRole; position: number; total: number; narration: string; presenter?: string; pose?: string; nextRole?: ShotRole;
+  category?: string | null; exactSize?: Dimensions | null; details?: string[] }) {
   const shot = ROLE_SHOT[input.role], s = input.style, first = input.position === 0, last = input.position === input.total - 1;
   const person = PERSON_ROLES.includes(input.role) && input.presenter;
   const talking = person && input.role !== "LIFESTYLE";
   const voice = /\bman\b/.test(input.presenter ?? "") ? "male" : "female";
-  const size = productSize(input.title);
+  const size = productSize(input.title, input.category);
   const parts = [
     `Real-looking vertical 9:16 video, 10 seconds, one continuous take, filmed on a phone like a genuine TikTok product review. The attached product photo(s) are only a reference for the product (${shorten(input.title, 80)}): show that exact product (ตรงปก) with the same shape, colours, logo, buttons, printed text and proportions, never the photo itself or its background or text.`,
     talking
       ? `SPEECH, THAI ONLY: the presenter talks to the camera in Thai (ภาษาไทย), lip-synced, natural ${voice} voice with a native Bangkok Thai accent, lively and casual like a young Thai TikToker talking to a friend. The presenter says exactly this Thai line and nothing else: "${input.narration}". Never English or any other language. Speak at a relaxed, steady pace from the first second to about second 9.5, filling the whole clip: no long pause, no silence and no laughing at the end. No music.`
       : `VOICE-OVER, THAI ONLY: a natural ${voice} Thai voice (ภาษาไทย, native Bangkok accent) says exactly this Thai line and nothing else: "${input.narration}". Never English or any other language.${person ? " The person's mouth stays closed." : ""} The voice talks at a relaxed, steady pace from the first second to about second 9.5: no long pause, no silence and no laughing at the end. Soft room sound, no music.`,
-    sizeLine(size, !!person, input.title),
+    sizeLine(size, !!person, input.title, input.exactSize),
+    ...(input.details?.length ? [productDetailsLine(input.details)] : []),
     ...(person ? [`PERSON: ${input.presenter}; a real person with natural skin and genuine expressions, not a model.`] : []),
     `PLACE: ${s.set}; ${s.props}. ${s.lighting}; ${s.palette}. A real, lived-in place, not a studio backdrop.${size === "LARGE" ? " Open floor space where the product stands at its real size." : ""}`,
     size === "LARGE"
@@ -588,12 +672,14 @@ export function metaShotPrompt(input: { title: string; style: SetStyle; role: Sh
     // The words themselves carry the casual tone; its description gives way first.
     p => p.startsWith("SPEECH") ? p.replace(" like a young Thai TikToker talking to a friend", "") : p,
     p => p.startsWith("AVOID: ") ? "" : p,
+    p => p.startsWith("PRODUCT DETAILS") ? p.replace(/: (.*)\.$/, (_, list: string) => `: ${list.split(" · ").slice(0, 2).join(" · ")}.`) : p,
     p => p.startsWith("PLACE: ") ? `PLACE: ${s.set}; a real, lived-in place.${size === "LARGE" ? " Open floor space where the product stands at its real size." : ""}` : p,
     p => p.startsWith("PERSON: ") ? p.replace(/; a real person with natural skin[^.]*\./, ".") : p,
     p => p.startsWith("PLACE: ") ? `PLACE: ${s.set.split(",")[0]}; real, lived-in.` : p,
     p => p.startsWith("Real-looking") ? p.replace(shorten(input.title, 80), shorten(input.title, 36)).replace(", never the photo itself or its background or text", "") : p,
     p => p.startsWith("Part ") ? p.replace(": the same person and clothes, another spot in the same place (not far away)", "") : p,
     p => p.startsWith("Part ") && !last ? "" : p,
+    p => p.startsWith("PRODUCT DETAILS") ? "" : p,
     p => p.startsWith("SHOT: ") ? p.replace("; the very first second grabs attention", "") : p,
   ];
   let kept = parts, text = parts.join("\n");
@@ -696,7 +782,10 @@ export function productCaption(input: { title: string; facts: string[]; family: 
   if (model && size.startsWith(model)) model = "";
   const head = [kind.type, brand, model, size && !`${model} ${brand}`.includes(size) ? size : ""].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
   // Facts that only repeat the name, the brand or a warranty fragment say nothing new.
+  // 17 Dec (Lucky): furniture shows its width × length × height on its own line, right under the name.
+  const dims = isFurniture(input.title) || input.facts.some(f => /^ขนาด .*×/.test(f)) ? furnitureDimensions([input.title, ...input.facts].join("\n")) : null;
   const facts = input.family === "HEALTH_SUPPLEMENT" ? [] : input.facts
+    .filter(f => !dims || !furnitureDimensions(f))
     .map(f => f.replace(/\s+/g, " ").trim())
     .filter(f => f && !(brand && f.includes(brand)) && !(model && /\D{2}/.test(model) && f.includes(model)) && !head.replace(/\s/g, "").includes(f.replace(/\s/g, "")) && !/^\d+\s*ปี\b/.test(f) && !EXAGGERATION.test(f));
   const lead = facts.find(f => /\d/.test(f)) ?? facts[0];
@@ -707,7 +796,7 @@ export function productCaption(input: { title: string; facts: string[]; family: 
   // 13 Dec (Lucky): exactly 5 tags, #tiktokshop on every post, then the brand and the product's own tags.
   const shopTag = ["#tiktokshop"];
   const tags = [...[...new Set([brandTag, ...kind.tags].filter(t => t.length > 1))].slice(0, 5 - shopTag.length), ...shopTag];
-  const lines = [`${head} ${KIND_EMOJI[kind.type] ?? "🔥"}`, `${line2} ✨`, line3, tags.join(" ")];
+  const lines = [`${head} ${KIND_EMOJI[kind.type] ?? "🔥"}`, ...(dims ? [`📏 ${dimensionsWritten(dims)}`] : []), `${line2} ✨`, line3, tags.join(" ")];
   // Other platforms carry no basket: the product link is the one thing added there.
   if (input.platform !== "TIKTOK" && input.link) lines.push(`ดูสินค้า: ${input.link}`);
   return { caption: lines.filter(Boolean).join("\n").slice(0, 2000), hashtags: tags };
@@ -723,8 +812,17 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   // 12 Dec (Lucky: every product must fit its 10 s): the spoken name is the brand and model, at most about 2.4 s.
   // 12 Dec (TikTok rules): a body-effect word in the name ("สลายไขมัน") is not spoken, it is a health claim.
   const said = speakableName(name.replace(/สลายไขมัน|ลดไขมัน|ลดน้ำหนัก|ลดพุง|เผาผลาญ(?:ไขมัน)?|กระชับสัดส่วน/g, " ").replace(/\s+/g, " ").trim() || name);
-  const spokenSize = productSize(input.title) === "LARGE" ? sizeToSay(input.title, input.facts) : "";
-  const { kept, dropped } = screenFacts(input.facts, family);
+  const size = productSize(input.title, input.category);
+  // 17 Dec (Lucky, flagged furniture clips): furniture says its listed width × length × height, clearly.
+  const furniture = isFurniture(input.title, input.category);
+  const dims = furniture ? furnitureDimensions([input.title, ...input.facts].join("\n")) : null;
+  const sizeFact = dims ? dimensionsWritten(dims) : "";
+  const spokenSize = dims ? dimensionsSaid(dims) : size === "LARGE" ? sizeToSay(input.title, input.facts) : "";
+  const screened = screenFacts(input.facts.filter(f => !dims || !furnitureDimensions(f)), family);
+  const dropped = screened.dropped;
+  // The size is kept as the first fact, so a remake of the clip finds it again.
+  const kept = sizeFact ? [sizeFact, ...screened.kept].slice(0, 5) : screened.kept;
+  const sayable = kept.filter(f => f !== sizeFact);
   // Supplements stay hands only; every other family gets the presenter plan, and one variant in four keeps the
   // hands-only look so a product's remakes do not all look alike.
   // An account with its own presenter (10 Dec, single-presenter channels) always shows that person.
@@ -736,12 +834,12 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   let slot = 0;
   const presenterIndex = handsOnly ? null : ownPresenter ?? ((((seed >> 2) % PRESENTERS.length) + PRESENTERS.length) % PRESENTERS.length);
   const presenter = presenterIndex === null ? undefined : PRESENTERS[presenterIndex], pose = pick(LIFESTYLE_POSES, seed >> 4);
-  const trend = pickTrend(input.title, family, said, kept, seed);
+  const trend = pickTrend(input.title, family, said, sayable, seed);
   const moment = shoppingMoment(input.now ?? new Date());
   const saidAlready = new Set<string>();
   const shots: ProductShot[] = roles.map((role, position) => {
     const middle = roles.length > 2 && MIDDLE_ROLES.includes(role);
-    let line = narrationFor(role, said, kept, seed, family, roles.length, trend.spoken, middle ? slot++ : undefined, shotSeconds);
+    let line = narrationFor(role, said, sayable, seed, family, roles.length, trend.spoken, middle ? slot++ : undefined, shotSeconds);
     // 10 Dec: the last take always says where to buy, also in plans that end on a fact (3 takes).
     if (position === roles.length - 1 && !/พิกัด/.test(line)) line = `${fitParts([line], (shotSeconds === 10 ? 80 : 64) - chars(CTA_SHORT) - 1)} ${CTA_SHORT}`;
     // 12 Dec (Lucky: say the brand and model): the opening take names the product if its line does not already.
@@ -749,15 +847,15 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
     let keep = position === 0 && line.includes(said) ? line.slice(0, line.indexOf(said) + said.length) : "";
     // 12 Dec (Lucky, TikTok rules): a large product says its rough size right after its name, never cut for length.
     const sizeNumber = spokenSize.match(/\d[\d.]*/)?.[0];
-    if (keep && spokenSize && !line.includes(spokenSize) && !(sizeNumber && said.includes(sizeNumber))) { line = `${keep} ${spokenSize}${line.slice(keep.length)}`; keep = `${keep} ${spokenSize}`; }
+    if (keep && spokenSize && !line.includes(spokenSize) && (!!dims || !(sizeNumber && said.includes(sizeNumber)))) { line = `${keep} ${spokenSize}${line.slice(keep.length)}`; keep = `${keep} ${spokenSize}`; }
     const ending = position === roles.length - 1 ? ctaFor(input.platform, line.includes(CTA_LONG) ? CTA_LONG : CTA_SHORT, seed >> 6) : "";
     // Supplements never get their facts spoken (a benefit is a health claim); the easy-going fillers rotate so no take repeats another.
-    const facts = family === "HEALTH_SUPPLEMENT" ? [] : kept;
+    const facts = family === "HEALTH_SUPPLEMENT" ? [] : sayable;
     // The facts the later middle takes will speak are kept for them, so no take repeats the next one.
-    const laterFacts = kept.slice(slot, roles.filter(r => roles.length > 2 && MIDDLE_ROLES.includes(r)).length);
+    const laterFacts = sayable.slice(slot, roles.filter(r => roles.length > 2 && MIDDLE_ROLES.includes(r)).length);
     // A large product is never held, so no line says it is handy ("ถือแล้วกำลังดี").
     const fillers = FILLERS.map((_, i) => FILLERS[(i + position * 3 + seed) % FILLERS.length])
-      .filter(f => productSize(input.title) !== "LARGE" || !/ถือ|หยิบ|ใกล้ตัว/.test(f));
+      .filter(f => size !== "LARGE" || !/ถือ|หยิบ|ใกล้ตัว/.test(f));
     const narration = fillLine(ctaFor(input.platform, line, seed >> 6), shotSeconds, [...[...facts.filter(t => !laterFacts.includes(t)), ...fillers].filter(t => !saidAlready.has(t)), ...fillers], ending, keep);
     for (const t of [...facts, ...FILLERS]) if (narration.includes(t)) saidAlready.add(t);
     const spot = spots[position];
@@ -768,7 +866,8 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
       // One photo for every take (10 Nov: a different listing photo per take showed a puff, a pink case, a white case).
       imageIndex: 0,
       prompt: shotPrompt({ title: mainProductTitle(input.title).slice(0, 200), style: spot, role, position, total: roles.length, narration, trend: trend.format, setTouch: moment?.setTouch || undefined,
-        presenter, pose, nextRole: roles[position + 1], shotSeconds }) };
+        presenter, pose, nextRole: roles[position + 1], shotSeconds, category: input.category, exactSize: dims,
+        details: furniture ? sayable.slice(0, 4) : undefined }) };
   });
   const store = PLATFORM_LABEL[input.platform], tiktok = input.platform === "TIKTOK";
   const disclosure = tiktok ? "คลิปนี้สร้างด้วย AI จากภาพสินค้าใน TikTok Shop · ลิงก์ในตะกร้าเป็นลิงก์ affiliate (อาจได้ค่าคอมมิชชั่นเมื่อมีการสั่งซื้อ)"
@@ -781,8 +880,10 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   const truth = checkProductTruth([...spoken, caption].join("\n"), kept);
   const claims = claimIssues(spoken, "GENERATIVE", [input.title, ...kept]);
   const issues = [...truth.issues.map(i => `${i.code}: ${i.message}`), ...claims.map(c => `${c.code}: ${c.text}`)];
-  const status = truth.status === "REJECT" ? "REJECT" : truth.status === "REVIEW" || claims.length ? "REVIEW" : "PASS";
+  if (furniture && !dims) issues.push("SIZE_MISSING: สินค้าเฟอร์นิเจอร์ต้องบอกขนาด กว้าง × ยาว × สูง แต่ข้อมูลสินค้าไม่มีขนาด");
+  const status = truth.status === "REJECT" ? "REJECT" : truth.status === "REVIEW" || claims.length || (furniture && !dims) ? "REVIEW" : "PASS";
   return { version: PRODUCT_SCRIPT_VERSION, lengthSeconds: input.lengthSeconds, shotSeconds, family, setId: style.id, setTh: style.nameTh, shortName: name, facts: kept, dropped,
     shots, caption, hashtags, comment, youtubeTitle, compliance: { status, issues }, disclosure,
-    format: trend.format.format, formatTh: trend.format.nameTh, hookText: trend.hookText, moment: moment?.key ?? null, presenterIndex };
+    format: trend.format.format, formatTh: trend.format.nameTh, hookText: trend.hookText, moment: moment?.key ?? null, presenterIndex,
+    ...(furniture ? { furniture: { size: sizeFact || null } } : {}) };
 }
