@@ -1335,7 +1335,7 @@ def cmd_yt_post(args: list[str]) -> None:
     video, caption = Path(args[0]), shorts_title(args[1])
     if job_product().get("commentOnly"):  # 17 Dec: only the pinned Shopee comment, on the newest Short
         d = connect(); d.screen_on(); d.unlock()
-        if not yt_pin_comment(d, live):
+        if not yt_pin_comment(d, live, caption.split(" #")[0].strip()):
             sys.exit("คอมเมนต์ลิงก์ Shopee ใต้คลิป YouTube ไม่สำเร็จ")
         if not live:
             sys.exit(0)
@@ -1406,12 +1406,12 @@ def cmd_yt_post(args: list[str]) -> None:
     # 17 Dec (Lucky): Shorts links cannot be tapped, so the Shopee link goes in a comment pinned at the top.
     try:
         time.sleep(random.uniform(40, 60))  # the new Short needs a moment before it shows on the channel
-        yt_pin_comment(d, True)
+        yt_pin_comment(d, True, caption.split(" #")[0].strip())
     except Exception as e:
         log(f"YouTube comment failed: {e}")
 
 
-def yt_pin_comment(d, live: bool) -> bool:
+def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
     """17 Dec (Lucky: "comment"): on the channel's newest Short, comment the Shopee link and pin it.
     YouTube has not let anyone tap links in Shorts since 2023: viewers see and copy it. Dry run stops before sending."""
     link = shopee_link_for_job(d)
@@ -1429,21 +1429,38 @@ def yt_pin_comment(d, live: bool) -> bool:
     tap_any(d, ["Shorts"], timeout=6, desc=False); time.sleep(4)
     snap(d, "ytc-3-shorts", picture=True)
     w, h = d.window_size()
-    first = None
-    for sel in (d(descriptionContains="ดูแล้ว"), d(descriptionContains="views"), d(descriptionContains="ครั้ง"), d(descriptionContains="Shorts")):
+    # 17 Dec (seen): the grid is newest first, a failed upload shows as a "ฉบับร่าง" draft tile, and the first
+    # matching element is not always the top-left one: take the top-left tile that shows a view count.
+    tiles = []
+    for sel in (d(descriptionContains="การดู"), d(textContains="การดู"), d(descriptionContains="views")):
+        for i in range(sel.count):
+            try:
+                b = sel[i].info["bounds"]
+            except Exception:
+                continue
+            if b["top"] > h * 0.3:
+                tiles.append((b["top"] // 50, b["left"], (b["left"] + b["right"]) // 2, (b["top"] + b["bottom"]) // 2))
+        if tiles:
+            break
+    if not tiles:
+        snap(d, "ytc-err-tiles", picture=True); return False
+    tiles.sort()
+    d.click(tiles[0][2], tiles[0][3])
+    time.sleep(6)
+    for t in ("ปัดขึ้นเพื่อไปยังวิดีโอถัดไป", "Swipe up"):  # a one-time tips layer over the first Short
+        tip = d(textContains=t)
+        if tip.exists:
+            tip.click(); time.sleep(2); log("YouTube: closed swipe tip")
+    snap(d, "ytc-4-short", picture=True)
+    if expect and not d(textContains=expect[:12]).exists and not d(descriptionContains=expect[:12]).exists:
+        log(f"YouTube comment: newest Short is not '{expect[:30]}'")
+        snap(d, "ytc-err-notours", picture=True); d.press("back"); return False
+    opened = False
+    for sel in (d(description="ความคิดเห็น"), d(descriptionStartsWith="ความคิดเห็น"), d(descriptionContains="ความคิดเห็น"), d(descriptionContains="omment")):
         if sel.exists:
-            first = sel; break
-    if first is not None:
-        first[0].click()
-    else:
-        d.click(int(w * 0.17), int(h * 0.42))
-    time.sleep(6); snap(d, "ytc-4-short", picture=True)
-    if not tap_any(d, ["ความคิดเห็น", "Comments", "แสดงความคิดเห็น"], timeout=8):
-        for sel in (d(descriptionContains="ความคิดเห็น"), d(descriptionContains="omment")):
-            if sel.exists:
-                sel[0].click(); break
-        else:
-            snap(d, "ytc-err-comments", picture=True); d.press("back"); return False
+            sel[0].click(); opened = True; break
+    if not opened:
+        snap(d, "ytc-err-comments", picture=True); d.press("back"); return False
     time.sleep(4); snap(d, "ytc-5-comments", picture=True)
     if not tap_any(d, ["เพิ่มความคิดเห็น...", "เพิ่มความคิดเห็น", "Add a comment...", "Add a comment"], timeout=8):
         box = d(className="android.widget.EditText")
