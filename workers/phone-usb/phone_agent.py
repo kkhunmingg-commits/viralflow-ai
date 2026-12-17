@@ -380,7 +380,7 @@ def tap_exact(d, texts: list[str], timeout: float = 8) -> bool:
     return False
 
 
-def search_and_pick(d, query: str, add_words: list[str], tag: str, fail) -> None:
+def search_and_pick(d, query: str, add_words: list[str], tag: str, fail, scopes: list[str] | None = None) -> None:
     """Type the product name in the screen's search box, then tap the first result's add button."""
     def got_it():  # 16 Dec: TikTok sometimes lays a one-time tips sheet ("เข้าใจแล้ว") over the product list
         for t in ("เข้าใจแล้ว", "Got it"):
@@ -395,15 +395,24 @@ def search_and_pick(d, query: str, add_words: list[str], tag: str, fail) -> None
     if words and model:
         tries += [" ".join([words[0]] + model[:2]), " ".join(model[:2])]
     tries = [t for i, t in enumerate(tries) if t and t not in tries[:i]]
-    for q in tries:  # 16 Dec (Shopee): the long name finds nothing, a shorter one does
-        box = d(className="android.widget.EditText")
-        if box.wait(timeout=8):
-            box.click(); human_pause()
-            d.send_keys(q, clear=True); human_pause()
-            d.press("enter"); time.sleep(random.uniform(4, 6))
-        if not (d(textContains="ไม่พบผลการค้นหา").exists or d(textContains="No results").exists):
+    found = False
+    # 17 Dec (seen live, Shopee): a search can find nothing in the list tab that is open; try the other list tabs too.
+    for scope in (scopes or [None]):
+        if scope is not None and not tap_exact(d, [scope], timeout=4):
+            continue
+        if scope:
+            log(f"list tab '{scope}'"); time.sleep(2)
+        for q in tries:  # 16 Dec (Shopee): the long name finds nothing, a shorter one does
+            box = d(className="android.widget.EditText")
+            if box.wait(timeout=8):
+                box.click(); human_pause()
+                d.send_keys(q, clear=True); human_pause()
+                d.press("enter"); time.sleep(random.uniform(4, 6))
+            if not (d(textContains="ไม่พบผลการค้นหา").exists or d(textContains="No results").exists):
+                found = True; break
+            log(f"no results for '{q}', trying shorter")
+        if found:
             break
-        log(f"no results for '{q}', trying shorter")
     got_it()
     snap(d, f"{tag}-results")
     for t in add_words:
@@ -461,7 +470,7 @@ def shopee_add_product(d, product: dict, fail) -> None:
     time.sleep(random.uniform(4, 6)); snap(d, "sp-prod-1")
     if d(resourceIdMatches=".*et_caption").exists:
         fail("prod-open", "กดเพิ่มสินค้าแล้วหน้าเลือกสินค้าไม่เปิด")
-    search_and_pick(d, query, ["เพิ่ม", "Add", "เลือก"], "sp-prod-2", fail)
+    search_and_pick(d, query, ["เพิ่ม", "Add", "เลือก"], "sp-prod-2", fail, scopes=[None, "Affiliate", "ทั้งหมด"])
     snap(d, "sp-prod-3")
     tap_any(d, ["ยืนยัน", "เสร็จ", "Done", "Confirm", "เพิ่มสินค้า ("], timeout=8, desc=False)
     human_pause("long"); snap(d, "sp-prod-4-post")
