@@ -180,7 +180,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
 
     <details className="aff-section aff-history" id="aff-rank">
       <summary><span className="aff-kicker">ขั้นที่ 1 · ตัวเลือกเพิ่ม</span> สินค้าที่ระบบจะทำ ({ranking.length}) · เลือกสินค้าเอง · ใส่ลิงก์เอง</summary>
-      <p className="aff-muted">ของดีก่อน: รีวิว ส่วนลดจริง ยอดขาย สต็อก แล้วค่าคอมยิ่งเยอะยิ่งดี · อัปเดตทุกชั่วโมง · ร้านละ 1 ตัว · ตัวที่คลิปผ่านแล้วพัก {REST_DAYS} วัน</p>
+      <p className="aff-muted">ของดีก่อน: รีวิว ส่วนลดจริง ยอดขาย สต็อก แล้วค่าคอมยิ่งเยอะยิ่งดี · อัปเดตสินค้าก่อนทำคลิปใหม่ทุกครั้ง · ร้านละ 1 ตัว · ตัวที่คลิปผ่านแล้วพัก {REST_DAYS} วัน</p>
       <RefreshButton lastPull={lastPull ? bangkokTime(lastPull) : null} lastPullAt={lastPull} />
       {ranking.length ? <>
         <ol className="aff-grid">{top.map(r => <ProductCard key={r.product.id} r={r} />)}</ol>

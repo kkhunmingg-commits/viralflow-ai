@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.25";
+export const EXTENSION_VERSION = "1.11.26";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -326,20 +326,8 @@ function background({ portal, start }) {
   // 1 Dec: Chrome slows timers in a hidden or minimized tab; during a live LIVE Manager is often behind other windows. An alarm
   // here (service worker, not throttled like a page) nudges the LIVE Manager tab every 30 s to run its basket/pin/chat step.
   ensureAlarm("vf-live-tick", 1);
-  /**
-   * 15 Dec (Lucky: "update the products every hour so they are always fresh"): once an hour the extension opens the
-   * Affiliate page in a background tab with ?autopull=1; the page reads the showcase if its data is older than 50 minutes
-   * (same read as the button) and the tab closes itself when done. One page load and one read an hour, no polling.
-   */
-  ensureAlarm("vf-showcase", 60);
-  chrome.alarms.onAlarm.addListener(async alarm => {
-    if (alarm.name !== "vf-showcase") return;
-    const old = await get("autoPullTab");
-    if (old) { await store.remove("autoPullTab"); chrome.tabs.remove(old).catch(() => {}); }
-    if (ttRunning) return;
-    const tab = await chrome.tabs.create({ url: portal + "/product-clips/affiliate?autopull=1", active: false }).catch(() => null);
-    if (tab) { chrome.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {}); await store.set({ autoPullTab: tab.id }); }
-  });
+  // 17 Dec (Lucky: no hourly product update; the products are read when a clip run starts): the old hourly alarm is removed.
+  chrome.alarms.clear("vf-showcase").catch(() => {});
   chrome.alarms.onAlarm.addListener(async alarm => {
     if (alarm.name !== "vf-live-tick") return;
     metaWatch().catch(() => {});

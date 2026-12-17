@@ -3,8 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 
 const FLAG = "vf-affiliate-start";
-/** A showcase read older than this is read again before ranking. */
-const STALE_MS = 6 * 3600_000;
+/**
+ * 17 Dec (Lucky: "update the products every time a clip is started, except when making clips back to back; no hourly
+ * update"): Start reads the showcase again unless it was read in the last 30 minutes (a run straight after another).
+ */
+const STALE_MS = 30 * 60_000;
 
 /**
  * 9 Dec (Lucky: press Start and it runs): the big "เริ่ม" button. With the ViralFlow extension in this Chrome and an old

@@ -38,23 +38,13 @@ export function RefreshButton({ lastPull, lastPullAt }: { lastPull: string | nul
     return () => { watch.disconnect(); if (timer.current) window.clearTimeout(timer.current); };
   }, []);
 
-  // Stale prices: start the read by itself once the extension has marked the page (it does so within a second).
-  useEffect(() => {
-    const age = lastPullAt ? Date.now() - Date.parse(lastPullAt) : Infinity;
-    const hourly = new URLSearchParams(window.location.search).get("autopull") === "1";
-    if (age < (hourly ? HOURLY_MS : AUTO_HOURS * 3_600_000)) return;
-    const tried = Number(window.localStorage.getItem(AUTO_KEY) || 0);
-    if (!hourly && (Date.now() - tried < AUTO_HOURS * 3_600_000 || document.visibilityState !== "visible")) return;
-    const start = window.setTimeout(() => {
-      if (refresh(true)) window.localStorage.setItem(AUTO_KEY, String(Date.now()));
-    }, 2500);
-    return () => window.clearTimeout(start);
-  }, [lastPullAt, refresh]);
+  // 17 Dec (Lucky): no reading by itself any more (no hourly, no on page open): Start reads the products before each new run.
+  void lastPullAt; void AUTO_HOURS; void HOURLY_MS; void AUTO_KEY;
 
   const note = state === "missing" ? "ใช้ได้ใน Chrome ที่มีส่วนขยาย ViralFlow และล็อกอิน TikTok ไว้ (ลองรีเฟรชหน้านี้แล้วกดอีกครั้ง)"
     : state === "stuck" ? "อ่านไม่เสร็จใน 8 นาที: รีเฟรชหน้านี้แล้วกดใหม่ (ถ้าเพิ่งอัปเดตส่วนขยาย ต้องรีเฟรชหน้าก่อน) และเช็กว่าล็อกอิน TikTok ใน Chrome นี้"
     : state === "busy" ? `${auto ? "ราคาเก่าเกิน 6 ชม. ระบบเริ่มอ่านใหม่เอง · " : ""}${progress ?? "อย่าปิดหน้านี้ เสร็จแล้วหน้าจะโหลดใหม่เอง"}`
-    : lastPull ? `ข้อมูลล่าสุด ${lastPull} · อัปเดตเองทุกชั่วโมง (Chrome ที่มีส่วนขยายต้องเปิดอยู่)` : "ยังไม่เคยอ่านโชว์เคส";
+    : lastPull ? `ข้อมูลล่าสุด ${lastPull} · อัปเดตเองทุกครั้งที่กดเริ่มทำคลิปใหม่` : "ยังไม่เคยอ่านโชว์เคส";
   return <div className="aff-refresh">
     <button type="button" className="aff-btn ghost" onClick={() => refresh()} disabled={state === "busy"}>
       {state === "busy" ? "กำลังอ่านราคาล่าสุด… (ประมาณ 3 นาที)" : "↻ อัปเดตราคาและโปรเดี๋ยวนี้"}</button>
