@@ -1333,6 +1333,13 @@ def cmd_yt_post(args: list[str]) -> None:
     if len(args) < 2:
         sys.exit('ใช้: yt-post <ไฟล์วิดีโอ> "<แคปชัน>" [--live]')
     video, caption = Path(args[0]), shorts_title(args[1])
+    if job_product().get("commentOnly"):  # 17 Dec: only the pinned Shopee comment, on the newest Short
+        d = connect(); d.screen_on(); d.unlock()
+        if not yt_pin_comment(d, live):
+            sys.exit("คอมเมนต์ลิงก์ Shopee ใต้คลิป YouTube ไม่สำเร็จ")
+        if not live:
+            sys.exit(0)
+        return
     if not video.exists():
         sys.exit(f"ไม่พบไฟล์ {video}")
     if live:
@@ -1396,6 +1403,81 @@ def cmd_yt_post(args: list[str]) -> None:
     human_pause(); post.click(); time.sleep(random.uniform(15, 25))
     record_post("youtube", account, video)
     log(f"POSTED to YouTube Shorts: {video.name}")
+    # 17 Dec (Lucky): Shorts links cannot be tapped, so the Shopee link goes in a comment pinned at the top.
+    try:
+        time.sleep(random.uniform(40, 60))  # the new Short needs a moment before it shows on the channel
+        yt_pin_comment(d, True)
+    except Exception as e:
+        log(f"YouTube comment failed: {e}")
+
+
+def yt_pin_comment(d, live: bool) -> bool:
+    """17 Dec (Lucky: "comment"): on the channel's newest Short, comment the Shopee link and pin it.
+    YouTube has not let anyone tap links in Shorts since 2023: viewers see and copy it. Dry run stops before sending."""
+    link = shopee_link_for_job(d)
+    if not link:
+        log("YouTube comment: no Shopee link for this clip"); return False
+    text = f"🛒 สั่งซื้อสินค้าในคลิปที่ Shopee (ก๊อปลิงก์ไปเปิด): {link}"
+    d.app_start("com.google.android.youtube", stop=True); time.sleep(random.uniform(8, 10))
+    snap(d, "ytc-0-home", picture=True)
+    if not tap_any(d, ["คุณ", "You", "ช่องของคุณ"], timeout=8):
+        snap(d, "ytc-err-you", picture=True); return False
+    time.sleep(4); snap(d, "ytc-1-you", picture=True)
+    if not tap_any(d, ["วิดีโอของคุณ", "Your videos"], timeout=8):
+        tap_any(d, ["ดูช่อง", "View channel", "ช่องของคุณ", "Your channel"], timeout=6)
+    time.sleep(5); snap(d, "ytc-2-videos", picture=True)
+    tap_any(d, ["Shorts"], timeout=6, desc=False); time.sleep(4)
+    snap(d, "ytc-3-shorts", picture=True)
+    w, h = d.window_size()
+    first = None
+    for sel in (d(descriptionContains="ดูแล้ว"), d(descriptionContains="views"), d(descriptionContains="ครั้ง"), d(descriptionContains="Shorts")):
+        if sel.exists:
+            first = sel; break
+    if first is not None:
+        first[0].click()
+    else:
+        d.click(int(w * 0.17), int(h * 0.42))
+    time.sleep(6); snap(d, "ytc-4-short", picture=True)
+    if not tap_any(d, ["ความคิดเห็น", "Comments", "แสดงความคิดเห็น"], timeout=8):
+        for sel in (d(descriptionContains="ความคิดเห็น"), d(descriptionContains="omment")):
+            if sel.exists:
+                sel[0].click(); break
+        else:
+            snap(d, "ytc-err-comments", picture=True); d.press("back"); return False
+    time.sleep(4); snap(d, "ytc-5-comments", picture=True)
+    if not tap_any(d, ["เพิ่มความคิดเห็น...", "เพิ่มความคิดเห็น", "Add a comment...", "Add a comment"], timeout=8):
+        box = d(className="android.widget.EditText")
+        if not box.exists:
+            snap(d, "ytc-err-box", picture=True); d.press("back"); return False
+        box.click()
+    time.sleep(2)
+    box = d(className="android.widget.EditText")
+    if not box.wait(timeout=6):
+        snap(d, "ytc-err-box2", picture=True); d.press("back"); return False
+    box.set_text(text); time.sleep(2)
+    snap(d, "ytc-6-typed", picture=True)
+    if not live:
+        log("YouTube comment: dry run, not sent"); d.press("back"); d.press("back"); d.press("back"); return True
+    sent = False
+    for sel in (d(description="แสดงความคิดเห็น"), d(description="ส่ง"), d(description="Send"), d(descriptionContains="ความคิดเห็น", className="android.widget.ImageView"), d(resourceIdMatches=".*send.*")):
+        if sel.exists:
+            sel[0].click(); sent = True; break
+    if not sent:
+        d.press("enter")
+    time.sleep(6); snap(d, "ytc-7-sent", picture=True)
+    # pin: the comment's own ⋮ menu → ปักหมุด → confirm
+    menu = d(descriptionContains="ตัวเลือกเพิ่มเติม")
+    if not menu.exists:
+        menu = d(descriptionContains="Action menu")
+    if menu.exists:
+        menu[0].click(); time.sleep(2); snap(d, "ytc-8-menu", picture=True)
+        if tap_any(d, ["ปักหมุด", "Pin"], timeout=5, desc=False):
+            time.sleep(2); tap_any(d, ["ปักหมุด", "Pin"], timeout=5, desc=False)
+            time.sleep(3); snap(d, "ytc-9-pinned", picture=True); log("YouTube: Shopee comment pinned")
+    else:
+        log("YouTube: comment menu not found, comment left unpinned")
+    d.press("back"); d.press("back")
+    return True
 
 
 def read_account_name(d, platform: str, pkg: str) -> str:
