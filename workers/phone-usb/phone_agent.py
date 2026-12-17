@@ -1452,9 +1452,23 @@ def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
         if tip.exists:
             tip.click(); time.sleep(2); log("YouTube: closed swipe tip")
     snap(d, "ytc-4-short", picture=True)
-    if expect and not d(textContains=expect[:12]).exists and not d(descriptionContains=expect[:12]).exists:
-        log(f"YouTube comment: newest Short is not '{expect[:30]}'")
-        snap(d, "ytc-err-notours", picture=True); d.press("back"); return False
+    if expect:
+        # 17 Dec (seen: the Short that opened was an older one): swipe through the channel's Shorts until the title
+        # matches this clip's (newer ones first: swipe down), never comment on another clip.
+        mine = lambda: d(textContains=expect[:12]).exists or d(descriptionContains=expect[:12]).exists
+        moves = ["down"] * 3 + ["up"] * 8
+        for move in moves:
+            if mine():
+                break
+            if move == "down":
+                d.swipe(w // 2, int(h * 0.35), w // 2, int(h * 0.75), 0.25)
+            else:
+                d.swipe(w // 2, int(h * 0.75), w // 2, int(h * 0.3), 0.25)
+            time.sleep(3)
+        if not mine():
+            log(f"YouTube comment: could not find the Short '{expect[:30]}'")
+            snap(d, "ytc-err-notours", picture=True); d.press("back"); return False
+        snap(d, "ytc-4b-found", picture=True)
     opened = False
     for sel in (d(description="ความคิดเห็น"), d(descriptionStartsWith="ความคิดเห็น"), d(descriptionContains="ความคิดเห็น"), d(descriptionContains="omment")):
         if sel.exists:
