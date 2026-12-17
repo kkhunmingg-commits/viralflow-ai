@@ -1494,10 +1494,14 @@ def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
     # 17 Dec (seen): the grid is newest first, three across; a failed upload shows as a "ฉบับร่าง" draft tile in
     # front. Tap the first tile that is not a draft (by place: the tiles' labels are not always readable).
     is_draft = lambda: any(sel.exists for sel in (d(textContains="ฉบับร่าง"), d(descriptionContains="ฉบับร่าง"), d(textContains="Drafts")))
+    # 17 Dec: a missed comment on an older Short names it by place, 0 = newest (only the first row: 0..2).
+    skip = int(job_product().get("tileIndex") or 0)
     for col in range(3):
         d.click(int(w * (0.165, 0.5, 0.835)[col]), int(h * 0.584)); time.sleep(4)
         if not is_draft():
-            break
+            if skip <= 0:
+                break
+            skip -= 1; log("YouTube: skipping a newer Short"); d.press("back"); time.sleep(3); continue
         log("YouTube: that tile is the drafts folder, trying the next one"); d.press("back"); time.sleep(3)
     time.sleep(6)
     for t in ("ปัดขึ้นเพื่อไปยังวิดีโอถัดไป", "Swipe up"):  # a one-time tips layer over the first Short
