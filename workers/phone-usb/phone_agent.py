@@ -1231,9 +1231,15 @@ def ig_story_link(d, live: bool) -> None:
             if len(boxes) > 1:
                 boxes[1].click(); d.send_keys(label, clear=True); human_pause()
         snap(d, "igs-5-filled", picture=True)
-        if not tap_exact(d, ["เสร็จ", "Done", "เสร็จสิ้น"], timeout=5):
+        # 17 Dec (seen): the confirm is the blue tick at the top right of "เพิ่มลิงก์" (a Button with no label)
+        tick = [b for b in d(className="android.widget.Button") if b.info["bounds"]["left"] > w0 * 0.8 and b.info["bounds"]["bottom"] < h0 * 0.3]
+        if tick:
+            human_pause(); tick[0].click()
+        elif not tap_exact(d, ["เสร็จ", "Done", "เสร็จสิ้น"], timeout=5):
             raise RuntimeError("no done after link")
         time.sleep(3)
+        if d(resourceIdMatches=".*link_sticker_list_web_url_edit").exists:
+            raise RuntimeError("link form still open")
         snap(d, "igs-6-sticker", picture=True)
         share = None
         for sel in (d(textContains="สตอรี่ของคุณ"), d(descriptionContains="สตอรี่ของคุณ"), d(textContains="Your story"), d(descriptionContains="Your story")):
