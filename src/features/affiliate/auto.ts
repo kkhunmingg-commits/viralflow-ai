@@ -34,6 +34,13 @@ export async function affiliateBoard(admin: SupabaseClient, owner: string, now =
   const passed = await admin.from("product_link_clips").select("id,external_id,reviewed_at").eq("owner_id", owner).in("status", PASSED).gte("reviewed_at", since).limit(2000);
   const rows = (passed.data ?? []) as Array<{ id: string; external_id: string | null; reviewed_at: string }>;
   const byClip = new Map(rows.map(r => [r.id, r.reviewed_at])), byProduct = new Map(rows.filter(r => r.external_id).map(r => [r.external_id!, r.reviewed_at]));
+  // 17 Dec (Lucky: the Thames sofa was made again the same day): a clip deleted after it was posted from the phone left
+  // nothing to rest on. A product posted from the phone in the last REST_DAYS rests too.
+  const phone = await admin.from("phone_post_jobs").select("product,created_at").eq("owner_id", owner).eq("status", "POSTED").gte("created_at", since).limit(2000);
+  for (const j of (phone.data ?? []) as Array<{ product: { tiktokId?: string } | null; created_at: string }>) {
+    const id = j.product?.tiktokId;
+    if (id && !(byProduct.get(id) && byProduct.get(id)! > j.created_at)) byProduct.set(id, j.created_at);
+  }
   const passedAt = (p: { clip_id: string | null; product_id: string }) => (p.clip_id ? byClip.get(p.clip_id) : undefined) ?? byProduct.get(p.product_id);
   const resting = products.filter(p => passedAt(p)).map(p => ({ id: p.id, title: p.title, backAt: new Date(Date.parse(passedAt(p)!) + REST_DAYS * 86_400_000).toISOString() }))
     .sort((a, b) => a.backAt.localeCompare(b.backAt));
