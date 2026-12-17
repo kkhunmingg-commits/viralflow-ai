@@ -1492,8 +1492,8 @@ def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
     for sel in (d(description="แสดงความคิดเห็น"), d(description="ส่ง"), d(description="Send"), d(descriptionContains="ความคิดเห็น", className="android.widget.ImageView"), d(resourceIdMatches=".*send.*")):
         if sel.exists:
             sel[0].click(); sent = True; break
-    if not sent:
-        d.press("enter")
+    if not sent:  # 17 Dec (seen): the red send arrow sits at the right end of the comment bar, above the keyboard
+        d.click(int(w * 0.913), int(h * 0.49))
     time.sleep(6); snap(d, "ytc-7-sent", picture=True)
     # pin: the comment's own ⋮ menu → ปักหมุด → confirm
     menu = d(descriptionContains="ตัวเลือกเพิ่มเติม")
