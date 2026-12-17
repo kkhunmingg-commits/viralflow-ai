@@ -1132,6 +1132,13 @@ def cmd_shopee_post(args: list[str]) -> None:
     human_pause()
     shopee_add_product(d, job_product(), fail)
     post = d(text="โพสต์")
+    if not post.wait(timeout=6):
+        # 17 Dec (seen): the keyboard was still up over the Post button; hide it (or wake a blind reader) and look again
+        if d(className="android.inputmethodservice.SoftInputWindow").exists or d(descriptionContains="แป้นพิมพ์").exists or d(textContains="คลิปบอร์ด").exists or d(descriptionContains="คลิปบอร์ด").exists:
+            d.press("back"); time.sleep(2)
+        if not post.wait(timeout=6) and reader_blind(d):
+            restart_reader(d)
+        post = d(text="โพสต์"); post.wait(timeout=8)
     dump(d, "shopee-before-post")
     if not post.exists:
         fail("post-btn", "หาปุ่มโพสต์ไม่เจอ")
@@ -1433,6 +1440,8 @@ def cmd_yt_post(args: list[str]) -> None:
 
     for _ in range(random.randint(1, 2)):  # look at the feed a moment first
         d.swipe(w * 0.5, h * 0.7, w * 0.5, h * 0.35, duration=random.uniform(0.25, 0.5)); time.sleep(random.uniform(3, 6))
+    # 17 Dec (seen): a "Premium free for 1 month" offer can cover the app; say not now
+    tap_any(d, ["ไว้คราวหน้า", "ไม่ใช่ตอนนี้", "ไม่เป็นไร", "No thanks", "Not now"], timeout=2, desc=False, _again=False)
     if not tap_any(d, ["สร้าง", "Create"], timeout=10):
         fail("create", "หาปุ่มสร้างไม่เจอ")
     human_pause("long")
@@ -1512,10 +1521,10 @@ def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
     # 17 Dec (seen): the grid is newest first, three across; a failed upload shows as a "ฉบับร่าง" draft tile in
     # front. Tap the first tile that is not a draft (by place: the tiles' labels are not always readable).
     is_draft = lambda: any(sel.exists for sel in (d(textContains="ฉบับร่าง"), d(descriptionContains="ฉบับร่าง"), d(textContains="Drafts")))
-    # 17 Dec: a missed comment on an older Short names it by place, 0 = newest (only the first row: 0..2).
+    # 17 Dec: a missed comment on an older Short names it by place, 0 = newest (the first two rows of the grid).
     skip = int(job_product().get("tileIndex") or 0)
-    for col in range(3):
-        d.click(int(w * (0.165, 0.5, 0.835)[col]), int(h * 0.584)); time.sleep(4)
+    for slot in range(6):
+        d.click(int(w * (0.165, 0.5, 0.835)[slot % 3]), int(h * (0.584, 0.845)[slot // 3])); time.sleep(4)
         if not is_draft():
             if skip <= 0:
                 break
@@ -1591,12 +1600,15 @@ def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
     if not menu.exists:
         menu = d(descriptionContains="Action menu")
     if menu.exists:
-        menu[0].click(); time.sleep(2); snap(d, "ytc-8-menu", picture=True)
-        if tap_any(d, ["ปักหมุด", "Pin"], timeout=5, desc=False):
-            time.sleep(2); tap_any(d, ["ปักหมุด", "Pin"], timeout=5, desc=False)
-            time.sleep(3); snap(d, "ytc-9-pinned", picture=True); log("YouTube: Shopee comment pinned")
+        menu[0].click()
+    else:  # 17 Dec (seen): the reader cannot see the sheet; our new comment is the first one, its ⋮ at the right
+        d.click(int(w * 0.937), int(h * 0.387))
+    time.sleep(2.5); snap(d, "ytc-8-menu", picture=True)
+    if tap_any(d, ["ปักหมุด", "Pin"], timeout=5, desc=False):
+        time.sleep(2); tap_any(d, ["ปักหมุด", "Pin"], timeout=5, desc=False)
+        time.sleep(3); snap(d, "ytc-9-pinned", picture=True); log("YouTube: Shopee comment pinned")
     else:
-        log("YouTube: comment menu not found, comment left unpinned")
+        snap(d, "ytc-err-pin", picture=True); log("YouTube: pin item not found, comment left unpinned"); d.press("back")
     d.press("back"); d.press("back")
     return True
 
