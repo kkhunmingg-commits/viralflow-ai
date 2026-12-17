@@ -18,6 +18,10 @@ export function capturePlatform(finalUrl: string): ProductPlatform | null {
     return parsed.short ? null : parsed.platform;
   } catch { return null; }
 }
+/** 17 Dec: a TikTok Shop product page, read only for a clip that waits for it (a furniture product's size). */
+export function tiktokProductPage(finalUrl: string) {
+  try { const url = new URL(finalUrl); return url.protocol === "https:" && /^shop\.tiktok\.com$/i.test(url.hostname) && /\/(pdp|view\/product)\//.test(url.pathname); } catch { return false; }
+}
 /** The browser's Origin header of the first post: a Shopee or Lazada page. */
 export function marketplaceOrigin(origin: string | null) {
   if (!origin) return false;

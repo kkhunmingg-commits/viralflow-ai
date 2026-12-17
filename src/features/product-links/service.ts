@@ -11,8 +11,9 @@ import { PLATFORM_LABEL, productIdFromUrl, type ProductPlatform } from "./link";
 import type { ProductCapture } from "./capture";
 import { detailsFromBrowser, LOOKUP_MAX_ATTEMPTS, lookupErrorLabel, type LookupResult, type LookupState } from "./browser-lookup";
 import { factCandidates } from "./source";
+import { factsFromTitle } from "@/features/tiktok-shop/items";
 import { accountPresenter } from "./presenter-choice";
-import { productCaption, writeProductClip, type ClipLength, type PostSchedule, type ProductClipScript, type ShotSeconds } from "./script";
+import { furnitureDimensions, isFurniture, productCaption, writeProductClip, type ClipLength, type PostSchedule, type ProductClipScript, type ShotSeconds } from "./script";
 import { shopeeSocialText, type ShopeeMatch } from "./shopee-match";
 import { buildProductSubtitles } from "./subtitles";
 
@@ -141,17 +142,32 @@ export const autoFacts = (description: string, title = "") => factCandidates(des
  * opens the link in its Chrome and sends the page back (finishProductLookup), then the script and takes follow by themselves.
  */
 export async function queueProductLookup(admin: SupabaseClient, owner: string,
-  input: { tiktokAccountId: string; platform: ProductPlatform; link: string; externalId: string | null; lengthSeconds: ClipLength }, now = new Date()) {
+  input: { tiktokAccountId: string; platform: ProductPlatform; link: string; externalId: string | null; lengthSeconds: ClipLength;
+    source?: NewProductClip["source"]; known?: LookupState["known"] }, now = new Date()) {
   const account = check(await admin.from("tiktok_accounts").select("id").eq("owner_id", owner).eq("id", input.tiktokAccountId).maybeSingle(), "accounts_unavailable");
   if (!account) throw new Error("account_not_found");
   const id = crypto.randomUUID();
-  const lookup: LookupState = { state: "PENDING", attempts: 0, requestedAt: now.toISOString(), claimedAt: null, note: null };
+  const lookup: LookupState = { state: "PENDING", attempts: 0, requestedAt: now.toISOString(), claimedAt: null, note: null, ...(input.known ? { known: input.known } : {}) };
   check(await admin.from("product_link_clips").insert({
-    id, owner_id: owner, tiktok_account_id: input.tiktokAccountId, platform: input.platform, source: "MANUAL_LINK", link: input.link, product_url: null,
-    external_id: input.externalId, title: `${PLATFORM_LABEL[input.platform]} · กำลังดึงข้อมูลสินค้า`, facts: [], image_paths: [], length_seconds: input.lengthSeconds,
+    id, owner_id: owner, tiktok_account_id: input.tiktokAccountId, platform: input.platform, source: input.source ?? "MANUAL_LINK", link: input.link,
+    product_url: input.known ? input.link : null,
+    external_id: input.externalId, title: input.known ? `${input.known.title.slice(0, 200)} · กำลังอ่านขนาดจากหน้าสินค้า` : `${PLATFORM_LABEL[input.platform]} · กำลังดึงข้อมูลสินค้า`, facts: [], image_paths: [], length_seconds: input.lengthSeconds,
     script: { lookup }, status: "PRODUCING", shot_clip_ids: [], shot_attempts: [], created_at: now.toISOString(), updated_at: now.toISOString(),
   }), "product_clip_not_saved");
   return { id };
+}
+
+/**
+ * 17 Dec (Lucky: "ใส่เองออโต้ตั้งแต่ตอนสร้างคลิป"): a TikTok Shop furniture product whose name gives no width × length
+ * × height is not skipped: the owner's Chrome opens its product page (like a Shopee link), the ViralFlow extension reads
+ * the size the seller wrote there, and the clip is made with it. Still no size there: the clip is not made.
+ */
+export const furnitureNeedsSize = (title: string, category?: string | null) => isFurniture(title, category) && !furnitureDimensions(title);
+export async function queueTikTokSizeLookup(admin: SupabaseClient, owner: string, input: { tiktokAccountId: string; lengthSeconds: ClipLength; shotSeconds?: ShotSeconds;
+  product: { product_url: string; product_id: string; title: string; image_url: string | null; category: string | null } }, now = new Date()) {
+  const p = input.product;
+  return queueProductLookup(admin, owner, { tiktokAccountId: input.tiktokAccountId, platform: "TIKTOK", link: p.product_url, externalId: p.product_id,
+    lengthSeconds: input.lengthSeconds, source: "TIKTOK_SHOP", known: { title: p.title, imageUrl: p.image_url, category: p.category, shotSeconds: input.shotSeconds } }, now);
 }
 
 const LOOKUP_CLAIM_MS = 4 * 60_000;
@@ -206,11 +222,21 @@ export async function finishProductLookup(admin: SupabaseClient, owner: string, 
   };
   if (!result.ok) return giveUpOrRetry(result.error ?? "READ_FAILED");
   const details = detailsFromBrowser(job.platform, result);
+  // 17 Dec: a TikTok Shop furniture product was opened only for its size; the showcase already gave its name, photo and category.
+  const known = lookup.known;
+  if (known) {
+    details.title = known.title || details.title;
+    if (!details.imageUrls.length && known.imageUrl) details.imageUrls = [known.imageUrl];
+    details.externalId ??= job.external_id;
+    details.productUrl ??= job.link;
+  }
   if (!details.title) return giveUpOrRetry("NO_TITLE");
   const uploads = (result.images ?? []).map(i => decodeImage(i.base64)).filter((b): b is Uint8Array<ArrayBuffer> => !!b && !!imageType(b));
   const input: NewProductClip = { tiktokAccountId: job.tiktok_account_id, platform: job.platform, source: "MANUAL_LINK", link: job.link, productUrl: details.productUrl,
-    externalId: details.externalId ?? job.external_id, title: details.title, facts: autoFacts(details.description, details.title), lengthSeconds: job.length_seconds,
-    imageUrls: uploads.length ? [] : details.imageUrls.filter(allowedImageUrl), uploads };
+    externalId: details.externalId ?? job.external_id, title: details.title, lengthSeconds: job.length_seconds,
+    facts: known ? [...autoFacts(details.description, details.title), ...factsFromTitle(details.title)].slice(0, 10) : autoFacts(details.description, details.title),
+    imageUrls: uploads.length ? [] : details.imageUrls.filter(allowedImageUrl), uploads,
+    ...(known ? { source: "TIKTOK_SHOP" as const, category: known.category, shotSeconds: known.shotSeconds } : {}) };
   let prepared;
   try { prepared = await prepare(admin, owner, job.id, input); }
   catch (error) {
@@ -218,7 +244,7 @@ export async function finishProductLookup(admin: SupabaseClient, owner: string, 
     if (code === "NO_USABLE_IMAGE") return giveUpOrRetry("NO_IMAGES");
     await save(admin, owner, job.id, { status: "FAILED", script: { lookup: { ...lookup, state: "FAILED", note: code } }, title: details.title,
       error: code === "SCRIPT_REJECTED" ? "ข้อมูลหน้าร้านมีคำกล่าวอ้างที่ห้ามใช้ ระบบไม่สร้างคลิปนี้"
-        : code === "FURNITURE_SIZE_MISSING" ? "สินค้าเฟอร์นิเจอร์แต่หน้าร้านไม่บอกขนาด กว้าง × ยาว × สูง ระบบไม่สร้างคลิปนี้ (กันโดนละเมิด): สร้างใหม่แบบกรอกเอง แล้วพิมพ์ขนาดในช่องรายละเอียด" : `เขียนสคริปต์ไม่สำเร็จ: ${code}`.slice(0, 480), updated_at: now.toISOString() });
+        : code === "FURNITURE_SIZE_MISSING" ? "สินค้าเฟอร์นิเจอร์แต่หน้าสินค้าไม่บอกขนาด กว้าง × ยาว × สูง ระบบจึงไม่สร้างคลิปนี้ (กันโดนละเมิด)" : `เขียนสคริปต์ไม่สำเร็จ: ${code}`.slice(0, 480), updated_at: now.toISOString() });
     return { status: "FAILED" as const };
   }
   const { paths, script } = prepared;
@@ -570,7 +596,8 @@ export async function remakeProductClip(admin: SupabaseClient, owner: string, id
   if (!["REJECTED", "FAILED", "APPROVED", "PUBLISHED"].includes(job.status)) throw new Error("STILL_IN_PROGRESS");
   // The product page was never read: read it again on the same card.
   if (!job.image_paths.length) {
-    const lookup: LookupState = { state: "PENDING", attempts: 0, requestedAt: now.toISOString(), claimedAt: null, note: null };
+    const known = job.script.lookup?.known;
+    const lookup: LookupState = { state: "PENDING", attempts: 0, requestedAt: now.toISOString(), claimedAt: null, note: null, ...(known ? { known } : {}) };
     await save(admin, owner, id, { status: "PRODUCING", script: { lookup }, shot_clip_ids: [], shot_attempts: [], error: null, updated_at: now.toISOString() });
     return { id, script: null };
   }

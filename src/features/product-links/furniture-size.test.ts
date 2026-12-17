@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { factCandidates } from "./source";
+import { tiktokProductPage } from "./capture";
 import { dimensionsSaid, dimensionsWritten, furnitureDimensions, isFurniture, productCaption, speechSeconds, writeProductClip } from "./script";
 
 const base = { platform: "TIKTOK" as const, link: "https://shop.tiktok.com/view/product/1", imageCount: 1, presenterIndex: 0 };
@@ -59,5 +60,13 @@ describe("17 Dec (Lucky): furniture clips say their width × length × height", 
     expect(script.furniture).toEqual({ size: null });
     expect(script.compliance.status).toBe("REVIEW");
     expect(writeProductClip({ ...base, title: "เซรั่มบำรุงผิว Glow Serum 30ml", facts: [], lengthSeconds: 10, shotSeconds: 10 }).furniture).toBeUndefined();
+  });
+
+  it("reads the size a TikTok Shop product page gives (specifications as name: value)", () => {
+    expect(tiktokProductPage("https://shop.tiktok.com/th/pdp/1729384756")).toBe(true);
+    expect(tiktokProductPage("https://shop.tiktok.com/view/product/1729384756")).toBe(true);
+    expect(tiktokProductPage("https://evil.example/th/pdp/1729384756")).toBe(false);
+    const page = ["Thames รุ่น BEDDY Sofa Bed", "แบรนด์: Thames", "วัสดุ: ผ้ากำมะหยี่", "ขนาด: 200 x 90 x 40 ซม. (ยาว x กว้าง x สูง)", "ปรับนอนได้"].join("\n");
+    expect(factCandidates(page, 8, "Thames รุ่น BEDDY Sofa Bed โซฟาเบด")[0]).toBe("ขนาด ยาว 200 × กว้าง 90 × สูง 40 ซม.");
   });
 });

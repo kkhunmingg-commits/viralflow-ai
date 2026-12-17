@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { productIdFromUrl, sameMarketplace, type ProductPlatform } from "./link";
 import { readProductPage } from "./source";
+import type { ShotSeconds } from "./script";
 
 /**
  * Shopee and Lazada refuse servers, so the product page is opened by the owner's own computer: the Flow worker
@@ -9,7 +10,9 @@ import { readProductPage } from "./source";
  */
 export const LOOKUP_MAX_ATTEMPTS = 3;
 export type LookupStateName = "PENDING" | "CLAIMED" | "LOGIN" | "FAILED";
-export interface LookupState { state: LookupStateName; attempts: number; requestedAt: string; claimedAt: string | null; note: string | null }
+export interface LookupState { state: LookupStateName; attempts: number; requestedAt: string; claimedAt: string | null; note: string | null;
+  /** 17 Dec: a TikTok Shop furniture product opened only to read its size: what the showcase already gave. */
+  known?: { title: string; imageUrl: string | null; category: string | null; shotSeconds?: ShotSeconds } }
 
 const MAX_IMAGE_B64 = 1_100_000;
 export const lookupResultSchema = z.object({

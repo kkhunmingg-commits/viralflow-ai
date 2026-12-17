@@ -195,7 +195,8 @@ async function lookupPass(settings) {
   for (const job of lookups) {
     const config = { ...settings, profilesDir: dirs.profiles };
     stamp(`  ดึงข้อมูลสินค้า ${job.link}`);
-    if (job.platform === "SHOPEE") {
+    // 17 Dec: a TikTok Shop product page (a furniture product's size) is read the same way, in the owner's signed-in Chrome.
+    if (job.platform === "SHOPEE" || job.platform === "TIKTOK") {
       // Shopee blocks automated windows: the owner's own Chrome opens it, and the ViralFlow extension sends the page back.
       await openInOwnChrome(`${settings.portal}/product-clips/fetch?job=${job.id}&auto=1`, config);
       stamp("  เปิดหน้าสินค้าใน Chrome ของคุณ ส่วนขยาย ViralFlow จะส่งข้อมูลกลับเอง");

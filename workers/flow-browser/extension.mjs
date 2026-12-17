@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.26";
+export const EXTENSION_VERSION = "1.11.27";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -894,6 +894,56 @@ function tiktokPage() {
     }
     return { title, urls };
   }
+  /**
+   * 17 Dec (Lucky: furniture clips say their size, filled in automatically): in a product tab ViralFlow opened for a clip
+   * that waits for a furniture product's size, read what the product's own data says (description, specifications)
+   * plus the lines on screen that look like a size, and hand them back. Reads only the page; nothing is clicked.
+   */
+  function productText(id) {
+    const lines = [], add = t => { const v = String(t || "").replace(/\s+/g, " ").trim(); if (v.length >= 2 && v.length <= 400 && !/^https?:/.test(v) && !lines.includes(v) && lines.length < 200) lines.push(v); };
+    const strings = (o, depth) => {
+      if (o == null || depth > 12) return;
+      if (typeof o === "string") {
+        const t = o.trim();
+        if (/^[[{]/.test(t)) { try { strings(JSON.parse(t), depth + 1); return; } catch { /* plain text */ } }
+        for (const part of t.split(/\n+/)) add(part);
+        return;
+      }
+      if (typeof o !== "object") return;
+      if (Array.isArray(o)) { for (const x of o) strings(x, depth + 1); return; }
+      const name = o.name || o.prop_name || o.attr_name || o.key, value = o.value || o.value_name || o.attr_value || o.values;
+      if (typeof name === "string" && (typeof value === "string" || Array.isArray(value))) add(name + ": " + [].concat(value).map(v => typeof v === "object" && v ? v.name || v.value || "" : v).join(", "));
+      for (const k in o) if (!/url|image|img|video|icon|avatar|logo|seller|shop|review|comment|recommend|similar|track|log_?id|^id$/i.test(k)) strings(o[k], depth + 1);
+    };
+    for (const elId of ["__MODERN_ROUTER_DATA__", "__MODERN_SSR_DATA__"]) {
+      const el = document.getElementById(elId); if (!el) continue;
+      let data; try { data = JSON.parse(el.textContent || ""); } catch { continue; }
+      const find = (o, depth) => {
+        if (!o || typeof o !== "object" || depth > 18) return;
+        if (Array.isArray(o)) { for (const x of o) find(x, depth + 1); return; }
+        if (String(o.product_id || "") === id) strings(o, 0);
+        for (const k in o) find(o[k], depth + 1);
+      };
+      find(data, 0);
+    }
+    // What the page shows that looks like a size (the description may be drawn only on screen).
+    const size = /\d+(?:\.\d+)?\s*[x×*]\s*\d+|กว้าง|ยาว|สูง|ลึก|ขนาด|dimension|width|length|height/i;
+    for (const line of (document.body ? document.body.innerText : "").split(/\n+/)) if (size.test(line) && /\d/.test(line)) add(line);
+    return lines;
+  }
+  async function captureForClip() {
+    const id = productId();
+    if (!id) return send({ type: "vf-captured", error: "PAGE_NOT_READY" });
+    for (let i = 0; i < 30 && !gallery(id).title; i++) await wait(1000);
+    // Let the description below the photos load before reading.
+    for (let i = 0; i < 4; i++) { window.scrollBy(0, 900); await wait(900); }
+    window.scrollTo(0, 0); await wait(400);
+    const g = gallery(id), h = document.querySelector("h1");
+    const text = productText(id);
+    if (!g.title && !text.length) return send({ type: "vf-captured", error: "PAGE_NOT_READY" });
+    return send({ type: "vf-captured", capture: { finalUrl: location.origin + location.pathname,
+      dom: { title: (g.title || document.title).slice(0, 500), h1: (h ? h.innerText : "").slice(0, 500), description: text.join("\n").slice(0, 6000), images: g.urls } } });
+  }
   const mediaSent = new Set();
   setInterval(() => {
     const id = productId(); if (!id || mediaSent.has(id)) return;
@@ -901,6 +951,11 @@ function tiktokPage() {
     mediaSent.add(id); send({ type: "vf-tt-media", productId: id, title: g.title, images: g.urls });
   }, 3000);
   (async () => {
+    if (productId()) {
+      let clip = false;
+      for (let i = 0; i < 3 && !clip; i++) { clip = !!(await send({ type: "vf-pending" })).pending; if (!clip) await wait(600); }
+      if (clip) return captureForClip();
+    }
     let pending = false;
     for (let i = 0; i < 3 && !pending; i++) { pending = !!(await send({ type: "vf-tt-pending" })).pending; if (!pending) await wait(600); }
     if (pending) { await wait(2500); return send({ type: "vf-tt-items", items: collect() }); }

@@ -4,7 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { enforceOwnerMutationRateLimit } from "@/lib/security/rate-limit";
 import { lookupErrorLabel } from "@/features/product-links/browser-lookup";
-import { capturePlatform, captureSchema } from "@/features/product-links/capture";
+import { capturePlatform, captureSchema, tiktokProductPage } from "@/features/product-links/capture";
 import { captureProductPage, finishProductLookup } from "@/features/product-links/service";
 
 /**
@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
       await finishProductLookup(admin, data.user.id, { jobId: jobId!, ok: false, error: parsed.data.error });
       return answer(false, `ดึงข้อมูลไม่สำเร็จ: ${lookupErrorLabel(parsed.data.error)}`);
     }
-    const platform = capturePlatform(capture.finalUrl);
+    const platform = capturePlatform(capture.finalUrl) ?? (jobId && tiktokProductPage(capture.finalUrl) ? "TIKTOK" as const : null);
     if (!platform) return answer(false, "ส่งได้เฉพาะหน้าสินค้า Shopee หรือ Lazada", 400);
     const result = await captureProductPage(admin, data.user.id, capture, platform, new Date(), jobId);
     if (result.status === "QUEUED") return answer(true, `ได้ข้อมูลสินค้าแล้ว: ${result.title} · เข้าคิว ${result.shots} ช็อต${result.created ? " (คลิปใหม่ 16 วิ)" : ""} เครื่องสร้างคลิปจะทำต่อเอง`);
