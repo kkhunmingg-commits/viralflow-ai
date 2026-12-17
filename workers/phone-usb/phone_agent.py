@@ -1504,6 +1504,10 @@ def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
         tip = d(textContains=t)
         if tip.exists:
             tip.click(); time.sleep(2); log("YouTube: closed swipe tip")
+    # 17 Dec (seen): a just-uploaded Short opens with YouTube's share sheet over it, which swallows every tap.
+    for _ in range(2):
+        if any(sel.exists for sel in (d(text="คัดลอกลิงก์"), d(text="Quick Share"), d(text="Copy link"))):
+            d.press("back"); time.sleep(2.5); log("YouTube: closed the share sheet")
     snap(d, "ytc-4-short", picture=True)
     if expect:
         # 17 Dec (seen: the Short that opened was an older one): swipe through the channel's Shorts until the title
