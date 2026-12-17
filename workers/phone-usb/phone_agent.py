@@ -717,6 +717,10 @@ def cmd_tiktok_post(args: list[str]) -> None:
     # push the clip into the phone gallery
     remote = f"/sdcard/DCIM/ViralFlow/{gallery_name(video)}"
     adb("shell", "mkdir -p /sdcard/DCIM/ViralFlow")
+    try:
+        clear_old_gallery()
+    except Exception:
+        pass
     adb("push", str(video), remote, check=True)
     # 17 Dec (seen): adb push keeps the clip's own (older) date, so the gallery sorted it below newer files and
     # YouTube's picker could not see it. Date it now so it is always the first tile.
@@ -813,15 +817,29 @@ def cmd_tiktok_post(args: list[str]) -> None:
     log(f"POSTED to TikTok: {video.name}")
 
 
+_RUN_TAG = time.strftime("%H%M%S")
+
+
 def gallery_name(video: Path) -> str:
-    """16 Dec: a plain name in the gallery (Thai, spaces and "·" in the file name kept YouTube from finding the tile)."""
+    """16 Dec: a plain name in the gallery (Thai, spaces and "·" in the file name kept YouTube from finding the tile).
+    17 Dec (seen): the same clip pushed again for another app kept its first gallery entry and date, so YouTube's
+    picker did not list it first: each run pushes a fresh copy under its own name."""
     import hashlib
-    return f"vf_{hashlib.sha1(video.name.encode('utf-8')).hexdigest()[:12]}.mp4"
+    return f"vf_{hashlib.sha1(video.name.encode('utf-8')).hexdigest()[:12]}_{_RUN_TAG}.mp4"
+
+
+def clear_old_gallery() -> None:
+    """Remove our earlier copies (older than 2 hours) so the gallery stays small."""
+    adb("shell", "find /sdcard/DCIM/ViralFlow -name 'vf_*.mp4' -mmin +120 -delete")
 
 
 def push_to_gallery(video: Path) -> str:
     remote = f"/sdcard/DCIM/ViralFlow/{gallery_name(video)}"
     adb("shell", "mkdir -p /sdcard/DCIM/ViralFlow")
+    try:
+        clear_old_gallery()
+    except Exception:
+        pass
     adb("push", str(video), remote, check=True)
     # 17 Dec (seen): adb push keeps the clip's own (older) date, so the gallery sorted it below newer files and
     # YouTube's picker could not see it. Date it now so it is always the first tile.
@@ -1509,9 +1527,12 @@ def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
         if tip.exists:
             tip.click(); time.sleep(2); log("YouTube: closed swipe tip")
     # 17 Dec (seen): a just-uploaded Short opens with YouTube's share sheet over it, which swallows every tap.
-    for _ in range(2):
-        if any(sel.exists for sel in (d(text="คัดลอกลิงก์"), d(text="Quick Share"), d(text="Copy link"))):
-            d.press("back"); time.sleep(2.5); log("YouTube: closed the share sheet")
+    # The screen reader often cannot see that sheet, so tap the dimmed video above it (closes it; with no sheet
+    # the tap only pauses the Short, which is harmless).
+    if any(sel.exists for sel in (d(text="คัดลอกลิงก์"), d(text="Quick Share"), d(text="Copy link"))):
+        d.press("back"); time.sleep(2.5); log("YouTube: closed the share sheet")
+    else:
+        d.click(int(w * 0.5), int(h * 0.22)); time.sleep(2.5)
     snap(d, "ytc-4-short", picture=True)
     if expect:
         # 17 Dec (seen: the Short that opened was an older one): swipe through the channel's Shorts until the title
