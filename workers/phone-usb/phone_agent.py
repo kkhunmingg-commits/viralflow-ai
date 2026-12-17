@@ -1004,10 +1004,14 @@ def cmd_shopee_post(args: list[str]) -> None:
             fail("tab", "หาแท็บ Live & Video ไม่เจอ")
     time.sleep(random.uniform(6, 12))  # watch a moment like a person
     d.click(int(w * 0.926), int(h * 0.077)); human_pause("long")  # create (+) icon, top-right
-    for _ in range(3):
-        if not tap_any(d, ["เฉพาะครั้งนี้", "Only this time"], timeout=3, desc=False):
-            break
-    if not tap_any(d, ["คลังภาพ", "Gallery"], timeout=10, desc=False):
+    # 17 Dec (seen live): permission questions (camera, mic, ...) can come one after another, some a moment late.
+    # Answer every one ("only this time") until the Gallery button shows, for up to 30 s.
+    end, found = time.time() + 30, False
+    while time.time() < end and not found:
+        if tap_any(d, ["เฉพาะครั้งนี้", "Only this time", "ขณะใช้งานแอป", "While using the app"], timeout=2, desc=False):
+            continue
+        found = tap_any(d, ["คลังภาพ", "Gallery"], timeout=2, desc=False)
+    if not found:
         fail("gallery-btn", "หาปุ่มคลังภาพไม่เจอ")
     human_pause("long")
     tap_any(d, ["อนุญาต"], timeout=3, desc=False)
