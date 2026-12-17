@@ -1122,6 +1122,7 @@ def cmd_ig_post(args: list[str]) -> None:
             d.press("back"); human_pause()
         back_out(d, discard=("ทิ้ง", "ละทิ้ง", "Discard", "ทิ้งรีล", "เริ่มใหม่"))
         log("IG DRY RUN ok: reached Share with caption typed; discarded.")
+        ig_story_link(d, live=False)
         return
     human_pause(); share.click(); time.sleep(random.uniform(6, 9))
     snap(d, "ig-7-after-share")
@@ -1138,6 +1139,92 @@ def cmd_ig_post(args: list[str]) -> None:
     time.sleep(random.uniform(10, 15))
     record_post("instagram", account, video)
     log(f"POSTED to Instagram: {video.name}")
+    ig_story_link(d, live=True)
+
+
+
+def ig_story_link(d, live: bool) -> None:
+    """17 Dec (Lucky: a link people can tap on Instagram, free): after the Reel, the same clip goes to the Story with a
+    link sticker to the clip's Shopee commission link. Never fails the Reel; dry run backs out before sharing."""
+    link = shopee_link_for_job(d)
+    if not link:
+        log("IG Story: no Shopee link for this clip, skipped")
+        return
+    product = job_product()
+    label = "ดูสินค้าใน Shopee"
+    try:
+        d.app_start("com.instagram.android", stop=True); time.sleep(random.uniform(8, 11))
+        tap_any(d, ["ไม่ใช่ตอนนี้", "Not now"], timeout=3, desc=False)
+        if not tap_exact(d, ["สร้าง", "Create", "โพสต์ใหม่", "New post"], timeout=8):
+            raise RuntimeError("no create button")
+        human_pause("long")
+        for _ in range(3):
+            if not tap_any(d, ["เฉพาะครั้งนี้", "Only this time", "อนุญาต", "Allow"], timeout=3, desc=False):
+                break
+        tap_exact(d, ["สตอรี่", "STORY", "Story", "สตอรี"], timeout=6); human_pause("long")
+        snap(d, "igs-1-story", picture=True)
+        thumbs = d(resourceIdMatches=".*gallery_grid_item_thumbnail")
+        if thumbs.exists:
+            idx = 1 if len(thumbs) > 1 and "กล้อง" in (thumbs[0].info.get("contentDescription") or "") else 0
+            thumbs[idx].click()
+        else:
+            g = d(resourceIdMatches=".*(gallery|camera_roll|media_picker).*")
+            if not g.exists:
+                raise RuntimeError("no gallery")
+            g[0].click(); time.sleep(3)
+            thumbs = d(resourceIdMatches=".*gallery_grid_item_thumbnail")
+            if not thumbs.wait(timeout=6):
+                raise RuntimeError("no gallery items")
+            thumbs[0].click()
+        time.sleep(random.uniform(5, 7))
+        snap(d, "igs-2-edit", picture=True)
+        sticker = None
+        for sel in (d(description="สติกเกอร์"), d(descriptionContains="Sticker"), d(descriptionContains="สติกเกอร์"), d(resourceIdMatches=".*asset_button.*")):
+            if sel.exists:
+                sticker = sel; break
+        if sticker is None:
+            raise RuntimeError("no sticker button")
+        sticker[0].click(); time.sleep(3)
+        snap(d, "igs-3-stickers", picture=True)
+        if not tap_exact(d, ["ลิงก์", "LINK", "Link"], timeout=4):
+            box = d(className="android.widget.EditText")
+            if box.exists:
+                box[0].click(); d.send_keys("ลิงก์", clear=True); time.sleep(3)
+            if not tap_any(d, ["ลิงก์", "LINK", "Link"], timeout=5):
+                raise RuntimeError("no link sticker")
+        time.sleep(3)
+        snap(d, "igs-4-link", picture=True)
+        boxes = d(className="android.widget.EditText")
+        if not boxes.wait(timeout=6):
+            raise RuntimeError("no URL box")
+        boxes[0].click(); d.send_keys(link, clear=True); human_pause()
+        if tap_any(d, ["ปรับแต่งข้อความสติกเกอร์", "Customize sticker text", "ปรับแต่งข้อความ"], timeout=3, desc=True):
+            time.sleep(1.5)
+            boxes = d(className="android.widget.EditText")
+            if len(boxes) > 1:
+                boxes[1].click(); d.send_keys(label, clear=True); human_pause()
+        snap(d, "igs-5-filled", picture=True)
+        if not tap_exact(d, ["เสร็จ", "Done", "เสร็จสิ้น"], timeout=5):
+            raise RuntimeError("no done after link")
+        time.sleep(3)
+        snap(d, "igs-6-sticker", picture=True)
+        share = None
+        for sel in (d(textContains="สตอรี่ของคุณ"), d(descriptionContains="สตอรี่ของคุณ"), d(textContains="Your story"), d(descriptionContains="Your story")):
+            if sel.exists:
+                share = sel; break
+        if share is None:
+            raise RuntimeError("no Your story button")
+        if not live:
+            log(f"IG Story DRY RUN ok: link sticker {link} ready; discarded")
+            back_out(d, discard=("ทิ้ง", "ละทิ้ง", "Discard", "ทิ้งสตอรี่"))
+            return
+        human_pause(); share[0].click(); time.sleep(random.uniform(10, 14))
+        snap(d, "igs-7-shared")
+        log(f"IG Story posted with link {link}")
+    except Exception as e:
+        log(f"IG Story skipped: {e}")
+        snap(d, f"igs-err {str(e)[:50]}", picture=True)
+        back_out(d, discard=("ทิ้ง", "ละทิ้ง", "Discard", "ทิ้งสตอรี่"))
 
 
 def shorts_title(caption: str, most: int = 100) -> str:
