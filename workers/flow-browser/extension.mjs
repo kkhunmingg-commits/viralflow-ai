@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.24";
+export const EXTENSION_VERSION = "1.11.25";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -1989,6 +1989,7 @@ function shopeeAffiliatePage() {
   const grams = value => { const flat = tokens(value).join(""); const set = new Set(); for (let i = 0; i + 3 <= flat.length; i++) set.add(flat.slice(i, i + 3)); return set; };
   /** Spec-like words ("65w", "20000mah", "a15"): a different number here is a different product. */
   const specs = value => new Set(tokens(value).filter(t => /\d/.test(t) && /[a-z]/.test(t) && t.length >= 2 && t.length <= 12));
+  const COMMON = new Set("sofa bed with for the and pro max mini plus new set auto smart machine coffee portable wireless bluetooth original official store shop free gift size color black white pink blue green premium style home edition series model version".split(" "));
   function score(title, price, item) {
     const a = grams(title), b = grams(item.title);
     let shared = 0; a.forEach(g => { if (b.has(g)) shared++; });
@@ -1999,12 +2000,16 @@ function shopeeAffiliatePage() {
     let same = 0; wanted.forEach(t => { if ([...have].some(h => like(t, h))) same++; });
     const spec = wanted.size && have.size ? same / Math.min(wanted.size, have.size) : 1;
     const ratio = price && item.price ? Math.min(price, item.price) / Math.max(price, item.price) : null;
-    return { name, spec, ratio, hasSpec: wanted.size > 0 && have.size > 0, total: name * 0.6 + spec * 0.1 + (ratio === null ? 0.15 : ratio * 0.3) };
+    // 17 Dec (seen: "Thames รุ่น BEDDY …" vs "Thames โซฟาเบด รุ่น BEDDY …"): the brand plus a model word in both names.
+    const latin = v => tokens(v).filter(t => /^[a-z][a-z0-9-]{3,}$/.test(t) && !COMMON.has(t));
+    const mine = latin(title), theirs = new Set(latin(item.title));
+    const brand = mine.length > 0 && theirs.has(mine[0]) && mine.slice(1).some(t => theirs.has(t));
+    return { name, spec, ratio, brand, hasSpec: wanted.size > 0 && have.size > 0, total: name * 0.6 + spec * 0.1 + (ratio === null ? 0.15 : ratio * 0.3) };
   }
   /** Strict on purpose (Lucky: "check as well as possible"): same name, same specs, a price in the same range, and a commission. */
   // 17 Dec: a shared model code with a close price is the same product even when the shop words the name differently.
   const passes = (s, item) => item.rate > 0 && s.spec >= 0.5 && (s.ratio === null || s.ratio >= 0.6)
-    && (s.name >= 0.45 || (s.name >= 0.3 && s.spec === 1 && s.hasSpec && s.ratio !== null && s.ratio >= 0.8));
+    && (s.name >= 0.45 || (s.name >= 0.3 && s.spec === 1 && s.hasSpec && s.ratio !== null && s.ratio >= 0.8) || (s.name >= 0.3 && s.brand && s.ratio !== null && s.ratio >= 0.6));
   function cards() {
     return all(".AffiliateItemCard").map(card => {
       const href = (card.querySelector("a") || {}).getAttribute ? card.querySelector("a").getAttribute("href") || "" : "";
@@ -2051,7 +2056,8 @@ function shopeeAffiliatePage() {
       // 17 Dec (Lucky: "it is there but the system says not found"): try several searches and rank everything seen:
       // the name, its first words, brand + model code, the first two words.
       const words = task.query.split(" ").filter(Boolean);
-      const model = words.filter(w => /\d/.test(w) && /[a-z]/i.test(w));
+      // Model names: codes with digits ("CM1480B") and all-capital words ("BEDDY"); Shopee finds "Thames BEDDY", not the long name.
+      const model = words.filter(w => (/\d/.test(w) && /[a-z]/i.test(w)) || /^[A-Z][A-Z0-9-]{2,}$/.test(w));
       const queries = [task.query, words.slice(0, 3).join(" ").slice(0, 28).trim(), [words[0], ...model].filter((w, i, a) => w && a.indexOf(w) === i).join(" "), words.slice(0, 2).join(" ")]
         .filter((q, i, a) => q && q.length >= 4 && a.indexOf(q) === i);
       const seen = new Map();
