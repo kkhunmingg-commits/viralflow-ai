@@ -146,7 +146,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 // with a touch of farm.mjs, e.g. EXTENSION_REV below).
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
-export const PHONE_AGENT_REV = 38; // 15 Dec: phone_agent.py ships with the worker (YouTube Shorts added)
+export const PHONE_AGENT_REV = 39; // 15 Dec: phone_agent.py ships with the worker (YouTube Shorts added)
 export const EXTENSION_REV = 27; // 14 Dec: extension 1.11.19 (post/Meta AI check every 3 min, Vercel free quota)
 export function workerVersion(files) {
   const hash = createHash("sha256");

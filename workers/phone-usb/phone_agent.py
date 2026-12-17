@@ -1214,18 +1214,31 @@ def ig_story_link(d, live: bool) -> None:
             thumbs[0].click()
         time.sleep(random.uniform(5, 7))
         snap(d, "igs-2-edit", picture=True)
-        sticker = None
-        for sel in (d(description="สติกเกอร์"), d(descriptionContains="Sticker"), d(descriptionContains="สติกเกอร์"), d(resourceIdMatches=".*asset_button.*")):
-            if sel.exists:
-                sticker = sel; break
-        if sticker is None:
-            raise RuntimeError("no sticker button")
-        sticker[0].click(); time.sleep(3)
+        # 17 Dec (seen live): the story's video plays in the editor and a screen read can miss every button for a
+        # while: look again for up to 20 s, then tap the sticker icon's place (2nd icon of the right-hand column).
+        sticker, end = None, time.time() + 20
+        while sticker is None and time.time() < end:
+            for sel in (d(description="สติกเกอร์"), d(descriptionContains="Sticker"), d(descriptionContains="สติกเกอร์"), d(resourceIdMatches=".*asset_button.*")):
+                if sel.exists:
+                    sticker = sel; break
+            else:
+                time.sleep(1.5)
+        if sticker is not None:
+            sticker[0].click()
+        else:
+            ws, hs = d.window_size(); log("IG story: sticker button not read, tapping its place")
+            d.click(int(ws * 0.905), int(hs * 0.105))
+        time.sleep(3)
         w0, h0 = d.window_size()
         snap(d, "igs-3-stickers", picture=True)
         chip = d(description="สติกเกอร์ลิงก์")
-        if not chip.exists:
+        for _ in range(8):  # the same slow reads: give the tray a few looks before scrolling it
+            if chip.exists:
+                break
             chip = d(descriptionContains="Link sticker")
+            if chip.exists:
+                break
+            time.sleep(1.5); chip = d(description="สติกเกอร์ลิงก์")
         if not chip.exists:
             d.swipe(w0 // 2, int(h0 * 0.75), w0 // 2, int(h0 * 0.45), 0.3); time.sleep(1.5)
             chip = d(description="สติกเกอร์ลิงก์")
