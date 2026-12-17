@@ -1038,6 +1038,13 @@ def cmd_shopee_post(args: list[str]) -> None:
     log(f"POSTED to Shopee Video: {video.name}")
 
 
+def ig_home(d) -> None:
+    """17 Dec (seen): Instagram can open on the Reels feed, where the Create (+) button is hidden: go to Home first."""
+    for sel in (d(resourceIdMatches=".*:id/feed_tab"), d(description="หน้าหลัก"), d(description="Home")):
+        if sel.exists:
+            sel[0].click(); time.sleep(2.5); return
+
+
 def cmd_ig_post(args: list[str]) -> None:
     """16 Dec: Instagram Reel upload (first version, screens sent to the web for calibration)."""
     require_phone_mode()
@@ -1059,6 +1066,7 @@ def cmd_ig_post(args: list[str]) -> None:
         words = screen_words(d); dump(d, f"ig-{name}"); back_out(d); sys.exit(f"{msg}{words}")
 
     tap_any(d, ["ไม่ใช่ตอนนี้", "Not now"], timeout=3, desc=False)
+    ig_home(d)
     snap(d, "ig-0-home")
     if not tap_exact(d, ["สร้าง", "Create", "โพสต์ใหม่", "New post", "กล้อง", "Camera"], timeout=8):
         fail("create", "หาปุ่มสร้าง (+) ไม่เจอ")
@@ -1155,6 +1163,7 @@ def ig_story_link(d, live: bool) -> None:
     try:
         d.app_start("com.instagram.android", stop=True); time.sleep(random.uniform(8, 11))
         tap_any(d, ["ไม่ใช่ตอนนี้", "Not now"], timeout=3, desc=False)
+        ig_home(d)
         if not tap_exact(d, ["สร้าง", "Create", "โพสต์ใหม่", "New post"], timeout=8):
             raise RuntimeError("no create button")
         human_pause("long")
