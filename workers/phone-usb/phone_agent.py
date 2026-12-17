@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 import subprocess
 import sys
 import time
@@ -336,7 +337,10 @@ def snap(d, name: str, picture: bool = False) -> None:
     (TikTok's web-like pages) goes as a small picture instead, so it can still be read."""
     try:
         xml = d.dump_hierarchy()
-        if picture or len(compact_layout(xml).splitlines()) <= 6:
+        lines = compact_layout(xml).splitlines()
+        # 17 Dec: a read that holds only the status bar (nothing below the top 8 % of the screen) also goes as a picture.
+        low = [ln for ln in lines if (m := re.search(r"\]\[\d+,(\d+)\]", ln)) and int(m.group(1)) > d.window_size()[1] * 0.08]
+        if picture or len(lines) <= 6 or not low:
             import base64, io
             img = d.screenshot()
             img = img.convert("RGB").resize((360, int(360 * img.height / img.width)))
@@ -710,9 +714,18 @@ def cmd_tiktok_post(args: list[str]) -> None:
         sys.exit("คำบรรยายในช่องไม่ตรงกับที่ส่งไป (แอปแก้ข้อความระหว่างพิมพ์) ไม่ไปต่อ")
     human_pause(); d.press("back"); human_pause()
     tiktok_add_product(d, job_product(), fail)
+    # 17 Dec (seen live): back on the post screen TikTok's preview video keeps playing and a screen read can come back
+    # with only the status bar for a while; one instant look then missed the Post button. Look again for up to 20 s.
     post_btn = d(text="โพสต์", className="android.widget.Button")
-    if not post_btn.exists:
-        post_btn = d(text="Post", className="android.widget.Button")
+    end = time.time() + 20
+    while time.time() < end:
+        for t in ("โพสต์", "Post"):
+            sel = d(text=t, className="android.widget.Button")
+            if sel.exists:
+                post_btn = sel; break
+        else:
+            time.sleep(1.5); continue
+        break
     dump(d, "tiktok-before-post")
     if not post_btn.exists:
         fail("post-btn", "หาปุ่มโพสต์ไม่เจอ")
