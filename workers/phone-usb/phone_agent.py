@@ -1446,7 +1446,12 @@ def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
     if expect:
         # 17 Dec (seen: the Short that opened was an older one): swipe through the channel's Shorts until the title
         # matches this clip's (newer ones first: swipe down), never comment on another clip.
-        mine = lambda: d(textContains=expect[:12]).exists or d(descriptionContains=expect[:12]).exists
+        # 17 Dec (seen): YouTube's Shorts player often hides its labels from screen reads. When nothing on it can be
+        # read (not even the channel name), trust the newest tile (this runs right after our own upload) instead.
+        readable = any(sel.exists for sel in (d(textContains="@"), d(descriptionContains="ความคิดเห็น"), d(descriptionContains="ถูกใจ")))
+        mine = lambda: (not readable) or d(textContains=expect[:12]).exists or d(descriptionContains=expect[:12]).exists
+        if not readable:
+            log("YouTube: Shorts player not readable, using the newest Short")
         moves = ["down"] * 3 + ["up"] * 8
         for move in moves:
             if mine():
@@ -1465,18 +1470,21 @@ def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
         if sel.exists:
             sel[0].click(); opened = True; break
     if not opened:
-        snap(d, "ytc-err-comments", picture=True); d.press("back"); return False
+        d.click(int(w * 0.906), int(h * 0.519))  # the comments icon on the right-hand column
     time.sleep(4); snap(d, "ytc-5-comments", picture=True)
-    if not tap_any(d, ["เพิ่มความคิดเห็น...", "เพิ่มความคิดเห็น", "Add a comment...", "Add a comment"], timeout=8):
+    if not tap_any(d, ["เพิ่มความคิดเห็น...", "เพิ่มความคิดเห็น", "Add a comment...", "Add a comment"], timeout=6):
         box = d(className="android.widget.EditText")
-        if not box.exists:
-            snap(d, "ytc-err-box", picture=True); d.press("back"); return False
-        box.click()
-    time.sleep(2)
+        if box.exists:
+            box.click()
+        else:
+            d.click(int(w * 0.45), int(h * 0.935))  # the "add a comment" bar at the bottom of the sheet
+    time.sleep(3)
     box = d(className="android.widget.EditText")
-    if not box.wait(timeout=6):
-        snap(d, "ytc-err-box2", picture=True); d.press("back"); return False
-    box.set_text(text); time.sleep(2)
+    if box.wait(timeout=4):
+        box.set_text(text)
+    else:
+        d.send_keys(text)
+    time.sleep(2)
     snap(d, "ytc-6-typed", picture=True)
     if not live:
         log("YouTube comment: dry run, not sent"); d.press("back"); d.press("back"); d.press("back"); return True
