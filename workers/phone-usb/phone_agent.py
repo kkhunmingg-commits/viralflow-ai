@@ -414,7 +414,7 @@ def search_and_pick(d, query: str, add_words: list[str], tag: str, fail, scopes:
         if found:
             break
     got_it()
-    snap(d, f"{tag}-results")
+    snap(d, f"{tag}-results", picture=tag.startswith("sp-"))
     for t in add_words:
         for sel in (d(description=t), d(text=t)):  # TikTok's add buttons carry only a description ("button_add_product")
             if sel.exists:
@@ -467,7 +467,7 @@ def shopee_add_product(d, product: dict, fail) -> None:
         human_pause(); row.click()
     elif not tap_exact(d, ["แตะเพื่อเพิ่มสินค้า", "Add products", "Add product"], timeout=8):
         fail("prod-add", "หาปุ่มเพิ่มสินค้าไม่เจอ")
-    time.sleep(random.uniform(4, 6)); snap(d, "sp-prod-1")
+    time.sleep(random.uniform(4, 6)); snap(d, "sp-prod-1", picture=True)
     if d(resourceIdMatches=".*et_caption").exists:
         fail("prod-open", "กดเพิ่มสินค้าแล้วหน้าเลือกสินค้าไม่เปิด")
     search_and_pick(d, query, ["เพิ่ม", "Add", "เลือก"], "sp-prod-2", fail, scopes=[None, "Affiliate", "ทั้งหมด"])
