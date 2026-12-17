@@ -1240,6 +1240,12 @@ def ig_story_link(d, live: bool) -> None:
         time.sleep(3)
         if d(resourceIdMatches=".*link_sticker_list_web_url_edit").exists:
             raise RuntimeError("link form still open")
+        # 17 Dec (Lucky: the sticker covered the face): drag it from the middle down to the lower part of the story
+        sx, sy = w0 // 2, int(h0 * 0.42)
+        for sel in (d(textContains="SHOPEE"), d(textContains="Shopee"), d(descriptionContains="ดูสินค้า"), d(textContains="ดูสินค้า")):
+            if sel.exists:
+                b = sel[0].info["bounds"]; sx, sy = (b["left"] + b["right"]) // 2, (b["top"] + b["bottom"]) // 2; break
+        d.drag(sx, sy, w0 // 2, int(h0 * 0.70), 0.6); time.sleep(2)
         snap(d, "igs-6-sticker", picture=True)
         share = None
         for sel in (d(textContains="สตอรี่ของคุณ"), d(descriptionContains="สตอรี่ของคุณ"), d(textContains="Your story"), d(descriptionContains="Your story")):
