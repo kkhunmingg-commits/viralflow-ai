@@ -214,6 +214,30 @@ def first_installed(d, packages: list[str]) -> str | None:
     return next((p for p in packages if p in have), None)
 
 
+def find_color_button(d, rgb: tuple, box: tuple, tol: int = 40, min_px: int = 400):
+    """The centre of the biggest patch of colour rgb inside box (fractions x0, y0, x1, y1 of the screen), from a
+    screenshot; None when there is none. For buttons the screen read cannot see."""
+    try:
+        img = d.screenshot().convert("RGB")
+    except Exception:
+        return None
+    W, H = img.size
+    x0, y0, x1, y1 = int(box[0] * W), int(box[1] * H), int(box[2] * W), int(box[3] * H)
+    px = img.load()
+    xs, ys = [], []
+    for y in range(y0, y1, 3):
+        for x in range(x0, x1, 3):
+            r, g, b = px[x, y]
+            if abs(r - rgb[0]) < tol and abs(g - rgb[1]) < tol and abs(b - rgb[2]) < tol:
+                xs.append(x); ys.append(y)
+    if len(xs) * 9 < min_px:
+        return None
+    xs.sort(); ys.sort()
+    cx, cy = xs[len(xs) // 2], ys[len(ys) // 2]
+    w, h = d.window_size()
+    return int(cx * w / W), int(cy * h / H)
+
+
 def reader_blind(d) -> bool:
     """17 Dec (seen many times after the phone was plugged in again): the screen reader sometimes returns only the
     status and navigation bars, so no button can be found. True when a read holds nothing of the app."""
@@ -799,8 +823,15 @@ def cmd_tiktok_post(args: list[str]) -> None:
             time.sleep(1.5); continue
         break
     dump(d, "tiktok-before-post")
+    red = None
     if not post_btn.exists:
-        fail("post-btn", "หาปุ่มโพสต์ไม่เจอ")
+        # 18 Dec (seen again): the screen read stayed blind even after a restart. TikTok's Post button is the red
+        # button at the bottom right: find it in a screenshot instead (screenshots do not depend on the screen read).
+        red = find_color_button(d, (254, 44, 85), (0.5, 0.8, 1.0, 1.0))
+        if not red:
+            snap(d, "tiktok-err-post", picture=True)
+            fail("post-btn", "หาปุ่มโพสต์ไม่เจอ")
+        log(f"TikTok: Post button found by colour at {red}")
     if not live:
         # back out without posting or saving a draft
         for _ in range(6):
@@ -811,7 +842,12 @@ def cmd_tiktok_post(args: list[str]) -> None:
         d.press("home")
         log("DRY RUN ok: reached the Post button with caption typed; nothing published.")
         return
-    human_pause(); post_btn.click(); log("tap 'โพสต์'")
+    human_pause()
+    if red:
+        d.click(*red)
+    else:
+        post_btn.click()
+    log("tap 'โพสต์'")
     time.sleep(random.uniform(10, 20))
     record_post("tiktok", account, video)
     log(f"POSTED to TikTok: {video.name}")
@@ -1026,15 +1062,17 @@ def fb_add_link(d, fail) -> None:
     w, h = d.window_size()
     found = False
     for _ in range(4):
-        if tap_exact(d, ["เพิ่มสินค้า", "Add products", "Add product"], timeout=3):
+        # 18 Dec (seen): Facebook renamed the row "เพิ่มลิงก์แอฟฟิลิเอต" (under การสร้างรายได้)
+        if tap_exact(d, ["เพิ่มสินค้า", "Add products", "Add product", "เพิ่มลิงก์แอฟฟิลิเอต", "Add affiliate link"], timeout=3):
             found = True; break
         d.swipe(w * 0.5, h * 0.75, w * 0.5, h * 0.4, duration=0.3); time.sleep(1)
     if not found:
         fail("fb-prod", "หาปุ่มเพิ่มสินค้าในหน้า Reels ไม่เจอ")
-    time.sleep(random.uniform(3, 5)); snap(d, "fb-link-1")
-    if not tap_exact(d, ["สร้างลิงก์ที่กำหนดเอง", "Create custom link"], timeout=8):
-        fail("fb-custom", "หาเมนูสร้างลิงก์ที่กำหนดเองไม่เจอ")
-    time.sleep(random.uniform(2, 4)); snap(d, "fb-link-2")
+    time.sleep(random.uniform(3, 5)); snap(d, "fb-link-1", picture=True)
+    if not d(className="android.widget.EditText").exists:  # the new affiliate-link row can open the URL form directly
+        if not tap_exact(d, ["สร้างลิงก์ที่กำหนดเอง", "Create custom link", "เพิ่มลิงก์", "Add link"], timeout=8):
+            fail("fb-custom", "หาเมนูสร้างลิงก์ที่กำหนดเองไม่เจอ")
+    time.sleep(random.uniform(2, 4)); snap(d, "fb-link-2", picture=True)
     boxes = d(className="android.widget.EditText")
     if not boxes.wait(timeout=8):
         fail("fb-url", "หาช่อง URL ไม่เจอ")
@@ -1042,7 +1080,7 @@ def fb_add_link(d, fail) -> None:
     name = (job_product().get("shopeeTitle") or job_product().get("title") or "")[:40].strip()
     if name and boxes.count > 1:
         boxes[1].click(); human_pause(); d.send_keys(name, clear=True); human_pause()
-    snap(d, "fb-link-3")
+    snap(d, "fb-link-3", picture=True)
     if d(descriptionContains="ข้อผิดพลาด").exists or d(textContains="โดเมนที่ได้รับการอนุมัติ").exists:
         # Facebook takes only links of its approved affiliate domains: leave the link out rather than lose the post
         log(f"FB: link refused by Facebook ({link}), posting without it")
