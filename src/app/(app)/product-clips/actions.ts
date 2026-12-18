@@ -176,6 +176,8 @@ export async function deleteProductClipAction(formData: FormData) {
 }
 /** 10 Dec (Lucky): post an approved TikTok Shop clip from the owner's Chrome with the same product pinned as the basket. */
 export async function postTikTokAction(formData: FormData) {
+  // 18 Dec: hours typed in the "post later" box win, whichever button was pressed.
+  if (laterHours(formData) !== null) return scheduleClipsAction(formData);
   const back = backOf(formData);
   const parsed = refSchema.safeParse({ id: formData.get("id") });
   if (!parsed.success) done("คำขอไม่ถูกต้อง", back);
@@ -215,8 +217,15 @@ export async function markProductClipPostedAction(formData: FormData) {
  */
 const hours = (value: FormDataEntryValue | null, fallback: number) => { const n = Number(String(value ?? "").replace(",", ".")); return Number.isFinite(n) && String(value ?? "").trim() !== "" ? n : fallback; };
 const timeTh = (at: Date) => new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(at);
+/** The hours typed in a clip's own "post later" box, or null when it was left empty. */
+function laterHours(formData: FormData) {
+  if (formData.get("gapHours") !== "1" || !formData.get("device")) return null; // only the one-clip box sends both
+  const raw = String(formData.get("startHours") ?? "").trim();
+  return raw === "" ? null : hours(raw, 0);
+}
 export async function scheduleClipsAction(formData: FormData) {
   const back = backOf(formData);
+  if (formData.get("gapHours") === "1" && String(formData.get("startHours") ?? "").trim() === "") done("ใส่ก่อนว่าจะให้โพสต์ในอีกกี่ชั่วโมง (เช่น 2)", back);
   const ids = formData.getAll("id").map(String).filter(id => z.uuid().safeParse(id).success);
   const ownerId = await owner();
   const device = formData.get("device") === "PHONE" ? "PHONE" as const : "PC" as const;

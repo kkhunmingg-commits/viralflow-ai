@@ -48,6 +48,11 @@ export async function removePhoneAction(formData: FormData) {
  * phone account at once. Practice runs only until Lucky says real posting may start.
  */
 export async function sendClipToPhonesAction(formData: FormData) {
+  // 18 Dec (Lucky: set 2 h / 3 h, pressed post, it went out at once): hours typed in the clip's "post later" box win.
+  if (formData.get("device") === "PHONE" && String(formData.get("startHours") ?? "").trim() !== "") {
+    const { scheduleClipsAction } = await import("@/app/(app)/product-clips/actions");
+    return scheduleClipsAction(formData);
+  }
   const clipId = z.uuid().safeParse(formData.get("clipId"));
   const caption = String(formData.get("caption") ?? "").slice(0, 2200);
   const targets = [...new Set(formData.getAll("target").map(String))].filter(t => queuePhoneJobSchema.shape.target.safeParse(t).success).slice(0, 8);

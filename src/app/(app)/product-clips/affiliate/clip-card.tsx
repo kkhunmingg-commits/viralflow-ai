@@ -125,11 +125,15 @@ function Delete({ job }: { job: ProductClipView }) {
     <button className="aff-btn ghost danger" type="submit">ลบ</button></form>;
 }
 
-/** 16 Dec (Lucky): one clip, posted by itself in N hours (the same ticked places as "โพสต์เลย"). */
+/**
+ * 16 Dec (Lucky): one clip, posted by itself in N hours (the same ticked places as "โพสต์เลย").
+ * 18 Dec (Lucky: set 2 h and 3 h, pressed post, it went out at once): the box starts empty, and a number typed in it
+ * wins whichever button is pressed (or Enter): the post button then sets the time instead of posting now.
+ */
 function LaterFields({ jobId, device, disabled }: { jobId: string; device: "PC" | "PHONE"; disabled?: boolean }) {
   return <span className="aff-later">
     <input type="hidden" name="id" value={jobId} /><input type="hidden" name="device" value={device} /><input type="hidden" name="gapHours" value="1" />
-    <label>หรือโพสต์เองในอีก <input name="startHours" type="number" inputMode="decimal" min={0} max={336} step={0.5} defaultValue={2} aria-label="อีกกี่ชั่วโมง" /> ชั่วโมง</label>
+    <label>หรือโพสต์เองในอีก <input name="startHours" type="number" inputMode="decimal" min={0.5} max={336} step={0.5} placeholder="เช่น 2" aria-label="อีกกี่ชั่วโมง (เว้นว่าง = โพสต์เลย)" /> ชั่วโมง</label>
     <button className="aff-btn ghost" type="submit" formAction={scheduleClipsAction} disabled={disabled}>⏰ ตั้งเวลา</button>
   </span>;
 }
