@@ -869,6 +869,17 @@ def clear_old_gallery() -> None:
     adb("shell", "find /sdcard/DCIM/ViralFlow -name 'vf_*.mp4' -mmin +120 -delete")
 
 
+def clear_gallery_now(serial: str) -> None:
+    """18 Dec (Lucky: "โพสแล้วให้ลบคลิปที่โพสเองด้วย"): after each job our copy leaves the phone's gallery straight away
+    (the gallery's own index first, so no grey tile stays behind, then the file)."""
+    for args in (["content", "delete", "--uri", "content://media/external/file", "--where", "\"_data LIKE '%/DCIM/ViralFlow/vf_%'\""],
+                 ["rm", "-f", "/sdcard/DCIM/ViralFlow/vf_*.mp4"]):
+        try:
+            subprocess.run([adb_path(), "-s", serial, "shell", *args], capture_output=True, timeout=20)
+        except Exception:
+            pass
+
+
 def push_to_gallery(video: Path) -> str:
     remote = f"/sdcard/DCIM/ViralFlow/{gallery_name(video)}"
     adb("shell", "mkdir -p /sdcard/DCIM/ViralFlow")
@@ -1899,6 +1910,7 @@ def cmd_web_run(_: list[str]) -> None:
             report("POSTED", "โพสต์จริงแล้ว") if live else report("DRY_RUN_OK", "ซ้อมถึงปุ่มโพสต์แล้วถอยออก (ยังไม่โพสต์จริง)")
         else:
             report("FAILED", lines[-1] if lines else f"exit {r.returncode}")
+        clear_gallery_now(serial)
         if i < len(jobs) - 1:
             time.sleep(random.uniform(60, 180))
 
