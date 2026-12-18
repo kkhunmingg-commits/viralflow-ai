@@ -878,6 +878,14 @@ def clear_gallery_now(serial: str) -> None:
             subprocess.run([adb_path(), "-s", serial, "shell", *args], capture_output=True, timeout=20)
         except Exception:
             pass
+    # Apps can keep their own copy of what they posted (Instagram, Facebook, CapCut...): list the clips still on the
+    # phone from the last 3 days, so the web shows where they are before anything else is deleted.
+    try:
+        r = subprocess.run([adb_path(), "-s", serial, "shell", "find /sdcard -path /sdcard/Android -prune -o -name '*.mp4' -mtime -3 -print"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=40)
+        web_call("phone-dump", {"name": "gallery-left", "words": (r.stdout or "(none)")[:4000], "xml": ""})
+    except Exception:
+        pass
 
 
 def push_to_gallery(video: Path) -> str:
