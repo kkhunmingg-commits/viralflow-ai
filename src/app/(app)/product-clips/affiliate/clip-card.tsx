@@ -99,7 +99,7 @@ export function AffiliateClipCard({ job, ready, price, phone, phoneLive }: { job
           {!job.script.schedule && <LaterFields jobId={job.id} device="PC" />}</form>}
         <div className="aff-buttons">
           <form action={markProductClipPostedAction}><input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
-            <button className="aff-btn primary" type="submit">✓ โพสต์แล้ว</button></form>
+            <button className="aff-btn ghost" type="submit" title="ปุ่มนี้ไม่ได้โพสต์ให้ แค่บันทึกว่าคุณโพสต์เองไปแล้ว">✓ โพสต์เองไปแล้ว (แค่บันทึก ไม่ได้โพสต์ให้)</button></form>
           {cloud ? <a className="aff-btn ghost" href={`/api/library/${job.final_clip_id}/video?download=1`}>⬇ ดาวน์โหลด MP4</a>
             : job.final?.localPath && job.final_clip_id ? <a className="aff-btn ghost" href={`${localClipUrl(job.final_clip_id)}?download=1`}>⬇ ดาวน์โหลด MP4</a> : null}
           <Remake job={job} />

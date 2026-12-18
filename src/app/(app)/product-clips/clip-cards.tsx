@@ -103,7 +103,7 @@ export function DoneCard({ job, back }: { job: ProductClipView; back?: Back }) {
     </div>
     <div className="library-inline">
       {job.status === "APPROVED" && <form action={markProductClipPostedAction}><input type="hidden" name="id" value={job.id} /><BackField back={back} />
-        <button className="manual-primary" type="submit" title="กดหลังโพสต์จากมือถือแล้ว ระบบจะลบไฟล์บนคลาวด์ (คลิปยังอยู่ใน D:)">✓ โพสต์แล้ว</button></form>}
+        <button className="manual-primary" type="submit" title="ปุ่มนี้ไม่ได้โพสต์ให้ แค่บันทึกว่าคุณโพสต์เองไปแล้ว ระบบจะลบไฟล์บนคลาวด์ (คลิปยังอยู่ใน D:)">✓ โพสต์เองไปแล้ว (แค่บันทึก ไม่ได้โพสต์ให้)</button></form>}
       <form action={remakeProductClipAction}><input type="hidden" name="id" value={job.id} /><BackField back={back} /><button className="manual-secondary" type="submit">{canRecut(job) ? "ตัดต่อใหม่ (ไม่เสียเครดิต)" : job.image_paths.length ? "ทำใหม่ (ฉากใหม่)" : "ลองดึงข้อมูลใหม่"}</button></form>
       <form action={deleteProductClipAction}><input type="hidden" name="id" value={job.id} /><BackField back={back} /><button className="library-link danger" type="submit">ลบ</button></form>
     </div>
