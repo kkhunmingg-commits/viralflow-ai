@@ -93,6 +93,7 @@ export function portalApi({ portal, token }, fetchImpl = fetch) {
     libraryAll: async () => { const data = await call("library").catch(() => ({ clips: [], remove: [] })); return { clips: data.clips ?? [], remove: data.remove ?? [] }; },
     libraryRemoved: body => call("library-removed", body),
     phoneStatus: body => call("phone-status", body),
+    phoneDump: body => call("phone-dump", body),
     librarySaved: body => call("library-saved", body),
     /** Live step for the web page. Never stops the work: an older server without the endpoint just ignores it. */
     progress: (clipId, stage, detail) => call("progress", { ...(clipId ? { clipId } : {}), stage, ...(detail ? { detail: String(detail).slice(0, 120) } : {}) }).catch(() => {}),
@@ -146,7 +147,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 // with a touch of farm.mjs, e.g. EXTENSION_REV below).
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
-export const PHONE_AGENT_REV = 60; // 15 Dec: phone_agent.py ships with the worker (YouTube Shorts added)
+export const PHONE_AGENT_REV = 61; // 15 Dec: phone_agent.py ships with the worker (YouTube Shorts added)
 export const EXTENSION_REV = 27; // 14 Dec: extension 1.11.19 (post/Meta AI check every 3 min, Vercel free quota)
 export function workerVersion(files) {
   const hash = createHash("sha256");
@@ -420,20 +421,58 @@ async function phoneAgent(settings, command, state) {
  * phones are plugged in (local only, no web call) and tells the web at once when that list changed.
  */
 let phonesSeen = null;
+/**
+ * 18 Dec (Lucky: "why does the phone keep dropping while the cable is in?"): the phone came back as "offline" or not at
+ * all until someone replugged it. ADB can usually be brought back from here: "adb reconnect offline", and when that is
+ * not enough, restart this computer's ADB server (only while no phone job is running, at most every 3 minutes).
+ * Every change is also written to the web (phone_dumps "usb-log") so a drop can be traced to its time and kind.
+ */
+let phoneLastGood = 0, phoneLastKick = 0, phoneDownSince = 0;
+const phoneUsbLog = [];
 async function phoneWatch(settings) {
   const dir = phoneDir(), adbs = [join(dir, "platform-tools", "adb.exe"), join(process.env.LOCALAPPDATA ?? "", "Android", "Sdk", "platform-tools", "adb.exe")];
   let adb = "";
   for (const candidate of adbs) if (await access(candidate).then(() => true, () => false)) { adb = candidate; break; }
   if (!adb) return;
   const { execFile } = await import("node:child_process");
-  const out = await new Promise(done => execFile(adb, ["devices"], { windowsHide: true, timeout: 15_000 }, (error, stdout) => done(error ? null : String(stdout))));
+  const run = args => new Promise(done => execFile(adb, args, { windowsHide: true, timeout: 15_000 }, (error, stdout) => done(error ? null : String(stdout))));
+  const out = await run(["devices"]);
   if (out == null) return;
   const lines = out.split(/\r?\n/).slice(1).map(line => line.trim()).filter(line => line && !line.startsWith("*"));
+  const states = lines.map(line => line.split(/\s+/)[1] ?? "");
+  const nowMs = Date.now();
+  if (states.includes("device")) { phoneLastGood = nowMs; phoneDownSince = 0; }
+  else if (phoneLastGood && !phoneDownSince) phoneDownSince = nowMs;
+  // A phone that was working is offline or gone: try to bring it back without anyone touching the cable.
+  if (phoneDownSince && nowMs - phoneLastGood < 12 * 3600_000) {
+    if (states.includes("offline")) await run(["reconnect", "offline"]);
+    if (!phoneChild && nowMs - phoneDownSince > 30_000 && nowMs - phoneLastKick > 180_000) {
+      phoneLastKick = nowMs;
+      await run(["kill-server"]); await run(["start-server"]);
+      phoneUsbNote(settings, `restart adb (${lines.join(", ") || "no phone"})`);
+    }
+  }
   const now = lines.sort().join("|");
   if (now === phonesSeen) return;
+  phoneUsbNote(settings, now || "no phone");
   phoneSettings = settings;
   setPhoneStatus({ phones: lines.slice(0, 10).map(line => { const [serial, state] = line.split(/\s+/); return { serial: serial.slice(0, 64), state: (state ?? "").slice(0, 20) }; }) });
   if (await phoneAgent(settings, "web-sync")) { if (phonesSeen !== null || now) stamp(`โหมดมือถือ: มือถือที่เสียบเปลี่ยน (${now || "ไม่มี"}) แจ้งเว็บแล้ว`); phonesSeen = now; }
+}
+/** 18 Dec: Windows switches idle USB ports off to save power ("USB selective suspend"), which drops a plugged-in phone,
+ * worst on a notebook running on battery. Turn that off in the active power plan (no admin needed), once per start. */
+async function usbPowerSaveOff() {
+  if (process.platform !== "win32") return;
+  const { execFile } = await import("node:child_process");
+  const pc = args => new Promise(done => execFile("powercfg", args, { windowsHide: true, timeout: 15_000 }, () => done()));
+  const usb = ["SCHEME_CURRENT", "2a737441-1930-4402-8d77-b2bebba308a3", "48e6b7a6-50f5-4782-a5d4-53bb8f07e226", "0"];
+  await pc(["/setacvalueindex", ...usb]); await pc(["/setdcvalueindex", ...usb]); await pc(["/setactive", "SCHEME_CURRENT"]);
+}
+function phoneUsbNote(settings, text) {
+  const stampText = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Bangkok" }).slice(5, 19);
+  phoneUsbLog.push(`${stampText} ${text}`.slice(0, 160));
+  if (phoneUsbLog.length > 40) phoneUsbLog.shift();
+  portalApi(settings).phoneDump({ name: "usb-log", words: phoneUsbLog.join("\n"), xml: "" }).catch(() => {});
 }
 let phoneAccountsSeen = "";
 function handPhoneState(settings, state) {
@@ -537,6 +576,7 @@ async function main() {
     void lookupLoop(settings);
     // unref: the watch must never keep an old copy alive after a self-update (15 Dec: it did, and nothing restarted it).
     setInterval(() => { phoneWatch(settings).catch(() => {}); }, 20_000).unref();
+    usbPowerSaveOff().catch(() => {});
     for (;;) {
       if (Date.now() - checkedAt >= 10 * 60_000) {
         checkedAt = Date.now();

@@ -1767,9 +1767,19 @@ def apply_web_accounts(devices: list[dict]) -> None:
         log("web: updated phone accounts from the web")
 
 
+def keep_awake_on_usb(serial: str) -> None:
+    """18 Dec: a phone that falls asleep on the cable can drop off USB (OPPO/ColorOS); keep it awake while plugged in."""
+    try:
+        subprocess.run([adb_path(), "-s", serial, "shell", "svc", "power", "stayon", "usb"], capture_output=True, timeout=15)
+    except Exception:
+        pass
+
+
 def cmd_web_sync(_: list[str]) -> None:
     """Tell the web which phones are plugged in: only when the list changed, or every 6 hours."""
     serials = list_serials()
+    for s in serials:
+        keep_awake_on_usb(s)
     if any(s not in registry() for s in serials):
         cmd_devices([])  # a new phone: one-time inventory (installs the uiautomator helper)
     reg = registry()
