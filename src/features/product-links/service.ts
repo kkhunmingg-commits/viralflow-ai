@@ -185,7 +185,7 @@ export async function claimProductLookups(admin: SupabaseClient, owner: string, 
     if (lookup.state === "LOGIN" || (lookup.state !== "PENDING" && !stale)) continue;
     // A claim that ran out with no answer (a Shopee page opened in the owner's Chrome without the extension) counts as a try.
     const attempts = lookup.attempts + (stale ? 1 : 0);
-    if (attempts >= LOOKUP_MAX_ATTEMPTS) {
+    if (attempts >= LOOKUP_MAX_ATTEMPTS || (stale && lookup.known)) {
       await save(admin, owner, row.id, { script: { lookup: { ...lookup, state: "FAILED", attempts, claimedAt: null, note: "NO_EXTENSION" } }, status: "FAILED",
         error: `ดึงข้อมูลสินค้าไม่สำเร็จ: ${lookupErrorLabel("NO_EXTENSION")}`, updated_at: now.toISOString() }).catch(() => {});
       continue;
@@ -214,7 +214,8 @@ export async function finishProductLookup(admin: SupabaseClient, owner: string, 
       await save(admin, owner, job.id, { script: { lookup: { ...lookup, state: "LOGIN", note: code } }, error: lookupErrorLabel(code), updated_at: now.toISOString() });
       return { status: "LOGIN" as const };
     }
-    const attempts = lookup.attempts + 1, last = attempts >= LOOKUP_MAX_ATTEMPTS;
+    // 18 Dec (Lucky: tabs piled up): a TikTok Shop page read only for a furniture size gets one try; the product is then skipped.
+    const attempts = lookup.attempts + 1, last = attempts >= LOOKUP_MAX_ATTEMPTS || !!lookup.known;
     await save(admin, owner, job.id, { script: { lookup: { ...lookup, state: last ? "FAILED" : "PENDING", attempts, claimedAt: null, note: code.slice(0, 160) } },
       status: last ? "FAILED" : "PRODUCING", error: `${last ? "ดึงข้อมูลสินค้าไม่สำเร็จ" : `ดึงข้อมูลไม่สำเร็จ ลองใหม่ (ครั้งที่ ${attempts})`}: ${lookupErrorLabel(code)}`.slice(0, 480),
       updated_at: now.toISOString() });

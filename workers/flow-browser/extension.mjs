@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.27";
+export const EXTENSION_VERSION = "1.11.28";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -561,7 +561,7 @@ function background({ portal, start }) {
         const shop = await chrome.tabs.create({ url: msg.link, active: true, openerTabId: tabId });
         await store.set({ ["shop:" + shop.id]: { vfTab: tabId, job: msg.job || null, at: Date.now() } });
         await trackTab(shop.id, "shop");
-        return { ok: true };
+        return { ok: true, tab: shop.id };
       }
       if (msg.type === "vf-pending") {
         const got = await get("shop:" + tabId);
@@ -715,20 +715,37 @@ function viralflowPage() {
       return { ok: false, text: "ส่งไม่สำเร็จ" };
     }
   }
+  // 18 Dec (Lucky: "tab โปรแกรมขึ้นเต็มไปหมด"): a tab the worker opened always closes itself, also when nothing came back.
+  const auto = root.dataset.auto === "1";
+  let answered = false;
   chrome.runtime.onMessage.addListener(msg => {
-    if (!msg || msg.type !== "vf-capture") return;
+    if (!msg || msg.type !== "vf-capture" || answered) return;
+    answered = true;
     post(msg.job, msg.capture, msg.error).then(async result => {
       await send({ type: "vf-close", tabs: [msg.shopTab] });
       // Opened by the worker: close this tab too once the owner could see the result.
-      if (result.ok && root.dataset.auto === "1") { await wait(4000); await send({ type: "vf-close", self: true }); }
+      if (auto) { await wait(result.ok ? 4000 : 8000); await send({ type: "vf-close", self: true }); }
     });
   });
   (async () => {
     if (root.dataset.link) {
       say("กำลังเปิดหน้าสินค้าใน Chrome ของคุณ…");
-      await send({ type: "vf-open", link: root.dataset.link, job: root.dataset.job });
-      say("กำลังอ่านหน้าสินค้า (ไม่เกิน 1 นาที)…");
+      const opened = await send({ type: "vf-open", link: root.dataset.link, job: root.dataset.job });
+      say("กำลังอ่านหน้าสินค้า (ไม่เกิน 2 นาที)…");
+      // The product page never answered (not loaded, not a product page): say so once (counts as a try) and close both tabs.
+      await wait(120_000);
+      if (answered) return;
+      answered = true;
+      await post(root.dataset.job, null, "PAGE_NOT_READY");
+      await send({ type: "vf-close", tabs: typeof opened.tab === "number" ? [opened.tab] : [] });
+      if (auto) { await wait(5000); await send({ type: "vf-close", self: true }); }
       return;
+    }
+    if (root.dataset.job && auto) {
+      // The clip stopped waiting before this tab opened (done, failed, or read by another tab): nothing to do here.
+      say("คลิปนี้ไม่ได้รอข้อมูลสินค้าแล้ว ปิดแท็บนี้เอง");
+      await wait(5000);
+      return void await send({ type: "vf-close", self: true });
     }
     for (let i = 0; i < 6; i++) {
       const answer = await send({ type: "vf-hello" });
