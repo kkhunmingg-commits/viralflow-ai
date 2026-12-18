@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { type BestPick, chooseMostSellable } from "@/features/tiktok-shop/best-picks";
 import { sellableShowcase } from "@/features/tiktok-shop/catalog";
 import { factsFromTitle } from "@/features/tiktok-shop/items";
-import { createProductClip, furnitureNeedsSize, queueTikTokSizeLookup } from "@/features/product-links/service";
+import { createProductClip, furnitureNeedsSize, queueTikTokSizeLookup, TIKTOK_SIZE_LOOKUP } from "@/features/product-links/service";
 import { scenesFor, type ClipLength, type ShotSeconds } from "@/features/product-links/script";
 import { daySeed, riskyKind, spreadKinds } from "./variety";
 
@@ -70,8 +70,9 @@ export async function startAffiliateRun(admin: SupabaseClient, owner: string,
   // 17 Dec (Lucky): a furniture product whose name gives no width × length × height has its size read from its product
   // page first (queueTikTokSizeLookup); one whose page had no size either (its clip failed) is skipped from then on.
   const noSize = (p: RankedProduct) => furnitureNeedsSize(p.product.title, p.product.category);
-  const todo = ranking.filter(p => needsClip(p) && !(noSize(p) && p.clipStatus)).slice(0, Math.max(1, Math.min(MAX_PER_RUN, input.count)));
+  const todo = ranking.filter(p => needsClip(p) && !(noSize(p) && (p.clipStatus || !TIKTOK_SIZE_LOOKUP))).slice(0, Math.max(1, Math.min(MAX_PER_RUN, input.count)));
   let made = 0; const failed: string[] = []; const titles: string[] = [];
+  if (!TIKTOK_SIZE_LOOKUP) for (const pick of ranking.filter(p => needsClip(p) && noSize(p)).slice(0, 3)) failed.push(`#${pick.rank} ${pick.product.title.slice(0, 30)} (เฟอร์นิเจอร์ไม่มีขนาด ก×ย×ส ข้ามไป)`);
   for (const pick of todo) {
     const p = pick.product;
     if (noSize(pick)) {

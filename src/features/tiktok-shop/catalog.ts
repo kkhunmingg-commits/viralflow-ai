@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { createProductClip, furnitureNeedsSize, queueTikTokSizeLookup } from "@/features/product-links/service";
+import { createProductClip, furnitureNeedsSize, queueTikTokSizeLookup, TIKTOK_SIZE_LOOKUP } from "@/features/product-links/service";
 import type { ClipLength } from "@/features/product-links/script";
 import { cleanItems, factsFromTitle, tiktokImageUrl, tiktokProductUrl } from "./items";
 import { BEST_PICK_COUNT, DEFAULT_PICK_POLICY, chooseBest, type Freshness, type PickPolicy } from "./best-picks";
@@ -125,7 +125,9 @@ export async function pickTikTokProducts(admin: SupabaseClient, owner: string, i
   let made = 0; const failed: string[] = [];
   for (const p of products) {
     let clipId = p.clip_id;
-    if (input.makeClips && !clipId && furnitureNeedsSize(p.title, p.category)) {
+    if (input.makeClips && !clipId && furnitureNeedsSize(p.title, p.category) && !TIKTOK_SIZE_LOOKUP) {
+      failed.push(`${p.title.slice(0, 40)} (เฟอร์นิเจอร์ไม่มีขนาด ก×ย×ส ข้ามไป)`);
+    } else if (input.makeClips && !clipId && furnitureNeedsSize(p.title, p.category)) {
       // 17 Dec (Lucky): furniture with no size in its name: its size is read from the product page first.
       try { clipId = (await queueTikTokSizeLookup(admin, owner, { tiktokAccountId: input.tiktokAccountId, lengthSeconds: input.lengthSeconds, product: p }, now)).id; made++; }
       catch { failed.push(p.title.slice(0, 40)); }

@@ -163,6 +163,11 @@ export async function queueProductLookup(admin: SupabaseClient, owner: string,
  * the size the seller wrote there, and the clip is made with it. Still no size there: the clip is not made.
  */
 export const furnitureNeedsSize = (title: string, category?: string | null) => isFurniture(title, category) && !furnitureDimensions(title);
+/**
+ * 18 Dec (Lucky: the clip maker runs on a customer's notebook): reading the size from the TikTok Shop page stays off
+ * until it is proven on Lucky's own computer; meanwhile furniture with no size in its name is skipped, as on 17 Dec.
+ */
+export const TIKTOK_SIZE_LOOKUP = false;
 export async function queueTikTokSizeLookup(admin: SupabaseClient, owner: string, input: { tiktokAccountId: string; lengthSeconds: ClipLength; shotSeconds?: ShotSeconds;
   product: { product_url: string; product_id: string; title: string; image_url: string | null; category: string | null } }, now = new Date()) {
   const p = input.product;
