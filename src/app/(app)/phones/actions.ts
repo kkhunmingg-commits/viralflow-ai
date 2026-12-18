@@ -49,7 +49,7 @@ export async function removePhoneAction(formData: FormData) {
  */
 export async function sendClipToPhonesAction(formData: FormData) {
   // 18 Dec (Lucky: set 2 h / 3 h, pressed post, it went out at once): hours typed in the clip's "post later" box win.
-  if (formData.get("device") === "PHONE" && String(formData.get("startHours") ?? "").trim() !== "") {
+  if (formData.get("one") === "1" && String(formData.get("startHours") ?? "").trim() !== "") {
     const { scheduleClipsAction } = await import("@/app/(app)/product-clips/actions");
     return scheduleClipsAction(formData);
   }

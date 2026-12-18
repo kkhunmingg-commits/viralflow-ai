@@ -132,7 +132,7 @@ function Delete({ job }: { job: ProductClipView }) {
  */
 function LaterFields({ jobId, device, disabled }: { jobId: string; device: "PC" | "PHONE"; disabled?: boolean }) {
   return <span className="aff-later">
-    <input type="hidden" name="id" value={jobId} /><input type="hidden" name="device" value={device} /><input type="hidden" name="gapHours" value="1" />
+    <input type="hidden" name="id" value={jobId} /><input type="hidden" name="device" value={device} /><input type="hidden" name="gapHours" value="1" /><input type="hidden" name="one" value="1" />
     <label>หรือโพสต์เองในอีก <input name="startHours" type="number" inputMode="decimal" min={0.5} max={336} step={0.5} placeholder="เช่น 2" aria-label="อีกกี่ชั่วโมง (เว้นว่าง = โพสต์เลย)" /> ชั่วโมง</label>
     <button className="aff-btn ghost" type="submit" formAction={scheduleClipsAction} disabled={disabled}>⏰ ตั้งเวลา</button>
   </span>;

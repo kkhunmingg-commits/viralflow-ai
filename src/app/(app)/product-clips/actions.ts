@@ -219,13 +219,13 @@ const hours = (value: FormDataEntryValue | null, fallback: number) => { const n 
 const timeTh = (at: Date) => new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(at);
 /** The hours typed in a clip's own "post later" box, or null when it was left empty. */
 function laterHours(formData: FormData) {
-  if (formData.get("gapHours") !== "1" || !formData.get("device")) return null; // only the one-clip box sends both
+  if (formData.get("one") !== "1") return null; // only the one-clip box
   const raw = String(formData.get("startHours") ?? "").trim();
   return raw === "" ? null : hours(raw, 0);
 }
 export async function scheduleClipsAction(formData: FormData) {
   const back = backOf(formData);
-  if (formData.get("gapHours") === "1" && String(formData.get("startHours") ?? "").trim() === "") done("ใส่ก่อนว่าจะให้โพสต์ในอีกกี่ชั่วโมง (เช่น 2)", back);
+  if (formData.get("one") === "1" && String(formData.get("startHours") ?? "").trim() === "") done("ใส่ก่อนว่าจะให้โพสต์ในอีกกี่ชั่วโมง (เช่น 2)", back);
   const ids = formData.getAll("id").map(String).filter(id => z.uuid().safeParse(id).success);
   const ownerId = await owner();
   const device = formData.get("device") === "PHONE" ? "PHONE" as const : "PC" as const;

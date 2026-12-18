@@ -675,6 +675,17 @@ export async function scheduleProductClips(admin: SupabaseClient, owner: string,
   const unique = [...new Set(ids)].slice(0, 50);
   if (!unique.length) throw new Error("NOTHING_TO_SCHEDULE");
   const times = scheduleTimes(unique.length, startHours, gapHours, now);
+  // 18 Dec (Lucky: every batch must keep the hours set between clips): clips already waiting for their time count too,
+  // so a new time never lands closer than the gap to one of them (it moves to after it instead).
+  const gapMs = gapHours * 3_600_000;
+  const taken = ((await admin.from("product_link_clips").select("id,script->schedule->>at").eq("owner_id", owner).eq("status", "APPROVED")
+    .not("script->schedule", "is", null).limit(200)).data ?? []) as unknown as Array<{ id: string; at: string | null }>;
+  const busy = taken.filter(row => row.at && !unique.includes(row.id)).map(row => Date.parse(row.at!)).filter(Number.isFinite);
+  for (let i = 0; i < times.length; i++) {
+    let at = Math.max(times[i].getTime(), i ? times[i - 1].getTime() + gapMs : 0);
+    for (let moved = true; moved;) { moved = false; for (const b of busy) if (Math.abs(at - b) < gapMs) { at = b + gapMs; moved = true; } }
+    times[i] = new Date(at);
+  }
   for (const [i, id] of unique.entries()) {
     const job = await loadJob(admin, owner, id);
     if (job.status !== "APPROVED") throw new Error("NOT_APPROVED");
