@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { clipSignedUrl, readStateFile, saveStateFile } from "@/features/flow-farm/service";
+import { clipSignedUrl, closeClip, readStateFile, saveStateFile } from "@/features/flow-farm/service";
 import { MAX_QUEUED_PHONE_JOBS, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
 
 function check<T>(result: { data: T; error: { message: string } | null }, code: string): T {
@@ -131,8 +131,24 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
   const from = input.status === "RUNNING" ? ["QUEUED"] : ["QUEUED", "RUNNING"];
   const finished = input.status === "RUNNING" ? null : new Date().toISOString();
   const updated = check(await admin.from("phone_post_jobs").update({ status: input.status, note: input.note ?? null, updated_at: new Date().toISOString(), finished_at: finished })
-    .eq("owner_id", owner).eq("id", input.jobId).in("status", from).select("id"), "phone_job_not_saved") as { id: string }[];
+    .eq("owner_id", owner).eq("id", input.jobId).in("status", from).select("id,clip_id"), "phone_job_not_saved") as { id: string; clip_id: string }[];
+  if (input.status === "POSTED" && updated[0]) await closePostedClip(admin, owner, updated[0].clip_id).catch(() => {});
   return { ok: updated.length > 0 };
+}
+
+/**
+ * 18 Dec (Lucky: "โพสแล้วให้ลบคลิปที่โพสเองด้วย"): once the phone has posted a clip and no other platform is still
+ * waiting for it, the clip is done: its card becomes "โพสต์แล้ว" and the MP4 leaves the cloud library, as if the
+ * owner had pressed "โพสต์แล้ว · ลบไฟล์".
+ */
+export async function closePostedClip(admin: SupabaseClient, owner: string, clipId: string, now = new Date()) {
+  const waiting = check(await admin.from("phone_post_jobs").select("id").eq("owner_id", owner).eq("clip_id", clipId).in("status", ["QUEUED", "RUNNING"]).limit(1),
+    "phone_jobs_unavailable") as { id: string }[];
+  if (waiting.length) return false;
+  await admin.from("product_link_clips").update({ status: "PUBLISHED", published_at: now.toISOString(), updated_at: now.toISOString() })
+    .eq("owner_id", owner).eq("final_clip_id", clipId).eq("status", "APPROVED");
+  await closeClip(admin, owner, clipId, { posted: true, url: null }, now).catch(() => {});
+  return true;
 }
 
 /** A short download link for the clip of a job, for the worker when the PC no longer has its own copy. */
