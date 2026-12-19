@@ -238,7 +238,7 @@
 
 /* 14 Dec: computer or phone, picked at the top */
 .aff-device{margin:0 0 18px;padding:14px 16px;border-radius:16px;background:#121826;border:1px solid #2b3549}
-.aff-device h2{margin:0 0 10px}
+.aff-device h2,.aff-device h3{margin:0 0 10px}
 .aff-device-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .aff-device-options form{display:flex}
 .aff-device-option{flex:1;display:flex;flex-direction:column;gap:4px;text-align:left;padding:12px 14px;border-radius:14px;border:1px solid #36425b;background:#0f1520;color:#c9d4e6;font:inherit;cursor:pointer}
@@ -253,3 +253,37 @@
 .aff-scheduled{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0;padding:8px 12px;border-radius:12px;background:rgba(129,101,237,.16);color:#ddd6fe;font-size:.88rem}
 .aff-batch{margin:0 0 14px;padding:10px 14px;border:1px solid #36425b;border-radius:14px;background:#0f1520}
 .aff-batch summary{cursor:pointer;font-weight:600;color:#fff}
+
+/* 19 Dec (Lucky: "follow the steps, menus are hard to find"): one step shows at a time, picked from the tabs. */
+.aff-tabs{position:sticky;top:0;z-index:5;display:grid;grid-template-columns:repeat(var(--n,6),minmax(0,1fr));gap:8px;margin:0 0 20px;padding:10px 0;
+  background:linear-gradient(var(--paper,#0d1018) 82%,transparent);scroll-margin-top:0}
+.aff-tab{position:relative;display:flex;gap:10px;align-items:flex-start;padding:12px 12px;border-radius:14px;background:var(--aff-card);border:1px solid var(--aff-line);
+  color:var(--aff-text);font:inherit;text-align:left;cursor:pointer;transition:border-color .15s,background .15s}
+.aff-tab:hover{border-color:#4a5672}
+.aff-tab.on{background:linear-gradient(140deg,rgba(139,108,240,.28),rgba(79,134,240,.12)),var(--aff-card);border-color:var(--aff-accent);box-shadow:0 0 0 1px rgba(139,108,240,.45)}
+.aff-tab-n{flex:0 0 auto;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#2a2550;color:#cdbfff;font-weight:800;font-size:.85rem}
+.aff-tab.on .aff-tab-n{background:linear-gradient(135deg,var(--aff-accent),var(--aff-accent-2));color:#fff}
+.aff-tab.past .aff-tab-n{background:rgba(52,211,153,.18);color:#9ef0cd}
+.aff-tab-body{display:flex;flex-direction:column;gap:2px;min-width:0}
+.aff-tab-title{display:flex;align-items:center;gap:6px;font-weight:750;font-size:.9rem}
+.aff-tab-count{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:99px;background:#2f3a50;color:#fff;font-size:.72rem}
+.aff-tab-count.alert{background:var(--aff-amber);color:#1a1205}
+.aff-tab-hint{color:#7d89a1;font-size:.74rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aff-flow .aff-panel{display:none}
+.aff-flow[data-step="setup"] [data-panel="setup"],.aff-flow[data-step="products"] [data-panel="products"],.aff-flow[data-step="make"] [data-panel="make"],
+.aff-flow[data-step="check"] [data-panel="check"],.aff-flow[data-step="post"] [data-panel="post"],.aff-flow[data-step="track"] [data-panel="track"]{display:block}
+.aff-panel>*+*{margin-top:16px}
+.aff-panel-head{display:flex;gap:14px;align-items:flex-start;margin-bottom:6px}
+.aff-panel-head h2{margin:0 0 4px;font-size:1.4rem;color:#fff}
+.aff-panel-head .aff-muted{max-width:80ch}
+.aff-panel-n{flex:0 0 auto;display:grid;place-items:center;width:42px;height:42px;border-radius:50%;background:linear-gradient(135deg,var(--aff-accent),var(--aff-accent-2));color:#fff;font-weight:800;font-size:1.1rem}
+.aff-sub{margin:26px 0 12px;font-size:1.05rem;color:#fff}.aff-sub small{color:var(--aff-muted);font-weight:500;font-size:.8rem;margin-left:6px}
+.aff-panel .aff-start-card{margin-bottom:0}
+.aff-panel .aff-fold{margin-bottom:0}
+.aff-step-nav{display:flex;justify-content:space-between;gap:12px;margin:28px 0 8px;padding-top:18px;border-top:1px solid var(--aff-line)}
+@media (max-width:980px){.aff-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:640px){
+  .aff-tabs{position:static;display:flex;overflow-x:auto;scroll-snap-type:x mandatory}
+  .aff-tab{flex:0 0 46%;scroll-snap-align:start}
+  .aff-step-nav{flex-direction:column-reverse}
+}

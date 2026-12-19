@@ -14,10 +14,9 @@ const STORE_URL = process.env.NEXT_PUBLIC_CHROME_EXTENSION_URL?.startsWith("http
  * 10 Dec (Lucky: one page for product clips): what the old “คลิปสินค้า” page had that Affiliate ออโต้ did not —
  * a clip from a pasted Shopee/Lazada link, and the one-time setup for automatic posting. Both folded.
  */
-export async function LinkTools({ owner, accounts, initialAccount, working }: {
-  owner: string; accounts: Array<{ id: string; name: string }>; initialAccount: string; working: ProductClipView[];
+export async function LinkTools({ accounts, initialAccount, working }: {
+  accounts: Array<{ id: string; name: string }>; initialAccount: string; working: ProductClipView[];
 }) {
-  const readiness = socialReadiness(owner);
   const host = (await headers()).get("host") ?? "";
   const capture = bookmarkletHref(/^[a-z0-9.-]+(:\d+)?$/i.test(host) ? `${/^(localhost|127\.)/.test(host) ? "http" : "https"}://${host}` : "");
   const needsHelp = working.some(j => j.script.lookup?.state === "LOGIN" || /NO_EXTENSION/.test(j.script.lookup?.note ?? ""));
@@ -42,12 +41,18 @@ export async function LinkTools({ owner, accounts, initialAccount, working }: {
         <p className="manual-muted">ใช้ Chrome ที่ล็อกอิน ViralFlow ไว้ ไม่ต้องจับคู่อะไรเพิ่ม · ติดตั้งแบบที่ 2 แล้ว หน้าสินค้าจะมีปุ่ม ⚡ ส่งเข้า ViralFlow มุมขวาล่างให้ด้วย ไม่ต้องใช้บุ๊กมาร์ก</p>
       </details>
     </details>
+  </>;
+}
 
+/** 19 Dec: the one-time setup for automatic posting lives in step 1 (setup), apart from the link clip tool. */
+export function AutoPostSetup({ owner }: { owner: string }) {
+  const readiness = socialReadiness(owner);
+  return <>
     <details className="aff-section aff-fold" id="pl-autopost">
       <summary><span className="aff-kicker">ตั้งค่าครั้งเดียว</span> โพสต์ออโต้ Facebook · Instagram · YouTube</summary>
       <ExtensionPostingStatus />
       <ol className="pl-setup-steps">
-        <li>ติดตั้งส่วนขยาย ViralFlow ใน Chrome: มากับ <Link href="/post">ตัวติดตั้งเครื่องสร้างคลิป</Link> อยู่แล้ว (ติดตั้งครั้งเดียว อัปเดตเอง) หรือดาวน์โหลดแยกในหัวข้อ “ตัวเชื่อม Shopee/Lazada” ด้านบน</li>
+        <li>ติดตั้งส่วนขยาย ViralFlow ใน Chrome: มากับ <Link href="/post">ตัวติดตั้งเครื่องสร้างคลิป</Link> อยู่แล้ว (ติดตั้งครั้งเดียว อัปเดตเอง) หรือดาวน์โหลดแยกในหัวข้อ “ตัวเชื่อม Shopee/Lazada” ในขั้นที่ 2 (สินค้า)</li>
         <li>ใน Chrome เดียวกัน ล็อกอิน <a href="https://www.facebook.com/" target="_blank" rel="noreferrer">Facebook</a>, <a href="https://www.instagram.com/" target="_blank" rel="noreferrer">Instagram</a> และ <a href="https://studio.youtube.com/" target="_blank" rel="noreferrer">YouTube</a> ไว้ (ล็อกอินครั้งเดียว)</li>
         <li>กด “ผ่าน · โพสต์” ที่คลิป ส่วนขยายจะเปิดแท็บของแต่ละแพลตฟอร์ม อัปโหลด ใส่แคปชัน + ลิงก์สินค้า แล้วกดโพสต์ให้เอง ทีละแพลตฟอร์ม (เปิด Chrome ทิ้งไว้ กด STOP บนจอเพื่อหยุดได้)</li>
       </ol>

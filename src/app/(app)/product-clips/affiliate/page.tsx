@@ -3,7 +3,8 @@ import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { StudioBar, StudioHeader, StudioPage, StudioSteps } from "@/components/studio";
+import type { ReactNode } from "react";
+import { StudioBar, StudioHeader, StudioPage } from "@/components/studio";
 import { clipEngine } from "@/features/flow-farm/meta-ai";
 import { DEFAULT_CLIP_ENGINE, type ClipEngine } from "@/features/flow-farm/meta-ai-contracts";
 import { affiliateBoard, MAX_PER_RUN, needsClip, REST_DAYS, type RankedProduct, type RestingProduct } from "@/features/affiliate/auto";
@@ -22,7 +23,8 @@ import { StartButton } from "./start-button";
 import { AccountPresenterFields } from "./account-presenter";
 import { accountPresenters } from "@/features/product-links/presenter-choice";
 import { RefreshButton } from "./refresh-button";
-import { LinkTools } from "./link-tools";
+import { AutoPostSetup, LinkTools } from "./link-tools";
+import { AffStepFlow, type AffStep } from "./step-tabs";
 import { setWorkDeviceAction, startAffiliateAction } from "./actions";
 import { listPhones, phoneHelp, phoneTargets, readPhoneStatus } from "@/features/phone-usb/service";
 import { phonePlatformLabels } from "@/features/phone-usb/contracts";
@@ -106,121 +108,139 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
   const scheduled = ready.filter(j => j.script.schedule).sort((a, b) => (a.script.schedule?.at ?? "").localeCompare(b.script.schedule?.at ?? ""));
   const toPost = ready.filter(j => !j.script.schedule);
 
-  // 16 Dec (Lucky): the page follows the work, top to bottom: make clips → check → post or schedule → scheduled → posted.
-  const steps = [
-    { href: "#aff-make", title: "สร้างคลิป", value: working.length, unit: "กำลังทำ", hint: `${waiting} สินค้ายังไม่มีคลิป` },
-    { href: "#aff-library", title: "ตรวจคลิป", value: review.length, unit: "รอตรวจ", hint: "กดผ่านทีละคลิป" },
-    { href: "#aff-post", title: "โพสต์ / ตั้งเวลา", value: toPost.length, unit: "ผ่านแล้ว", hint: "โพสต์เลย หรือตั้งเวลา" },
-    { href: "#aff-scheduled", title: "รอโพสต์ตามเวลา", value: scheduled.length, unit: "ตั้งเวลาไว้", hint: scheduled[0]?.script.schedule ? `คลิปถัดไป ${bangkokTime(scheduled[0].script.schedule.at)}` : "ยังไม่มี" },
-    { href: "#aff-history", title: "โพสต์แล้ว", value: history.filter(j => j.status === "PUBLISHED").length, unit: "คลิป", hint: "ล่าสุด 12 คลิป" },
+  // 19 Dec (Lucky: "the page is a mess, menus are hard to find"): one step at a time, in the order the work happens.
+  // 1 setup (once) → 2 products → 3 make → 4 check → 5 post / schedule → 6 scheduled + posted.
+  const published = history.filter(j => j.status === "PUBLISHED").length;
+  const steps: AffStep[] = [
+    { key: "setup", title: "ตั้งค่า", hint: phoneMissing ? "ยังไม่เห็นมือถือ" : viaPhone ? "ทำงานด้วยมือถือ" : "ทำงานด้วยคอม", alert: phoneMissing, count: phoneMissing ? 1 : 0 },
+    { key: "products", title: "เลือกสินค้า", hint: `${ranking.length} สินค้า · ${waiting} ยังไม่มีคลิป` },
+    { key: "make", title: "สร้างคลิป", hint: working.length ? `กำลังทำ ${working.length} คลิป` : "กด ▶ เริ่ม", count: working.length },
+    { key: "check", title: "ตรวจคลิป", hint: review.length ? `รอตรวจ ${review.length} คลิป` : "ยังไม่มีคลิปรอตรวจ", count: review.length, alert: review.length > 0 },
+    { key: "post", title: "โพสต์ / ตั้งเวลา", hint: toPost.length ? `ผ่านแล้ว ${toPost.length} คลิป` : "ยังไม่มีคลิปรอโพสต์", count: toPost.length, alert: toPost.length > 0 },
+    { key: "track", title: "ติดตามผล", hint: scheduled[0]?.script.schedule ? `คลิปถัดไป ${bangkokTime(scheduled[0].script.schedule.at)}` : `โพสต์แล้ว ${published} คลิป`, count: scheduled.length },
   ];
+  // Without an address or a step remembered in this tab, open where the owner has something to do.
+  const initial = phoneMissing || accounts.length === 0 ? "setup" : review.length ? "check" : toPost.length ? "post" : "make";
+  const accountOptions = accounts.map(a => ({ id: a.id, name: a.display_name }));
 
   return <StudioPage className="aff">
-    <StudioHeader kicker="Viral Flow AI · Affiliate" title="Affiliate ออโต้" aside={<>
-      <p className="studio-aside-title">พื้นที่เก็บคลิป</p>
-      <p><strong>💾 คอม D:</strong> คลังหลัก ไม่จำกัด · {savedOnPc} คลิป</p>
-      {storage !== null && <>
-        <div className={full ? "aff-meter full" : "aff-meter"} role="meter" aria-valuemin={0} aria-valuemax={CLOUD_LIMIT_BYTES} aria-valuenow={storage}
-          aria-label="พื้นที่คลาวด์ฟรีที่ใช้"><span style={{ width: `${Math.min(100, (storage / CLOUD_LIMIT_BYTES) * 100)}%` }} /></div>
-        <p className="aff-muted">☁ คลาวด์ฟรี {mb(storage)} / {mb(CLOUD_LIMIT_BYTES)} MB · {full ? "เต็มเกือบหมด หยุดทำคลิปใหม่ไว้ก่อน" : storage >= CLOUD_LOCAL_BYTES ? "เกิน 90% · คลิปใหม่เก็บในคอมแทน" : "ลบเองเมื่อโพสต์แล้ว · เกิน 90% ย้ายไปเก็บในคอม"}</p>
-      </>}
-    </>}>กด ▶ สร้างคลิปพักไว้กี่คลิปก็ได้ → ตรวจแล้วกดผ่านทีละคลิป → โพสต์เลย หรือตั้งเวลา (คลิปเดียว หรือหลายคลิปเว้นระยะ) ระบบโพสต์ให้เองเมื่อถึงเวลา</StudioHeader>
-    <StudioBar owner={owner} back={BACK} />
+    <StudioHeader kicker="Viral Flow AI · Affiliate" title="Affiliate ออโต้">ทำตามขั้นตอนจากซ้ายไปขวา: ตั้งค่าครั้งเดียว → เลือกสินค้า (หรือให้ระบบเลือก) → กด ▶ สร้างคลิป → ตรวจแล้วกดผ่าน → โพสต์เลยหรือตั้งเวลา → ติดตามผล</StudioHeader>
+    {/* Always in the page, whatever step shows: the extension's showcase reader and the background Shopee matching. */}
+    <div id="vf-tt" data-urls={JSON.stringify(TIKTOK_PULL_URLS)} hidden />
+    <button id="vf-tt-showcase" type="button" data-url={SHOWCASE_URL} disabled hidden>showcase</button>
     {unmatchedRows.length > 0 && <div hidden aria-hidden="true">{unmatchedRows.map(r => <ShopeeMatchBox key={r.id} jobId={r.id} query={shopeeQuery(r.title)} title={r.title} price={r.external_id ? unmatchedPrice.get(r.external_id) ?? null : null} match={null} />)}</div>}
-    <StudioSteps steps={steps.map(s => ({ href: s.href, title: s.title, value: s.value, unit: s.unit, hint: s.hint, on: s.value > 0 }))} />
 
     {msg && <p className="aff-toast" role="status">{msg.slice(0, 500)}</p>}
+    <p id="vf-tt-status" className="aff-toast" role="status" hidden />
 
-    <section className="aff-device" aria-labelledby="aff-device-title">
-      <h2 id="aff-device-title" className="aff-label">ทำงานและโพสต์ด้วย</h2>
-      <div className="aff-device-options">
-        <form action={setWorkDeviceAction}><input type="hidden" name="device" value="PC" />
-          <button type="submit" className={viaPhone ? "aff-device-option" : "aff-device-option on"} aria-pressed={!viaPhone}>
-            <b>💻 คอม</b><span>ทำคลิปด้วย Chrome · โพสต์ TikTok + ปักตะกร้า, Facebook, Instagram, YouTube ผ่าน Chrome (เปิดคอมและ Chrome ไว้)</span></button></form>
-        <form action={setWorkDeviceAction}><input type="hidden" name="device" value="PHONE" />
-          <button type="submit" className={viaPhone ? "aff-device-option on" : "aff-device-option"} aria-pressed={viaPhone}>
-            <b>📱 มือถือ</b><span>ทำคลิปและโพสต์ด้วยมือถือ Android ที่เสียบสาย USB กับคอม · TikTok · Facebook · YouTube</span>
-            <em className={plugged.length ? "aff-phone-state ok" : "aff-phone-state"}>{plugged.length ? `● เชื่อมต่อแล้ว · ${phoneNames}` : "○ ยังไม่เชื่อมต่อมือถือ"}</em></button></form>
+    <AffStepFlow steps={steps} initial={initial}>
+      {/* ── 1 · Setup ── */}
+      <div className="aff-panel" data-panel="setup" id="aff-setup">
+        <PanelHead n={1} title="ตั้งค่า (ทำครั้งเดียว)" note="เลือกว่าจะทำงานด้วยคอมหรือมือถือ เครื่องมือทำคลิป และเชื่อมโพสต์ออโต้ ตั้งครั้งเดียวแล้วข้ามไปขั้นที่ 2 ได้เลย" />
+        <StudioBar owner={owner} back={BACK} />
+        <section className="aff-device" aria-labelledby="aff-device-title">
+          <h3 id="aff-device-title" className="aff-label">ทำงานและโพสต์ด้วย</h3>
+          <div className="aff-device-options">
+            <form action={setWorkDeviceAction}><input type="hidden" name="device" value="PC" />
+              <button type="submit" className={viaPhone ? "aff-device-option" : "aff-device-option on"} aria-pressed={!viaPhone}>
+                <b>💻 คอม</b><span>ทำคลิปด้วย Chrome · โพสต์ TikTok + ปักตะกร้า, Facebook, Instagram, YouTube ผ่าน Chrome (เปิดคอมและ Chrome ไว้)</span></button></form>
+            <form action={setWorkDeviceAction}><input type="hidden" name="device" value="PHONE" />
+              <button type="submit" className={viaPhone ? "aff-device-option on" : "aff-device-option"} aria-pressed={viaPhone}>
+                <b>📱 มือถือ</b><span>ทำคลิปและโพสต์ด้วยมือถือ Android ที่เสียบสาย USB กับคอม · TikTok · Facebook · YouTube</span>
+                <em className={plugged.length ? "aff-phone-state ok" : "aff-phone-state"}>{plugged.length ? `● เชื่อมต่อแล้ว · ${phoneNames}` : "○ ยังไม่เชื่อมต่อมือถือ"}</em></button></form>
+          </div>
+          {viaPhone && (phoneMissing
+            ? <p className="aff-warn">ยังไม่เห็นมือถือ · {phoneProblem} <Link href="/phones" prefetch={false}>ตั้งค่ามือถือ →</Link></p>
+            : <p className="aff-muted">เสียบอยู่: {phoneNames} · <Link href="/phones" prefetch={false}>ตั้งค่ามือถือและบัญชี →</Link></p>)}
+        </section>
+        {accounts.length === 0 && <p className="aff-warn">ต้องมีบัญชี TikTok ในระบบก่อน <Link href="/accounts">เชื่อมบัญชี →</Link></p>}
+        <section className="aff-device" aria-label="พื้นที่เก็บคลิป">
+          <h3 className="aff-label">พื้นที่เก็บคลิป</h3>
+          <p className="aff-muted"><strong>💾 คอม D:</strong> คลังหลัก ไม่จำกัด · {savedOnPc} คลิป · สำรองไว้ที่ <code>D:\ViralFlowAI\clip-library</code></p>
+          {storage !== null && <>
+            <div className={full ? "aff-meter full" : "aff-meter"} role="meter" aria-valuemin={0} aria-valuemax={CLOUD_LIMIT_BYTES} aria-valuenow={storage}
+              aria-label="พื้นที่คลาวด์ฟรีที่ใช้"><span style={{ width: `${Math.min(100, (storage / CLOUD_LIMIT_BYTES) * 100)}%` }} /></div>
+            <p className="aff-muted">☁ คลาวด์ฟรี {mb(storage)} / {mb(CLOUD_LIMIT_BYTES)} MB · {full ? "เต็มเกือบหมด หยุดทำคลิปใหม่ไว้ก่อน" : storage >= CLOUD_LOCAL_BYTES ? "เกิน 90% · คลิปใหม่เก็บในคอมแทน" : "ลบเองเมื่อโพสต์แล้ว · เกิน 90% ย้ายไปเก็บในคอม"}</p>
+          </>}
+        </section>
+        <AutoPostSetup owner={owner} />
       </div>
-      {viaPhone && (phoneMissing
-        ? <p className="aff-warn">ยังไม่เห็นมือถือ · {phoneProblem} <Link href="/phones" prefetch={false}>ตั้งค่ามือถือ →</Link></p>
-        : <p className="aff-muted">เสียบอยู่: {phoneNames} · <Link href="/phones" prefetch={false}>ตั้งค่ามือถือและบัญชี →</Link></p>)}
-    </section>
 
-    <section className="aff-start-card" id="aff-make" aria-labelledby="aff-start">
-      <div className="aff-start-main">
-        <p className="aff-kicker">ขั้นที่ 1</p>
-        <h2 id="aff-start">สร้างคลิปพักไว้</h2>
-        <p className="aff-muted">ระบบเลือกสินค้าที่น่าขายและได้ค่าคอมให้เอง ทำคลิปไล่จากอันดับดีที่สุด คลิปที่เสร็จจะไปรอตรวจในขั้นที่ 2 ยังไม่มีอะไรโพสต์</p>
-        {/* The extension's TikTok script reads the showcase when this hidden button is pressed (same as the TikTok tab). */}
-        <div id="vf-tt" data-urls={JSON.stringify(TIKTOK_PULL_URLS)} hidden />
-        <button id="vf-tt-showcase" type="button" data-url={SHOWCASE_URL} disabled hidden>showcase</button>
-        <p id="vf-tt-status" className="aff-toast" role="status" hidden />
-
-        {accounts.length ? <form id="aff-form" action={startAffiliateAction} className="aff-settings">
-          <AccountPresenterFields accounts={accounts.map(a => ({ id: a.id, label: a.username ? `@${a.username}` : a.display_name }))} saved={presenters} />
-          <label className="aff-select"><span className="aff-label">ความยาวคลิป</span><select name="lengthSeconds" defaultValue={String(lengths[0])}>
-            {lengths.map(l => <option key={l} value={l}>{l} วิ · {scenesFor(l, shotSeconds)} ซีน</option>)}</select></label>
-          <label className="aff-select"><span className="aff-label">จำนวนคลิป</span><select name="count" defaultValue="1">
-            {Array.from({ length: MAX_PER_RUN }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n} คลิป</option>)}</select></label>
-        </form> : <p className="aff-warn">ต้องมีบัญชี TikTok ในระบบก่อน <Link href="/accounts">เชื่อมบัญชี →</Link></p>}
-        <p className="aff-scenes">ซีนแรก <b>ดึงคนดู</b> → ซีนกลาง <b>จุดเด่นคนละข้อ</b> → ซีนสุดท้าย <b>ชวนกดตะกร้า</b></p>
+      {/* ── 2 · Products ── */}
+      <div className="aff-panel" data-panel="products" id="aff-rank">
+        <PanelHead n={2} title={`เลือกสินค้า (${ranking.length})`} note={<>ไม่ต้องเลือกก็ได้: ตอนกด ▶ เริ่ม ระบบเลือกตัวที่ดีสุดให้เอง ไล่จากอันดับ 1 · ของดีก่อน: รีวิว ส่วนลดจริง ยอดขาย สต็อก แล้วค่าคอม · ร้านละ 1 ตัว · ตัวที่คลิปผ่านแล้วพัก {REST_DAYS} วัน</>} />
+        <RefreshButton lastPull={lastPull ? bangkokTime(lastPull) : null} lastPullAt={lastPull} />
+        <ManualPick client={client} owner={owner} filter={filter} accounts={accounts} lengths={lengths} />
+        <LinkTools accounts={accountOptions} initialAccount={accounts[0]?.id ?? ""} working={working} />
+        <h3 className="aff-sub">อันดับสินค้าที่ระบบจะทำ</h3>
+        {ranking.length ? <>
+          <ol className="aff-grid">{top.map(r => <ProductCard key={r.product.id} r={r} />)}</ol>
+          {rest.length > 0 && <details className="aff-more"><summary>ดูอันดับ {top.length + 1}–{ranking.length}</summary>
+            <ol className="aff-grid">{rest.map(r => <ProductCard key={r.product.id} r={r} />)}</ol></details>}
+        </> : <Empty icon="🔎" text="ยังไม่มีสินค้าที่ได้ค่าคอม กด “อัปเดตราคา” หรือ “เริ่ม” ใน Chrome ที่มีส่วนขยาย ViralFlow ระบบจะอ่านโชว์เคสของคุณให้" />}
+        {resting.length > 0 && <details className="aff-more"><summary>พักอยู่ {resting.length} ตัว (คลิปผ่านแล้ว กลับมาในลิสต์เมื่อครบ {REST_DAYS} วัน)</summary>
+          <ul className="aff-resting">{resting.map(r => <li key={r.id}><span>{r.title}</span><small>กลับมา {bangkokTime(r.backAt)}</small></li>)}</ul></details>}
       </div>
-      <div className="aff-start-cta">
-        {accounts.length > 0 && !full && !phoneMissing ? <StartButton formId="aff-form" lastPull={lastPull} />
-          : <button type="button" className="aff-go" disabled>▶<span>เริ่ม</span></button>}
-        <p className="aff-muted">{phoneMissing ? "เสียบมือถือ USB ก่อน" : full ? "พื้นที่คลาวด์ฟรีใกล้เต็ม" : waiting ? `ทำต่อจากอันดับที่ยังไม่มีคลิป (${waiting} ตัว)` : "กดเพื่ออ่านสินค้าล่าสุด"}</p>
+
+      {/* ── 3 · Make ── */}
+      <div className="aff-panel" data-panel="make" id="aff-make">
+        <PanelHead n={3} title="สร้างคลิปพักไว้" note="เลือกบัญชี ความยาว และจำนวน แล้วกด ▶ เริ่ม คลิปที่เสร็จจะไปรอในขั้นที่ 4 ยังไม่มีอะไรโพสต์" />
+        <section className="aff-start-card" aria-label="ตั้งค่าคลิปและเริ่ม">
+          <div className="aff-start-main">
+            {accounts.length ? <form id="aff-form" action={startAffiliateAction} className="aff-settings">
+              <AccountPresenterFields accounts={accounts.map(a => ({ id: a.id, label: a.username ? `@${a.username}` : a.display_name }))} saved={presenters} />
+              <label className="aff-select"><span className="aff-label">ความยาวคลิป</span><select name="lengthSeconds" defaultValue={String(lengths[0])}>
+                {lengths.map(l => <option key={l} value={l}>{l} วิ · {scenesFor(l, shotSeconds)} ซีน</option>)}</select></label>
+              <label className="aff-select"><span className="aff-label">จำนวนคลิป</span><select name="count" defaultValue="1">
+                {Array.from({ length: MAX_PER_RUN }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n} คลิป</option>)}</select></label>
+            </form> : <p className="aff-warn">ต้องมีบัญชี TikTok ในระบบก่อน <Link href="/accounts">เชื่อมบัญชี →</Link></p>}
+            <p className="aff-scenes">ซีนแรก <b>ดึงคนดู</b> → ซีนกลาง <b>จุดเด่นคนละข้อ</b> → ซีนสุดท้าย <b>ชวนกดตะกร้า</b></p>
+          </div>
+          <div className="aff-start-cta">
+            {accounts.length > 0 && !full && !phoneMissing ? <StartButton formId="aff-form" lastPull={lastPull} />
+              : <button type="button" className="aff-go" disabled>▶<span>เริ่ม</span></button>}
+            <p className="aff-muted">{phoneMissing ? "เสียบมือถือ USB ก่อน (ขั้นที่ 1)" : full ? "พื้นที่คลาวด์ฟรีใกล้เต็ม" : waiting ? `ทำต่อจากอันดับที่ยังไม่มีคลิป (${waiting} ตัว)` : "กดเพื่ออ่านสินค้าล่าสุด"}</p>
+          </div>
+        </section>
+        <h3 className="aff-sub">กำลังทำคลิป ({working.length})</h3>
+        {working.length ? <div className="aff-progress-list">{working.map(job => <Progress key={job.id} job={job} />)}</div>
+          : <Empty icon="🎬" text="ยังไม่มีคลิปที่กำลังทำ กด ▶ เริ่ม ด้านบน" />}
       </div>
-    </section>
 
-    {working.length > 0 && <section className="aff-section" id="aff-working" aria-labelledby="aff-working-title">
-      <header className="aff-section-head"><div><p className="aff-kicker">ขั้นที่ 1 · กำลังสร้าง</p><h2 id="aff-working-title">กำลังทำคลิป ({working.length})</h2></div></header>
-      <div className="aff-progress-list">{working.map(job => <Progress key={job.id} job={job} />)}</div>
-    </section>}
+      {/* ── 4 · Check ── */}
+      <div className="aff-panel" data-panel="check" id="aff-library">
+        <PanelHead n={4} title={`ตรวจคลิป (${review.length})`} note="ไม่มีอะไรโพสต์จนกว่าจะกดผ่าน · ดูคลิปแล้วกด “✓ ผ่าน” หรือ “✗ ไม่ผ่าน”" />
+        {review.length ? <div className="aff-clip-list">{review.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} />)}</div>
+          : <Empty icon="🗂️" text="คลิปที่สร้างเสร็จจะมารอตรวจตรงนี้" />}
+      </div>
 
-    <details className="aff-section aff-history" id="aff-rank">
-      <summary><span className="aff-kicker">ขั้นที่ 1 · ตัวเลือกเพิ่ม</span> สินค้าที่ระบบจะทำ ({ranking.length}) · เลือกสินค้าเอง · ใส่ลิงก์เอง</summary>
-      <p className="aff-muted">ของดีก่อน: รีวิว ส่วนลดจริง ยอดขาย สต็อก แล้วค่าคอมยิ่งเยอะยิ่งดี · อัปเดตสินค้าก่อนทำคลิปใหม่ทุกครั้ง · ร้านละ 1 ตัว · ตัวที่คลิปผ่านแล้วพัก {REST_DAYS} วัน</p>
-      <RefreshButton lastPull={lastPull ? bangkokTime(lastPull) : null} lastPullAt={lastPull} />
-      {ranking.length ? <>
-        <ol className="aff-grid">{top.map(r => <ProductCard key={r.product.id} r={r} />)}</ol>
-        {rest.length > 0 && <details className="aff-more"><summary>ดูอันดับ {top.length + 1}–{ranking.length}</summary>
-          <ol className="aff-grid">{rest.map(r => <ProductCard key={r.product.id} r={r} />)}</ol></details>}
-      </> : <Empty icon="🔎" text="ยังไม่มีสินค้าที่ได้ค่าคอม กด “เริ่ม” ใน Chrome ที่มีส่วนขยาย ViralFlow ระบบจะอ่านโชว์เคสของคุณให้" />}
-      {resting.length > 0 && <details className="aff-more"><summary>พักอยู่ {resting.length} ตัว (คลิปผ่านแล้ว กลับมาในลิสต์เมื่อครบ {REST_DAYS} วัน)</summary>
-        <ul className="aff-resting">{resting.map(r => <li key={r.id}><span>{r.title}</span><small>กลับมา {bangkokTime(r.backAt)}</small></li>)}</ul></details>}
-      <LinkTools owner={owner} accounts={accounts.map(a => ({ id: a.id, name: a.display_name }))} initialAccount={accounts[0]?.id ?? ""} working={working} />
-      <ManualPick client={client} owner={owner} filter={filter} accounts={accounts} lengths={lengths} />
-    </details>
+      {/* ── 5 · Post ── */}
+      <div className="aff-panel" data-panel="post" id="aff-post">
+        <PanelHead n={5} title={`โพสต์เลย หรือตั้งเวลา (${toPost.length})`} note="แต่ละคลิปเลือก “โพสต์เลย” หรือ “ตั้งเวลา” · หลายคลิปพร้อมกันใช้ “ตั้งเวลารวม” เว้นระยะคลิปละกี่ชั่วโมงก็ได้" />
+        {viaPhone && <PhonePostPanel client={client} owner={owner} ready={toPost} />}
+        <BatchSchedule jobs={toPost} phone={phoneOptions} />
+        {toPost.length ? <div className="aff-clip-list">{toPost.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} phone={phoneOptions} phoneLive={engineState.phoneLive} price={job.external_id ? priceOf.get(job.external_id) ?? null : null} />)}</div>
+          : <Empty icon="🚀" text="คลิปที่กดผ่านแล้วจะมาอยู่ตรงนี้ ให้เลือกโพสต์เลยหรือตั้งเวลา" />}
+      </div>
 
-    <section className="aff-section" id="aff-library" aria-labelledby="aff-library-title">
-      <header className="aff-section-head"><div><p className="aff-kicker">ขั้นที่ 2 · ไม่มีอะไรโพสต์จนกว่าจะกดผ่าน</p><h2 id="aff-library-title">ตรวจคลิป ({review.length})</h2></div>
-        <p className="aff-muted">ดูคลิปแล้วกด “✓ ผ่าน” หรือสั่งทำใหม่ · ทุกคลิปเก็บสำรองไว้ใน <code>D:\ViralFlowAI\clip-library</code></p></header>
-      {review.length ? <div className="aff-clip-list">{review.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} />)}</div>
-        : <Empty icon="🗂️" text="คลิปที่สร้างเสร็จจะมารอตรวจตรงนี้" />}
-    </section>
-
-    <section className="aff-section" id="aff-post" aria-labelledby="aff-post-title">
-      <header className="aff-section-head"><div><p className="aff-kicker">ขั้นที่ 3</p><h2 id="aff-post-title">โพสต์เลย หรือตั้งเวลา ({toPost.length})</h2></div>
-        <p className="aff-muted">แต่ละคลิปเลือก “โพสต์เลย” หรือ “ตั้งเวลา อีกกี่ชั่วโมง” · หลายคลิปพร้อมกันใช้ “ตั้งเวลารวม” เว้นระยะคลิปละกี่ชั่วโมงก็ได้</p></header>
-      {viaPhone && <PhonePostPanel client={client} owner={owner} ready={toPost} />}
-      <BatchSchedule jobs={toPost} phone={phoneOptions} />
-      {toPost.length ? <div className="aff-clip-list">{toPost.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} phone={phoneOptions} phoneLive={engineState.phoneLive} price={job.external_id ? priceOf.get(job.external_id) ?? null : null} />)}</div>
-        : <Empty icon="🚀" text="คลิปที่กดผ่านแล้วจะมาอยู่ตรงนี้ ให้เลือกโพสต์เลยหรือตั้งเวลา" />}
-    </section>
-
-    <section className="aff-section" id="aff-scheduled" aria-labelledby="aff-scheduled-title">
-      <header className="aff-section-head"><div><p className="aff-kicker">ขั้นที่ 4 · ระบบโพสต์เองเมื่อถึงเวลา</p><h2 id="aff-scheduled-title">รอโพสต์ตามเวลา ({scheduled.length})</h2></div>
-        <p className="aff-muted">{viaPhone ? "เสียบมือถือและเปิดคอมไว้ตอนถึงเวลา" : "เปิดคอมและ Chrome ไว้ตอนถึงเวลา"} · ถ้าคอมปิดอยู่ จะโพสต์ทันทีที่เปิดกลับมา</p></header>
-      {scheduled.length ? <div className="aff-clip-list">{scheduled.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} phone={phoneOptions} phoneLive={engineState.phoneLive} price={job.external_id ? priceOf.get(job.external_id) ?? null : null} />)}</div>
-        : <Empty icon="⏰" text="ยังไม่มีคลิปที่ตั้งเวลาไว้" />}
-    </section>
-
-    {history.length > 0 && <details className="aff-section aff-history" id="aff-history">
-      <summary><span className="aff-kicker">ขั้นที่ 5</span> โพสต์แล้ว / ไม่ผ่าน ({history.length})</summary>
-      <div className="aff-clip-list">{history.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} />)}</div>
-    </details>}
+      {/* ── 6 · Track ── */}
+      <div className="aff-panel" data-panel="track" id="aff-scheduled">
+        <PanelHead n={6} title={`รอโพสต์ตามเวลา (${scheduled.length})`} note={`ระบบโพสต์เองเมื่อถึงเวลา · ${viaPhone ? "เสียบมือถือและเปิดคอมไว้" : "เปิดคอมและ Chrome ไว้"} · ถ้าคอมปิดอยู่ จะโพสต์ทันทีที่เปิดกลับมา`} />
+        {scheduled.length ? <div className="aff-clip-list">{scheduled.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} phone={phoneOptions} phoneLive={engineState.phoneLive} price={job.external_id ? priceOf.get(job.external_id) ?? null : null} />)}</div>
+          : <Empty icon="⏰" text="ยังไม่มีคลิปที่ตั้งเวลาไว้" />}
+        <h3 className="aff-sub" id="aff-history">โพสต์แล้ว / ไม่ผ่าน ({history.length}) <small>ล่าสุด 12 คลิป</small></h3>
+        {history.length ? <div className="aff-clip-list">{history.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} />)}</div>
+          : <Empty icon="📭" text="ยังไม่มีคลิปที่โพสต์แล้ว" />}
+      </div>
+    </AffStepFlow>
   </StudioPage>;
+}
+
+function PanelHead({ n, title, note }: { n: number; title: string; note: ReactNode }) {
+  return <header className="aff-panel-head">
+    <span className="aff-panel-n" aria-hidden="true">{n}</span>
+    <div><p className="aff-kicker">ขั้นที่ {n}</p><h2>{title}</h2><p className="aff-muted">{note}</p></div>
+  </header>;
 }
 
 function ProductCard({ r }: { r: RankedProduct }) {
