@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.28";
+export const EXTENSION_VERSION = "1.11.29";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -49,7 +49,7 @@ const LOCAL_CLIPS = ["http://127.0.0.1:47391/*"];
  * user's approved clips: about once a minute it asks ViralFlow (with the user's own sign-in) for the next clip to post
  * from this Chrome, opens that platform's upload page in a tab, and social.js there does what a person would do.
  */
-function background({ portal, start }) {
+function background({ portal, sites = [portal], start }) {
   // 13 Dec: local, not session storage. Session storage is wiped when the extension updates or reloads itself: the Meta AI
   // clip being made was forgotten, the next check claimed another one, and the first sat "making" for 25 minutes.
   const store = chrome.storage.local;
@@ -298,6 +298,7 @@ function background({ portal, start }) {
     if (body && body.shopee && body.shopee.job && !(await get("saff"))) {
       const ask = body.shopee;
       const tab = await chrome.tabs.create({ url: "https://affiliate.shopee.co.th/offer/product_offer", active: false });
+      await trackTab(tab.id, "saff");
       await store.set({ saff: { tabId: tab.id, vfTab: null, auto: true, at: Date.now(), job: String(ask.job).slice(0, 40), query: String(ask.query || "").slice(0, 120), title: String(ask.title || ask.query || "").slice(0, 300), price: Number(ask.price) || null } });
     }
     const task = body && body.task;
@@ -377,6 +378,12 @@ function background({ portal, start }) {
     if (job && job.tabId === tabId) await metaFinish(tabId, { ok: false, error: "META_TAB_CLOSED", notStarted: !job.submitted });
     const posting = await get("posting");
     if (posting && posting.tabId === tabId) await finish(tabId, { ok: false, error: posting.published ? "UNKNOWN" : "STOPPED" });
+    // 19 Dec: a Shopee Affiliate lookup whose tab closed (by the minute check or by the owner) is over: the next one can start.
+    const saff = await get("saff");
+    if (saff && saff.tabId === tabId) {
+      await store.remove("saff");
+      if (!saff.auto && saff.vfTab) chrome.tabs.sendMessage(saff.vfTab, { type: "vf-saff-result", job: saff.job, result: { ok: false, error: "TIMEOUT" } }).catch(() => {});
+    }
   });
   /**
    * 25 Nov: "ดึงสินค้าขายดีจาก TikTok" on ViralFlow opens TikTok Shop's best-seller pages one at a time in background
@@ -393,18 +400,41 @@ function background({ portal, start }) {
    * job is over are closed (a read no longer running; a product page 1 minute after its details went to ViralFlow, or 6
    * minutes after it opened). Tabs the owner opened are not on the list and are never touched, nor is a live LIVE Manager.
    */
-  async function trackTab(id, kind) {
+  async function trackTab(id, kind, extra) {
     const list = ((await get("openTabs")) || []).filter(t => t.id !== id);
-    await store.set({ openTabs: [...list, { id, kind, at: Date.now() }].slice(-60) });
+    await store.set({ openTabs: [...list, { id, kind, at: Date.now(), ...(extra || {}) }].slice(-60) });
   }
+  /**
+   * 19 Dec (Lucky: "แท็บไหนใช้เสร็จแล้วให้ปิด เปิดเต็มไปหมด ปิดของเก่าก่อนค่อยเปิดใหม่"): the ViralFlow fetch page the clip
+   * maker opens in this Chrome (/product-clips/fetch?auto=1, not opened by the extension) closes itself when its job ends,
+   * but stayed open for good when it never got that far (a sign-in page, an extension that had just updated). It is put on
+   * the same list when it opens: older ones for the same product, or past their 4 minutes, close first, and the minute
+   * check closes it 4 minutes after it opened. Shopee Affiliate lookup tabs are on the list too (5 minutes at most).
+   */
+  const seenAuto = new Set();
+  chrome.tabs.onUpdated.addListener(async (tabId, change) => {
+    if (!change.url || seenAuto.has(tabId)) return;
+    let u;
+    try { u = new URL(change.url); } catch { return; }
+    if (!sites.includes(u.origin) || u.pathname !== "/product-clips/fetch" || u.searchParams.get("auto") !== "1") return;
+    seenAuto.add(tabId);
+    const job = String(u.searchParams.get("job") || "").slice(0, 40), now = Date.now();
+    for (const t of (await get("openTabs")) || []) {
+      if (t.kind === "vf" && t.id !== tabId && ((job && t.job === job) || now - t.at > 3 * 60_000)) chrome.tabs.remove(t.id).catch(() => {});
+    }
+    await trackTab(tabId, "vf", { job });
+  });
   async function tabSweep() {
     const list = (await get("openTabs")) || [];
     if (!list.length) return;
     const now = Date.now(), keep = [];
+    const saffTab = ((await get("saff")) || {}).tabId;
     for (const t of list) {
       const tab = await chrome.tabs.get(t.id).catch(() => null);
-      if (!tab) continue;
+      if (!tab) { seenAuto.delete(t.id); continue; }
       const over = t.kind === "tt" ? !ttWaiting.has(t.id) && now - t.at > 60_000
+        : t.kind === "vf" ? now - t.at > 4 * 60_000
+        : t.kind === "saff" ? (saffTab !== t.id && now - t.at > 60_000) || now - t.at > 5 * 60_000
         : (t.done && now - t.done > 60_000) || now - t.at > 6 * 60_000;
       if (over && !/^https:\/\/shop\.tiktok\.com\/streamer\/live\//.test(tab.url || "")) chrome.tabs.remove(t.id).catch(() => {});
       else keep.push(t);
@@ -450,6 +480,7 @@ function background({ portal, start }) {
         if (old && Date.now() - old.at < (old.auto ? 180_000 : 90_000)) return { ok: false, busy: true };
         if (old) chrome.tabs.remove(old.tabId).catch(() => {});
         const tab = await chrome.tabs.create({ url: "https://affiliate.shopee.co.th/offer/product_offer", active: false, openerTabId: tabId });
+        await trackTab(tab.id, "saff");
         await store.set({ saff: { tabId: tab.id, vfTab: tabId, at: Date.now(), job: String(msg.job || "").slice(0, 40), query: String(msg.query || "").slice(0, 120), title: String(msg.title || msg.query || "").slice(0, 300), price: Number(msg.price) || null } });
         return { ok: true };
       }
@@ -2170,7 +2201,7 @@ export function extensionFiles(portal, { icon = false } = {}) {
   };
   return {
     "manifest.json": `${JSON.stringify(manifest, null, 2)}\n`,
-    "background.js": run(background, { portal: origin, start: SOCIAL_START }),
+    "background.js": run(background, { portal: origin, sites, start: SOCIAL_START }),
     "viralflow.js": run(viralflowPage),
     "shop.js": run(shopPage),
     "social.js": run(socialPage),

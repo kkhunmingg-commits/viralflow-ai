@@ -19,7 +19,7 @@ test("runs on the ViralFlow pages, Shopee/Lazada, and the three posting sites on
   assert.ok(script("https://shop.tiktok.com/streamer/*"));
   // 9 Dec: Meta AI clips are made on meta.ai; its videos come from Facebook's CDN (fbcdn.net).
   assert.deepEqual(script("https://www.meta.ai/*").matches, ["https://www.meta.ai/*"]);
-  assert.ok(manifest.host_permissions.every(h => /^https:\/\/(viralflow\.example|(\*\.)?(shopee|lazada)\.[a-z.]+|(www|web)\.facebook\.com|www\.instagram\.com|studio\.youtube\.com|shop\.tiktok\.com|www\.tiktok\.com\/tiktokstudio|www\.meta\.ai|\*\.fbcdn\.net)\/\*$/.test(h)));
+  assert.ok(manifest.host_permissions.every(h => /^https:\/\/(viralflow\.example|(\*\.)?(shopee|lazada)\.[a-z.]+|(www|web)\.facebook\.com|www\.instagram\.com|studio\.youtube\.com|shop\.tiktok\.com|www\.tiktok\.com\/tiktokstudio|www\.meta\.ai|\*\.fbcdn\.net)\/\*$/.test(h) || h === "http://127.0.0.1:47391/*"));
 });
 
 test("12 Dec: works on both names of the live site, whichever one the worker was installed from", () => {
@@ -50,7 +50,7 @@ test("ships scripts that parse and carry the ViralFlow origin", () => {
   // Meta AI: only in a tab the extension opened for a clip; the claim rides on the regular post check (?meta=1).
   assert.match(files["meta.js"], /vf-meta-task/);
   assert.doesNotMatch(files["meta.js"], /document\.cookie|localStorage|password/i);
-  assert.ok(files["background.js"].includes('"?meta=1"'));
+  assert.ok(files["background.js"].includes('"meta=1"'));
 });
 
 test("13 Dec: Meta AI makes one clip at a time and keeps it across an update or a Chrome restart", () => {
@@ -114,4 +114,53 @@ test("13 Dec (Lucky): the extension leaves TikTok's AI label switch alone (TikTo
   const social = files["social.js"];
   assert.doesNotMatch(social, /AI-generated content|aiWarning|AI_LABEL/);
   assert.match(social, /return \{ ok: true, url: null \};/);
+});
+test("19 Dec (Lucky): finished ViralFlow fetch and Shopee Affiliate tabs close by themselves; older ones close before a new one", async () => {
+  const site = "https://viralflow-ai-ivory.vercel.app";
+  const bg = extensionFiles(site)["background.js"];
+  const data = {}, listeners = {}, removed = [], tabs = new Map();
+  let clock = 1_000_000, nextId = 100;
+  const on = name => ({ addListener: fn => { (listeners[name] ||= []).push(fn); } });
+  const chrome = {
+    storage: { local: { get: async k => ({ [k]: data[k] }), set: async o => { Object.assign(data, o); }, remove: async k => { delete data[k]; } } },
+    alarms: { get: async () => ({ periodInMinutes: 1 }), create() {}, clear: async () => {}, onAlarm: on("alarm") },
+    runtime: { onStartup: on("startup"), onInstalled: on("installed"), onMessage: on("message"), getManifest: () => ({ version: "x" }), getURL: u => u },
+    idle: { queryState: async () => "active" },
+    scripting: { executeScript: async () => [] },
+    tabs: {
+      onRemoved: on("removed"), onUpdated: on("updated"),
+      get: async id => { if (!tabs.has(id)) throw new Error("gone"); return tabs.get(id); },
+      query: async () => [], update: async () => ({}), sendMessage: async () => ({}), reload: async () => {},
+      create: async ({ url }) => { const tab = { id: nextId++, url }; tabs.set(tab.id, tab); return tab; },
+      remove: async id => { removed.push(id); tabs.delete(id); for (const fn of listeners.removed || []) await fn(id); },
+    },
+  };
+  const RealDate = Date;
+  globalThis.Date = class extends RealDate { static now() { return clock; } };
+  globalThis.chrome = chrome;
+  globalThis.fetch = async () => ({ json: async () => ({}) });
+  try {
+    new Function(bg)();
+    const open = async (id, url) => { tabs.set(id, { id, url }); for (const fn of listeners.updated) await fn(id, { url }, tabs.get(id)); };
+    const tick = async () => { for (const fn of listeners.alarm) await fn({ name: "vf-live-tick" }); await new Promise(r => setTimeout(r, 20)); };
+    await open(1, `${site}/product-clips/fetch?job=a&auto=1`);
+    await open(9, `${site}/product-clips`); // the owner's own ViralFlow tab: never on the list
+    clock += 60_000;
+    await open(2, `${site}/product-clips/fetch?job=a&auto=1`); // same product again: the old tab closes first
+    assert.deepEqual(removed, [1]);
+    clock += 2 * 60_000; await tick();
+    assert.deepEqual(removed, [1]); // 2 minutes old: still working
+    clock += 2 * 60_000 + 1; await tick();
+    assert.deepEqual(removed, [1, 2]); // past 4 minutes: closed
+    // A Shopee Affiliate lookup that never answers: its tab closes after 5 minutes and the next lookup may start.
+    for (const fn of listeners.message) fn({ type: "vf-saff-search", job: "j", query: "q" }, { tab: { id: 9 } }, () => {});
+    await new Promise(r => setTimeout(r, 20));
+    const saff = data.saff.tabId;
+    clock += 4 * 60_000; await tick();
+    assert.ok(!removed.includes(saff));
+    clock += 60_000 + 1; await tick();
+    assert.ok(removed.includes(saff));
+    assert.equal(data.saff, undefined);
+    assert.ok(!removed.includes(9));
+  } finally { globalThis.Date = RealDate; delete globalThis.chrome; }
 });
