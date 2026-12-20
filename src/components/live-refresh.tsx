@@ -20,7 +20,9 @@ export function LiveRefresh() {
     const schedule = (ms: number) => { clearTimeout(timer); if (!cancelled) timer = setTimeout(check, ms); };
     async function check() {
       if (cancelled) return;
-      if (document.visibilityState !== "visible" || inFlight) return schedule(FAST_MS);
+      // 20 Dec (Vercel Hobby free quota): only while someone is looking at this window. A tab left open in a window behind
+      // others counts as "visible" and kept re-rendering heavy pages all day.
+      if (document.visibilityState !== "visible" || !document.hasFocus() || inFlight) return schedule(FAST_MS);
       inFlight = true;
       try {
         const response = await fetch("/api/live/version", { cache: "no-store" });
@@ -37,19 +39,22 @@ export function LiveRefresh() {
     const resume = (event?: Event) => {
       if (document.visibilityState !== "visible") return;
       // pageshow also fires on the first load; only a page restored from the back/forward cache is stale.
-      if (event instanceof PageTransitionEvent && !event.persisted) return;
-      router.refresh();
+      if (event instanceof PageTransitionEvent) { if (!event.persisted) return; router.refresh(); }
+      // 20 Dec: coming back to the tab or window checks the fingerprint at once and re-renders only if something changed
+      // (a re-render on every window switch cost more than the check).
       schedule(0);
     };
     schedule(0);
     document.addEventListener("visibilitychange", resume);
     window.addEventListener("online", resume);
     window.addEventListener("pageshow", resume);
+    window.addEventListener("focus", resume);
     return () => {
       cancelled = true; clearTimeout(timer);
       document.removeEventListener("visibilitychange", resume);
       window.removeEventListener("online", resume);
       window.removeEventListener("pageshow", resume);
+      window.removeEventListener("focus", resume);
     };
   }, [router]);
 
