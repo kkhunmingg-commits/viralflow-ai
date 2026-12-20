@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shopeeMatchSchema, shopeeQuery, shopeeSocialText } from "./shopee-match";
+import { SHOPEE_MIN_NAME, shopeeMatchSchema, shopeeQuery, shopeeSocialText } from "./shopee-match";
 
 const match = { itemId: "23456789012", title: "นาฬิกาปลุกหัวเตียง ชาร์จไร้สาย", price: 359, rate: 10, link: "https://s.shopee.co.th/4Vf1TuuE3l", nameMatch: 72, priceMatch: 90 };
 
@@ -9,7 +9,7 @@ describe("Shopee match for a TikTok clip", () => {
     expect(shopeeMatchSchema.safeParse({ ...match, rate: 0 }).success).toBe(false);
     expect(shopeeMatchSchema.safeParse({ ...match, link: "https://evil.example/x" }).success).toBe(false);
     expect(shopeeMatchSchema.safeParse({ ...match, link: "https://s.shopee.co.th/abc?x=1" }).success).toBe(false);
-    expect(shopeeMatchSchema.safeParse({ ...match, nameMatch: 30 }).success).toBe(false);
+    expect(shopeeMatchSchema.safeParse({ ...match, nameMatch: SHOPEE_MIN_NAME - 1 }).success).toBe(false);
     expect(shopeeMatchSchema.safeParse({ ...match, priceMatch: 40 }).success).toBe(false);
     expect(shopeeMatchSchema.safeParse({ ...match, priceMatch: null }).success).toBe(true);
   });
