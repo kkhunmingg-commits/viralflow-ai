@@ -1144,6 +1144,9 @@ def fb_ai_label(d) -> None:
         on = bool(switch.info.get("checked")) if switch is not None else _blue_in(d, box)
     snap(d, "fb-ai-label", picture=True)
     log(f"FB: AI label {'on' if on else 'NOT on (could not switch it)'}")
+
+
+def fb_add_link(d, fail) -> None:
     """16 Dec (Lucky's screens): Reels > เพิ่มสินค้า > สร้างลิงก์ที่กำหนดเอง > URL (+ name) > บันทึก."""
     link = _FB_LINK
     if not link:
@@ -1569,8 +1572,20 @@ def cmd_yt_post(args: list[str]) -> None:
     for _ in range(random.randint(1, 2)):  # look at the feed a moment first
         d.swipe(w * 0.5, h * 0.7, w * 0.5, h * 0.35, duration=random.uniform(0.25, 0.5)); time.sleep(random.uniform(3, 6))
     # 17 Dec (seen): a "Premium free for 1 month" offer can cover the app; say not now
-    tap_any(d, ["ไว้คราวหน้า", "ไม่ใช่ตอนนี้", "ไม่เป็นไร", "No thanks", "Not now"], timeout=2, desc=False, _again=False)
-    if not tap_any(d, ["สร้าง", "Create"], timeout=10):
+    # 20 Dec (seen twice): the Premium offer can appear a few seconds later, and YouTube can ask which account to
+    # continue as ("ดำเนินการต่อในชื่อ ..."). Clear either one and look for Create again, three times.
+    created = False
+    for _ in range(3):
+        tap_any(d, ["ไว้คราวหน้า", "ไม่ใช่ตอนนี้", "ไม่เป็นไร", "No thanks", "Not now"], timeout=2, desc=False, _again=False)
+        cont = d(textStartsWith="ดำเนินการต่อในชื่อ")
+        if not cont.exists:
+            cont = d(textStartsWith="Continue as")
+        if cont.exists:
+            cont.click(); time.sleep(3)
+        if tap_any(d, ["สร้าง", "Create"], timeout=6):
+            created = True; break
+        time.sleep(2)
+    if not created:
         fail("create", "หาปุ่มสร้างไม่เจอ")
     human_pause("long")
     for _ in range(3):  # camera / microphone: only this time
