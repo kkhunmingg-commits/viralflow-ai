@@ -670,9 +670,13 @@ async function main() {
         phoneSettings = settings;
         if (!phoneSetupStarted) ensurePhoneRuntime().catch(error => { phoneSetupStarted = false; setPhoneStatus({ setup: "failed", note: message(error).slice(0, 180) }); stamp(`โหมดมือถือ: ติดตั้งไม่สำเร็จ ${message(error)} (ลองใหม่ใน 10 นาที)`); });
       }
-      try { await pass(settings, false); } catch (error) { stamp(`รอบนี้ผิดพลาด: ${message(error)}`); }
+      let summary = null;
+      try { summary = await pass(settings, false); } catch (error) { stamp(`รอบนี้ผิดพลาด: ${message(error)}`); }
       try { await cutPass(settings); } catch (error) { stamp(`ตัดต่อในคอม: ${message(error)}`); }
-      await new Promise(done => setTimeout(done, settings.watchSeconds * 1000));
+      // 20 Dec (Vercel Hobby free quota): nothing queued (or no Flow account) and nothing made → look again in 5 min, so a
+      // newly ordered clip still starts within 5 min. Work in hand, or a cut waiting, keeps the 3-minute pace.
+      const idle = summary && (summary.queueEmpty || summary.stoppedBy === "NO_FLOW_ACCOUNTS") && !summary.made && !summary.failed && !cutWaiting;
+      await new Promise(done => setTimeout(done, (idle ? Math.max(300, settings.watchSeconds) : settings.watchSeconds) * 1000));
     }
   } finally { lookupsRunning = false; await release(); }
 }

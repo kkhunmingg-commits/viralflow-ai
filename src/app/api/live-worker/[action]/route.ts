@@ -13,6 +13,16 @@ const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosnif
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers });
 
 /**
+ * 20 Dec (Lucky: Praew bridge off for now, it will be rebuilt; Vercel Hobby free quota): the bridge's poll, report and
+ * snapshot calls answer at once, before any sign-in check or database read, so a bridge still running on any computer
+ * costs next to nothing. Set PRAEW_BRIDGE_ENABLED=1 on Vercel to turn it back on. The OBS overlay link and the presenter
+ * studio (presenters, presenter-upload) keep working.
+ */
+const BRIDGE_ACTIONS = new Set(["poll", "report", "snapshot"]);
+const bridgePaused = (action: string) => process.env.PRAEW_BRIDGE_ENABLED !== "1" && BRIDGE_ACTIONS.has(action);
+const pausedReply = () => Response.json({ error: "bridge_paused" }, { status: 503, headers: { ...headers, "Retry-After": "3600" } });
+
+/**
  * The live bridge on the owner's PC (same computer token as the Flow worker).
  * GET poll?after=N → settings + commands with id > N + the products Praew presents (empty while "พูดถึงสินค้า" is off).
  * GET overlay → the OBS Browser Source link of the live overlay.
@@ -22,9 +32,10 @@ const reply = (body: unknown, status = 200) => Response.json(body, { status, hea
  * POST presenters → build progress; POST presenter-upload {id, file} → a signed upload address for face/voice files.
  */
 export async function GET(request: Request, context: { params: Promise<{ action: string }> }) {
+  const action = (await context.params).action;
+  if (bridgePaused(action)) return pausedReply();
   const auth = await authorizeFlowWorker(request);
   if (!auth.ok) return reply({ error: "unauthorized" }, auth.status);
-  const action = (await context.params).action;
   // The OBS setup script on the PC asks for the overlay's Browser Source link (it holds the overlay secret).
   if (action === "overlay") {
     const overlay = await ownOverlay(createAdminClient(), auth.owner);
@@ -41,9 +52,10 @@ export async function GET(request: Request, context: { params: Promise<{ action:
 }
 
 export async function POST(request: Request, context: { params: Promise<{ action: string }> }) {
+  const { action } = await context.params;
+  if (bridgePaused(action)) return pausedReply();
   const auth = await authorizeFlowWorker(request);
   if (!auth.ok) return reply({ error: "unauthorized" }, auth.status);
-  const { action } = await context.params;
   let body: unknown = {};
   try { body = await request.json(); } catch { return reply({ error: "invalid_json" }, 400); }
   const admin = createAdminClient();

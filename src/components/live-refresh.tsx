@@ -7,9 +7,9 @@ import { useRouter } from "next/navigation";
 const FAST_MS = 60000, SLOW_MS = 60000;
 
 /**
- * Keeps every signed-in page current without a manual reload: polls a tiny fingerprint of the owner's data while the
- * tab is visible and re-renders the server parts the moment it changes (a clip finished, was posted or deleted, a
- * Google account signed in). Also re-renders when the tab or app comes back to the foreground or the network returns.
+ * Keeps signed-in pages current without a manual reload where it is cheap: checks a tiny fingerprint of the owner's data
+ * when the page opens and whenever the tab or window comes back to the front (or the network returns), and re-renders
+ * the server parts only if it changed. Since 20 Dec there is no timed check (Vercel Hobby free quota).
  */
 export function LiveRefresh() {
   const router = useRouter();
@@ -22,7 +22,9 @@ export function LiveRefresh() {
       if (cancelled) return;
       // 20 Dec (Vercel Hobby free quota): only while someone is looking at this window. A tab left open in a window behind
       // others counts as "visible" and kept re-rendering heavy pages all day.
-      if (document.visibilityState !== "visible" || !document.hasFocus() || inFlight) return schedule(FAST_MS);
+      // 20 Dec, later (Lucky: no self-updating pages until the PC programs stop going through Vercel): no timer at all.
+      // A page checks once when it opens and again whenever its tab or window comes back to the front.
+      if (document.visibilityState !== "visible" || !document.hasFocus() || inFlight) return;
       inFlight = true;
       try {
         const response = await fetch("/api/live/version", { cache: "no-store" });
@@ -33,8 +35,8 @@ export function LiveRefresh() {
         if (next) version.current = next;
       } catch { failures++; }
       finally { inFlight = false; }
-      // Back off while the server is unreachable; resume the fast pace once it answers again.
-      schedule(failures ? Math.min(SLOW_MS * failures, 60000) : FAST_MS);
+      // Only a failed check is tried again (once a minute while the window stays in front).
+      if (failures) schedule(Math.max(FAST_MS, SLOW_MS));
     }
     const resume = (event?: Event) => {
       if (document.visibilityState !== "visible") return;
