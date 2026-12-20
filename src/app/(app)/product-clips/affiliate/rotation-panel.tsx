@@ -4,6 +4,8 @@ import { ROTATION_MAX_GAP_HOURS, ROTATION_MAX_ROUNDS, ROTATION_MIN_GAP_HOURS, pl
 import { bangkokTime } from "../clip-cards";
 import { startRotationAction, stopRotationAction } from "./actions";
 import type { PhoneTargetOption } from "./clip-card";
+import { PresenterPick } from "./presenter-pick";
+import { PRESENTER_LABELS } from "@/features/product-links/presenters";
 
 const CLIP_STATE: Record<string, string> = { PRODUCING: "กำลังทำคลิป", ASSEMBLING: "กำลังตัดต่อ", REVIEW: "เสร็จ · กำลังส่งโพสต์", APPROVED: "รอโพสต์",
   PUBLISHING: "กำลังโพสต์", PUBLISHED: "โพสต์แล้ว", FAILED: "ทำคลิปไม่สำเร็จ", REJECTED: "ลบแล้ว" };
@@ -12,8 +14,8 @@ const CLIP_STATE: Record<string, string> = { PRODUCING: "กำลังทำ�
  * 20 Dec (Lucky): "โพสต์ออโต้วนหลายบัญชี". Tick the TikTok accounts (they post in this order), how many rounds and how
  * many hours apart. Each round: one clip per account, each of a different product, posted with no review.
  */
-export function RotationPanel({ accounts, lengths, viaPhone, phoneSocials, view }: {
-  accounts: Array<{ id: string; label: string }>; lengths: Array<{ value: number; label: string }>; viaPhone: boolean;
+export function RotationPanel({ accounts, lengths, viaPhone, phoneSocials, view, presenters }: {
+  accounts: Array<{ id: string; label: string }>; presenters: Record<string, number>; lengths: Array<{ value: number; label: string }>; viaPhone: boolean;
   phoneSocials?: PhoneTargetOption[]; view: { plan: RotationPlan; clips: RotationClip[] } | null;
 }) {
   const running = view && planRunning(view.plan) ? view.plan : null;
@@ -24,12 +26,13 @@ export function RotationPanel({ accounts, lengths, viaPhone, phoneSocials, view 
       {running ? <>
         <p className="aff-muted">กำลังทำงาน · {running.accounts.length} บัญชี × {running.rounds} รอบ ทุก {running.gapHours} ชั่วโมง ·
           เริ่มแล้ว {running.roundsStarted}/{running.rounds} รอบ{running.roundsStarted < running.rounds ? ` · รอบถัดไป ${bangkokTime(running.nextRoundAt)} น.` : " · กำลังโพสต์คลิปสุดท้าย"}</p>
-        <p className="aff-muted">ลำดับ: {running.accounts.map((id, i) => `${i + 1}. ${name(id)}`).join(" → ")} · {viaPhone ? "โพสต์ผ่านมือถือ (เสียบมือถือและเปิดคอมไว้)" : "โพสต์ผ่าน Chrome (เปิดคอมและ Chrome ไว้)"}</p>
+        <p className="aff-muted">ลำดับ: {running.accounts.map((id, i) => `${i + 1}. ${name(id)} (${id in presenters ? PRESENTER_LABELS[presenters[id]] ?? "สุ่ม" : "สุ่ม"})`).join(" → ")} · {viaPhone ? "โพสต์ผ่านมือถือ (เสียบมือถือและเปิดคอมไว้)" : "โพสต์ผ่าน Chrome (เปิดคอมและ Chrome ไว้)"}</p>
         {running.note && <p className="aff-warn">{running.note}</p>}
         <form action={stopRotationAction}><button className="aff-btn ghost danger" type="submit">■ หยุดโพสต์ออโต้</button></form>
       </> : accounts.length ? <form action={startRotationAction} className="aff-settings">
-        <fieldset className="aff-targets"><legend>บัญชีที่ใช้ (ติ๊กกี่บัญชีก็ได้ โพสต์ไล่ตามลำดับนี้)</legend>
-          {accounts.map((a, i) => <label key={a.id} className="aff-toggle"><input type="checkbox" name="account" value={a.id} defaultChecked /><span>{i + 1}. {a.label}</span></label>)}</fieldset>
+        <fieldset className="aff-targets"><legend>บัญชีที่ใช้ (ติ๊กกี่บัญชีก็ได้ โพสต์ไล่ตามลำดับนี้) และตัวละครของแต่ละบัญชี (เลือกแล้วจำทันที)</legend>
+          {accounts.map((a, i) => <div key={a.id} className="aff-rot-account"><label className="aff-toggle"><input type="checkbox" name="account" value={a.id} defaultChecked /><span>{i + 1}. {a.label}</span></label>
+            <PresenterPick accountId={a.id} saved={a.id in presenters ? presenters[a.id] : null} /></div>)}</fieldset>
         <label className="aff-select"><span className="aff-label">จำนวนรอบ (= คลิปต่อบัญชี)</span>
           <input name="rounds" type="number" inputMode="numeric" min={1} max={ROTATION_MAX_ROUNDS} step={1} defaultValue={10} required aria-label="จำนวนรอบ" /></label>
         <label className="aff-select"><span className="aff-label">เว้นแต่ละรอบ (ชั่วโมง)</span>

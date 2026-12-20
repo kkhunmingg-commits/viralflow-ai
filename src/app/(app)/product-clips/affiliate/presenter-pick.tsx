@@ -1,0 +1,25 @@
+"use client";
+import { useState, useTransition } from "react";
+import { PRESENTER_LABELS } from "@/features/product-links/presenters";
+import { savePresenterAction } from "./actions";
+
+/**
+ * 20 Dec (Lucky: "เอาแบบเซ็ตแยกตั้งแต่แรก แล้วจำไปทุกครั้งเลย"): each account's presenter, beside it on the auto-post card.
+ * Saved the moment it is picked (no clip is made) and used for every later clip of that account.
+ */
+export function PresenterPick({ accountId, saved }: { accountId: string; saved: number | null }) {
+  const [value, setValue] = useState(saved === null ? "RANDOM" : String(saved));
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, start] = useTransition();
+  return <span className="aff-presenter-pick">
+    <select aria-label="ตัวละครของบัญชีนี้" value={value} disabled={busy} onChange={e => {
+      const next = e.target.value;
+      setValue(next); setNote(null);
+      start(async () => { const r = await savePresenterAction(accountId, next); setNote(r.ok ? "✓ จำแล้ว" : "บันทึกไม่สำเร็จ"); });
+    }}>
+      <option value="RANDOM">สุ่มคนใหม่ทุกสินค้า</option>
+      {PRESENTER_LABELS.map((label, i) => <option key={label} value={i}>คนเดิมทุกคลิป: {label}</option>)}
+    </select>
+    {note && <small className="aff-muted">{note}</small>}
+  </span>;
+}

@@ -290,3 +290,6 @@
 /* 20 Dec: the multi-account auto-post card sits above the one-off Start card. */
 .aff .aff-rotation { margin-bottom: 16px; }
 .aff .aff-rotation .aff-start-main { width: 100%; }
+.aff .aff-rot-account { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 4px 0; }
+.aff .aff-presenter-pick { display: inline-flex; align-items: center; gap: 6px; }
+.aff .aff-presenter-pick select { max-width: 260px; }

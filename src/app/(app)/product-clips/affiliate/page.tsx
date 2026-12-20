@@ -188,7 +188,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
       {/* ── 3 · Make ── */}
       <div className="aff-panel" data-panel="make" id="aff-make">
         <PanelHead n={3} title="สร้างคลิปพักไว้" note="เลือกบัญชี ความยาว และจำนวน แล้วกด ▶ เริ่ม คลิปที่เสร็จจะไปรอในขั้นที่ 4 ยังไม่มีอะไรโพสต์" />
-        <RotationPanel accounts={accounts.map(a => ({ id: a.id, label: a.username ? `@${a.username}` : a.display_name }))} viaPhone={viaPhone} view={rotation}
+        <RotationPanel accounts={accounts.map(a => ({ id: a.id, label: a.username ? `@${a.username}` : a.display_name }))} viaPhone={viaPhone} view={rotation} presenters={presenters}
           lengths={lengths.map(l => ({ value: l, label: `${l} วิ · ${scenesFor(l, shotSeconds)} ซีน` }))}
           phoneSocials={viaPhone ? phoneTargets(plugged).filter(t => t.platform !== "tiktok").map(t => ({ value: t.value, label: `${phonePlatformLabels[t.platform]} · ${t.account}` })) : undefined} />
         <section className="aff-start-card" aria-label="ตั้งค่าคลิปและเริ่ม">

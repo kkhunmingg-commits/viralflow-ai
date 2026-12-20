@@ -150,3 +150,17 @@ export async function stopRotationAction() {
   await stopRotation(createAdminClient(), owner);
   done("หยุดโพสต์ออโต้แล้ว คลิปที่ทำค้างอยู่จะไปรอตรวจในขั้นที่ 4 ตามปกติ");
 }
+
+/** 20 Dec: one account's presenter, saved straight away from the auto-post card (no clip is made). */
+export async function savePresenterAction(accountId: string, value: string): Promise<{ ok: boolean }> {
+  const parsed = z.object({ accountId: z.uuid(), value: z.union([z.literal("RANDOM"), z.coerce.number().int().min(0).max(PRESENTERS.length - 1)]) }).safeParse({ accountId, value });
+  if (!parsed.success) return { ok: false };
+  const client = await createClient(), { data } = await client.auth.getUser();
+  if (!data.user) return { ok: false };
+  await enforceOwnerMutationRateLimit("affiliate-presenter", data.user.id);
+  const admin = createAdminClient();
+  const mine = (await admin.from("tiktok_accounts").select("id").eq("owner_id", data.user.id).eq("id", parsed.data.accountId).maybeSingle()).data;
+  if (!mine) return { ok: false };
+  try { await setAccountPresenter(admin, data.user.id, parsed.data.accountId, parsed.data.value === "RANDOM" ? null : parsed.data.value); return { ok: true }; }
+  catch { return { ok: false }; }
+}
