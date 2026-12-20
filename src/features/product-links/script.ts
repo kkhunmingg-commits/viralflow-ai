@@ -68,6 +68,8 @@ export interface ProductClipScript {
   schedule?: PostSchedule;
   /** 20 Dec (Lucky): made by the multi-account auto-post (features/affiliate/rotation.ts): posted with no review, in order. */
   rotation?: { plan: string; round: number; slot: number; handedAt?: string; error?: string };
+  /** 20 Dec (Lucky: Vercel's free CPU): the owner's computer cuts the clip; Vercel only when the computer did not. */
+  pc?: { readyAt: string; claimedAt?: string; failed?: string };
 }
 export interface PostSchedule { at: string; device: "PC" | "PHONE"; socials: string[]; phoneTargets: string[] }
 export interface ScriptInput {

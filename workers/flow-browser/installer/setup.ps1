@@ -110,7 +110,7 @@ try {
   Say '2/3 ติดตั้งตัวสร้างคลิป ...'
   foreach ($name in $files.Keys) { [IO.File]::WriteAllBytes((Join-Path $app $name), [Convert]::FromBase64String($files[$name])) }
   [IO.File]::WriteAllText((Join-Path $app 'package.json'),
-    '{"name":"viralflow-clip-maker","private":true,"type":"module","dependencies":{"playwright":"1.55.0","ffprobe-static":"3.1.0"}}', $utf8)
+    '{"name":"viralflow-clip-maker","private":true,"type":"module","dependencies":{"playwright":"1.55.0","ffprobe-static":"3.1.0","ffmpeg-static":"5.2.0"}}', $utf8)
   # The worker keeps finished clips in D:\ViralFlowAI\clip-library by default; a computer with no D: keeps them in the install folder.
   $libraryLine = @(); if (-not (Test-Path -LiteralPath 'D:\')) { $libraryLine = @("FLOW_LIBRARY_DIR=$(Join-Path $dir 'clip-library')") }
   [IO.File]::WriteAllText((Join-Path $app 'farm.env'), ((@(

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { after } from "next/server";
 import { tickDue, TICK_MS } from "@/lib/tick-throttle";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -13,6 +14,9 @@ const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosnif
 const KNOWN = new Set(["FLOW_ACCOUNT_UNAVAILABLE", "PRODUCT_IMAGE_UNAVAILABLE", "CLIP_NOT_GENERATING", "UPLOADED_VIDEO_MISSING", "INVALID_MP4",
   "CHECKSUM_MISMATCH", "NOT_PORTRAIT_9_16", "DUPLICATE_VIDEO", "CLIP_NOT_RECOVERABLE", "PRODUCT_CLIP_NOT_FOUND",
   "PHONE_JOB_NOT_FOUND", "CLIP_NOT_IN_LIBRARY", "VIDEO_UNAVAILABLE"]);
+const cutDoneSchema = z.object({ jobId: z.uuid(), clipId: z.uuid(), ok: z.boolean(), error: z.string().max(300).optional(), sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  bytes: z.number().int().positive().max(500_000_000).optional(), durationSeconds: z.number().positive().max(600).optional(), width: z.number().int().positive().max(4096).optional(),
+  height: z.number().int().positive().max(4096).optional(), localPath: z.string().max(500).optional() });
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers });
 
 /** Endpoints for each owner's local Flow worker (workers/flow-browser/farm.mjs). The token decides whose queue it serves. */
@@ -66,7 +70,9 @@ export async function GET(request: Request, context: { params: Promise<{ action:
   const [accounts, phone] = await Promise.all([workerAccounts(admin, auth.owner),
     import("@/features/phone-usb/service").then(m => m.workerPhoneState(admin, auth.owner)).catch(() => null)]);
   const flow = googleMakesClips((await clipEngine(admin, auth.owner)).engine) ? accounts : [];
-  return reply(phone ? { accounts: flow, phone } : { accounts: flow });
+  // 20 Dec (Lucky: Vercel's free CPU): a product clip waiting for this computer to cut it (one tiny count).
+  const cut = await import("@/features/product-links/service").then(m => m.pcCutWaiting(admin, auth.owner)).catch(() => false);
+  return reply({ accounts: flow, ...(phone ? { phone } : {}), ...(cut ? { cut: true } : {}) });
 }
 
 export async function POST(request: Request, context: { params: Promise<{ action: string }> }) {
@@ -86,6 +92,15 @@ export async function POST(request: Request, context: { params: Promise<{ action
           return reply({ error: "WORKER_OUTDATED" }, 409);
         }
         return reply({ clip: await claimClip(admin, owner, claimSchema.parse(body).flowAccountId) });
+      case "cut-claim": {
+        const { claimPcCut } = await import("@/features/product-links/service");
+        return reply({ cut: await claimPcCut(admin, owner) });
+      }
+      case "cut-done": {
+        const input = cutDoneSchema.parse(body);
+        const { finishPcCut } = await import("@/features/product-links/service");
+        return reply(await finishPcCut(admin, owner, input));
+      }
       case "upload-url": return reply(await clipUploadUrl(admin, owner, clipRefSchema.parse(body).clipId));
       case "complete": {
         const done = await completeClip(admin, owner, completeSchema.parse(body));

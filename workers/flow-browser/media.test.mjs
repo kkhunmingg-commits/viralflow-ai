@@ -44,3 +44,15 @@ test('holds a landscape result for correction instead of importing it as portrai
 test('rejects an audio-only MP4', async () => {
   await assert.rejects(inspectVideo(join(dir, 'audio-only.mp4')), /MP4_VIDEO_STREAM_REQUIRED/);
 });
+
+test('20 Dec: the computer cuts a product clip like the site (trim, 7 s cut, 0.25 s dissolve)', async () => {
+  const { cutArgs } = await import('./media.mjs');
+  const shots = [0, 1, 2].map(i => ({ path: `s${i}.mp4`, durationSeconds: 8, trimStartSeconds: 0.75, ...(i < 2 ? { maxSeconds: 7 } : {}), hasAudio: i !== 1 }));
+  const { args, total } = cutArgs(shots, 0.25, 'out.mp4');
+  // 6.25 - 0.25 + 6.25 - 0.25 + 7.25
+  assert.equal(total, 19.25);
+  const filter = args[args.indexOf('-filter_complex') + 1];
+  assert.match(filter, /xfade=transition=fade:duration=0\.250/);
+  assert.match(filter, /aevalsrc=0/); // the take without sound gets silence
+  assert.equal(args.at(-1), 'out.mp4');
+});

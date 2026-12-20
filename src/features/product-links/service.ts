@@ -350,7 +350,8 @@ export async function tickProductClips(admin: SupabaseClient, owner: string, now
   const jobs = (result.data ?? []) as ProductClipJob[];
   for (const job of jobs) {
     try {
-      if (job.status === "ASSEMBLING" && now.getTime() - Date.parse(job.updated_at) < ASSEMBLY_STALE_MS) continue;
+      // A cut the computer took gets twice as long before the server cuts it itself.
+      if (job.status === "ASSEMBLING" && now.getTime() - Date.parse(job.updated_at) < ASSEMBLY_STALE_MS * (job.script?.pc?.claimedAt ? 2 : 1)) continue;
       // Still waiting for the owner's computer to read the product page; after a day without it, give up.
       if (job.script?.lookup) {
         if (now.getTime() - Date.parse(job.script.lookup.requestedAt) > 24 * 3600_000 && job.script.lookup.state !== "CLAIMED")
@@ -391,10 +392,86 @@ async function produceStep(admin: SupabaseClient, owner: string, job: ProductCli
   }
   if (changed) return save(admin, owner, job.id, { shot_clip_ids: ids, shot_attempts: attempts, error: null, updated_at: now.toISOString() });
   if (!ids.every(id => byId.get(id)?.status === "READY")) return;
+  // 20 Dec (Lucky: Vercel's free CPU was at 3 h of 4 h): the owner's computer cuts the clip (it still has Flow's takes,
+  // so nothing is downloaded either). Vercel cuts it only when the computer has not taken it within PC_CUT_WAIT_MS, or failed.
+  const pc = job.script.pc;
+  if (PC_CUT && !pc?.failed && !pc?.claimedAt) {
+    if (!pc?.readyAt) return save(admin, owner, job.id, { script: { ...job.script, pc: { readyAt: now.toISOString() } }, updated_at: new Date(now.getTime() - LOCK_MS).toISOString() });
+    if (now.getTime() - Date.parse(pc.readyAt) < PC_CUT_WAIT_MS) return;
+  }
   await assemble(admin, owner, job, ids.map(id => byId.get(id)!), now);
 }
 
-const SHOT_TRIM_START = 0.75, SHOT_CUT_AT = 7, SHOT_DISSOLVE = 0.25;
+export const PC_CUT = true;
+const PC_CUT_WAIT_MS = 20 * 60_000;
+/** The cut on the computer settings, shared with the worker (workers/flow-browser/farm.mjs cutClip). */
+export const PC_CUT_SETTINGS = { trimStart: 0.75, cutAt: 7, dissolve: 0.25 };
+
+/** Is a product clip waiting for the computer to cut it? (one tiny count, on the worker's regular check) */
+export async function pcCutWaiting(admin: SupabaseClient, owner: string) {
+  const result = await admin.from("product_link_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("status", "PRODUCING")
+    .not("script->pc->>readyAt", "is", null).is("script->pc->>claimedAt", null).is("script->pc->>failed", null);
+  return (result.count ?? 0) > 0;
+}
+
+/** The computer takes one clip to cut: its takes (the computer keeps Flow's own copies; links for the others) and where the cut goes. */
+export async function claimPcCut(admin: SupabaseClient, owner: string, now = new Date()) {
+  const rows = check(await admin.from("product_link_clips").select(COLUMNS).eq("owner_id", owner).eq("status", "PRODUCING")
+    .not("script->pc->>readyAt", "is", null).is("script->pc->>claimedAt", null).is("script->pc->>failed", null).order("created_at", { ascending: true }).limit(1), "product_clips_unavailable") as ProductClipJob[];
+  const job = rows[0];
+  if (!job?.script.pc) return null;
+  const claimed = check(await admin.from("product_link_clips").update({ status: "ASSEMBLING", assemble_attempts: job.assemble_attempts + 1, updated_at: now.toISOString(),
+    script: { ...job.script, pc: { ...job.script.pc, claimedAt: now.toISOString() } } }).eq("owner_id", owner).eq("id", job.id).eq("status", "PRODUCING")
+    .eq("updated_at", job.updated_at).select("id"), "product_clips_unavailable") as unknown[] | null;
+  if (!claimed?.length) return null;
+  const shots = check(await admin.from("flow_clips").select("id,storage_path,duration_seconds").eq("owner_id", owner).in("id", job.shot_clip_ids), "flow_clips_unavailable") as
+    Array<{ id: string; storage_path: string | null; duration_seconds: number | null }>;
+  const byId = new Map(shots.map(s => [s.id, s]));
+  const clipId = crypto.randomUUID(), path = clipStoragePath(owner, clipId);
+  const upload = await admin.storage.from(BUCKET).createSignedUploadUrl(path, { upsert: true });
+  if (upload.error || !upload.data) throw new Error("UPLOAD_URL_UNAVAILABLE");
+  const { localClipFile } = await import("@/features/affiliate/library");
+  const name = `${job.script.shortName} · ${job.length_seconds} วิ`.slice(0, 200);
+  const out = [];
+  for (const [i, id] of job.shot_clip_ids.entries()) {
+    const shot = byId.get(id);
+    if (!shot?.storage_path) throw new Error("SHOT_VIDEO_MISSING");
+    // The link is used only when the computer no longer has its own copy of the take (Meta AI takes, a reinstall).
+    const signed = await admin.storage.from(BUCKET).createSignedUrl(shot.storage_path, 3600);
+    out.push({ clipId: id, url: signed.data?.signedUrl ?? null, durationSeconds: Number(shot.duration_seconds ?? 8), trimStartSeconds: PC_CUT_SETTINGS.trimStart,
+      ...(i < job.shot_clip_ids.length - 1 && !/-v[12]$/.test(job.script.version) ? { maxSeconds: (job.script.shotSeconds ?? 8) - (8 - PC_CUT_SETTINGS.cutAt) } : {}) });
+  }
+  return { jobId: job.id, clipId, uploadUrl: upload.data.signedUrl, transitionSeconds: PC_CUT_SETTINGS.dissolve, shots: out, caption: job.script.caption,
+    ...localClipFile(clipId, name, now.toISOString()) };
+}
+
+/** The computer's cut is uploaded: it becomes the clip's final cut (waits for review, as the server's own cut does). */
+export async function finishPcCut(admin: SupabaseClient, owner: string, input: { jobId: string; clipId: string; ok: boolean; error?: string; sha256?: string;
+  bytes?: number; durationSeconds?: number; width?: number; height?: number; localPath?: string }, now = new Date()) {
+  const job = await loadJob(admin, owner, input.jobId);
+  if (job.status !== "ASSEMBLING" || !job.script.pc?.claimedAt || job.final_clip_id) return { ok: false };
+  if (!input.ok) {
+    // The server cuts it on the next tick instead.
+    await save(admin, owner, job.id, { status: "PRODUCING", script: { ...job.script, pc: { ...job.script.pc, failed: (input.error ?? "FAILED").slice(0, 160) } },
+      updated_at: new Date(now.getTime() - LOCK_MS).toISOString() });
+    return { ok: true };
+  }
+  const path = clipStoragePath(owner, input.clipId);
+  const folder = path.slice(0, path.lastIndexOf("/")), file = path.slice(path.lastIndexOf("/") + 1);
+  const listed = await admin.storage.from(BUCKET).list(folder, { search: file, limit: 1 });
+  if (listed.error || !listed.data?.some(f => f.name === file)) throw new Error("UPLOADED_VIDEO_MISSING");
+  check(await admin.from("flow_clips").insert({
+    id: input.clipId, owner_id: owner, tiktok_account_id: job.tiktok_account_id, batch_id: job.id, kind: "PRODUCT_CLIP",
+    title: `${job.script.shortName} · ${job.length_seconds} วิ`.slice(0, 200), prompt: `Product clip cut on the owner's computer from ${job.shot_clip_ids.length} takes (${job.platform})`,
+    caption: job.script.caption.slice(0, 2200), hashtags: job.script.hashtags, status: "READY", storage_path: path, video_sha256: input.sha256 ?? null,
+    video_bytes: input.bytes ?? null, duration_seconds: input.durationSeconds ?? null, width: input.width ?? 720, height: input.height ?? 1280, ready_at: now.toISOString(),
+    ...(input.localPath ? { local_path: input.localPath.slice(0, 500), local_saved_at: now.toISOString() } : {}),
+  }), "product_clip_not_saved");
+  await save(admin, owner, job.id, { status: "REVIEW", final_clip_id: input.clipId, ready_at: now.toISOString(), error: null, updated_at: now.toISOString() });
+  return { ok: true };
+}
+
+const SHOT_TRIM_START = PC_CUT_SETTINGS.trimStart, SHOT_CUT_AT = PC_CUT_SETTINGS.cutAt, SHOT_DISSOLVE = PC_CUT_SETTINGS.dissolve;
 async function assemble(admin: SupabaseClient, owner: string, job: ProductClipJob, shots: Array<{ id: string; storage_path: string | null; duration_seconds: number | null }>, now: Date) {
   const claimed = check(await admin.from("product_link_clips").update({ status: "ASSEMBLING", assemble_attempts: job.assemble_attempts + 1, updated_at: now.toISOString() })
     .eq("owner_id", owner).eq("id", job.id).in("status", ["PRODUCING", "ASSEMBLING"]).select("id"), "product_clips_unavailable") as unknown[] | null;

@@ -25,6 +25,8 @@ export const savedLocallySchema = z.object({
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
 });
 
+/** 20 Dec: the name a clip gets in the computer's clip library (also used when the computer cut the clip itself). */
+export const localClipFile = (id: string, title: string, at: string) => { const day = bangkokDay(at); return { fileName: `${day} ${safeName(title)} ${id.slice(0, 8)}.mp4`, folder: day.slice(0, 7) }; };
 const safeName = (text: string) => text.normalize("NFC").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60) || "clip";
 const bangkokDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
 

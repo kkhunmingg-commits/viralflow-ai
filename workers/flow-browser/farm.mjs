@@ -19,13 +19,13 @@ import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { message, runFarmPass, runLoginPass } from "./farm-core.mjs";
 import { openFlowAccount, openInOwnChrome, openPlainChrome, openShopLogin, readShopPage, signInFlowAccount } from "./farm-driver.mjs";
-import { inspectVideo, probeBinary } from "./media.mjs";
+import { cutProductClip, ffmpegBinary, inspectVideo, probeBinary } from "./media.mjs";
 import { createHash } from "node:crypto";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 await loadEnvFile(join(here, "farm.env"));
 const root = resolve(process.env.FLOW_WORKSPACE || join(here, "workspace"));
-const dirs = { profiles: join(root, "profiles"), ready: join(root, "ready"), journal: join(root, "farm-journal"), scratch: join(root, "tmp"), downloads: join(root, "downloads"), debug: join(root, "debug") };
+const dirs = { shots: join(root, "shot-cache"), profiles: join(root, "profiles"), ready: join(root, "ready"), journal: join(root, "farm-journal"), scratch: join(root, "tmp"), downloads: join(root, "downloads"), debug: join(root, "debug") };
 const [command = "--once", argument] = process.argv.slice(2);
 
 async function loadEnvFile(path) {
@@ -76,6 +76,8 @@ export function portalApi({ portal, token }, fetchImpl = fetch) {
       const data = await call("accounts");
       // 14 Dec phone mode: the same one-minute check carries this owner's phone jobs; nothing extra is asked for.
       if (data.phone) handPhoneState({ portal, token }, data.phone);
+      // 20 Dec: and whether a product clip waits for this computer to cut it.
+      cutWaiting = data.cut === true;
       return data.accounts;
     },
     claim: async accountId => (await call("claim", { flowAccountId: accountId })).clip,
@@ -88,6 +90,8 @@ export function portalApi({ portal, token }, fetchImpl = fetch) {
     productLookups: async () => (await call("product-lookups").catch(() => ({ lookups: [] }))).lookups ?? [],
     productLookup: result => call("product-lookup", result),
     /** 9 Dec: finished product clips for the clip library on this computer; an older server answers 404: nothing to save. */
+    cutClaim: async () => (await call("cut-claim", {})).cut ?? null,
+    cutDone: body => call("cut-done", body),
     library: async () => (await call("library").catch(() => ({ clips: [] }))).clips ?? [],
     /** 14 Dec: the same call, with the clips this computer should delete from its drive (posted / deleted on the web). */
     libraryAll: async () => { const data = await call("library").catch(() => ({ clips: [], remove: [] })); return { clips: data.clips ?? [], remove: data.remove ?? [] }; },
@@ -104,8 +108,12 @@ export function portalApi({ portal, token }, fetchImpl = fetch) {
       if (!put.ok) throw new Error(`STORAGE_UPLOAD_${put.status}`);
       await call("complete", { clipId: clip.id, sha256: result.sha256, width: result.media.width, height: result.media.height,
         durationSeconds: result.media.durationSeconds });
-      // The library holds the copy now; keep the computer's disk clean.
-      await rm(result.path, { force: true });
+      // The library holds the copy now; keep the computer's disk clean. 20 Dec: a product clip's take stays here until the
+      // clip is cut on this computer (cutPass), so it is never downloaded back.
+      if (clip.kind === "PRODUCT_SHOT" && /^[0-9a-f-]{36}$/i.test(clip.id ?? "")) {
+        await mkdir(dirs.shots, { recursive: true });
+        await rename(result.path, join(dirs.shots, `${clip.id}.mp4`)).catch(() => rm(result.path, { force: true }));
+      } else await rm(result.path, { force: true });
     },
   };
 }
@@ -148,7 +156,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
 export const PHONE_AGENT_REV = 64; // 15 Dec: phone_agent.py ships with the worker (YouTube Shorts added)
-export const EXTENSION_REV = 28; // 19 Dec: extension 1.11.29 (finished ViralFlow/Shopee Affiliate tabs close by themselves)
+export const EXTENSION_REV = 29; // 20 Dec: extension 1.11.30 (multi-account TikTok: post only as the clip's account; clips read from D: first)
 export function workerVersion(files) {
   const hash = createHash("sha256");
   for (const name of VERSION_FILES) hash.update(name).update("\0").update(files[name] ?? "").update("\0");
@@ -320,6 +328,66 @@ async function startLocalClipServer() {
   await new Promise(done => { server.once("error", error => { stamp(`เปิดคลังคลิปในคอม (พอร์ต ${LOCAL_CLIP_PORT}) ไม่ได้: ${message(error)}`); done(); });
     server.listen(LOCAL_CLIP_PORT, "127.0.0.1", () => { stamp(`คลังคลิปในคอมเปิดที่ http://127.0.0.1:${LOCAL_CLIP_PORT}`); done(); }); });
   server.unref();
+}
+
+/**
+ * 20 Dec (Lucky: "ย้ายการตัดต่อคลิปไปทำบนคอม"): Vercel's free CPU was at 3 h of 4 h, most of it cutting product clips.
+ * This computer cuts them now: the takes Flow made here are still in the shot cache (others are downloaded once), ffmpeg
+ * joins them like the site did, the cut goes straight into the clip library on D: and to the cloud (upload is free), and
+ * the site only records it. If anything fails the site is told and cuts the clip itself, so no clip is ever stuck.
+ */
+let cutWaiting = false;
+async function cutPass(settings) {
+  if (!cutWaiting) return 0;
+  const api = portalApi(settings);
+  let done = 0;
+  for (let i = 0; i < 3; i++) {
+    const task = await api.cutClaim();
+    if (!task) break;
+    const scratch = join(dirs.scratch, `cut-${task.jobId}`);
+    try {
+      const binary = await ffmpegBinary(here);
+      await mkdir(scratch, { recursive: true });
+      const shots = [];
+      for (const [n, shot] of task.shots.entries()) {
+        let path = join(dirs.shots, `${shot.clipId}.mp4`);
+        if (!(await access(path).then(() => true, () => false))) {
+          if (!shot.url) throw new Error("SHOT_LINK_MISSING");
+          const response = await fetch(shot.url);
+          if (!response.ok) throw new Error(`SHOT_HTTP_${response.status}`);
+          path = join(scratch, `shot-${n}.mp4`);
+          await writeFile(path, new Uint8Array(await response.arrayBuffer()));
+        }
+        const media = await inspectVideo(path);
+        shots.push({ ...shot, path, durationSeconds: shot.durationSeconds || media.durationSeconds, hasAudio: media.hasAudio });
+      }
+      const folder = join(libraryDir(), task.folder), out = join(folder, String(task.fileName).replace(/[\\/:*?"<>|]+/g, " ").slice(0, 120));
+      await mkdir(folder, { recursive: true });
+      stamp(`  ตัดต่อคลิปในคอม ${task.shots.length} ช็อต → ${out}`);
+      const total = await cutProductClip(binary, shots, task.transitionSeconds, out);
+      const bytes = await readFile(out), media = await inspectVideo(out);
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      const put = await fetch(task.uploadUrl, { method: "PUT", headers: { "content-type": "video/mp4", "x-upsert": "true" }, body: bytes });
+      if (!put.ok) throw new Error(`STORAGE_UPLOAD_${put.status}`);
+      if (task.caption) await writeFile(out.replace(/\.mp4$/i, ".txt"), String(task.caption), "utf8").catch(() => {});
+      await api.cutDone({ jobId: task.jobId, clipId: task.clipId, ok: true, sha256, bytes: bytes.length, durationSeconds: Math.round((media.durationSeconds || total) * 1000) / 1000,
+        width: media.width, height: media.height, localPath: out });
+      for (const shot of task.shots) await rm(join(dirs.shots, `${shot.clipId}.mp4`), { force: true }).catch(() => {});
+      localIndexAt = 0; done++;
+      stamp(`  ตัดต่อเสร็จ (${total.toFixed(1)} วิ) รอตรวจในเว็บ`);
+    } catch (error) {
+      stamp(`  ตัดต่อในคอมไม่สำเร็จ ให้เว็บตัดแทน: ${message(error)}`);
+      await api.cutDone({ jobId: task.jobId, clipId: task.clipId, ok: false, error: message(error).slice(0, 280) }).catch(() => {});
+    } finally { await rm(scratch, { recursive: true, force: true }).catch(() => {}); }
+  }
+  return done;
+}
+/** Takes nobody cut (a clip deleted, or cut by the site) leave the cache after 3 days. */
+async function cleanShotCache() {
+  for (const name of await readdir(dirs.shots).catch(() => [])) {
+    const path = join(dirs.shots, name), info = await stat(path).catch(() => null);
+    if (info && Date.now() - info.mtimeMs > 3 * 86_400_000) await rm(path, { force: true }).catch(() => {});
+  }
 }
 
 async function lookupLoop(settings) {
@@ -582,12 +650,14 @@ async function main() {
         checkedAt = Date.now();
         try { if (await selfUpdate(settings, version)) return; } catch (error) { stamp(`อัปเดตตัวเองไม่สำเร็จ: ${message(error)}`); }
         try { await libraryPass(settings); } catch (error) { stamp(`คลังคลิปในคอม: ${message(error)}`); }
+        await cleanShotCache();
         // Phones plugged in or out reach the web here (the agent sends only when the list changed).
         try { await phoneAgent(settings, "web-sync"); } catch (error) { stamp(`โหมดมือถือ: ${message(error)}`); }
         phoneSettings = settings;
         if (!phoneSetupStarted) ensurePhoneRuntime().catch(error => { phoneSetupStarted = false; setPhoneStatus({ setup: "failed", note: message(error).slice(0, 180) }); stamp(`โหมดมือถือ: ติดตั้งไม่สำเร็จ ${message(error)} (ลองใหม่ใน 10 นาที)`); });
       }
       try { await pass(settings, false); } catch (error) { stamp(`รอบนี้ผิดพลาด: ${message(error)}`); }
+      try { await cutPass(settings); } catch (error) { stamp(`ตัดต่อในคอม: ${message(error)}`); }
       await new Promise(done => setTimeout(done, settings.watchSeconds * 1000));
     }
   } finally { lookupsRunning = false; await release(); }
