@@ -17,10 +17,11 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     const download = new URL(request.url).searchParams.get("download") === "1";
     const admin = createAdminClient();
     let location: string;
-    try { location = await clipSignedUrl(admin, data.user.id, id, download, true); }
+    try { location = await clipSignedUrl(admin, data.user.id, id, download, !download); }
     catch (error) {
       if (!(error instanceof Error) || error.message !== "VIDEO_BUDGET_REACHED") throw error;
-      // 20 Dec: this cycle's Storage video budget is used up (Supabase free plan). A clip kept on the computer that made it
+      // 20 Dec: this cycle's Storage video budget is used up (Supabase free plan). Only watching in the page stops:
+      // downloading (customers' work) is counted but never refused. A clip kept on the computer that made it
       // still plays there; otherwise the page says when watching comes back.
       const local = await admin.from("flow_clips").select("local_path,local_removed_at").eq("owner_id", data.user.id).eq("id", id).maybeSingle();
       const row = local.data as { local_path?: string | null; local_removed_at?: string | null } | null;
