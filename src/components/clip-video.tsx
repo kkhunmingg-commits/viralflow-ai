@@ -5,12 +5,15 @@ import { localClipUrl, LOCAL_CLIP_PORT } from "@/features/affiliate/local-clip";
 const cloudUrl = (clipId: string) => `/api/library/${clipId}/video`;
 
 /** Asks the ViralFlow program on this computer whether it has the clip; gives up after `ms` (program off, Chrome asking). */
+// Once the program did not answer, the rest of this page visit goes straight to the cloud (no second wait).
+let localDown = false;
 async function localHas(clipId: string, ms = 1200) {
+  if (localDown) return false;
   const abort = new AbortController(), timer = setTimeout(() => abort.abort(), ms);
   try {
     const response = await fetch(localClipUrl(clipId), { method: "HEAD", signal: abort.signal, cache: "no-store" });
     return response.ok;
-  } catch { return false; }
+  } catch { localDown = true; return false; }
   finally { clearTimeout(timer); }
 }
 
