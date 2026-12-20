@@ -7,7 +7,7 @@ import { factsFromTitle } from "@/features/tiktok-shop/items";
 import { SOCIAL_PLATFORMS, type SocialPlatform } from "@/features/social-publish/config";
 import { affiliateRanking, needsClip, type RankedProduct } from "./auto";
 import { CLOUD_STOP_BYTES, storageUsedBytes } from "./library";
-import { clipsToPost, handle, nextRoundTime, planRunning, roundDue, socialsFor, type RotationClip, type RotationMark, type RotationPlan } from "./rotation-plan";
+import { clipsToPost, handle, nextRoundTime, planRunning, PULL_WAIT_MS, roundDue, roundStep, socialsFor, type RotationClip, type RotationMark, type RotationPlan } from "./rotation-plan";
 
 /** See rotation-plan.ts. The plan is one small private file per owner (no new table); its clips carry script.rotation. */
 const planPath = (owner: string) => {
@@ -58,7 +58,12 @@ async function markClip(admin: SupabaseClient, owner: string, id: string, patch:
 export async function tickRotation(admin: SupabaseClient, owner: string, now = new Date()) {
   const plan = await readRotation(admin, owner).catch(() => null);
   if (!planRunning(plan)) return;
-  if (roundDue(plan, now)) await startRound(admin, owner, plan, now);
+  // 20 Dec 20:48 (Lucky): the showcase is read again before each round (no hourly read), so the round picks from fresh products.
+  if (roundDue(plan, new Date(now.getTime() + 10 * 60_000))) {
+    const step = roundStep(plan, now, await lastShowcaseRead(admin, owner));
+    if (step === "ASK_PULL") await savePlan(admin, owner, { ...plan, pullRound: plan.roundsStarted, pullAskedAt: now.toISOString(), pullSentAt: undefined });
+    if (step === "START") await startRound(admin, owner, plan, now);
+  }
   const pending = await pendingClips(admin, owner, plan.id);
   for (const clip of clipsToPost(plan, pending)) await handOff(admin, owner, plan, clip, now);
   if (plan.roundsStarted >= plan.rounds && !roundDue(plan, now)) {
@@ -126,6 +131,21 @@ async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan,
   } catch (error) {
     await markClip(admin, owner, clip.id, { error: (error instanceof Error ? error.message : "ERROR").slice(0, 200) }, false).catch(() => {});
   }
+}
+
+async function lastShowcaseRead(admin: SupabaseClient, owner: string) {
+  const row = (await admin.from("tiktok_shop_products").select("showcase_seen_at").eq("owner_id", owner).eq("in_showcase", true)
+    .order("showcase_seen_at", { ascending: false, nullsFirst: false }).limit(1).maybeSingle()).data as { showcase_seen_at: string | null } | null;
+  return row?.showcase_seen_at ?? null;
+}
+
+/** Asked by the extension's regular check: should this Chrome read the TikTok showcase now (before the next round)? Once per ask. */
+export async function rotationWantsShowcase(admin: SupabaseClient, owner: string, now = new Date()) {
+  const plan = await readRotation(admin, owner).catch(() => null);
+  if (!planRunning(plan) || plan.pullRound !== plan.roundsStarted || !plan.pullAskedAt || plan.pullSentAt) return false;
+  if (now.getTime() - Date.parse(plan.pullAskedAt) > PULL_WAIT_MS) return false;
+  await savePlan(admin, owner, { ...plan, pullSentAt: now.toISOString() });
+  return true;
 }
 
 /** For the page: the plan and every clip it made (newest round first). */

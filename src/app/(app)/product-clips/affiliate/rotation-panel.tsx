@@ -41,7 +41,7 @@ export function RotationPanel({ accounts, lengths, viaPhone, phoneSocials, view 
           : <fieldset className="aff-targets"><legend>โพสต์ต่อ (บัญชีเดียวเดิม)</legend>{SOCIAL_PLATFORMS.map(p => <label key={p} className="aff-toggle">
             <input type="checkbox" name="social" value={p} defaultChecked /><span>{SOCIAL_LABEL[p]}</span></label>)}</fieldset>}
         <label className="aff-toggle"><input type="checkbox" name="socialsEveryClip" /><span>ส่ง Reels/Shopee/YouTube ทุกคลิป (ไม่ติ๊ก = รอบละ 1 คลิป ของบัญชีแรก กันโดนบล็อก)</span></label>
-        <p className="aff-muted">ทุกรอบทำคลิปบัญชีละ 1 สินค้า (ไม่ซ้ำกัน) แล้วโพสต์เองทันทีไม่ต้องกดผ่าน: บัญชี 1 → 2 → 3 ครบแล้วรอรอบถัดไป · รวม = จำนวนบัญชี × จำนวนรอบ (เช่น 3 บัญชี × 7 รอบ = 21 คลิป)
+        <p className="aff-muted">ก่อนเริ่มแต่ละรอบ ระบบอ่านสินค้าล่าสุดจากโชว์เคสใหม่ (เปิด Chrome ไว้) · ทุกรอบทำคลิปบัญชีละ 1 สินค้า (ไม่ซ้ำกัน) แล้วโพสต์เองทันทีไม่ต้องกดผ่าน: บัญชี 1 → 2 → 3 ครบแล้วรอรอบถัดไป · รวม = จำนวนบัญชี × จำนวนรอบ (เช่น 3 บัญชี × 7 รอบ = 21 คลิป)
           {viaPhone ? " · ทุกบัญชีต้องล็อกอินไว้ในแอป TikTok ของมือถือ" : " · ทุกบัญชีต้องเพิ่มไว้ใน TikTok ของ Chrome นี้ (สลับบัญชีได้) ระบบสลับให้เอง ถ้าสลับไม่ได้จะไม่โพสต์ผิดบัญชี"}</p>
         <button className="aff-btn primary" type="submit">▶ เริ่มโพสต์ออโต้</button>
       </form> : <p className="aff-warn">ต้องมีบัญชี TikTok ในระบบก่อน</p>}

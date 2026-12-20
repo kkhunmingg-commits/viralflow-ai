@@ -142,7 +142,7 @@ export async function startRotationAction(formData: FormData) {
     socials, socialsEveryClip: parsed.data.socialsEveryClip });
   // The first round starts now, after the answer (making the clips takes a few seconds per product).
   after(() => tickRotation(admin, owner).catch(error => console.error("[affiliate] rotation start failed", error)));
-  done(`เริ่มโพสต์ออโต้แล้ว ${accounts.length} บัญชี × ${parsed.data.rounds} รอบ = ${accounts.length * parsed.data.rounds} คลิป · ทุก ${parsed.data.gapHours} ชั่วโมง · รอบแรกกำลังทำคลิป`);
+  done(`เริ่มโพสต์ออโต้แล้ว ${accounts.length} บัญชี × ${parsed.data.rounds} รอบ = ${accounts.length * parsed.data.rounds} คลิป · ทุก ${parsed.data.gapHours} ชั่วโมง · อ่านสินค้าล่าสุดจากโชว์เคสก่อน แล้วเริ่มรอบแรก`);
 }
 
 export async function stopRotationAction() {

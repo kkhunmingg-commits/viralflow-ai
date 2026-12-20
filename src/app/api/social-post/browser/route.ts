@@ -49,7 +49,9 @@ export async function GET(request: NextRequest) {
     let shopee = null;
     if (request.nextUrl.searchParams.get("shopee") === "1")
       shopee = await import("@/features/product-links/service").then(m => m.claimShopeeLookup(admin, owner)).catch(error => { console.error("[social-post/browser] shopee claim failed", error); return null; });
-    return NextResponse.json({ ok: true, signedIn: true, task, meta, shopee }, { headers: noStore });
+    // 20 Dec 20:48 (Lucky): before each round of the multi-account auto-post, this Chrome reads the TikTok showcase again.
+    const showcase = await import("@/features/affiliate/rotation").then(m => m.rotationWantsShowcase(admin, owner)).catch(() => false);
+    return NextResponse.json({ ok: true, signedIn: true, task, meta, shopee, ...(showcase ? { showcase: true } : {}) }, { headers: noStore });
   } catch (error) {
     console.error("[social-post/browser] next failed", error);
     return NextResponse.json({ ok: false, signedIn: true, task: null }, { status: 500, headers: noStore });

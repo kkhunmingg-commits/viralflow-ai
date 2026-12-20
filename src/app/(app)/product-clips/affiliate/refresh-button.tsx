@@ -39,11 +39,21 @@ export function RefreshButton({ lastPull, lastPullAt }: { lastPull: string | nul
   }, []);
 
   // 17 Dec (Lucky): no reading by itself any more (no hourly, no on page open): Start reads the products before each new run.
-  void lastPullAt; void AUTO_HOURS; void HOURLY_MS; void AUTO_KEY;
+  void lastPullAt; void AUTO_HOURS; void HOURLY_MS;
+  // 20 Dec (Lucky: "ค้นหาใหม่ก่อนเริ่มแต่ละรอบ"): the extension opens this page with ?autopull=1 before a round of the
+  // multi-account auto-post; it reads once (the reload after the read does not start another).
+  useEffect(() => {
+    if (new URLSearchParams(location.search).get("autopull") !== "1" || sessionStorage.getItem(AUTO_KEY)) return;
+    let tries = 0;
+    const id = window.setInterval(() => {
+      if (refresh(true) || ++tries > 15) { window.clearInterval(id); if (tries <= 15) sessionStorage.setItem(AUTO_KEY, String(Date.now())); }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [refresh]);
 
   const note = state === "missing" ? "ใช้ได้ใน Chrome ที่มีส่วนขยาย ViralFlow และล็อกอิน TikTok ไว้ (ลองรีเฟรชหน้านี้แล้วกดอีกครั้ง)"
     : state === "stuck" ? "อ่านไม่เสร็จใน 8 นาที: รีเฟรชหน้านี้แล้วกดใหม่ (ถ้าเพิ่งอัปเดตส่วนขยาย ต้องรีเฟรชหน้าก่อน) และเช็กว่าล็อกอิน TikTok ใน Chrome นี้"
-    : state === "busy" ? `${auto ? "ราคาเก่าเกิน 6 ชม. ระบบเริ่มอ่านใหม่เอง · " : ""}${progress ?? "อย่าปิดหน้านี้ เสร็จแล้วหน้าจะโหลดใหม่เอง"}`
+    : state === "busy" ? `${auto ? "อ่านสินค้าใหม่ก่อนรอบโพสต์ออโต้ · " : ""}${progress ?? "อย่าปิดหน้านี้ เสร็จแล้วหน้าจะโหลดใหม่เอง"}`
     : lastPull ? `ข้อมูลล่าสุด ${lastPull} · อัปเดตเองทุกครั้งที่กดเริ่มทำคลิปใหม่` : "ยังไม่เคยอ่านโชว์เคส";
   return <div className="aff-refresh">
     <button type="button" className="aff-btn ghost" onClick={() => refresh()} disabled={state === "busy"}>

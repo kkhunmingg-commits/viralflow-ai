@@ -22,7 +22,8 @@ const RETRY_STATUSES = new Set(["FAILED", "REJECTED"]);
 export interface RankedProduct extends BestPick { rank: number; clipStatus: string | null }
 
 /** 10 Dec (Lucky: the ranking kept showing the same products): a product whose clip was passed rests this long, then comes back. */
-export const REST_DAYS = 7;
+// 20 Dec 20:48 (Lucky: "สินค้าที่ถูกลงไปแล้วให้ปรับเว้นแค่ 3 วันจากเดิม 7 วัน"): 3 days.
+export const REST_DAYS = 3;
 const PASSED = ["APPROVED", "PUBLISHING", "PUBLISHED"];
 
 export interface RestingProduct { id: string; title: string; backAt: string }

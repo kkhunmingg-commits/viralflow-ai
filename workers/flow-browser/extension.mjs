@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.30";
+export const EXTENSION_VERSION = "1.11.31";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -301,6 +301,12 @@ function background({ portal, sites = [portal], start }) {
       await trackTab(tab.id, "saff");
       await store.set({ saff: { tabId: tab.id, vfTab: null, auto: true, at: Date.now(), job: String(ask.job).slice(0, 40), query: String(ask.query || "").slice(0, 120), title: String(ask.title || ask.query || "").slice(0, 300), price: Number(ask.price) || null } });
     }
+    // 20 Dec (Lucky: "ค้นหาใหม่ก่อนเริ่มแต่ละรอบ"): before a round of the multi-account auto-post, read the showcase again: the
+    // Affiliate page opens in a background tab and starts the read by itself (?autopull=1); the tab closes when it is saved.
+    if (body && body.showcase && !(Date.now() - ((await get("autoPullAt")) || 0) < 10 * 60_000)) {
+      const tab = await chrome.tabs.create({ url: portal + "/product-clips/affiliate?autopull=1", active: false }).catch(() => null);
+      if (tab) { await store.set({ autoPullTab: tab.id, autoPullAt: Date.now() }); await trackTab(tab.id, "pull"); }
+    }
     const task = body && body.task;
     if (!task || !start[task.platform]) return;
     const tab = await chrome.tabs.create({ url: start[task.platform], active: true });
@@ -434,6 +440,7 @@ function background({ portal, sites = [portal], start }) {
       if (!tab) { seenAuto.delete(t.id); continue; }
       const over = t.kind === "tt" ? !ttWaiting.has(t.id) && now - t.at > 60_000
         : t.kind === "vf" ? now - t.at > 4 * 60_000
+        : t.kind === "pull" ? now - t.at > 12 * 60_000
         : t.kind === "saff" ? (saffTab !== t.id && now - t.at > 60_000) || now - t.at > 5 * 60_000
         : (t.done && now - t.done > 60_000) || now - t.at > 6 * 60_000;
       if (over && !/^https:\/\/shop\.tiktok\.com\/streamer\/live\//.test(tab.url || "")) chrome.tabs.remove(t.id).catch(() => {});

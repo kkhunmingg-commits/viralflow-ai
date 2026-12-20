@@ -31,6 +31,8 @@ export interface RotationPlan {
   nextRoundAt: string;
   stoppedAt?: string;
   finishedAt?: string;
+  /** 20 Dec 20:48 (Lucky: "ค้นหาใหม่ก่อนเริ่มแต่ละรอบ"): the round whose showcase read was asked for, when, and when Chrome got it. */
+  pullRound?: number; pullAskedAt?: string; pullSentAt?: string;
   /** Why the last round could not make every clip (shown on the page). */
   note?: string;
 }
@@ -95,3 +97,22 @@ export const socialsFor = (plan: RotationPlan, mark: RotationMark) => plan.socia
 
 /** "@Name.Shop " → "name.shop" (TikTok handles are case-insensitive). */
 export const handle = (value: string | null | undefined) => (value ?? "").trim().replace(/^@+/, "").toLowerCase();
+
+/** The showcase is read again this long before each round (Chrome opens it on its next check, the read takes ~3 min). */
+export const PULL_LEAD_MS = 10 * 60_000;
+/** A round waits at most this long for the read (Chrome closed, TikTok signed out): then it uses what is saved. */
+export const PULL_WAIT_MS = 15 * 60_000;
+/** A read this fresh needs no new one (the owner just pressed refresh, or the run was started right after one). */
+export const PULL_FRESH_MS = 30 * 60_000;
+
+export type RoundStep = "WAIT" | "ASK_PULL" | "START";
+/** What the tick does about the next round: nothing yet, ask Chrome to read the showcase, or start it. */
+export function roundStep(plan: RotationPlan, now: Date, lastRead: string | null): RoundStep {
+  if (plan.stoppedAt || plan.roundsStarted >= plan.rounds) return "WAIT";
+  const t = now.getTime(), at = Date.parse(plan.nextRoundAt), read = lastRead ? Date.parse(lastRead) : 0;
+  if (at - t > PULL_LEAD_MS) return "WAIT";
+  const asked = plan.pullRound === plan.roundsStarted && plan.pullAskedAt ? Date.parse(plan.pullAskedAt) : null;
+  if (at <= t && (t - read < PULL_FRESH_MS || (asked !== null && (read >= asked || t - asked > PULL_WAIT_MS)))) return "START";
+  if (asked === null && t - read >= PULL_FRESH_MS) return "ASK_PULL";
+  return "WAIT";
+}

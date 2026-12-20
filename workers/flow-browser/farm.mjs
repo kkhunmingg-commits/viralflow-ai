@@ -156,7 +156,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
 export const PHONE_AGENT_REV = 66; // 15 Dec: phone_agent.py ships with the worker (YouTube Shorts added)
-export const EXTENSION_REV = 29; // 20 Dec: extension 1.11.30 (multi-account TikTok: post only as the clip's account; clips read from D: first)
+export const EXTENSION_REV = 30; // 20 Dec: extension 1.11.31 (showcase read before each multi-account round)
 export function workerVersion(files) {
   const hash = createHash("sha256");
   for (const name of VERSION_FILES) hash.update(name).update("\0").update(files[name] ?? "").update("\0");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clipsToPost, handle, nextRoundTime, planFinished, roundDue, socialsFor, validPlanInput, type RotationClip, type RotationPlan } from "./rotation-plan";
+import { clipsToPost, handle, nextRoundTime, planFinished, roundDue, roundStep, socialsFor, validPlanInput, type RotationClip, type RotationPlan } from "./rotation-plan";
 
 const plan = (over: Partial<RotationPlan> = {}): RotationPlan => ({ id: "p", accounts: ["a1", "a2", "a3"], rounds: 10, gapHours: 1, lengthSeconds: 8, shotSeconds: 8,
   device: "PC", socials: ["FACEBOOK", "YOUTUBE"], socialsEveryClip: false, startedAt: "2026-12-20T00:00:00.000Z", roundsStarted: 0, nextRoundAt: "2026-12-20T00:00:00.000Z", ...over });
@@ -49,5 +49,23 @@ describe("multi-account auto-post", () => {
 
   it("matches TikTok handles loosely", () => {
     expect(handle(" @Lunar.Shop ")).toBe("lunar.shop");
+  });
+});
+
+describe("showcase read before each round", () => {
+  const at = "2026-12-20T01:00:00.000Z", p = (over: Partial<RotationPlan> = {}) => plan({ nextRoundAt: at, roundsStarted: 1, ...over });
+  const t = (iso: string) => new Date(iso);
+  it("waits until 10 minutes before the round, then asks Chrome to read", () => {
+    expect(roundStep(p(), t("2026-12-20T00:40:00.000Z"), "2026-12-19T20:00:00.000Z")).toBe("WAIT");
+    expect(roundStep(p(), t("2026-12-20T00:51:00.000Z"), "2026-12-19T20:00:00.000Z")).toBe("ASK_PULL");
+  });
+  it("starts once the read came back, or after 15 minutes without it", () => {
+    const asked = p({ pullRound: 1, pullAskedAt: "2026-12-20T00:51:00.000Z" });
+    expect(roundStep(asked, t("2026-12-20T01:00:30.000Z"), "2026-12-19T20:00:00.000Z")).toBe("WAIT");
+    expect(roundStep(asked, t("2026-12-20T01:00:30.000Z"), "2026-12-20T00:55:00.000Z")).toBe("START");
+    expect(roundStep(asked, t("2026-12-20T01:07:00.000Z"), "2026-12-19T20:00:00.000Z")).toBe("START");
+  });
+  it("needs no read when one is fresh", () => {
+    expect(roundStep(p(), t("2026-12-20T01:00:30.000Z"), "2026-12-20T00:45:00.000Z")).toBe("START");
   });
 });
