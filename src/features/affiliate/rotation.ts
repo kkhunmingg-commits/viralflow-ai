@@ -41,7 +41,7 @@ export async function stopRotation(admin: SupabaseClient, owner: string, now = n
 async function pendingClips(admin: SupabaseClient, owner: string, planId: string): Promise<RotationClip[]> {
   const rows = (await admin.from("product_link_clips").select("id,status,tiktok_account_id,title,published_at,error,rotation:script->rotation")
     .eq("owner_id", owner).eq("script->rotation->>plan", planId).in("status", ["PRODUCING", "ASSEMBLING", "REVIEW", "APPROVED"])
-    .is("script->rotation->>handedAt", null).is("script->rotation->>error", null).limit(60)).data ?? [];
+    .is("script->rotation->>handedAt", null).is("script->rotation->>error", null).limit(300)).data ?? [];
   return rows as unknown as RotationClip[];
 }
 
@@ -133,6 +133,6 @@ export async function rotationView(admin: SupabaseClient, owner: string) {
   const plan = await readRotation(admin, owner).catch(() => null);
   if (!plan) return null;
   const rows = (await admin.from("product_link_clips").select("id,status,tiktok_account_id,title,published_at,error,posts,rotation:script->rotation")
-    .eq("owner_id", owner).eq("script->rotation->>plan", plan.id).order("created_at", { ascending: false }).limit(60)).data ?? [];
+    .eq("owner_id", owner).eq("script->rotation->>plan", plan.id).order("created_at", { ascending: false }).limit(100)).data ?? [];
   return { plan, clips: rows as unknown as RotationClip[] };
 }

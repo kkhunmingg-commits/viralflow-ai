@@ -1,11 +1,10 @@
 import { SOCIAL_LABEL, SOCIAL_PLATFORMS } from "@/features/social-publish/config";
 import { postErrorLabel } from "@/features/social-publish/publishers";
-import { ROTATION_MAX_ACCOUNTS, ROTATION_MAX_ROUNDS, planRunning, type RotationClip, type RotationPlan } from "@/features/affiliate/rotation-plan";
+import { ROTATION_MAX_GAP_HOURS, ROTATION_MAX_ROUNDS, ROTATION_MIN_GAP_HOURS, planRunning, type RotationClip, type RotationPlan } from "@/features/affiliate/rotation-plan";
 import { bangkokTime } from "../clip-cards";
 import { startRotationAction, stopRotationAction } from "./actions";
 import type { PhoneTargetOption } from "./clip-card";
 
-const GAPS = [1, 1.5, 2, 3, 4, 6];
 const CLIP_STATE: Record<string, string> = { PRODUCING: "กำลังทำคลิป", ASSEMBLING: "กำลังตัดต่อ", REVIEW: "เสร็จ · กำลังส่งโพสต์", APPROVED: "รอโพสต์",
   PUBLISHING: "กำลังโพสต์", PUBLISHED: "โพสต์แล้ว", FAILED: "ทำคลิปไม่สำเร็จ", REJECTED: "ลบแล้ว" };
 
@@ -29,12 +28,12 @@ export function RotationPanel({ accounts, lengths, viaPhone, phoneSocials, view 
         {running.note && <p className="aff-warn">{running.note}</p>}
         <form action={stopRotationAction}><button className="aff-btn ghost danger" type="submit">■ หยุดโพสต์ออโต้</button></form>
       </> : accounts.length ? <form action={startRotationAction} className="aff-settings">
-        <fieldset className="aff-targets"><legend>บัญชีที่ใช้ (โพสต์ไล่ตามลำดับนี้ สูงสุด {ROTATION_MAX_ACCOUNTS} บัญชี)</legend>
-          {accounts.map((a, i) => <label key={a.id} className="aff-toggle"><input type="checkbox" name="account" value={a.id} defaultChecked={i < ROTATION_MAX_ACCOUNTS} /><span>{i + 1}. {a.label}</span></label>)}</fieldset>
-        <label className="aff-select"><span className="aff-label">จำนวนรอบ (คลิปต่อบัญชี)</span><select name="rounds" defaultValue="10">
-          {Array.from({ length: ROTATION_MAX_ROUNDS }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n} รอบ</option>)}</select></label>
-        <label className="aff-select"><span className="aff-label">ทุก</span><select name="gapHours" defaultValue="1">
-          {GAPS.map(h => <option key={h} value={h}>{h} ชั่วโมง</option>)}</select></label>
+        <fieldset className="aff-targets"><legend>บัญชีที่ใช้ (ติ๊กกี่บัญชีก็ได้ โพสต์ไล่ตามลำดับนี้)</legend>
+          {accounts.map((a, i) => <label key={a.id} className="aff-toggle"><input type="checkbox" name="account" value={a.id} defaultChecked /><span>{i + 1}. {a.label}</span></label>)}</fieldset>
+        <label className="aff-select"><span className="aff-label">จำนวนรอบ (= คลิปต่อบัญชี)</span>
+          <input name="rounds" type="number" inputMode="numeric" min={1} max={ROTATION_MAX_ROUNDS} step={1} defaultValue={10} required aria-label="จำนวนรอบ" /></label>
+        <label className="aff-select"><span className="aff-label">เว้นแต่ละรอบ (ชั่วโมง)</span>
+          <input name="gapHours" type="number" inputMode="decimal" min={ROTATION_MIN_GAP_HOURS} max={ROTATION_MAX_GAP_HOURS} step={0.25} defaultValue={1} required aria-label="เว้นแต่ละรอบกี่ชั่วโมง" /></label>
         <label className="aff-select"><span className="aff-label">ความยาวคลิป</span><select name="lengthSeconds" defaultValue={String(lengths[0]?.value ?? 0)}>
           {lengths.map(l => <option key={l.value} value={l.value}>{l.label}</option>)}</select></label>
         {viaPhone ? (phoneSocials?.length ? <fieldset className="aff-targets"><legend>โพสต์ต่อ (บัญชีเดียวเดิม) ผ่านมือถือ</legend>{phoneSocials.map(t => <label key={t.value} className="aff-toggle">
@@ -42,7 +41,7 @@ export function RotationPanel({ accounts, lengths, viaPhone, phoneSocials, view 
           : <fieldset className="aff-targets"><legend>โพสต์ต่อ (บัญชีเดียวเดิม)</legend>{SOCIAL_PLATFORMS.map(p => <label key={p} className="aff-toggle">
             <input type="checkbox" name="social" value={p} defaultChecked /><span>{SOCIAL_LABEL[p]}</span></label>)}</fieldset>}
         <label className="aff-toggle"><input type="checkbox" name="socialsEveryClip" /><span>ส่ง Reels/Shopee/YouTube ทุกคลิป (ไม่ติ๊ก = รอบละ 1 คลิป ของบัญชีแรก กันโดนบล็อก)</span></label>
-        <p className="aff-muted">ทุกรอบทำคลิปบัญชีละ 1 สินค้า (ไม่ซ้ำกัน) แล้วโพสต์เองทันทีไม่ต้องกดผ่าน: บัญชี 1 → 2 → 3 ครบแล้วรอรอบถัดไป · TikTok บัญชีละไม่เกิน 1 คลิป/ชั่วโมง
+        <p className="aff-muted">ทุกรอบทำคลิปบัญชีละ 1 สินค้า (ไม่ซ้ำกัน) แล้วโพสต์เองทันทีไม่ต้องกดผ่าน: บัญชี 1 → 2 → 3 ครบแล้วรอรอบถัดไป · รวม = จำนวนบัญชี × จำนวนรอบ (เช่น 3 บัญชี × 7 รอบ = 21 คลิป)
           {viaPhone ? " · ทุกบัญชีต้องล็อกอินไว้ในแอป TikTok ของมือถือ" : " · ทุกบัญชีต้องเพิ่มไว้ใน TikTok ของ Chrome นี้ (สลับบัญชีได้) ระบบสลับให้เอง ถ้าสลับไม่ได้จะไม่โพสต์ผิดบัญชี"}</p>
         <button className="aff-btn primary" type="submit">▶ เริ่มโพสต์ออโต้</button>
       </form> : <p className="aff-warn">ต้องมีบัญชี TikTok ในระบบก่อน</p>}

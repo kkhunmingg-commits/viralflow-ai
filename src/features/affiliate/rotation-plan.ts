@@ -6,11 +6,12 @@
  *
  * Pure rules only (tested in rotation-plan.test.ts); rotation.ts reads and writes Supabase.
  */
-export const ROTATION_MAX_ACCOUNTS = 5;
-export const ROTATION_MAX_ROUNDS = 10;
-/** Anti-block floor (20 Dec, Lucky: "อย่าให้เกินจนโดนบล็อค"): one post per TikTok account per hour at most. */
-export const ROTATION_MIN_GAP_HOURS = 1;
-export const ROTATION_MAX_GAP_HOURS = 24;
+/** 20 Dec 20:33 (Lucky: "ให้ตั้งค่าได้เลยว่าต้องการเท่าไร ใช้บัญชีไหนบ้างไม่จำกัด เดี๋ยวตั้งเอง"): the owner sets the
+ * numbers; these are only sanity bounds (a typo such as 10000 rounds, or a gap under 15 minutes). */
+export const ROTATION_MAX_ACCOUNTS = 100;
+export const ROTATION_MAX_ROUNDS = 999;
+export const ROTATION_MIN_GAP_HOURS = 0.25;
+export const ROTATION_MAX_GAP_HOURS = 168;
 
 export interface RotationPlan {
   id: string;

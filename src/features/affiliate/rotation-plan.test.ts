@@ -10,8 +10,8 @@ describe("multi-account auto-post", () => {
   it("checks the owner's choices", () => {
     expect(validPlanInput({ accounts: ["a"], rounds: 10, gapHours: 1 })).toBeNull();
     expect(validPlanInput({ accounts: [], rounds: 1, gapHours: 1 })).toBe("ACCOUNTS");
-    expect(validPlanInput({ accounts: ["a"], rounds: 11, gapHours: 1 })).toBe("ROUNDS");
-    expect(validPlanInput({ accounts: ["a"], rounds: 1, gapHours: 0.5 })).toBe("GAP");
+    expect(validPlanInput({ accounts: ["a"], rounds: 1000, gapHours: 1 })).toBe("ROUNDS");
+    expect(validPlanInput({ accounts: ["a"], rounds: 1, gapHours: 0.1 })).toBe("GAP");
   });
 
   it("posts account 1, then 2, then 3: a clip still being made holds the ones after it", () => {

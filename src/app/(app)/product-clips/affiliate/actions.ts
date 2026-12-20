@@ -123,7 +123,7 @@ const rotationSchema = z.object({
 export async function startRotationAction(formData: FormData) {
   const parsed = rotationSchema.safeParse({ accounts: formData.getAll("account").map(String), rounds: formData.get("rounds"), gapHours: formData.get("gapHours"),
     lengthSeconds: formData.get("lengthSeconds") ?? 0, socials: formData.getAll("social").map(String), socialsEveryClip: formData.get("socialsEveryClip") === "on" });
-  if (!parsed.success) done(`ติ๊กบัญชี TikTok อย่างน้อย 1 บัญชี (ไม่เกิน ${ROTATION_MAX_ACCOUNTS}) · รอบละไม่ต่ำกว่า ${ROTATION_MIN_GAP_HOURS} ชั่วโมง`);
+  if (!parsed.success) done(`ติ๊กบัญชี TikTok อย่างน้อย 1 บัญชี · จำนวนรอบ 1–${ROTATION_MAX_ROUNDS} · เว้นรอบละ ${ROTATION_MIN_GAP_HOURS}–${ROTATION_MAX_GAP_HOURS} ชั่วโมง`);
   const owner = await ownerFor("affiliate-rotation");
   const admin = createAdminClient();
   const used = await storageUsedBytes(admin);
