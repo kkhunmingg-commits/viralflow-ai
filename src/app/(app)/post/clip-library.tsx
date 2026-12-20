@@ -24,7 +24,7 @@ export function ClipLibrary({ library, now, back, studio, publishable, eyebrow, 
             const due = clip.status === "SCHEDULED" && clip.scheduled_at && Date.parse(clip.scheduled_at) <= now;
             const caption = [clip.caption, clip.hashtags.join(" ")].filter(Boolean).join("\n");
             return <article key={clip.id} className="library-clip">
-              <video controls playsInline preload="metadata" src={`/api/library/${clip.id}/video#t=0.1`} aria-label={clip.title} />
+              <video controls playsInline preload="none" src={`/api/library/${clip.id}/video`} aria-label={clip.title} />
               <div className="library-clip-body">
                 <h3>{clip.title}</h3>
                 <p className="library-meta">{kindLabel(clip.kind)}{clip.duration_seconds ? ` · ${Number(clip.duration_seconds).toFixed(0)} วิ` : ""} · สร้างด้วย Google Flow</p>

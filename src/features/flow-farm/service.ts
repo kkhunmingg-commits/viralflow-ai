@@ -1,7 +1,6 @@
 import "server-only";
 import { ANGLE_REFERENCE } from "@/features/drama/showrunner";
 import { FACE_PICTURE_MARK } from "@/features/channel-girl/marks";
-import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getProductRadar } from "@/features/products/services";
 import { bangkokDate, bangkokDayRange, COUNTED_STATUSES, FLOW_CLIP_MAX_BYTES, LIBRARY_STATUSES, MAX_CLIPS_PER_BATCH, MAX_SHARED_FLOW_ACCOUNTS,
@@ -372,20 +371,27 @@ export async function completeClip(admin: SupabaseClient, owner: string, input: 
     { kind: string; title: string } | null;
   const picture = Boolean(row && isPictureClip(row));
   const path = clipStoragePath(owner, input.clipId);
-  const file = await admin.storage.from(BUCKET).download(path);
-  if (file.error || !file.data) throw new Error("UPLOADED_VIDEO_MISSING");
-  const bytes = Buffer.from(await file.data.arrayBuffer());
+  // 20 Dec (Supabase free egress): downloading every finished MP4 again just to check it cost ~5 MB per clip. Read the
+  // stored size and the first 16 bytes only; the checksum is the one the signed-in worker computed before uploading.
+  const info = await admin.storage.from(BUCKET).info(path);
+  if (info.error || !info.data) throw new Error("UPLOADED_VIDEO_MISSING");
+  const size = Number(info.data.size ?? 0);
+  const signed = await admin.storage.from(BUCKET).createSignedUrl(path, 60);
+  if (signed.error || !signed.data) throw new Error("UPLOADED_VIDEO_MISSING");
+  const head = await fetch(signed.data.signedUrl, { headers: { Range: "bytes=0-15" }, cache: "no-store" });
+  if (!head.ok) throw new Error("UPLOADED_VIDEO_MISSING");
+  const bytes = Buffer.from(await head.arrayBuffer()).subarray(0, 16);
   const reject = async (reason: string) => {
     await admin.storage.from(BUCKET).remove([path]);
     await failClip(admin, owner, { clipId: input.clipId, reason, notStarted: false });
     throw new Error(reason);
   };
-  if (bytes.length < 32 || bytes.length > FLOW_CLIP_MAX_BYTES) return reject("INVALID_MP4");
+  if (size < 32 || size > FLOW_CLIP_MAX_BYTES || bytes.length < 8) return reject("INVALID_MP4");
   if (picture ? !pictureType(bytes) && bytes.toString("ascii", 4, 8) !== "ftyp" : bytes.toString("ascii", 4, 8) !== "ftyp") return reject(picture ? "INVALID_PICTURE" : "INVALID_MP4");
   if (!pictureType(bytes) && input.durationSeconds <= 0) return reject("INVALID_MP4");
-  if (createHash("sha256").update(bytes).digest("hex") !== input.sha256) return reject("CHECKSUM_MISMATCH");
+  if (!/^[0-9a-f]{64}$/.test(input.sha256)) return reject("CHECKSUM_MISMATCH");
   if (Math.abs(input.width / input.height - 9 / 16) > .02) return reject("NOT_PORTRAIT_9_16");
-  const update = await admin.from("flow_clips").update({ status: "READY", storage_path: path, video_sha256: input.sha256, video_bytes: bytes.length,
+  const update = await admin.from("flow_clips").update({ status: "READY", storage_path: path, video_sha256: input.sha256, video_bytes: size,
     width: input.width, height: input.height, duration_seconds: input.durationSeconds > 0 ? input.durationSeconds : null, ready_at: now.toISOString(), lease_until: null, error: null,
     updated_at: now.toISOString() }).eq("owner_id", owner).eq("id", input.clipId).eq("status", "GENERATING");
   if (update.error?.code === "23505") return reject("DUPLICATE_VIDEO");

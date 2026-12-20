@@ -367,7 +367,7 @@ export default async function AutoPage({ searchParams }: {
           </div>
           {script && <div className="operator-job-script"><strong>สคริปต์ที่เลือก</strong>
             <p>{script.hook_text}</p><p>{script.voice_script}</p></div>}
-          {videoUrl && <div className="operator-job-preview"><video controls playsInline preload="metadata" src={videoUrl}
+          {videoUrl && <div className="operator-job-preview"><video controls playsInline preload="none" src={videoUrl}
             aria-label="ตัวอย่างวิดีโอของงานปัจจุบัน"/></div>}
           {videoResult?.data && !videoUrl && <p className="operator-job-meta">มีรายการวิดีโอแล้ว แต่ยังไม่มีไฟล์ให้แสดงตัวอย่าง</p>}
         </> : <p className="operator-empty-copy">ไม่มีงานที่กำลังทำในขณะนี้</p>}

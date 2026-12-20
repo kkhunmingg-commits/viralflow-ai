@@ -187,7 +187,7 @@ export async function DramaHome({ client, owner, library, libraryCount = 0 }: { 
                 const pending = take.review === "PENDING";
                 const hidden = <><input type="hidden" name="seriesId" value={s.id} /><input type="hidden" name="episodeId" value={take.id} /></>;
                 return <article key={take.id} className={pending ? "drama-take is-pending" : "drama-take"}>
-                  {take.flow_clip_id && <video controls playsInline preload="metadata" src={`/api/library/${take.flow_clip_id}/video#t=0.1`} aria-label={`ตอนที่ ${take.number} เวอร์ชัน ${take.take}`} />}
+                  {take.flow_clip_id && <video controls playsInline preload="none" src={`/api/library/${take.flow_clip_id}/video`} aria-label={`ตอนที่ ${take.number} เวอร์ชัน ${take.take}`} />}
                   <p className="drama-take-label"><strong>เวอร์ชัน {take.take}</strong><span>{pending ? "ใหม่ล่าสุด · รอตรวจ" : "ไม่ผ่าน · เก็บไว้เทียบ"}</span></p>
                   {pending ? <form action={reviewEpisodeAction} className="drama-review-buttons">{hidden}
                     <button className="manual-primary" name="verdict" value="APPROVE" type="submit">{item.takes.length > 1 ? "เลือกเวอร์ชันนี้" : "ผ่าน"} ไปตอนที่ {take.number + 1 > s.total_episodes ? "จบ" : take.number + 1}</button>

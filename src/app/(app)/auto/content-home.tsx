@@ -63,7 +63,7 @@ export async function ContentHome({ client, owner, accounts, accountId, today, d
         <div className="operator-live-head"><div><p className="operator-overline">กำลังทำอะไรอยู่</p><h2>{current ? statusLabels[current.status] : "ยังไม่มีงานที่กำลังทำ"}</h2>
           <p className="operator-live-summary">{current?.title || "กด “สร้างคลิป” ด้านบน ระบบจะคิดหัวข้อให้เองตามช่วงของบัญชี"}</p></div></div>
         {current?.rationale && <p>{current.rationale}</p>}{current?.script && <p><strong>เสียงบรรยาย:</strong> {current.script}</p>}
-        {current?.status === "REVIEW_REQUIRED" && <div className="operator-job-preview"><video controls playsInline preload="metadata" src={`/api/post/create/${current.id}/media`} aria-label="คลิปที่รอคุณตรวจ" /></div>}
+        {current?.status === "REVIEW_REQUIRED" && <div className="operator-job-preview"><video controls playsInline preload="none" src={`/api/post/create/${current.id}/media`} aria-label="คลิปที่รอคุณตรวจ" /></div>}
         <Link className="operator-start-button" href={postHref}>{current ? "ดูงาน / ตรวจและดาวน์โหลด" : readyToDownload ? "ไปดาวน์โหลดคลิป" : "เปิดหน้าสร้างคลิป"}</Link>
         <p className="operator-empty-copy">งานสร้างดำเนินต่อเมื่อเปิดหน้าสร้างคลิป การโพสต์ใน TikTok ต้องกดด้วยตัวเอง</p>
       </article>

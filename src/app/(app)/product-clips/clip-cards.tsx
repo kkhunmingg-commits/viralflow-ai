@@ -39,7 +39,7 @@ function Script({ job }: { job: ProductClipView }) {
 
 export function ReviewCard({ job, ready, back }: { job: ProductClipView; ready: string[]; back?: Back }) {
   return <article className="library-clip pl-card">
-    {job.final_clip_id && <video controls playsInline preload="metadata" src={`/api/library/${job.final_clip_id}/video#t=0.1`} aria-label={job.title} />}
+    {job.final_clip_id && <video controls playsInline preload="none" src={`/api/library/${job.final_clip_id}/video`} aria-label={job.title} />}
     <div className="library-clip-body">
       <h3>{nameOf(job)}</h3>
       <p className="library-meta">{PLATFORM_LABEL[job.platform]} · {job.length_seconds} วิ · <a href={job.link} target="_blank" rel="noreferrer noopener">เปิดหน้าสินค้า</a></p>
