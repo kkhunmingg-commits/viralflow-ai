@@ -1,4 +1,5 @@
 import { after, NextResponse, type NextRequest } from "next/server";
+import { tickDue, TICK_MS } from "@/lib/tick-throttle";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -39,10 +40,10 @@ export async function GET(request: NextRequest) {
       meta = await claimMetaClip(admin, owner).catch(error => { console.error("[social-post/browser] meta claim failed", error); return null; });
       // 11 Dec: with Meta AI as the main maker the PC worker may be off, so an idle extension's regular check also moves
       // drama series on (queues their next shot). Same request, no extra calls.
-      if (!meta) after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, owner)).catch(() => {}));
+      if (!meta && tickDue("drama", owner, TICK_MS.drama)) after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, owner)).catch(() => {}));
       // 13 Dec (Lucky: had to refresh the page): a product clip whose take failed is queued again only by a tick; with the
       // product-clips page closed nothing ticked it. The idle extension's regular check ticks it too (same request).
-      if (!meta) after(() => import("@/features/product-links/service").then(m => m.tickProductClips(admin, owner)).catch(() => {}));
+      if (!meta && tickDue("productClips", owner, TICK_MS.productClips)) after(() => import("@/features/product-links/service").then(m => m.tickProductClips(admin, owner)).catch(() => {}));
     }
     // 17 Dec (Lucky): the same check hands an idle extension one made clip to find in Shopee Affiliate (no extra calls).
     let shopee = null;

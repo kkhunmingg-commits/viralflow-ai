@@ -1,4 +1,5 @@
 import "server-only";
+import { spendVideoEgress } from "./egress-budget";
 import { ANGLE_REFERENCE } from "@/features/drama/showrunner";
 import { FACE_PICTURE_MARK } from "@/features/channel-girl/marks";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -493,16 +494,18 @@ export async function listLibrary(client: SupabaseClient, owner: string, account
 }
 
 async function libraryClip(admin: SupabaseClient, owner: string, id: string, keptDrama = false) {
-  const clip = check(await admin.from("flow_clips").select("id,kind,status,storage_path").eq("owner_id", owner).eq("id", id).maybeSingle(), "flow_clips_unavailable") as
-    { id: string; kind: string; status: FlowClipStatus; storage_path: string | null } | null;
+  const clip = check(await admin.from("flow_clips").select("id,kind,status,storage_path,video_bytes").eq("owner_id", owner).eq("id", id).maybeSingle(), "flow_clips_unavailable") as
+    { id: string; kind: string; status: FlowClipStatus; storage_path: string | null; video_bytes: number | null } | null;
   const kept = keptDrama && clip?.kind === "DRAMA" && clip.status === "POSTED";
   if (!clip || !(kept || LIBRARY_STATUSES.includes(clip.status)) || !clip.storage_path) throw new Error("CLIP_NOT_IN_LIBRARY");
-  return clip as { id: string; kind: string; status: FlowClipStatus; storage_path: string };
+  return clip as { id: string; kind: string; status: FlowClipStatus; storage_path: string; video_bytes: number | null };
 }
 
 /** A short-lived link for watching a library clip, or a posted drama episode (its cut is kept so the season can be rewatched). */
-export async function clipSignedUrl(admin: SupabaseClient, owner: string, id: string, download: boolean) {
+export async function clipSignedUrl(admin: SupabaseClient, owner: string, id: string, download: boolean, enforceBudget = false) {
   const clip = await libraryClip(admin, owner, id, true);
+  // 20 Dec: every Storage read of a clip counts toward the cycle's video budget; the browser is refused past it.
+  if (!(await spendVideoEgress(admin, clip.video_bytes, enforceBudget))) throw new Error("VIDEO_BUDGET_REACHED");
   // The page's player fetches this link when the page opens and keeps reading parts of it while playing: a 10-minute
   // link stopped a clip after ~2 s when the owner pressed play later (10 Nov). Four hours covers an open tab.
   const signed = await admin.storage.from(BUCKET).createSignedUrl(clip.storage_path, download ? 600 : 4 * 3600, download ? { download: `viralflow-${id.slice(0, 8)}.mp4` } : undefined);
@@ -512,9 +515,10 @@ export async function clipSignedUrl(admin: SupabaseClient, owner: string, id: st
 
 /** The library MP4 itself, for sending to TikTok from the server (never through the browser). */
 export async function clipVideo(admin: SupabaseClient, owner: string, id: string) {
-  const clip = check(await admin.from("flow_clips").select("id,status,storage_path,tiktok_account_id").eq("owner_id", owner).eq("id", id).maybeSingle(), "flow_clips_unavailable") as
-    { id: string; status: FlowClipStatus; storage_path: string | null; tiktok_account_id: string } | null;
+  const clip = check(await admin.from("flow_clips").select("id,status,storage_path,tiktok_account_id,video_bytes").eq("owner_id", owner).eq("id", id).maybeSingle(), "flow_clips_unavailable") as
+    { id: string; status: FlowClipStatus; storage_path: string | null; tiktok_account_id: string; video_bytes: number | null } | null;
   if (!clip || !LIBRARY_STATUSES.includes(clip.status) || !clip.storage_path) throw new Error("CLIP_NOT_IN_LIBRARY");
+  await spendVideoEgress(admin, clip.video_bytes, false);
   const file = await admin.storage.from(BUCKET).download(clip.storage_path);
   if (file.error || !file.data) throw new Error("VIDEO_UNAVAILABLE");
   return { tiktokAccountId: clip.tiktok_account_id, bytes: new Uint8Array(await file.data.arrayBuffer()) };

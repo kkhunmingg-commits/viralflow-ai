@@ -1,4 +1,5 @@
 import { after } from "next/server";
+import { tickDue, TICK_MS } from "@/lib/tick-throttle";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { authorizeFlowWorker } from "@/features/flow-farm/worker-auth";
 import { claimSchema, clipRefSchema, completeSchema, exhaustedSchema, failSchema, loginStateSchema, progressSchema } from "@/features/flow-farm/contracts";
@@ -52,13 +53,13 @@ export async function GET(request: Request, context: { params: Promise<{ action:
   // The worker polls every minute, which makes it a free clock for pulling clip stats from TikTok (hourly per account).
   after(() => import("@/features/flow-farm/learning-store").then(m => m.syncStaleAccounts(admin, auth.owner)).catch(() => {}));
   // The same poll drives Drama Studio: queue each series' next shot, take finished shots' last frames, cut episodes.
-  after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, auth.owner)).catch(() => {}));
+  if (tickDue("drama", auth.owner, TICK_MS.drama)) after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, auth.owner)).catch(() => {}));
   // And product clips from pasted Shopee/Lazada links: requeue failed takes, cut finished ones, advance posting.
-  after(() => import("@/features/product-links/service").then(m => m.tickProductClips(admin, auth.owner)).catch(() => {}));
+  if (tickDue("productClips", auth.owner, TICK_MS.productClips)) after(() => import("@/features/product-links/service").then(m => m.tickProductClips(admin, auth.owner)).catch(() => {}));
   // And AI LIVE presenters: face take, then the talking and idle takes that start from it.
-  after(() => import("@/features/ai-live/presenter-service").then(m => m.tickPresenters(admin, auth.owner)).catch(() => {}));
+  if (tickDue("presenters", auth.owner, TICK_MS.presenters)) after(() => import("@/features/ai-live/presenter-service").then(m => m.tickPresenters(admin, auth.owner)).catch(() => {}));
   // And the channel's AI girl: keep finished candidate faces as pictures, retry failed ones.
-  after(() => import("@/features/channel-girl/service").then(m => m.tickGirl(admin, auth.owner)).catch(() => {}));
+  if (tickDue("girl", auth.owner, TICK_MS.girl)) after(() => import("@/features/channel-girl/service").then(m => m.tickGirl(admin, auth.owner)).catch(() => {}));
   // 9 Dec (Lucky): while Meta AI alone makes the clips (Chrome extension), the PC's Flow worker gets no Google account.
   const { clipEngine, googleMakesClips } = await import("@/features/flow-farm/meta-ai");
   // 14 Dec phone mode rides on this same check: phones, their accounts and queued phone posts (only for owners with phones).
