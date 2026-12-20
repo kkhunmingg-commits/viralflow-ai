@@ -110,7 +110,14 @@ if adb_path() != "adb":
 
 def adb(*args: str, check: bool = False) -> str:
     pre = ["-s", SERIAL] if SERIAL and args and args[0] not in ("devices", "version") else []
-    r = subprocess.run([adb_path(), *pre, *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    # 20 Dec: never wait forever on a phone that dropped mid-command (it held up every later check).
+    try:
+        r = subprocess.run([adb_path(), *pre, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=30 if args and args[0] in ("devices", "version") else 600)
+    except subprocess.TimeoutExpired:
+        if check:
+            raise RuntimeError("adb ไม่ตอบ (มือถืออาจหลุด)")
+        return ""
     if check and r.returncode != 0:
         raise RuntimeError(r.stderr.strip() or r.stdout.strip())
     return (r.stdout or "") + (r.stderr or "")

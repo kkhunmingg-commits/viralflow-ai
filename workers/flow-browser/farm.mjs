@@ -155,7 +155,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 // with a touch of farm.mjs, e.g. EXTENSION_REV below).
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
-export const PHONE_AGENT_REV = 65; // 15 Dec: phone_agent.py ships with the worker (YouTube Shorts added)
+export const PHONE_AGENT_REV = 66; // 15 Dec: phone_agent.py ships with the worker (YouTube Shorts added)
 export const EXTENSION_REV = 29; // 20 Dec: extension 1.11.30 (multi-account TikTok: post only as the clip's account; clips read from D: first)
 export function workerVersion(files) {
   const hash = createHash("sha256");
@@ -481,17 +481,19 @@ async function phoneAgent(settings, command, state) {
   if (state) await writeFile(join(dir, "out", "web-state.json"), JSON.stringify(state));
   const { spawn } = await import("node:child_process");
   const log = await open(join(dir, "out", "web-run.log"), "a");
+  phoneChildAt = Date.now(); phoneChildCmd = command;
   phoneChild = spawn(python, [join(dir, "phone_agent.py"), command], { cwd: dir, windowsHide: true, stdio: ["ignore", log.fd, log.fd],
     env: { ...process.env, VF_PORTAL: settings.portal, VF_WORKER_TOKEN: settings.token, PYTHONIOENCODING: "utf-8" } });
-  const done = () => { phoneChild = null; void log.close().catch(() => {}); };
-  phoneChild.on("exit", done); phoneChild.on("error", done);
+  const child = phoneChild;
+  const done = () => { if (phoneChild === child) phoneChild = null; void log.close().catch(() => {}); };
+  child.on("exit", done); child.on("error", done);
   return true;
 }
 /**
  * 15 Dec (Lucky: "plugging a phone in should not take 10 minutes"): every 20 s this computer asks its own ADB which
  * phones are plugged in (local only, no web call) and tells the web at once when that list changed.
  */
-let phonesSeen = null;
+let phonesSeen = null, phoneLogged = null, phoneChildAt = 0, phoneChildCmd = "";
 /**
  * 18 Dec (Lucky: "why does the phone keep dropping while the cable is in?"): the phone came back as "offline" or not at
  * all until someone replugged it. ADB can usually be brought back from here: "adb reconnect offline", and when that is
@@ -524,8 +526,16 @@ async function phoneWatch(settings) {
     }
   }
   const now = lines.sort().join("|");
+  // 20 Dec: a phone job stuck for good (a dropped phone can hang one) kept every later web-sync from starting, so the
+  // web never heard the phone was back. A web-sync over 2 minutes, or anything over 90 minutes, is stopped.
+  if (phoneChild && nowMs - phoneChildAt > (phoneChildCmd === "web-sync" ? 120_000 : 90 * 60_000)) {
+    phoneUsbNote(settings, `stopped a stuck ${phoneChildCmd}`);
+    try { phoneChild.kill(); } catch { /* gone already */ }
+    phoneChild = null;
+  }
   if (now === phonesSeen) return;
-  phoneUsbNote(settings, now || "no phone");
+  // Written to the web only when the list really changed (it was every 20 s while the web-sync could not start).
+  if (now !== phoneLogged) { phoneLogged = now; phoneUsbNote(settings, now || "no phone"); }
   phoneSettings = settings;
   setPhoneStatus({ phones: lines.slice(0, 10).map(line => { const [serial, state] = line.split(/\s+/); return { serial: serial.slice(0, 64), state: (state ?? "").slice(0, 20) }; }) });
   if (await phoneAgent(settings, "web-sync")) { if (phonesSeen !== null || now) stamp(`โหมดมือถือ: มือถือที่เสียบเปลี่ยน (${now || "ไม่มี"}) แจ้งเว็บแล้ว`); phonesSeen = now; }
@@ -670,13 +680,9 @@ async function main() {
         phoneSettings = settings;
         if (!phoneSetupStarted) ensurePhoneRuntime().catch(error => { phoneSetupStarted = false; setPhoneStatus({ setup: "failed", note: message(error).slice(0, 180) }); stamp(`โหมดมือถือ: ติดตั้งไม่สำเร็จ ${message(error)} (ลองใหม่ใน 10 นาที)`); });
       }
-      let summary = null;
-      try { summary = await pass(settings, false); } catch (error) { stamp(`รอบนี้ผิดพลาด: ${message(error)}`); }
+      try { await pass(settings, false); } catch (error) { stamp(`รอบนี้ผิดพลาด: ${message(error)}`); }
       try { await cutPass(settings); } catch (error) { stamp(`ตัดต่อในคอม: ${message(error)}`); }
-      // 20 Dec (Vercel Hobby free quota): nothing queued (or no Flow account) and nothing made → look again in 5 min, so a
-      // newly ordered clip still starts within 5 min. Work in hand, or a cut waiting, keeps the 3-minute pace.
-      const idle = summary && (summary.queueEmpty || summary.stoppedBy === "NO_FLOW_ACCOUNTS") && !summary.made && !summary.failed && !cutWaiting;
-      await new Promise(done => setTimeout(done, (idle ? Math.max(300, settings.watchSeconds) : settings.watchSeconds) * 1000));
+      await new Promise(done => setTimeout(done, settings.watchSeconds * 1000));
     }
   } finally { lookupsRunning = false; await release(); }
 }
