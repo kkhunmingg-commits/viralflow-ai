@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.31";
+export const EXTENSION_VERSION = "1.11.32";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -440,13 +440,19 @@ function background({ portal, sites = [portal], start }) {
       if (!tab) { seenAuto.delete(t.id); continue; }
       const over = t.kind === "tt" ? !ttWaiting.has(t.id) && now - t.at > 60_000
         : t.kind === "vf" ? now - t.at > 4 * 60_000
-        : t.kind === "pull" ? now - t.at > 12 * 60_000
+        // 20 Dec (Lucky: "หน้า shop ที่เด้งอัพเดทสินค้าไม่ปิดเอง"): the read's own ViralFlow tab closes 45 s after the read ended
+        // (time to save), or 10 minutes after it opened when the read never started.
+        : t.kind === "pull" ? (t.done && now - t.done > 45_000) || now - t.at > 10 * 60_000
         : t.kind === "saff" ? (saffTab !== t.id && now - t.at > 60_000) || now - t.at > 5 * 60_000
         : (t.done && now - t.done > 60_000) || now - t.at > 6 * 60_000;
-      if (over && !/^https:\/\/shop\.tiktok\.com\/streamer\/live\//.test(tab.url || "")) chrome.tabs.remove(t.id).catch(() => {});
+      if (over && (t.kind === "pull" || t.kind === "tt" || !/^https:\/\/shop\.tiktok\.com\/streamer\/live\//.test(tab.url || ""))) chrome.tabs.remove(t.id).catch(() => {});
       else keep.push(t);
     }
-    await store.set({ openTabs: keep });
+    // 20 Dec: tabs opened (or marked done) while this sweep was checking stay on the list: writing only `keep` dropped
+    // them, and a tab no longer on the list was never closed.
+    const latest = (await get("openTabs")) || [], seen = new Set(list.map(t => t.id));
+    const fresh = new Map(latest.map(t => [t.id, t]));
+    await store.set({ openTabs: [...keep.map(t => fresh.get(t.id) || t), ...latest.filter(t => !seen.has(t.id))].slice(-60) });
   }
   async function ttPull(vfTab, urls) {
     if (ttRunning) return;
@@ -474,7 +480,11 @@ function background({ portal, sites = [portal], start }) {
     } finally {
       ttRunning = false; clearInterval(awake);
       // 15 Dec: the hourly read's own tab closes once the page has saved what it got.
-      if (vfTab === (await get("autoPullTab"))) { await store.remove("autoPullTab"); setTimeout(() => chrome.tabs.remove(vfTab).catch(() => {}), 30_000); }
+      if (vfTab === (await get("autoPullTab"))) {
+        await store.remove("autoPullTab");
+        // The page closes itself once it has saved; the minute check closes it 45 s from now if it did not.
+        await store.set({ openTabs: ((await get("openTabs")) || []).map(t => t.id === vfTab ? { ...t, done: Date.now() } : t) });
+      }
     }
   }
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
@@ -695,7 +705,15 @@ function viralflowPage() {
           }
         }
         status(`กำลังดึงสินค้าขายดีจาก TikTok Shop… หน้า ${msg.done}/${msg.total} · ได้แล้ว ${total} รายการ`);
-        if (msg.done === msg.total) { status(`ดึงเสร็จแล้ว ได้สินค้า ${total} รายการ กำลังโหลดรายการใหม่…`); setTimeout(() => location.reload(), 1500); }
+        if (msg.done === msg.total) {
+          // 20 Dec (Lucky): the tab the extension opened to read before an auto-post round closes once it has saved.
+          if (new URLSearchParams(location.search).get("autopull") === "1") {
+            status(`ดึงเสร็จแล้ว ได้สินค้า ${total} รายการ กำลังปิดแท็บนี้…`);
+            setTimeout(() => { try { chrome.runtime.sendMessage({ type: "vf-close", self: true }); } catch { /* the minute check closes it */ } }, 1500);
+            return;
+          }
+          status(`ดึงเสร็จแล้ว ได้สินค้า ${total} รายการ กำลังโหลดรายการใหม่…`); setTimeout(() => location.reload(), 1500);
+        }
       })();
     });
     const button = document.getElementById("vf-tt-pull");
