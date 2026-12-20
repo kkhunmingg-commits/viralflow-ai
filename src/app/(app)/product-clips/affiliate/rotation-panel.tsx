@@ -7,6 +7,8 @@ import type { PhoneTargetOption } from "./clip-card";
 import { PresenterPick } from "./presenter-pick";
 import { PRESENTER_LABELS } from "@/features/product-links/presenters";
 
+const CAP_PLATFORMS = ["FACEBOOK", "INSTAGRAM", "YOUTUBE", "SHOPEE"] as const;
+const CAP_LABEL: Record<string, string> = { FACEBOOK: "Facebook Reels", INSTAGRAM: "Instagram Reels", YOUTUBE: "YouTube Shorts", SHOPEE: "Shopee Video" };
 const CLIP_STATE: Record<string, string> = { PRODUCING: "กำลังทำคลิป", ASSEMBLING: "กำลังตัดต่อ", REVIEW: "เสร็จ · กำลังส่งโพสต์", APPROVED: "รอโพสต์",
   PUBLISHING: "กำลังโพสต์", PUBLISHED: "โพสต์แล้ว", FAILED: "ทำคลิปไม่สำเร็จ", REJECTED: "ลบแล้ว" };
 
@@ -27,6 +29,7 @@ export function RotationPanel({ accounts, lengths, viaPhone, phoneSocials, view,
         <p className="aff-muted">กำลังทำงาน · {running.accounts.length} บัญชี × {running.rounds} รอบ ทุก {running.gapHours} ชั่วโมง ·
           เริ่มแล้ว {running.roundsStarted}/{running.rounds} รอบ{running.roundsStarted < running.rounds ? ` · รอบถัดไป ${bangkokTime(running.nextRoundAt)} น.` : " · กำลังโพสต์คลิปสุดท้าย"}</p>
         <p className="aff-muted">ลำดับ: {running.accounts.map((id, i) => `${i + 1}. ${name(id)} (${id in presenters ? PRESENTER_LABELS[presenters[id]] ?? "สุ่ม" : "สุ่ม"})`).join(" → ")} · {viaPhone ? "โพสต์ผ่านมือถือ (เสียบมือถือและเปิดคอมไว้)" : "โพสต์ผ่าน Chrome (เปิดคอมและ Chrome ไว้)"}</p>
+        {running.socialCaps && running.socials.length > 0 && <p className="aff-muted">ส่งต่อ: {[...new Set(running.socials.map(x => x.split(":")[0].toUpperCase()))].map(p => `${CAP_LABEL[p] ?? p} ไม่เกิน ${running.socialCaps![p] ?? 0} คลิป/วัน`).join(" · ")} · ชั่วโมงละไม่เกิน 1 คลิป</p>}
         {running.note && <p className="aff-warn">{running.note}</p>}
         <form action={stopRotationAction}><button className="aff-btn ghost danger" type="submit">■ หยุดโพสต์ออโต้</button></form>
       </> : accounts.length ? <form action={startRotationAction} className="aff-settings">
@@ -43,7 +46,10 @@ export function RotationPanel({ accounts, lengths, viaPhone, phoneSocials, view,
             <input type="checkbox" name="social" value={t.value} defaultChecked /><span>{t.label}</span></label>)}</fieldset> : null)
           : <fieldset className="aff-targets"><legend>โพสต์ต่อ (บัญชีเดียวเดิม)</legend>{SOCIAL_PLATFORMS.map(p => <label key={p} className="aff-toggle">
             <input type="checkbox" name="social" value={p} defaultChecked /><span>{SOCIAL_LABEL[p]}</span></label>)}</fieldset>}
-        <label className="aff-toggle"><input type="checkbox" name="socialsEveryClip" /><span>ส่ง Reels/Shopee/YouTube ทุกคลิป (ไม่ติ๊ก = รอบละ 1 คลิป ของบัญชีแรก กันโดนบล็อก)</span></label>
+        <fieldset className="aff-targets"><legend>จำกัดการส่งต่อ: ต่อวันไม่เกินกี่คลิป (รวมทุกบัญชี · ไม่เกินชั่วโมงละ 1 คลิป · ที่เกินลงแค่ TikTok)</legend>
+          {CAP_PLATFORMS.filter(p => viaPhone ? phoneSocials?.some(t => t.value.split(":")[0].toUpperCase() === p) : p !== "SHOPEE").map(p => <label key={p} className="aff-select aff-cap">
+            <span className="aff-label">{CAP_LABEL[p]}</span>
+            <input name={`cap:${p}`} type="number" inputMode="numeric" min={0} max={1000} step={1} defaultValue={10} aria-label={`${CAP_LABEL[p]} ต่อวันไม่เกินกี่คลิป`} /></label>)}</fieldset>
         <p className="aff-muted">ก่อนเริ่มแต่ละรอบ ระบบอ่านสินค้าล่าสุดจากโชว์เคสใหม่ (เปิด Chrome ไว้) · ทุกรอบทำคลิปบัญชีละ 1 สินค้า (ไม่ซ้ำกัน) แล้วโพสต์เองทันทีไม่ต้องกดผ่าน: บัญชี 1 → 2 → 3 ครบแล้วรอรอบถัดไป · รวม = จำนวนบัญชี × จำนวนรอบ (เช่น 3 บัญชี × 7 รอบ = 21 คลิป)
           {viaPhone ? " · ทุกบัญชีต้องล็อกอินไว้ในแอป TikTok ของมือถือ" : " · ทุกบัญชีต้องเพิ่มไว้ใน TikTok ของ Chrome นี้ (สลับบัญชีได้) ระบบสลับให้เอง ถ้าสลับไม่ได้จะไม่โพสต์ผิดบัญชี"}</p>
         <button className="aff-btn primary" type="submit">▶ เริ่มโพสต์ออโต้</button>

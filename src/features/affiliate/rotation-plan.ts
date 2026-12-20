@@ -26,6 +26,12 @@ export interface RotationPlan {
   socials: string[];
   /** false (default): only the first account's clip of each round also goes to the socials (one post an hour there). */
   socialsEveryClip: boolean;
+  /**
+   * 21 Dec (Lucky: "youtube จำกัดที่ 10 คลิปต่อวัน ... ลงชั่วโมงละ 1 คลิปพอ ที่เหลือปล่อยผ่าน"): per platform (FACEBOOK,
+   * INSTAGRAM, YOUTUBE, SHOPEE), at most this many clips a day (Bangkok day), from all accounts together, and never two
+   * within an hour; the other clips go to TikTok only. 0 = never. Plans made before this use socialsEveryClip instead.
+   */
+  socialCaps?: Record<string, number>;
   startedAt: string;
   roundsStarted: number;
   nextRoundAt: string;
@@ -38,7 +44,9 @@ export interface RotationPlan {
 }
 
 /** The rotation mark kept in the clip's script. */
-export interface RotationMark { plan: string; round: number; slot: number; handedAt?: string; error?: string }
+export interface RotationMark { plan: string; round: number; slot: number; handedAt?: string; error?: string;
+  /** The places besides TikTok this clip was sent to (for the daily caps). */
+  socials?: string[] }
 
 export interface RotationClip { id: string; status: string; tiktok_account_id: string; title: string; rotation: RotationMark; published_at: string | null; error: string | null;
   posts?: Array<{ platform: string; status: string; error?: string | null }> }
@@ -92,8 +100,25 @@ export function clipsToPost(plan: RotationPlan, clips: RotationClip[]) {
   return out;
 }
 
-/** Socials go with the first account's clip of each round only, unless the owner asked for every clip. */
-export const socialsFor = (plan: RotationPlan, mark: RotationMark) => plan.socialsEveryClip || mark.slot === 0 ? plan.socials : [];
+/** "facebook:my page" (phone target) or "FACEBOOK" (computer) → "FACEBOOK". */
+export const socialPlatform = (social: string) => social.split(":")[0].toUpperCase();
+export const SOCIAL_GAP_MS = 55 * 60_000;
+export const bangkokDay = (at: Date | string) => new Date(at).toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
+
+/**
+ * Where this clip goes besides TikTok. With daily caps: a platform gets it only when it is under its cap for today and
+ * had nothing from the auto-post in the last hour (all accounts together). `sent` = what earlier clips were sent to.
+ */
+export function socialsFor(plan: RotationPlan, mark: RotationMark, sent: Array<{ at: string; socials: string[] }> = [], now = new Date()) {
+  if (!plan.socialCaps) return plan.socialsEveryClip || mark.slot === 0 ? plan.socials : [];
+  const today = bangkokDay(now);
+  return plan.socials.filter(social => {
+    const platform = socialPlatform(social), cap = plan.socialCaps![platform] ?? 0;
+    const mine = sent.filter(s => s.socials.some(x => socialPlatform(x) === platform));
+    if (mine.filter(s => bangkokDay(s.at) === today).length >= cap) return false;
+    return !mine.some(s => now.getTime() - Date.parse(s.at) < SOCIAL_GAP_MS);
+  });
+}
 
 /** "@Name.Shop " → "name.shop" (TikTok handles are case-insensitive). */
 export const handle = (value: string | null | undefined) => (value ?? "").trim().replace(/^@+/, "").toLowerCase();

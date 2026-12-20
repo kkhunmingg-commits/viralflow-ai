@@ -68,4 +68,17 @@ describe("showcase read before each round", () => {
   it("needs no read when one is fresh", () => {
     expect(roundStep(p(), t("2026-12-20T01:00:30.000Z"), "2026-12-20T00:45:00.000Z")).toBe("START");
   });
+
+  it("daily caps: one clip an hour per platform across accounts, at most the cap a day", () => {
+    const capped = plan({ socials: ["FACEBOOK", "YOUTUBE"], socialCaps: { FACEBOOK: 0, YOUTUBE: 2 } });
+    const mark = { plan: "p", round: 0, slot: 1 };
+    const now = new Date("2026-12-21T05:00:00Z"); // 12:00 Bangkok
+    expect(socialsFor(capped, mark, [], now)).toEqual(["YOUTUBE"]);
+    const sent = [{ at: "2026-12-21T04:30:00Z", socials: ["YOUTUBE"] }];
+    expect(socialsFor(capped, mark, sent, now)).toEqual([]); // 30 min ago
+    expect(socialsFor(capped, mark, sent, new Date("2026-12-21T05:30:00Z"))).toEqual(["YOUTUBE"]);
+    sent.push({ at: "2026-12-21T05:30:00Z", socials: ["youtube:my channel"] });
+    expect(socialsFor(capped, mark, sent, new Date("2026-12-21T08:00:00Z"))).toEqual([]); // 2 today
+    expect(socialsFor(capped, mark, sent, new Date("2026-12-21T17:30:00Z"))).toEqual(["YOUTUBE"]); // next Bangkok day
+  });
 });

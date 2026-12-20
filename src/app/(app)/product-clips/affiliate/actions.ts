@@ -114,6 +114,7 @@ const rotationSchema = z.object({
   lengthSeconds: z.coerce.number().int(),
   socials: z.array(z.string().max(120)).max(8),
   socialsEveryClip: z.boolean(),
+  socialCaps: z.record(z.string(), z.number().int().min(0).max(1000)),
 });
 
 /**
@@ -122,7 +123,8 @@ const rotationSchema = z.object({
  */
 export async function startRotationAction(formData: FormData) {
   const parsed = rotationSchema.safeParse({ accounts: formData.getAll("account").map(String), rounds: formData.get("rounds"), gapHours: formData.get("gapHours"),
-    lengthSeconds: formData.get("lengthSeconds") ?? 0, socials: formData.getAll("social").map(String), socialsEveryClip: formData.get("socialsEveryClip") === "on" });
+    lengthSeconds: formData.get("lengthSeconds") ?? 0, socials: formData.getAll("social").map(String), socialsEveryClip: formData.get("socialsEveryClip") === "on",
+    socialCaps: Object.fromEntries(["FACEBOOK", "INSTAGRAM", "YOUTUBE", "SHOPEE"].map(p => [p, Math.max(0, Math.min(1000, Math.floor(Number(formData.get(`cap:${p}`) ?? 10) || 0)))])) });
   if (!parsed.success) done(`ติ๊กบัญชี TikTok อย่างน้อย 1 บัญชี · จำนวนรอบ 1–${ROTATION_MAX_ROUNDS} · เว้นรอบละ ${ROTATION_MIN_GAP_HOURS}–${ROTATION_MAX_GAP_HOURS} ชั่วโมง`);
   const owner = await ownerFor("affiliate-rotation");
   const admin = createAdminClient();
@@ -139,7 +141,7 @@ export async function startRotationAction(formData: FormData) {
   const socials = device === "PHONE" ? parsed.data.socials.filter(s => /^(facebook|instagram|youtube|shopee):/.test(s))
     : parsed.data.socials.filter(s => (SOCIAL_PLATFORMS as string[]).includes(s));
   await startRotation(admin, owner, { accounts, rounds: parsed.data.rounds, gapHours: parsed.data.gapHours, lengthSeconds, shotSeconds, device: device === "PHONE" ? "PHONE" : "PC",
-    socials, socialsEveryClip: parsed.data.socialsEveryClip });
+    socials, socialsEveryClip: parsed.data.socialsEveryClip, socialCaps: parsed.data.socialCaps });
   // The first round starts now, after the answer (making the clips takes a few seconds per product).
   after(() => tickRotation(admin, owner).catch(error => console.error("[affiliate] rotation start failed", error)));
   done(`เริ่มโพสต์ออโต้แล้ว ${accounts.length} บัญชี × ${parsed.data.rounds} รอบ = ${accounts.length * parsed.data.rounds} คลิป · ทุก ${parsed.data.gapHours} ชั่วโมง · อ่านสินค้าล่าสุดจากโชว์เคสก่อน แล้วเริ่มรอบแรก`);

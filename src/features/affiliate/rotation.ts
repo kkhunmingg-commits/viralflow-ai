@@ -23,7 +23,7 @@ async function savePlan(admin: SupabaseClient, owner: string, plan: RotationPlan
 }
 
 export async function startRotation(admin: SupabaseClient, owner: string,
-  input: Pick<RotationPlan, "accounts" | "rounds" | "gapHours" | "lengthSeconds" | "shotSeconds" | "device" | "socials" | "socialsEveryClip">, now = new Date()) {
+  input: Pick<RotationPlan, "accounts" | "rounds" | "gapHours" | "lengthSeconds" | "shotSeconds" | "device" | "socials" | "socialsEveryClip" | "socialCaps">, now = new Date()) {
   const plan: RotationPlan = { ...input, id: crypto.randomUUID(), startedAt: now.toISOString(), roundsStarted: 0, nextRoundAt: now.toISOString() };
   await savePlan(admin, owner, plan);
   return plan;
@@ -65,7 +65,10 @@ export async function tickRotation(admin: SupabaseClient, owner: string, now = n
     if (step === "START") await startRound(admin, owner, plan, now);
   }
   const pending = await pendingClips(admin, owner, plan.id);
-  for (const clip of clipsToPost(plan, pending)) await handOff(admin, owner, plan, clip, now);
+  const ready = clipsToPost(plan, pending);
+  // What the auto-post sent besides TikTok in the last day (all runs), for the per-platform daily caps.
+  const sent = ready.length && plan.socialCaps && plan.socials.length ? await recentSocials(admin, owner, now) : [];
+  for (const clip of ready) await handOff(admin, owner, plan, clip, now, sent);
   if (plan.roundsStarted >= plan.rounds && !roundDue(plan, now)) {
     const left = await pendingClips(admin, owner, plan.id);
     const fresh = await readRotation(admin, owner);
@@ -109,11 +112,12 @@ async function startRound(admin: SupabaseClient, owner: string, plan: RotationPl
 }
 
 /** Passes the clip without review and posts it on its own account (Chrome: TikTok Studio; phone: that TikTok account). */
-async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan, clip: RotationClip, now: Date) {
-  if (!(await markClip(admin, owner, clip.id, { handedAt: now.toISOString() }, true))) return; // another tick has it
+async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan, clip: RotationClip, now: Date, sent: Array<{ at: string; socials: string[] }>) {
+  const socials = socialsFor(plan, clip.rotation, sent, now);
+  if (!(await markClip(admin, owner, clip.id, { handedAt: now.toISOString(), socials }, true))) return; // another tick has it
+  if (socials.length) sent.push({ at: now.toISOString(), socials });
   try {
     if (clip.status === "REVIEW") await reviewProductClip(admin, owner, clip.id, { approved: true, targets: [] }, now);
-    const socials = socialsFor(plan, clip.rotation);
     if (plan.device === "PHONE") {
       const phone = await import("@/features/phone-usb/service");
       const [account, devices] = await Promise.all([
@@ -131,6 +135,12 @@ async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan,
   } catch (error) {
     await markClip(admin, owner, clip.id, { error: (error instanceof Error ? error.message : "ERROR").slice(0, 200) }, false).catch(() => {});
   }
+}
+
+async function recentSocials(admin: SupabaseClient, owner: string, now: Date) {
+  const rows = (await admin.from("product_link_clips").select("rotation:script->rotation").eq("owner_id", owner)
+    .gte("script->rotation->>handedAt", new Date(now.getTime() - 26 * 3_600_000).toISOString()).not("script->rotation->socials", "is", null).limit(500)).data ?? [];
+  return (rows as unknown as Array<{ rotation: RotationMark | null }>).flatMap(r => r.rotation?.handedAt && r.rotation.socials?.length ? [{ at: r.rotation.handedAt, socials: r.rotation.socials }] : []);
 }
 
 async function lastShowcaseRead(admin: SupabaseClient, owner: string) {
