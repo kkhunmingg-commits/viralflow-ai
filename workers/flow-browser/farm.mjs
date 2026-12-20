@@ -64,7 +64,7 @@ export function portalApi({ portal, token }, fetchImpl = fetch) {
   async function call(action, body) {
     const response = await fetchImpl(`${portal}/api/flow-worker/${action}`, {
       method: body === undefined ? "GET" : "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-flow-worker": "self-update-1" },
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-flow-worker": "self-update-1", ...(Date.now() > cutBrokenUntil ? { "x-flow-cut": "1" } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const data = await response.json().catch(() => ({}));
@@ -337,6 +337,7 @@ async function startLocalClipServer() {
  * the site only records it. If anything fails the site is told and cuts the clip itself, so no clip is ever stuck.
  */
 let cutWaiting = false;
+let cutBrokenUntil = 0;
 async function cutPass(settings) {
   if (!cutWaiting) return 0;
   const api = portalApi(settings);
@@ -346,7 +347,9 @@ async function cutPass(settings) {
     if (!task) break;
     const scratch = join(dirs.scratch, `cut-${task.jobId}`);
     try {
-      const binary = await ffmpegBinary(here);
+      let binary;
+      // ffmpeg could not be set up on this computer: say so for an hour, the site cuts meanwhile (as before).
+      try { binary = await ffmpegBinary(here); } catch (error) { cutBrokenUntil = Date.now() + 3_600_000; throw error; }
       await mkdir(scratch, { recursive: true });
       const shots = [];
       for (const [n, shot] of task.shots.entries()) {

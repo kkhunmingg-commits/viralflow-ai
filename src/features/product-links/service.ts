@@ -395,7 +395,8 @@ async function produceStep(admin: SupabaseClient, owner: string, job: ProductCli
   // 20 Dec (Lucky: Vercel's free CPU was at 3 h of 4 h): the owner's computer cuts the clip (it still has Flow's takes,
   // so nothing is downloaded either). Vercel cuts it only when the computer has not taken it within PC_CUT_WAIT_MS, or failed.
   const pc = job.script.pc;
-  if (PC_CUT && !pc?.failed && !pc?.claimedAt) {
+  // Only for owners whose computer runs a worker that can cut and checked in lately; everyone else is cut here at once, as before.
+  if (PC_CUT && !pc?.failed && !pc?.claimedAt && (pc?.readyAt || await pcCutAvailable(admin, owner, now))) {
     if (!pc?.readyAt) return save(admin, owner, job.id, { script: { ...job.script, pc: { readyAt: now.toISOString() } }, updated_at: new Date(now.getTime() - LOCK_MS).toISOString() });
     if (now.getTime() - Date.parse(pc.readyAt) < PC_CUT_WAIT_MS) return;
   }
@@ -406,6 +407,22 @@ export const PC_CUT = true;
 const PC_CUT_WAIT_MS = 20 * 60_000;
 /** The cut on the computer settings, shared with the worker (workers/flow-browser/farm.mjs cutClip). */
 export const PC_CUT_SETTINGS = { trimStart: 0.75, cutAt: 7, dissolve: 0.25 };
+
+/**
+ * 20 Dec (Lucky: "ไม่กระทบงานที่ลูกค้ากำลังทำอยู่"): a worker that can cut says so on its regular check (at most every
+ * 10 minutes, one tiny private file per owner). Without it (older worker, computer off) nothing changes.
+ */
+const pcCutPath = (owner: string) => `owner/${owner}/pc-cut.json`;
+export async function notePcCutWorker(admin: SupabaseClient, owner: string, now = new Date()) {
+  if (!/^[0-9a-f-]{36}$/i.test(owner)) return;
+  const { saveStateFile } = await import("@/features/flow-farm/service");
+  await saveStateFile(admin, pcCutPath(owner), { seenAt: now.toISOString() }, "pc_cut_not_saved");
+}
+async function pcCutAvailable(admin: SupabaseClient, owner: string, now: Date) {
+  const { readStateFile } = await import("@/features/flow-farm/service");
+  const file = await readStateFile<{ seenAt?: string }>(admin, pcCutPath(owner)).catch(() => null);
+  return !!file?.seenAt && now.getTime() - Date.parse(file.seenAt) < 15 * 60_000;
+}
 
 /** Is a product clip waiting for the computer to cut it? (one tiny count, on the worker's regular check) */
 export async function pcCutWaiting(admin: SupabaseClient, owner: string) {

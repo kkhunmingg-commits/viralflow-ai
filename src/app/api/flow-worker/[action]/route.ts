@@ -70,8 +70,10 @@ export async function GET(request: Request, context: { params: Promise<{ action:
   const [accounts, phone] = await Promise.all([workerAccounts(admin, auth.owner),
     import("@/features/phone-usb/service").then(m => m.workerPhoneState(admin, auth.owner)).catch(() => null)]);
   const flow = googleMakesClips((await clipEngine(admin, auth.owner)).engine) ? accounts : [];
-  // 20 Dec (Lucky: Vercel's free CPU): a product clip waiting for this computer to cut it (one tiny count).
-  const cut = await import("@/features/product-links/service").then(m => m.pcCutWaiting(admin, auth.owner)).catch(() => false);
+  // 20 Dec (Lucky: Vercel's free CPU): a worker that can cut clips (newer copies say so) gets told when one waits for it.
+  const canCut = request.headers.get("x-flow-cut") === "1";
+  if (canCut && tickDue("pcCut", auth.owner, 10 * 60_000)) after(() => import("@/features/product-links/service").then(m => m.notePcCutWorker(admin, auth.owner)).catch(() => {}));
+  const cut = canCut && await import("@/features/product-links/service").then(m => m.pcCutWaiting(admin, auth.owner)).catch(() => false);
   return reply({ accounts: flow, ...(phone ? { phone } : {}), ...(cut ? { cut: true } : {}) });
 }
 
