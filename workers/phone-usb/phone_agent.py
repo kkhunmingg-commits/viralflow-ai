@@ -985,6 +985,7 @@ def cmd_fb_post(args: list[str]) -> None:
     human_pause("long")
     snap(d, "fb-4-after-next")
     fb_add_link(d, fail)
+    fb_ai_label(d)
     post = None
     end = time.time() + 12
     while post is None and time.time() < end:  # 16 Dec: "โพสต์" or "แชร์", as a description or as text
@@ -1086,7 +1087,63 @@ def shopee_copy_link(d) -> str:
     return link
 
 
-def fb_add_link(d, fail) -> None:
+def _blue_in(d, box: tuple) -> bool:
+    """Facebook's blue (switch on) inside box = fractions (x0, y0, x1, y1) of the screen, from a screenshot."""
+    try:
+        img = d.screenshot().convert("RGB")
+    except Exception:
+        return False
+    W, H = img.size
+    px, n = img.load(), 0
+    for y in range(int(box[1] * H), int(box[3] * H), 3):
+        for x in range(int(box[0] * W), int(box[2] * W), 3):
+            r, g, b = px[x, y]
+            if b > 180 and r < 90 and 70 < g < 160:
+                n += 1
+    return n * 9 > 300
+
+
+def fb_ai_label(d) -> None:
+    """20 Dec (Lucky, with screenshots): on the last Reels screen turn on "เพิ่มป้าย AI" (bottom of the list, a switch on
+    the right) before "แชร์เลย". Already on: left alone. Not found: posted anyway, and the log says so."""
+    w, h = d.window_size()
+    label = None
+    for _ in range(6):
+        for sel in (d(textContains="เพิ่มป้าย AI"), d(descriptionContains="เพิ่มป้าย AI"), d(textContains="AI label"), d(descriptionContains="AI label")):
+            if sel.exists:
+                label = sel; break
+        if label is not None:
+            break
+        d.swipe(w * 0.5, h * 0.72, w * 0.5, h * 0.35, duration=0.3); time.sleep(1.2)
+    if label is None:
+        snap(d, "fb-ai-missing", picture=True)
+        log("FB: AI label switch not found, posting without it")
+        return
+    b = label.info["bounds"]
+    if b["bottom"] > h * 0.85:  # keep the row clear of the share button
+        d.swipe(w * 0.5, h * 0.7, w * 0.5, h * 0.45, duration=0.3); time.sleep(1.2)
+        b = label.info["bounds"]
+    top, bottom = b["top"], max(b["bottom"], b["top"] + int(h * 0.06))
+    switch = None
+    for sel in (d(className="android.widget.Switch"), d(checkable=True)):
+        for i in range(sel.count if sel.exists else 0):
+            sb = sel[i].info["bounds"]
+            cy = (sb["top"] + sb["bottom"]) / 2
+            if top - 60 <= cy <= bottom + 120 and sb["left"] > w * 0.6:
+                switch = sel[i]; break
+        if switch is not None:
+            break
+    box = (0.78, top / h - 0.01, 1.0, top / h + 0.06)  # not down to the blue share button
+    on = bool(switch.info.get("checked")) if switch is not None else _blue_in(d, box)
+    if not on:
+        if switch is not None:
+            switch.click()
+        else:
+            d.click(int(w * 0.9), int(top + (bottom - top) * 0.45))
+        time.sleep(1.5)
+        on = bool(switch.info.get("checked")) if switch is not None else _blue_in(d, box)
+    snap(d, "fb-ai-label", picture=True)
+    log(f"FB: AI label {'on' if on else 'NOT on (could not switch it)'}")
     """16 Dec (Lucky's screens): Reels > เพิ่มสินค้า > สร้างลิงก์ที่กำหนดเอง > URL (+ name) > บันทึก."""
     link = _FB_LINK
     if not link:
