@@ -202,14 +202,42 @@ export async function autoPickLive(admin: SupabaseClient, owner: string, count =
   return picks;
 }
 
+// 20 Dec (Supabase free egress): the whole showcase is ~3,800 rows (~3 MB) and the affiliate page read it on every
+// re-render. The ranking needs no picture, link or dates (fillShowcaseLinks adds them to the few products shown), and a
+// warm server keeps the list while the showcase's newest change and size stay the same (checked with a 1-row query).
+const LIGHT_COLUMNS = "id,product_id,title,shop_name,category,price,original_price,sold_count,rating,review_count,clip_id,commission,stock";
+const SHOWCASE_CACHE_MS = 10 * 60_000;
+const showcaseCache = new Map<string, { key: string; at: number; products: TikTokShopProduct[] }>();
+
 /** Every showcase product with commission and stock (the whole showcase, not only the 1,000 highest commissions). */
-export async function sellableShowcase(client: SupabaseClient, owner: string) {
+export async function sellableShowcase(client: SupabaseClient, owner: string, options: { light?: boolean; now?: number } = {}) {
+  if (!options.light) return readShowcase(client, owner, COLUMNS);
+  const sig = await client.from("tiktok_shop_products").select("updated_at", { count: "exact" }).eq("owner_id", owner).eq("in_showcase", true)
+    .order("updated_at", { ascending: false }).limit(1);
+  const key = sig.error ? null : `${sig.count ?? 0}|${(sig.data?.[0] as { updated_at?: string } | undefined)?.updated_at ?? ""}`;
+  const now = options.now ?? Date.now(), hit = showcaseCache.get(owner);
+  if (key && hit && hit.key === key && now - hit.at < SHOWCASE_CACHE_MS) return hit.products;
+  const products = await readShowcase(client, owner, LIGHT_COLUMNS);
+  if (key) showcaseCache.set(owner, { key, at: now, products });
+  return products;
+}
+
+/** The picture and link of the few products a page shows, after a light showcase read. */
+export async function fillShowcaseLinks<T extends Pick<TikTokShopProduct, "id" | "image_url" | "product_url">>(client: SupabaseClient, owner: string, products: T[]) {
+  const ids = [...new Set(products.map(p => p.id))];
+  if (!ids.length) return products;
+  const r = await client.from("tiktok_shop_products").select("id,image_url,product_url").eq("owner_id", owner).in("id", ids);
+  const links = new Map(((r.data ?? []) as Array<{ id: string; image_url: string | null; product_url: string }>).map(x => [x.id, x]));
+  return products.map(p => { const l = links.get(p.id); return l ? { ...p, image_url: l.image_url, product_url: l.product_url } : p; });
+}
+
+async function readShowcase(client: SupabaseClient, owner: string, columns: string) {
   const all: TikTokShopProduct[] = [];
   for (let from = 0; from < 10_000; from += 1000) {
-    const r = await client.from("tiktok_shop_products").select(COLUMNS).eq("owner_id", owner).eq("in_showcase", true).gt("commission", 0)
+    const r = await client.from("tiktok_shop_products").select(columns).eq("owner_id", owner).eq("in_showcase", true).gt("commission", 0)
       .or("stock.is.null,stock.gt.0").order("commission", { ascending: false }).range(from, from + 999);
     if (r.error) { if (missingTable(r.error)) return all; throw new Error("TIKTOK_PRODUCTS_UNAVAILABLE"); }
-    all.push(...(r.data ?? []).map(x => row(x as Record<string, unknown>)));
+    all.push(...(r.data ?? []).map(x => ({ ...row(x as unknown as Record<string, unknown>), in_showcase: true })));
     if ((r.data ?? []).length < 1000) break;
   }
   return all;

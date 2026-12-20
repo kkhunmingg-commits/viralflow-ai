@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { type BestPick, chooseMostSellable } from "@/features/tiktok-shop/best-picks";
-import { sellableShowcase } from "@/features/tiktok-shop/catalog";
+import { fillShowcaseLinks, sellableShowcase } from "@/features/tiktok-shop/catalog";
 import { factsFromTitle } from "@/features/tiktok-shop/items";
 import { createProductClip, furnitureNeedsSize, queueTikTokSizeLookup, TIKTOK_SIZE_LOOKUP } from "@/features/product-links/service";
 import { scenesFor, type ClipLength, type ShotSeconds } from "@/features/product-links/script";
@@ -29,7 +29,7 @@ export interface RestingProduct { id: string; title: string; backAt: string }
 
 /** The ranking without the products that rest, plus the resting ones (soonest back first). */
 export async function affiliateBoard(admin: SupabaseClient, owner: string, now = new Date()): Promise<{ ranking: RankedProduct[]; resting: RestingProduct[] }> {
-  const products = await sellableShowcase(admin, owner);
+  const products = await sellableShowcase(admin, owner, { light: true, now: now.getTime() });
   const since = new Date(now.getTime() - REST_DAYS * 86_400_000).toISOString();
   const passed = await admin.from("product_link_clips").select("id,external_id,reviewed_at").eq("owner_id", owner).in("status", PASSED).gte("reviewed_at", since).limit(2000);
   const rows = (passed.data ?? []) as Array<{ id: string; external_id: string | null; reviewed_at: string }>;
@@ -47,8 +47,10 @@ export async function affiliateBoard(admin: SupabaseClient, owner: string, now =
   // 15 Dec 21:15 (Lucky): quality first (reviews, discount, sales, stock), then commission (see sellScore).
   // 11 Dec (Lucky): no supplements or skincare (violation risk), varied kinds, a slightly different order each day.
   const open = products.filter(p => !passedAt(p)), safe = open.filter(p => !riskyKind(p.title));
-  const picks = spreadKinds(chooseMostSellable(safe.length >= RANK_SIZE ? safe : open, RANK_SIZE * 8, { seed: daySeed(now) }), RANK_SIZE)
+  const spread = spreadKinds(chooseMostSellable(safe.length >= RANK_SIZE ? safe : open, RANK_SIZE * 8, { seed: daySeed(now) }), RANK_SIZE)
     .map(p => ({ ...p, reason: p.reason.replace(" · ของใช้ซื้อซ้ำ (เดาจากชื่อ)", "") }));
+  const linked = new Map((await fillShowcaseLinks(admin, owner, spread.map(p => p.product))).map(p => [p.id, p]));
+  const picks = spread.map(p => ({ ...p, product: linked.get(p.product.id) ?? p.product }));
   const clipIds = picks.map(p => p.product.clip_id).filter((v): v is string => !!v);
   const clips = clipIds.length ? await admin.from("product_link_clips").select("id,status").eq("owner_id", owner).in("id", clipIds) : { data: [] };
   const status = new Map(((clips.data ?? []) as Array<{ id: string; status: string }>).map(c => [c.id, c.status]));

@@ -9,7 +9,7 @@ import { pickTikTokProductsAction, setLiveAction } from "./actions";
 const CLIP_STATUS: Record<string, string> = { PRODUCING: "กำลังทำคลิป", ASSEMBLING: "กำลังตัดต่อ", REVIEW: "คลิปรอตรวจ", APPROVED: "คลิปพร้อมโพสต์", PUBLISHING: "กำลังโพสต์",
   PUBLISHED: "โพสต์แล้ว", REJECTED: "คลิปไม่ผ่าน", FAILED: "ทำคลิปไม่สำเร็จ" };
 
-export type PickFilter = { cat?: string; q?: string; sort?: string; all?: string };
+export type PickFilter = { cat?: string; q?: string; sort?: string; all?: string; pick?: string };
 type Account = { id: string; display_name: string; username: string | null };
 
 /**
@@ -21,7 +21,12 @@ export async function ManualPick({ client, owner, filter, accounts, lengths }: {
 }) {
   const sort = filter.sort === "sold" ? "sold" : "commission";
   const commissionOnly = filter.all !== "1";
-  const { products } = await listTikTokProducts(client, owner, 1000, { sort, commissionOnly }).catch(() => ({ products: [] as TikTokShopProduct[] }));
+  const filtered = Boolean(filter.cat || filter.q || filter.sort || filter.all);
+  // 20 Dec (Supabase free egress): the list is up to 1,000 products (~0.8 MB) and the page re-renders often. It is read
+  // only once the owner opens this fold (or filters it), not on every visit.
+  const opened = filtered || filter.pick === "1";
+  const { products } = opened ? await listTikTokProducts(client, owner, 1000, { sort, commissionOnly }).catch(() => ({ products: [] as TikTokShopProduct[] }))
+    : { products: [] as TikTokShopProduct[] };
   const live = (await listTikTokProducts(client, owner, 50, { sort }).catch(() => ({ products: [] as TikTokShopProduct[] }))).products.filter(p => p.live);
   const clipIds = [...products, ...live].map(p => p.clip_id).filter((v): v is string => !!v);
   const clips = clipIds.length ? await client.from("product_link_clips").select("id,status").eq("owner_id", owner).in("id", clipIds) : { data: [] };
@@ -30,10 +35,13 @@ export async function ManualPick({ client, owner, filter, accounts, lengths }: {
   const query = (filter.q ?? "").trim().slice(0, 60).toLowerCase();
   const listed = products.filter(p => !p.live && (!category || p.category === category) && (!query || p.title.toLowerCase().includes(query))).slice(0, 120);
   const categories = [...new Set(products.map(p => p.category).filter((c): c is string => !!c))];
-  const filtered = Boolean(filter.cat || filter.q || filter.sort || filter.all);
 
   return <>
-    <details className="aff-section aff-fold" id="aff-pick" open={filtered}>
+    {!opened ? <details className="aff-section aff-fold" id="aff-pick">
+      <summary><span className="aff-kicker">เลือกเอง</span> ติ๊กเลือกสินค้าทีละตัว</summary>
+      <p className="aff-muted"><Link href="?pick=1#aff-pick">เปิดรายการสินค้า →</Link></p>
+    </details> :
+    <details className="aff-section aff-fold" id="aff-pick" open>
       <summary><span className="aff-kicker">เลือกเอง</span> ติ๊กเลือกสินค้าทีละตัว ({products.length})</summary>
       <div className="aff-fold-tools">
         <button id="vf-tt-pull" className="aff-btn ghost" type="button" disabled>ดึงยอดขายจากหน้าร้าน TikTok Shop</button>
@@ -63,7 +71,7 @@ export async function ManualPick({ client, owner, filter, accounts, lengths }: {
           <button className="aff-btn primary" type="submit" disabled={!accounts.length}>ทำคลิป + ใส่ในไลฟ์แพรว (ครั้งละ 20)</button>
         </div>
       </form> : <p className="aff-muted">{products.length ? "ไม่มีสินค้าตามที่กรอง" : "ยังไม่มีสินค้า กด “เริ่ม” ด้านบนเพื่ออ่านโชว์เคสก่อน"}</p>}
-    </details>
+    </details>}
 
     <details className="aff-section aff-fold" id="aff-live">
       <summary><span className="aff-kicker">ไลฟ์แพรว</span> สินค้าในไลฟ์ ({live.length})</summary>
