@@ -18,6 +18,7 @@ const cutDoneSchema = z.object({ jobId: z.uuid(), clipId: z.uuid(), ok: z.boolea
   bytes: z.number().int().positive().max(500_000_000).optional(), durationSeconds: z.number().positive().max(600).optional(), width: z.number().int().positive().max(4096).optional(),
   height: z.number().int().positive().max(4096).optional(), localPath: z.string().max(500).optional() });
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers });
+let bundleCache: { body: unknown; until: number } | null = null;
 
 /** Endpoints for each owner's local Flow worker (workers/flow-browser/farm.mjs). The token decides whose queue it serves. */
 export async function GET(request: Request, context: { params: Promise<{ action: string }> }) {
@@ -25,8 +26,13 @@ export async function GET(request: Request, context: { params: Promise<{ action:
   if (!auth.ok) return reply({ error: "unauthorized" }, auth.status);
   const action = (await context.params).action;
   if (action === "worker-files") {
-    const { workerBundle } = await import("@/features/flow-farm/installer");
-    return reply(await workerBundle());
+    // 20 Dec (Vercel Hobby free CPU): the same files for every computer until the next deploy; a warm server builds the
+    // bundle once every 10 minutes instead of on each computer's 10-minute update check.
+    if (!bundleCache || bundleCache.until < Date.now()) {
+      const { workerBundle } = await import("@/features/flow-farm/installer");
+      bundleCache = { body: await workerBundle(), until: Date.now() + 10 * 60_000 };
+    }
+    return reply(bundleCache.body);
   }
   if (action === "product-lookups") {
     // Product pages Shopee/Lazada would not show the server: the worker opens them in its own Chrome.
@@ -55,7 +61,8 @@ export async function GET(request: Request, context: { params: Promise<{ action:
   if (action !== "accounts") return reply({ error: "not_found" }, 404);
   const admin = createAdminClient();
   // The worker polls every minute, which makes it a free clock for pulling clip stats from TikTok (hourly per account).
-  after(() => import("@/features/flow-farm/learning-store").then(m => m.syncStaleAccounts(admin, auth.owner)).catch(() => {}));
+  // 20 Dec (Vercel Hobby free CPU): at most every 10 min per owner (it ran on every check; each account syncs hourly anyway).
+  if (tickDue("tiktokStats", auth.owner, 10 * 60_000)) after(() => import("@/features/flow-farm/learning-store").then(m => m.syncStaleAccounts(admin, auth.owner)).catch(() => {}));
   // The same poll drives Drama Studio: queue each series' next shot, take finished shots' last frames, cut episodes.
   if (tickDue("drama", auth.owner, TICK_MS.drama)) after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, auth.owner)).catch(() => {}));
   // And product clips from pasted Shopee/Lazada links: requeue failed takes, cut finished ones, advance posting.
