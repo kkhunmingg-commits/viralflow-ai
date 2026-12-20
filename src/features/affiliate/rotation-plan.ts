@@ -1,0 +1,96 @@
+/**
+ * 20 Dec (Lucky: "โพสต์ออโต้วนหลายบัญชี TikTok"): one auto-post run over several TikTok accounts.
+ * Every round makes one clip per chosen account, each of a different product, and posts them in the accounts' order
+ * (account 1, then 2, then 3) with no review. The next round starts `gapHours` later with the next products, until
+ * `rounds` rounds are done. Facebook / Instagram / YouTube / Shopee keep one account each.
+ *
+ * Pure rules only (tested in rotation-plan.test.ts); rotation.ts reads and writes Supabase.
+ */
+export const ROTATION_MAX_ACCOUNTS = 5;
+export const ROTATION_MAX_ROUNDS = 10;
+/** Anti-block floor (20 Dec, Lucky: "อย่าให้เกินจนโดนบล็อค"): one post per TikTok account per hour at most. */
+export const ROTATION_MIN_GAP_HOURS = 1;
+export const ROTATION_MAX_GAP_HOURS = 24;
+
+export interface RotationPlan {
+  id: string;
+  /** TikTok accounts (tiktok_accounts.id) in posting order. */
+  accounts: string[];
+  rounds: number;
+  gapHours: number;
+  lengthSeconds: number;
+  shotSeconds: number;
+  device: "PC" | "PHONE";
+  /** Computer: FACEBOOK / INSTAGRAM / YOUTUBE posted with the clip. Phone: "facebook:name"-style phone targets. */
+  socials: string[];
+  /** false (default): only the first account's clip of each round also goes to the socials (one post an hour there). */
+  socialsEveryClip: boolean;
+  startedAt: string;
+  roundsStarted: number;
+  nextRoundAt: string;
+  stoppedAt?: string;
+  finishedAt?: string;
+  /** Why the last round could not make every clip (shown on the page). */
+  note?: string;
+}
+
+/** The rotation mark kept in the clip's script. */
+export interface RotationMark { plan: string; round: number; slot: number; handedAt?: string; error?: string }
+
+export interface RotationClip { id: string; status: string; tiktok_account_id: string; title: string; rotation: RotationMark; published_at: string | null; error: string | null;
+  posts?: Array<{ platform: string; status: string; error?: string | null }> }
+
+export function validPlanInput(input: { accounts: string[]; rounds: number; gapHours: number }) {
+  const accounts = [...new Set(input.accounts)];
+  if (!accounts.length || accounts.length > ROTATION_MAX_ACCOUNTS) return "ACCOUNTS";
+  if (!Number.isInteger(input.rounds) || input.rounds < 1 || input.rounds > ROTATION_MAX_ROUNDS) return "ROUNDS";
+  if (!(input.gapHours >= ROTATION_MIN_GAP_HOURS && input.gapHours <= ROTATION_MAX_GAP_HOURS)) return "GAP";
+  return null;
+}
+
+/** Still running: not stopped and not finished (its last clips may still be posting after the last round started). */
+export const planRunning = (plan: RotationPlan | null): plan is RotationPlan => !!plan && !plan.stoppedAt && !plan.finishedAt;
+
+/** All rounds started and every clip of the plan is done with (posted, handed to the poster, or failed). */
+export function planFinished(plan: RotationPlan, clips: RotationClip[]) {
+  return plan.roundsStarted >= plan.rounds && clips.filter(c => c.rotation.plan === plan.id).every(c => settled(c));
+}
+
+const DEAD = new Set(["FAILED", "REJECTED"]);
+/** A clip that needs nothing more from the rotation. */
+export const settled = (c: RotationClip) => !!c.rotation.handedAt || !!c.rotation.error || DEAD.has(c.status) || ["PUBLISHED", "PUBLISHING"].includes(c.status);
+
+export function roundDue(plan: RotationPlan, now: Date) {
+  return !plan.stoppedAt && plan.roundsStarted < plan.rounds && Date.parse(plan.nextRoundAt) <= now.getTime();
+}
+
+/**
+ * When the round after this one starts: `gapHours` after this round's planned time, or after now when the computer was
+ * off long enough that the planned time is already gone (never two rounds back to back).
+ */
+export function nextRoundTime(plan: RotationPlan, now: Date) {
+  const gap = plan.gapHours * 3_600_000, planned = Date.parse(plan.nextRoundAt) + gap;
+  return new Date(Math.max(planned, now.getTime() + gap * 0.5)).toISOString();
+}
+
+/**
+ * The clips to post now, in order. A clip goes only once every clip before it (earlier round, or earlier account in the
+ * same round) has gone or is dead, so account 1 always posts before account 2 and 3. A clip still being made holds
+ * the ones after it.
+ */
+export function clipsToPost(plan: RotationPlan, clips: RotationClip[]) {
+  const ordered = clips.filter(c => c.rotation.plan === plan.id).sort((a, b) => a.rotation.round - b.rotation.round || a.rotation.slot - b.rotation.slot);
+  const out: RotationClip[] = [];
+  for (const clip of ordered) {
+    if (settled(clip)) continue;
+    if (clip.status === "REVIEW" || clip.status === "APPROVED") { out.push(clip); continue; }
+    break; // still making (PRODUCING / ASSEMBLING): wait for it
+  }
+  return out;
+}
+
+/** Socials go with the first account's clip of each round only, unless the owner asked for every clip. */
+export const socialsFor = (plan: RotationPlan, mark: RotationMark) => plan.socialsEveryClip || mark.slot === 0 ? plan.socials : [];
+
+/** "@Name.Shop " → "name.shop" (TikTok handles are case-insensitive). */
+export const handle = (value: string | null | undefined) => (value ?? "").trim().replace(/^@+/, "").toLowerCase();

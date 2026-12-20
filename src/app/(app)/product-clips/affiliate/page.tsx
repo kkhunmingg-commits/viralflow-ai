@@ -31,6 +31,8 @@ import { phonePlatformLabels } from "@/features/phone-usb/contracts";
 import { ManualPick, type PickFilter } from "./manual-pick";
 import { TIKTOK_PULL_URLS } from "@/features/tiktok-shop/categories";
 import { PhonePostPanel } from "./phone-post-panel";
+import { RotationPanel } from "./rotation-panel";
+import { rotationView } from "@/features/affiliate/rotation";
 import "../../post/post.css";
 import "../../post/flow-studio.css";
 import "../product-clips.css";
@@ -57,7 +59,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
   const owner = data.user.id, { msg, ...filter } = await searchParams;
   const admin = createAdminClient();
   after(() => tickProductClips(admin, owner).catch(() => {}));
-  const [board, clips, engineState, accountsResult, lastPullResult, storage, presenters] = await Promise.all([
+  const [board, clips, engineState, accountsResult, lastPullResult, storage, presenters, rotation] = await Promise.all([
     affiliateBoard(admin, owner).catch(() => ({ ranking: [] as RankedProduct[], resting: [] as RestingProduct[] })),
     listProductClips(client, owner).catch(() => [] as ProductClipView[]),
     clipEngine(admin, owner).catch(() => ({ engine: DEFAULT_CLIP_ENGINE as ClipEngine, metaLogin: null, device: "PC" as const, phoneLive: false })),
@@ -65,6 +67,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
     client.from("tiktok_shop_products").select("showcase_seen_at").eq("owner_id", owner).eq("in_showcase", true).order("showcase_seen_at", { ascending: false, nullsFirst: false }).limit(1).maybeSingle(),
     storageUsedBytes(admin).catch(() => null),
     accountPresenters(admin, owner).catch(() => ({} as Record<string, number>)),
+    rotationView(admin, owner).catch(() => null),
   ]);
   // 14 Dec (Lucky): the owner works either on the computer or on an Android phone plugged in over USB (picked at the top).
   const viaPhone = engineState.device === "PHONE";
@@ -185,6 +188,9 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
       {/* ── 3 · Make ── */}
       <div className="aff-panel" data-panel="make" id="aff-make">
         <PanelHead n={3} title="สร้างคลิปพักไว้" note="เลือกบัญชี ความยาว และจำนวน แล้วกด ▶ เริ่ม คลิปที่เสร็จจะไปรอในขั้นที่ 4 ยังไม่มีอะไรโพสต์" />
+        <RotationPanel accounts={accounts.map(a => ({ id: a.id, label: a.username ? `@${a.username}` : a.display_name }))} viaPhone={viaPhone} view={rotation}
+          lengths={lengths.map(l => ({ value: l, label: `${l} วิ · ${scenesFor(l, shotSeconds)} ซีน` }))}
+          phoneSocials={viaPhone ? phoneTargets(plugged).filter(t => t.platform !== "tiktok").map(t => ({ value: t.value, label: `${phonePlatformLabels[t.platform]} · ${t.account}` })) : undefined} />
         <section className="aff-start-card" aria-label="ตั้งค่าคลิปและเริ่ม">
           <div className="aff-start-main">
             {accounts.length ? <form id="aff-form" action={startAffiliateAction} className="aff-settings">

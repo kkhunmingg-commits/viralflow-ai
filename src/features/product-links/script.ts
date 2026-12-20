@@ -66,6 +66,8 @@ export interface ProductClipScript {
   furniture?: { size: string | null };
   /** 16 Dec (Lucky): an approved clip set to post later, by itself; on the computer (TikTok + ticked socials) or the phone. */
   schedule?: PostSchedule;
+  /** 20 Dec (Lucky): made by the multi-account auto-post (features/affiliate/rotation.ts): posted with no review, in order. */
+  rotation?: { plan: string; round: number; slot: number; handedAt?: string; error?: string };
 }
 export interface PostSchedule { at: string; device: "PC" | "PHONE"; socials: string[]; phoneTargets: string[] }
 export interface ScriptInput {

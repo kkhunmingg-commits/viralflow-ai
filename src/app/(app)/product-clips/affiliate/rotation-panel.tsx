@@ -1,0 +1,57 @@
+import { SOCIAL_LABEL, SOCIAL_PLATFORMS } from "@/features/social-publish/config";
+import { postErrorLabel } from "@/features/social-publish/publishers";
+import { ROTATION_MAX_ACCOUNTS, ROTATION_MAX_ROUNDS, planRunning, type RotationClip, type RotationPlan } from "@/features/affiliate/rotation-plan";
+import { bangkokTime } from "../clip-cards";
+import { startRotationAction, stopRotationAction } from "./actions";
+import type { PhoneTargetOption } from "./clip-card";
+
+const GAPS = [1, 1.5, 2, 3, 4, 6];
+const CLIP_STATE: Record<string, string> = { PRODUCING: "กำลังทำคลิป", ASSEMBLING: "กำลังตัดต่อ", REVIEW: "เสร็จ · กำลังส่งโพสต์", APPROVED: "รอโพสต์",
+  PUBLISHING: "กำลังโพสต์", PUBLISHED: "โพสต์แล้ว", FAILED: "ทำคลิปไม่สำเร็จ", REJECTED: "ลบแล้ว" };
+
+/**
+ * 20 Dec (Lucky): "โพสต์ออโต้วนหลายบัญชี". Tick the TikTok accounts (they post in this order), how many rounds and how
+ * many hours apart. Each round: one clip per account, each of a different product, posted with no review.
+ */
+export function RotationPanel({ accounts, lengths, viaPhone, phoneSocials, view }: {
+  accounts: Array<{ id: string; label: string }>; lengths: Array<{ value: number; label: string }>; viaPhone: boolean;
+  phoneSocials?: PhoneTargetOption[]; view: { plan: RotationPlan; clips: RotationClip[] } | null;
+}) {
+  const running = view && planRunning(view.plan) ? view.plan : null;
+  const name = (id: string) => accounts.find(a => a.id === id)?.label ?? "บัญชีที่ถูกซ่อน";
+  return <section className="aff-start-card aff-rotation" aria-labelledby="aff-rotation-title">
+    <div className="aff-start-main">
+      <h3 id="aff-rotation-title" className="aff-label">🔁 โพสต์ออโต้วนหลายบัญชี TikTok (ไม่ต้องกดผ่าน)</h3>
+      {running ? <>
+        <p className="aff-muted">กำลังทำงาน · {running.accounts.length} บัญชี × {running.rounds} รอบ ทุก {running.gapHours} ชั่วโมง ·
+          เริ่มแล้ว {running.roundsStarted}/{running.rounds} รอบ{running.roundsStarted < running.rounds ? ` · รอบถัดไป ${bangkokTime(running.nextRoundAt)} น.` : " · กำลังโพสต์คลิปสุดท้าย"}</p>
+        <p className="aff-muted">ลำดับ: {running.accounts.map((id, i) => `${i + 1}. ${name(id)}`).join(" → ")} · {viaPhone ? "โพสต์ผ่านมือถือ (เสียบมือถือและเปิดคอมไว้)" : "โพสต์ผ่าน Chrome (เปิดคอมและ Chrome ไว้)"}</p>
+        {running.note && <p className="aff-warn">{running.note}</p>}
+        <form action={stopRotationAction}><button className="aff-btn ghost danger" type="submit">■ หยุดโพสต์ออโต้</button></form>
+      </> : accounts.length ? <form action={startRotationAction} className="aff-settings">
+        <fieldset className="aff-targets"><legend>บัญชีที่ใช้ (โพสต์ไล่ตามลำดับนี้ สูงสุด {ROTATION_MAX_ACCOUNTS} บัญชี)</legend>
+          {accounts.map((a, i) => <label key={a.id} className="aff-toggle"><input type="checkbox" name="account" value={a.id} defaultChecked={i < ROTATION_MAX_ACCOUNTS} /><span>{i + 1}. {a.label}</span></label>)}</fieldset>
+        <label className="aff-select"><span className="aff-label">จำนวนรอบ (คลิปต่อบัญชี)</span><select name="rounds" defaultValue="10">
+          {Array.from({ length: ROTATION_MAX_ROUNDS }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n} รอบ</option>)}</select></label>
+        <label className="aff-select"><span className="aff-label">ทุก</span><select name="gapHours" defaultValue="1">
+          {GAPS.map(h => <option key={h} value={h}>{h} ชั่วโมง</option>)}</select></label>
+        <label className="aff-select"><span className="aff-label">ความยาวคลิป</span><select name="lengthSeconds" defaultValue={String(lengths[0]?.value ?? 0)}>
+          {lengths.map(l => <option key={l.value} value={l.value}>{l.label}</option>)}</select></label>
+        {viaPhone ? (phoneSocials?.length ? <fieldset className="aff-targets"><legend>โพสต์ต่อ (บัญชีเดียวเดิม) ผ่านมือถือ</legend>{phoneSocials.map(t => <label key={t.value} className="aff-toggle">
+            <input type="checkbox" name="social" value={t.value} defaultChecked /><span>{t.label}</span></label>)}</fieldset> : null)
+          : <fieldset className="aff-targets"><legend>โพสต์ต่อ (บัญชีเดียวเดิม)</legend>{SOCIAL_PLATFORMS.map(p => <label key={p} className="aff-toggle">
+            <input type="checkbox" name="social" value={p} defaultChecked /><span>{SOCIAL_LABEL[p]}</span></label>)}</fieldset>}
+        <label className="aff-toggle"><input type="checkbox" name="socialsEveryClip" /><span>ส่ง Reels/Shopee/YouTube ทุกคลิป (ไม่ติ๊ก = รอบละ 1 คลิป ของบัญชีแรก กันโดนบล็อก)</span></label>
+        <p className="aff-muted">ทุกรอบทำคลิปบัญชีละ 1 สินค้า (ไม่ซ้ำกัน) แล้วโพสต์เองทันทีไม่ต้องกดผ่าน: บัญชี 1 → 2 → 3 ครบแล้วรอรอบถัดไป · TikTok บัญชีละไม่เกิน 1 คลิป/ชั่วโมง
+          {viaPhone ? " · ทุกบัญชีต้องล็อกอินไว้ในแอป TikTok ของมือถือ" : " · ทุกบัญชีต้องเพิ่มไว้ใน TikTok ของ Chrome นี้ (สลับบัญชีได้) ระบบสลับให้เอง ถ้าสลับไม่ได้จะไม่โพสต์ผิดบัญชี"}</p>
+        <button className="aff-btn primary" type="submit">▶ เริ่มโพสต์ออโต้</button>
+      </form> : <p className="aff-warn">ต้องมีบัญชี TikTok ในระบบก่อน</p>}
+    </div>
+    {view && view.clips.length > 0 && <details className="aff-more" open={!!running}><summary>คลิปของโพสต์ออโต้ ({view.clips.length})</summary>
+      <ul className="aff-resting">{view.clips.map(c => <li key={c.id}>
+        <span>รอบ {c.rotation.round + 1} · {name(c.tiktok_account_id)} · {c.title.slice(0, 50)}</span>
+        <small>{tiktokFailed(c) ? `✗ TikTok: ${postErrorLabel(tiktokFailed(c)!)} (โพสต์เองได้ในขั้นที่ 5)` : c.rotation.error ? `✗ ${postErrorLabel(c.rotation.error)}` : c.error && ["FAILED", "APPROVED"].includes(c.status) ? `${CLIP_STATE[c.status]} · ${c.error.slice(0, 80)}` : CLIP_STATE[c.status] ?? c.status}{c.published_at ? ` ${bangkokTime(c.published_at)}` : ""}</small></li>)}</ul></details>}
+  </section>;
+}
+
+const tiktokFailed = (c: RotationClip) => c.status === "APPROVED" ? c.posts?.find(p => p.platform === "TIKTOK" && p.status === "FAILED")?.error ?? null : null;

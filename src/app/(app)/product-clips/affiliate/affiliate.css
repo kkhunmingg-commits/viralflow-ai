@@ -287,3 +287,6 @@
   .aff-tab{flex:0 0 46%;scroll-snap-align:start}
   .aff-step-nav{flex-direction:column-reverse}
 }
+/* 20 Dec: the multi-account auto-post card sits above the one-off Start card. */
+.aff .aff-rotation { margin-bottom: 16px; }
+.aff .aff-rotation .aff-start-main { width: 100%; }

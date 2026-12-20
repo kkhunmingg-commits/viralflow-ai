@@ -343,6 +343,8 @@ async function save(admin: SupabaseClient, owner: string, id: string, patch: Rec
 
 export async function tickProductClips(admin: SupabaseClient, owner: string, now = new Date()) {
   await runDueSchedules(admin, owner, now).catch(error => console.error("[product-clips] schedules failed", error));
+  // 20 Dec (Lucky): the auto-post run over several TikTok accounts (affiliate/rotation.ts).
+  await import("@/features/affiliate/rotation").then(m => m.tickRotation(admin, owner, now)).catch(error => console.error("[product-clips] rotation failed", error));
   const result = await admin.from("product_link_clips").select(COLUMNS).eq("owner_id", owner).in("status", ["PRODUCING", "ASSEMBLING", "PUBLISHING"]).limit(20);
   if (result.error) return { jobs: 0 }; // migration not applied yet
   const jobs = (result.data ?? []) as ProductClipJob[];
@@ -473,7 +475,11 @@ function publishPatch(posts: PlatformPost[], now: Date) {
 
 export interface BrowserPostTask { jobId: string; platform: PostPlatform; videoUrl: string; caption: string; title: string; name: string;
   /** TikTok: the showcase product to attach as the basket (TikTok Shop product id). */
-  productId?: string }
+  productId?: string;
+  /** 20 Dec: TikTok, a clip of the multi-account auto-post: post only as this @handle (Chrome switches to it first). */
+  account?: string;
+  /** 20 Dec: the cloud copy, when videoUrl is the copy on the owner's computer (used only if that one cannot be read). */
+  cloudUrl?: string }
 /** Hands the next waiting browser post of this user to their Chrome (one at a time), or null. */
 export async function nextBrowserPost(admin: SupabaseClient, owner: string, now = new Date()): Promise<BrowserPostTask | null> {
   const jobs = check(await admin.from("product_link_clips").select(COLUMNS).eq("owner_id", owner).eq("status", "PUBLISHING")
@@ -484,17 +490,24 @@ export async function nextBrowserPost(admin: SupabaseClient, owner: string, now 
     const clip = job.final_clip_id ? check(await admin.from("flow_clips").select("storage_path,local_saved_at,local_removed_at").eq("owner_id", owner).eq("id", job.final_clip_id).maybeSingle(), "flow_clips_unavailable") as
       { storage_path: string | null; local_saved_at: string | null; local_removed_at: string | null } | null : null;
     // 14 Dec: a clip kept only on the computer is read by the extension from the worker on that computer.
-    const local = !clip?.storage_path && clip?.local_saved_at && !clip.local_removed_at;
+    // 20 Dec (Supabase Free egress over 5 GB): a clip saved on the computer is read from there first even while the cloud
+    // copy is still there; the cloud link goes along only as the fallback (cloudUrl, extension 1.11.30+).
+    const local = !!clip?.local_saved_at && !clip.local_removed_at;
     if (!clip?.storage_path && !local) continue;
     const signed = clip?.storage_path ? await admin.storage.from(BUCKET).createSignedUrl(clip.storage_path, 2 * 3600) : null;
     if (signed && (signed.error || !signed.data)) throw new Error("SIGNED_URL_UNAVAILABLE");
-    const videoUrl = signed?.data ? signed.data.signedUrl : localClipUrl(job.final_clip_id as string);
+    const cloudUrl = signed?.data?.signedUrl;
+    const videoUrl = local ? localClipUrl(job.final_clip_id as string) : cloudUrl!;
     // Only if nothing else changed the clip since it was read: two Chromes never get the same post.
     const saved = check(await admin.from("product_link_clips").update(publishPatch(claim.posts, now)).eq("owner_id", owner).eq("id", job.id)
       .eq("updated_at", job.updated_at).select("id"), "product_clip_not_saved") as unknown[] | null;
     if (!saved?.length) continue;
+    // 20 Dec: a clip of the multi-account auto-post names its account, so Chrome never posts it on another one.
+    const account = claim.platform === "TIKTOK" && job.script.rotation
+      ? ((await admin.from("tiktok_accounts").select("username").eq("owner_id", owner).eq("id", job.tiktok_account_id).maybeSingle()).data as { username: string | null } | null)?.username?.replace(/^@+/, "") || undefined
+      : undefined;
     // TikTok carries the product as its basket, never as a link in the caption.
-    return { jobId: job.id, platform: claim.platform, videoUrl,
+    return { ...(account ? { account } : {}), ...(local && cloudUrl ? { cloudUrl } : {}), jobId: job.id, platform: claim.platform, videoUrl,
       // 13 Dec (Lucky): clips made before the new post text get it too when they are posted.
       caption: claim.platform === "TIKTOK" ? productCaption({ title: job.title, facts: job.script.facts ?? [], family: job.script.family, platform: "TIKTOK" }).caption
         : browserCaption(socialText(job).caption, socialText(job).comment),

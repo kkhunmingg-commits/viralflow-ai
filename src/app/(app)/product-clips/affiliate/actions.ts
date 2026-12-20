@@ -1,5 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -12,6 +13,9 @@ import { CLOUD_STOP_BYTES, storageUsedBytes } from "@/features/affiliate/library
 import { CLIP_LENGTHS, lengthsFor, PRESENTERS, SHOT_SECONDS, type ClipLength } from "@/features/product-links/script";
 import { setAccountPresenter } from "@/features/product-links/presenter-choice";
 import { pickTikTokProducts, setTikTokLive } from "@/features/tiktok-shop/catalog";
+import { SOCIAL_PLATFORMS } from "@/features/social-publish/config";
+import { startRotation, stopRotation, tickRotation } from "@/features/affiliate/rotation";
+import { ROTATION_MAX_ACCOUNTS, ROTATION_MAX_GAP_HOURS, ROTATION_MAX_ROUNDS, ROTATION_MIN_GAP_HOURS } from "@/features/affiliate/rotation-plan";
 
 const HOME = "/product-clips/affiliate";
 function done(message: string): never {
@@ -101,4 +105,48 @@ export async function setLiveAction(formData: FormData) {
   const ownerId = await ownerFor("tiktok-shop-pick");
   await setTikTokLive(createAdminClient(), ownerId, [parsed.data.id], parsed.data.live === "on");
   done(parsed.data.live === "on" ? "ใส่ในไลฟ์แพรวแล้ว" : "เอาออกจากไลฟ์แพรวแล้ว");
+}
+
+const rotationSchema = z.object({
+  accounts: z.array(z.uuid()).min(1).max(ROTATION_MAX_ACCOUNTS),
+  rounds: z.coerce.number().int().min(1).max(ROTATION_MAX_ROUNDS),
+  gapHours: z.coerce.number().min(ROTATION_MIN_GAP_HOURS).max(ROTATION_MAX_GAP_HOURS),
+  lengthSeconds: z.coerce.number().int(),
+  socials: z.array(z.string().max(120)).max(8),
+  socialsEveryClip: z.boolean(),
+});
+
+/**
+ * 20 Dec (Lucky): "โพสต์ออโต้วนหลายบัญชี" — every round one clip per ticked TikTok account (different products), posted in
+ * the accounts' order with no review, then the next round N hours later.
+ */
+export async function startRotationAction(formData: FormData) {
+  const parsed = rotationSchema.safeParse({ accounts: formData.getAll("account").map(String), rounds: formData.get("rounds"), gapHours: formData.get("gapHours"),
+    lengthSeconds: formData.get("lengthSeconds") ?? 0, socials: formData.getAll("social").map(String), socialsEveryClip: formData.get("socialsEveryClip") === "on" });
+  if (!parsed.success) done(`ติ๊กบัญชี TikTok อย่างน้อย 1 บัญชี (ไม่เกิน ${ROTATION_MAX_ACCOUNTS}) · รอบละไม่ต่ำกว่า ${ROTATION_MIN_GAP_HOURS} ชั่วโมง`);
+  const owner = await ownerFor("affiliate-rotation");
+  const admin = createAdminClient();
+  const used = await storageUsedBytes(admin);
+  if (used !== null && used > CLOUD_STOP_BYTES) done("พื้นที่คลาวด์ฟรีใกล้เต็ม ยังเริ่มโพสต์ออโต้ไม่ได้ เปิดคอมไว้ให้ย้ายคลิปลง D: ก่อน");
+  // Only the owner's own, visible accounts, in the order they were ticked.
+  const mine = ((await admin.from("tiktok_accounts").select("id").eq("owner_id", owner).is("hidden_at", null).in("id", parsed.data.accounts)).data ?? []) as Array<{ id: string }>;
+  const accounts = parsed.data.accounts.filter(id => mine.some(a => a.id === id));
+  if (!accounts.length) done("ไม่พบบัญชี TikTok ที่เลือก");
+  const { engine, device } = await clipEngine(admin, owner).catch(() => ({ engine: DEFAULT_CLIP_ENGINE, device: "PC" as const }));
+  const shotSeconds = engine === "META" ? SHOT_SECONDS.META : SHOT_SECONDS.GOOGLE;
+  const lengths = lengthsFor(shotSeconds);
+  const lengthSeconds = lengths.includes(parsed.data.lengthSeconds as ClipLength) ? parsed.data.lengthSeconds : lengths[0];
+  const socials = device === "PHONE" ? parsed.data.socials.filter(s => /^(facebook|instagram|youtube|shopee):/.test(s))
+    : parsed.data.socials.filter(s => (SOCIAL_PLATFORMS as string[]).includes(s));
+  await startRotation(admin, owner, { accounts, rounds: parsed.data.rounds, gapHours: parsed.data.gapHours, lengthSeconds, shotSeconds, device: device === "PHONE" ? "PHONE" : "PC",
+    socials, socialsEveryClip: parsed.data.socialsEveryClip });
+  // The first round starts now, after the answer (making the clips takes a few seconds per product).
+  after(() => tickRotation(admin, owner).catch(error => console.error("[affiliate] rotation start failed", error)));
+  done(`เริ่มโพสต์ออโต้แล้ว ${accounts.length} บัญชี × ${parsed.data.rounds} รอบ = ${accounts.length * parsed.data.rounds} คลิป · ทุก ${parsed.data.gapHours} ชั่วโมง · รอบแรกกำลังทำคลิป`);
+}
+
+export async function stopRotationAction() {
+  const owner = await ownerFor("affiliate-rotation");
+  await stopRotation(createAdminClient(), owner);
+  done("หยุดโพสต์ออโต้แล้ว คลิปที่ทำค้างอยู่จะไปรอตรวจในขั้นที่ 4 ตามปกติ");
 }

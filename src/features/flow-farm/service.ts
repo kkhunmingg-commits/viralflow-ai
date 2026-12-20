@@ -59,6 +59,11 @@ export async function saveStateFile(admin: SupabaseClient, path: string, value: 
   }
   if (saved.error) throw new Error(failure);
 }
+/** 20 Dec: creates the file only if it is not there yet (a one-time claim): true when this call created it. */
+export async function claimStateFile(admin: SupabaseClient, path: string, value: unknown) {
+  const saved = await admin.storage.from(STATE_BUCKET).upload(path, JSON.stringify(value), { contentType: "application/json", upsert: false });
+  return !saved.error;
+}
 export async function removeStateFile(admin: SupabaseClient, path: string) {
   await admin.storage.from(STATE_BUCKET).remove([path]);
 }

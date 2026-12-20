@@ -1,0 +1,138 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { claimStateFile, readStateFile, saveStateFile } from "@/features/flow-farm/service";
+import { createProductClip, furnitureNeedsSize, postProductClipToTikTok, reviewProductClip } from "@/features/product-links/service";
+import type { ClipLength, ShotSeconds } from "@/features/product-links/script";
+import { factsFromTitle } from "@/features/tiktok-shop/items";
+import { SOCIAL_PLATFORMS, type SocialPlatform } from "@/features/social-publish/config";
+import { affiliateRanking, needsClip, type RankedProduct } from "./auto";
+import { CLOUD_STOP_BYTES, storageUsedBytes } from "./library";
+import { clipsToPost, handle, nextRoundTime, planRunning, roundDue, socialsFor, type RotationClip, type RotationMark, type RotationPlan } from "./rotation-plan";
+
+/** See rotation-plan.ts. The plan is one small private file per owner (no new table); its clips carry script.rotation. */
+const planPath = (owner: string) => {
+  if (!/^[0-9a-f-]{36}$/i.test(owner)) throw new Error("INVALID_OWNER");
+  return `owner/${owner}/affiliate-rotation.json`;
+};
+
+export async function readRotation(admin: SupabaseClient, owner: string) {
+  return readStateFile<RotationPlan>(admin, planPath(owner));
+}
+async function savePlan(admin: SupabaseClient, owner: string, plan: RotationPlan) {
+  await saveStateFile(admin, planPath(owner), plan, "rotation_not_saved");
+}
+
+export async function startRotation(admin: SupabaseClient, owner: string,
+  input: Pick<RotationPlan, "accounts" | "rounds" | "gapHours" | "lengthSeconds" | "shotSeconds" | "device" | "socials" | "socialsEveryClip">, now = new Date()) {
+  const plan: RotationPlan = { ...input, id: crypto.randomUUID(), startedAt: now.toISOString(), roundsStarted: 0, nextRoundAt: now.toISOString() };
+  await savePlan(admin, owner, plan);
+  return plan;
+}
+
+export async function stopRotation(admin: SupabaseClient, owner: string, now = new Date()) {
+  const plan = await readRotation(admin, owner);
+  if (planRunning(plan)) await savePlan(admin, owner, { ...plan, stoppedAt: now.toISOString() });
+}
+
+/**
+ * The clips of the plan that still need the rotation (made, being made, or waiting to be posted). Kept small on
+ * purpose (Supabase Free egress): only the rotation mark, never the whole script.
+ */
+async function pendingClips(admin: SupabaseClient, owner: string, planId: string): Promise<RotationClip[]> {
+  const rows = (await admin.from("product_link_clips").select("id,status,tiktok_account_id,title,published_at,error,rotation:script->rotation")
+    .eq("owner_id", owner).eq("script->rotation->>plan", planId).in("status", ["PRODUCING", "ASSEMBLING", "REVIEW", "APPROVED"])
+    .is("script->rotation->>handedAt", null).is("script->rotation->>error", null).limit(60)).data ?? [];
+  return rows as unknown as RotationClip[];
+}
+
+async function markClip(admin: SupabaseClient, owner: string, id: string, patch: Partial<RotationMark>, onlyIfOpen: boolean) {
+  const row = (await admin.from("product_link_clips").select("script").eq("owner_id", owner).eq("id", id).maybeSingle()).data as { script: Record<string, unknown> & { rotation?: RotationMark } } | null;
+  if (!row?.script.rotation) return false;
+  let query = admin.from("product_link_clips").update({ script: { ...row.script, rotation: { ...row.script.rotation, ...patch } } }).eq("owner_id", owner).eq("id", id);
+  if (onlyIfOpen) query = query.is("script->rotation->>handedAt", null);
+  const saved = (await query.select("id")).data as unknown[] | null;
+  return Boolean(saved?.length);
+}
+
+/** Runs with every regular tick of the product clips (worker / extension check, page load). Cheap when nothing is due. */
+export async function tickRotation(admin: SupabaseClient, owner: string, now = new Date()) {
+  const plan = await readRotation(admin, owner).catch(() => null);
+  if (!planRunning(plan)) return;
+  if (roundDue(plan, now)) await startRound(admin, owner, plan, now);
+  const pending = await pendingClips(admin, owner, plan.id);
+  for (const clip of clipsToPost(plan, pending)) await handOff(admin, owner, plan, clip, now);
+  if (plan.roundsStarted >= plan.rounds && !roundDue(plan, now)) {
+    const left = await pendingClips(admin, owner, plan.id);
+    const fresh = await readRotation(admin, owner);
+    if (!left.length && fresh?.id === plan.id && planRunning(fresh) && fresh.roundsStarted >= fresh.rounds) await savePlan(admin, owner, { ...fresh, finishedAt: now.toISOString() });
+  }
+}
+
+async function startRound(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date) {
+  // One tick only starts a round, even when the worker, Chrome and the page tick at the same moment.
+  if (!(await claimStateFile(admin, `owner/${owner}/rotation-locks/${plan.id}-${plan.roundsStarted}-${Date.parse(plan.nextRoundAt)}.json`, { at: now.toISOString() }))) return;
+  const round = plan.roundsStarted, notes: string[] = [];
+  let made = 0;
+  const used = await storageUsedBytes(admin).catch(() => null);
+  if (used !== null && used > CLOUD_STOP_BYTES) notes.push("พื้นที่คลาวด์ฟรีใกล้เต็ม รอบนี้ข้ามไปก่อน");
+  else {
+    // The best products without a clip, from rank 1 down; each account gets the next one, so no two are the same.
+    const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
+    const todo = ranking.filter(p => needsClip(p) && !furnitureNeedsSize(p.product.title, p.product.category));
+    for (const [slot, accountId] of plan.accounts.entries()) {
+      let done = false;
+      for (let tries = 0; tries < 3 && todo.length && !done; tries++) {
+        const pick = todo.shift()!, p = pick.product;
+        try {
+          const clip = await createProductClip(admin, owner, { tiktokAccountId: accountId, platform: "TIKTOK", source: "TIKTOK_SHOP", link: p.product_url, productUrl: p.product_url,
+            externalId: p.product_id, title: p.title, facts: factsFromTitle(p.title, 6), lengthSeconds: plan.lengthSeconds as ClipLength, category: p.category,
+            shotSeconds: plan.shotSeconds as ShotSeconds, imageUrls: p.image_url ? [p.image_url] : [], uploads: [] }, now);
+          await admin.from("tiktok_shop_products").update({ clip_id: clip.id, updated_at: now.toISOString() }).eq("owner_id", owner).eq("id", p.id);
+          const rotation: RotationMark = { plan: plan.id, round, slot };
+          await admin.from("product_link_clips").update({ script: { ...clip.script, rotation } }).eq("owner_id", owner).eq("id", clip.id);
+          done = true; made++;
+        } catch { /* this product's photo or script failed: the account takes the next product */ }
+      }
+      if (!done) notes.push(todo.length ? `บัญชีที่ ${slot + 1} ทำคลิปไม่สำเร็จ` : `สินค้าหมด (บัญชีที่ ${slot + 1})`);
+    }
+  }
+  // Read again: the owner may have pressed stop while the clips were queued.
+  const fresh = await readRotation(admin, owner);
+  const base = fresh?.id === plan.id ? fresh : plan;
+  await savePlan(admin, owner, { ...base, roundsStarted: round + 1, nextRoundAt: nextRoundTime(base, now),
+    note: notes.length ? `รอบ ${round + 1}: ${notes.join(" · ")}`.slice(0, 300) : made ? undefined : base.note });
+}
+
+/** Passes the clip without review and posts it on its own account (Chrome: TikTok Studio; phone: that TikTok account). */
+async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan, clip: RotationClip, now: Date) {
+  if (!(await markClip(admin, owner, clip.id, { handedAt: now.toISOString() }, true))) return; // another tick has it
+  try {
+    if (clip.status === "REVIEW") await reviewProductClip(admin, owner, clip.id, { approved: true, targets: [] }, now);
+    const socials = socialsFor(plan, clip.rotation);
+    if (plan.device === "PHONE") {
+      const phone = await import("@/features/phone-usb/service");
+      const [account, devices] = await Promise.all([
+        admin.from("tiktok_accounts").select("username,display_name").eq("owner_id", owner).eq("id", clip.tiktok_account_id).maybeSingle(),
+        phone.listPhones(admin, owner)]);
+      const names = [handle((account.data as { username: string | null } | null)?.username), handle((account.data as { display_name: string | null } | null)?.display_name)].filter(Boolean);
+      const target = phone.phoneTargets(devices).find(t => t.platform === "tiktok" && names.includes(handle(t.account)));
+      if (!target) throw new Error(`ในมือถือยังไม่มีบัญชี TikTok @${names[0] ?? "?"}`);
+      const final = (await admin.from("product_link_clips").select("final_clip_id,script->>caption").eq("owner_id", owner).eq("id", clip.id).maybeSingle()).data as { final_clip_id: string | null; caption: string | null } | null;
+      if (!final?.final_clip_id) throw new Error("ไม่พบไฟล์คลิป");
+      for (const value of [target.value, ...socials]) await phone.queuePhoneJob(admin, owner, { clipId: final.final_clip_id, target: value, caption: final.caption ?? "" });
+    } else {
+      await postProductClipToTikTok(admin, owner, clip.id, socials.filter((s): s is SocialPlatform => (SOCIAL_PLATFORMS as string[]).includes(s)), now);
+    }
+  } catch (error) {
+    await markClip(admin, owner, clip.id, { error: (error instanceof Error ? error.message : "ERROR").slice(0, 200) }, false).catch(() => {});
+  }
+}
+
+/** For the page: the plan and every clip it made (newest round first). */
+export async function rotationView(admin: SupabaseClient, owner: string) {
+  const plan = await readRotation(admin, owner).catch(() => null);
+  if (!plan) return null;
+  const rows = (await admin.from("product_link_clips").select("id,status,tiktok_account_id,title,published_at,error,posts,rotation:script->rotation")
+    .eq("owner_id", owner).eq("script->rotation->>plan", plan.id).order("created_at", { ascending: false }).limit(60)).data ?? [];
+  return { plan, clips: rows as unknown as RotationClip[] };
+}

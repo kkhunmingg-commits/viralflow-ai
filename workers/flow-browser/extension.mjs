@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.29";
+export const EXTENSION_VERSION = "1.11.30";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -1576,9 +1576,12 @@ function socialPage() {
     step("กำลังโหลดไฟล์คลิป…");
     try {
       let blob;
+      // 20 Dec (Supabase Free egress): a clip also kept on this computer is read from there first, the cloud link only if that fails.
+      const local = /^http:\/\/127\.0\.0\.1:/.test(task.videoUrl) ? await chrome.runtime.sendMessage({ type: "vf-local-video", url: task.videoUrl }).catch(() => null) : null;
+      if (local && !local.ok && task.cloudUrl) task = { ...task, videoUrl: task.cloudUrl };
       if (/^http:\/\/127\.0\.0\.1:/.test(task.videoUrl)) {
         // 14 Dec: the clip is on this computer only (the PC worker must be running).
-        const got = await chrome.runtime.sendMessage({ type: "vf-local-video", url: task.videoUrl });
+        const got = local;
         if (!got || !got.ok) fail("NO_VIDEO: " + ((got && got.error) || "เปิดโปรแกรม ClipMaker ในคอมก่อน"));
         const raw = atob(got.b64), bytes = new Uint8Array(raw.length);
         for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
@@ -1712,8 +1715,64 @@ function socialPage() {
 
   // ------------------------------------------------------------ TikTok (TikTok Studio upload, with the clip's product as its basket)
   // 10 Dec (Lucky: pin the basket to this clip's product when posting). Never posts without the product attached.
+  // 20 Dec (Lucky: auto-post over several TikTok accounts): a clip that names its account is posted only as that account.
+  // Which account TikTok has signed in is read from TikTok's own account info (same site, the owner's sign-in); when it
+  // is another one, the account menu's "Switch account" is used once (the accounts must be added in this Chrome's TikTok).
+  const norm = v => String(v || "").trim().replace(/^@+/, "").toLowerCase();
+  async function tiktokHandle() {
+    try {
+      const r = await fetch("/passport/web/account/info/?aid=1988&app_name=tiktok_web", { credentials: "include", cache: "no-store" });
+      const j = await r.json();
+      const name = j && j.data && (j.data.username || j.data.unique_id);
+      if (name) return norm(name);
+    } catch { /* read from the page below */ }
+    const link = all('a[href*="/@"]').map(a => (/\/@([^/?#]+)/.exec(a.getAttribute("href") || "") || [])[1]).find(Boolean);
+    return link ? norm(decodeURIComponent(link)) : "";
+  }
+  async function switchTikTok(want) {
+    const words = el => (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+    const SWITCH = /^(Switch account|Switch accounts|สลับบัญชี|เปลี่ยนบัญชี)$/i;
+    const findSwitch = () => all('div,span,p,li,button,a,[role="menuitem"]').find(el => shown(el) && el.children.length <= 2 && SWITCH.test(words(el)));
+    // The account menu: the avatar at the top of Studio (or of tiktok.com).
+    const avatars = all('[data-e2e="profile-icon"],[data-e2e="nav-profile"],header img,[class*="avatar" i] img,[class*="Avatar" i]').filter(shown);
+    for (const avatar of avatars.slice(0, 4)) {
+      if (findSwitch()) break;
+      avatar.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); click(avatar); await wait(1500);
+    }
+    const sw = findSwitch();
+    if (!sw) return false;
+    click(sw); await wait(2500);
+    const row = all('div,li,button,a,[role="menuitem"],[role="option"]').filter(el => shown(el) && norm(words(el)).includes(want) && words(el).length < 80);
+    const inner = row.filter(el => !row.some(o => o !== el && el.contains(o)));
+    if (!inner.length) return false;
+    click(inner[0]);
+    return true;
+  }
+  async function ensureTikTokAccount(task) {
+    if (!task.account) return;
+    const want = norm(task.account), key = "vf-tt-switch:" + task.jobId;
+    step("กำลังตรวจบัญชี TikTok @" + want + "…");
+    const have = await tiktokHandle();
+    if (have === want) { sessionStorage.removeItem(key); return; }
+    if (!have) fail("TIKTOK_ACCOUNT_UNKNOWN: อ่านชื่อบัญชีที่ล็อกอินไม่ได้ ไม่โพสต์ (กันโพสต์ผิดบัญชี)");
+    const tries = Number(sessionStorage.getItem(key) || 0);
+    if (tries < 2) {
+      sessionStorage.setItem(key, String(tries + 1));
+      step("กำลังสลับบัญชี TikTok จาก @" + have + " ไป @" + want + "…");
+      if (await switchTikTok(want)) {
+        await wait(6000);
+        // The switch reloads TikTok; open the upload page again (this script starts over there and checks again).
+        location.href = "https://www.tiktok.com/tiktokstudio/upload";
+        await wait(60_000);
+      }
+    }
+    sessionStorage.removeItem(key);
+    fail("TIKTOK_WRONG_ACCOUNT: Chrome ล็อกอิน @" + have + " อยู่ ต้องการ @" + want + " (เพิ่มบัญชีนี้ใน TikTok ของ Chrome นี้ด้วย “สลับบัญชี/เพิ่มบัญชี”)");
+  }
+
   async function tiktok(task) {
     if (!task.productId) fail("TIKTOK_NO_PRODUCT: no product id");
+    await ensureTikTokAccount(task);
     const file = await video(task);
     step("กำลังเปิดหน้าอัปโหลด TikTok…");
     const input = await until(() => videoInput(), 90_000, "LOGIN");
