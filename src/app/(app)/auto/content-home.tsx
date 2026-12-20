@@ -8,8 +8,9 @@ import { listContentRuns } from "@/features/content-export/service";
 import { SYSTEM_STATUS } from "@/features/system/status";
 import { AutoRefresh } from "./auto-refresh";
 import { BrandIcon } from "@/components/brand-icon";
+import { RotationDashboard } from "./rotation-dashboard";
 
-type Account = { id: string; display_name: string; account_status: string; authorization_status: string; effective_mode: string; daily_post_target: number; daily_post_hard_limit: number; follower_count: number };
+type Account = { id: string; display_name: string; username?: string | null; hidden_at?: string | null; account_status: string; authorization_status: string; effective_mode: string; daily_post_target: number; daily_post_hard_limit: number; follower_count: number };
 export async function ContentHome({ client, owner, accounts, accountId, today, dayStart, dayEnd }: {
   client: SupabaseClient; owner: string; accounts: Account[]; accountId?: string; today: string; dayStart: string; dayEnd: string;
 }) {
@@ -45,6 +46,8 @@ export async function ContentHome({ client, owner, accounts, accountId, today, d
         <Link href={step.href}><span className="home-step-number" aria-hidden="true">{step.done ? "✓" : index + 1}</span>
           <span><strong>{step.title}</strong><small>{step.detail}</small></span></Link></li>)}
     </ol>
+
+    <RotationDashboard client={client} owner={owner} accounts={accounts.filter(a => !a.hidden_at)} dayStart={dayStart} />
 
     <section className="operator-command-card" aria-label="เริ่มสร้างคลิป">
       <div className="operator-card-head"><h2>สร้างคลิปวันนี้</h2><span className="operator-date">{today}</span></div>

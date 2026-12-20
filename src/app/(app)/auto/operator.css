@@ -690,3 +690,17 @@
 .home-status-waiting strong span { color: #ffc46b; }
 @media (max-width: 1000px) { .home-status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .home-two-col { grid-template-columns: 1fr; } }
 @media (max-width: 700px) { .home-steps, .home-status-grid { grid-template-columns: 1fr; } .operator-page .home-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* 20 Dec: one card per TikTok account (home page dashboard). */
+.rot-dash { margin: 18px 0; }
+.rot-dash-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin-top: 10px; }
+.rot-dash-card { border: 1px solid rgba(148, 163, 184, .25); border-radius: 14px; padding: 14px; display: grid; gap: 8px; }
+.rot-dash-card.on { border-color: rgba(30, 230, 160, .6); }
+.rot-dash-card header { display: flex; justify-content: space-between; gap: 8px; align-items: center; flex-wrap: wrap; }
+.rot-dash-chip { font-size: 12px; opacity: .75; }
+.rot-dash-card dl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 0; }
+.rot-dash-card dl div { text-align: center; }
+.rot-dash-card dt { font-size: 11px; opacity: .7; }
+.rot-dash-card dd { margin: 0; font-size: 20px; font-weight: 700; }
+.rot-dash-card dl div.bad dd { color: #ff5c7a; }
+.rot-dash-now, .rot-dash-last { margin: 0; font-size: 13px; opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rot-dash-warn { color: #ffb020; margin: 6px 0 0; font-size: 13px; }

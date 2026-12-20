@@ -15,6 +15,7 @@ import { serverEnv } from "@/lib/server-env";
 import { createClient } from "@/lib/supabase/server";
 import { AutoRefresh } from "./auto-refresh";
 import { ContentHome } from "./content-home";
+import { RotationDashboard } from "./rotation-dashboard";
 import "./operator.css";
 import { BrandIcon } from "@/components/brand-icon";
 
@@ -303,6 +304,7 @@ export default async function AutoPage({ searchParams }: {
       <span className={`operator-state ${status.tone}`}><span aria-hidden="true">●</span>{customerStatus}</span>
     </header>
     <p><Link className="operator-empty" href="/post">ดาวน์โหลดไปโพสต์เอง →</Link></p>
+    <RotationDashboard client={client} owner={owner} accounts={accounts.filter(a => !(a as { hidden_at?: string | null }).hidden_at)} dayStart={dayStart} />
     <section className="operator-command-card" aria-label="ควบคุมการทำงานอัตโนมัติ">
       <div className="operator-card-head"><div><h2>เริ่มงาน</h2></div>
         <span className="operator-date">{today}</span></div>
