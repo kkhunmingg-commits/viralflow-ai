@@ -142,9 +142,13 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
  * owner had pressed "โพสต์แล้ว · ลบไฟล์".
  */
 export async function closePostedClip(admin: SupabaseClient, owner: string, clipId: string, now = new Date()) {
-  const waiting = check(await admin.from("phone_post_jobs").select("id").eq("owner_id", owner).eq("clip_id", clipId).in("status", ["QUEUED", "RUNNING"]).limit(1),
-    "phone_jobs_unavailable") as { id: string }[];
-  if (waiting.length) return false;
+  const jobs = check(await admin.from("phone_post_jobs").select("platform,account,status,updated_at").eq("owner_id", owner).eq("clip_id", clipId)
+    .order("updated_at", { ascending: false }).limit(60), "phone_jobs_unavailable") as { platform: string; account: string; status: string }[];
+  if (jobs.some(job => job.status === "QUEUED" || job.status === "RUNNING")) return false;
+  // 21 Dec: a platform whose latest try failed keeps the clip (and its file), so it can still be posted there again.
+  const latest = new Map<string, string>();
+  for (const job of jobs) if (!latest.has(`${job.platform}:${job.account}`)) latest.set(`${job.platform}:${job.account}`, job.status);
+  if ([...latest.values()].some(status => status === "FAILED")) return false;
   await admin.from("product_link_clips").update({ status: "PUBLISHED", published_at: now.toISOString(), updated_at: now.toISOString() })
     .eq("owner_id", owner).eq("final_clip_id", clipId).eq("status", "APPROVED");
   await closeClip(admin, owner, clipId, { posted: true, url: null }, now).catch(() => {});
