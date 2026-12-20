@@ -155,7 +155,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 // with a touch of farm.mjs, e.g. EXTENSION_REV below).
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
-export const PHONE_AGENT_REV = 64; // 15 Dec: phone_agent.py ships with the worker (YouTube Shorts added)
+export const PHONE_AGENT_REV = 65; // 15 Dec: phone_agent.py ships with the worker (YouTube Shorts added)
 export const EXTENSION_REV = 29; // 20 Dec: extension 1.11.30 (multi-account TikTok: post only as the clip's account; clips read from D: first)
 export function workerVersion(files) {
   const hash = createHash("sha256");
@@ -520,7 +520,7 @@ async function phoneWatch(settings) {
     if (!phoneChild && nowMs - phoneDownSince > 30_000 && nowMs - phoneLastKick > 180_000) {
       phoneLastKick = nowMs;
       await run(["kill-server"]); await run(["start-server"]);
-      phoneUsbNote(settings, `restart adb (${lines.join(", ") || "no phone"})`);
+      phoneUsbNote(settings, `restart adb (${lines.join(", ") || "no phone"}) · ${await usbDiag()}`);
     }
   }
   const now = lines.sort().join("|");
@@ -539,9 +539,20 @@ async function usbPowerSaveOff() {
   const usb = ["SCHEME_CURRENT", "2a737441-1930-4402-8d77-b2bebba308a3", "48e6b7a6-50f5-4782-a5d4-53bb8f07e226", "0"];
   await pc(["/setacvalueindex", ...usb]); await pc(["/setdcvalueindex", ...usb]); await pc(["/setactive", "SCHEME_CURRENT"]);
 }
+/** 20 Dec: what Windows itself sees, to tell a cable/port problem from a software one: the phone's USB entries and
+ * every adb.exe running (two different adb programs kill each other's server). */
+async function usbDiag() {
+  if (process.platform !== "win32") return "";
+  const { execFile } = await import("node:child_process");
+  const ps = "$d=Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | ? { $_.FriendlyName -match 'ADB|Android|OPPO|CPH|MTP' } | % { $_.Status+':'+$_.FriendlyName };" +
+    "$a=Get-CimInstance Win32_Process -Filter \"name='adb.exe'\" | % { $_.ExecutablePath };" +
+    "'usb=' + (($d) -join ';') + ' adb=' + (($a) -join ';')";
+  return new Promise(done => execFile("powershell", ["-NoProfile", "-Command", ps], { windowsHide: true, timeout: 20_000 },
+    (error, stdout) => done(error ? "diag failed" : String(stdout).trim().slice(0, 300))));
+}
 function phoneUsbNote(settings, text) {
   const stampText = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Bangkok" }).slice(5, 19);
-  phoneUsbLog.push(`${stampText} ${text}`.slice(0, 160));
+  phoneUsbLog.push(`${stampText} ${text}`.slice(0, 420));
   if (phoneUsbLog.length > 40) phoneUsbLog.shift();
   portalApi(settings).phoneDump({ name: "usb-log", words: phoneUsbLog.join("\n"), xml: "" }).catch(() => {});
 }

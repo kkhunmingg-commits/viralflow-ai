@@ -101,6 +101,13 @@ def adb_path() -> str:
     return "adb"
 
 
+# 20 Dec (phone kept dropping with the cable in): uiautomator2 brings its own adb.exe and starts its own ADB server
+# with it when it finds no adb on PATH. Two different adb programs on one computer keep killing each other's server,
+# and the phone flips between offline and gone. Make uiautomator2 use the same adb as everything else.
+if adb_path() != "adb":
+    __import__("os").environ["ADBUTILS_ADB_PATH"] = adb_path()
+
+
 def adb(*args: str, check: bool = False) -> str:
     pre = ["-s", SERIAL] if SERIAL and args and args[0] not in ("devices", "version") else []
     r = subprocess.run([adb_path(), *pre, *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -1879,7 +1886,6 @@ def cmd_web_run(_: list[str]) -> None:
     state = json.loads(WEB_STATE.read_text(encoding="utf-8")) if WEB_STATE.exists() else {}
     apply_web_accounts(state.get("devices", []))
     jobs = state.get("jobs", [])
-    serials = set(list_serials()) if jobs else set()
     for i, job in enumerate(jobs):
         def report(status: str, note: str = "") -> None:
             try:
@@ -1892,8 +1898,14 @@ def cmd_web_run(_: list[str]) -> None:
         serial = find_phone("", platform, account)
         if not serial:
             report("FAILED", f"ไม่พบมือถือที่ล็อกอิน {platform}:{account}"); continue
-        if serial not in serials:
-            report("FAILED", f"มือถือ {serial} ไม่ได้เสียบอยู่"); continue
+        # 20 Dec: a phone that dropped off USB must not fail the whole queue one job after another. Wait up to 2 minutes
+        # for it to come back (the worker reconnects it); if it does not, stop here and leave the jobs queued.
+        end = time.time() + 120
+        while serial not in list_serials() and time.time() < end:
+            time.sleep(10)
+        if serial not in list_serials():
+            log(f"web: phone {serial} is not connected, {len(jobs) - i} job(s) left queued until it is back")
+            return
         report("RUNNING")
         try:  # a comment-only job (17 Dec) needs no video
             video = Path(__file__) if (job.get("product") or {}).get("commentOnly") else job_video(job)
