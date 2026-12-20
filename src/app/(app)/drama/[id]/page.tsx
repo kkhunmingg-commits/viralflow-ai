@@ -1,5 +1,6 @@
 /* eslint-disable @next/next/no-img-element -- signed Supabase URLs expire; next/image would cache them */
 import Link from "next/link";
+import { ClipVideo } from "@/components/clip-video";
 import { notFound, redirect } from "next/navigation";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -354,7 +355,7 @@ export default async function DramaSeriesPage({ params, searchParams }: { params
       <h2 id="done-title">ตอนที่ตัดต่อเสร็จ</h2>
       {finished.length === 0 ? <p className="manual-muted">ตอนแรกจะตัดต่อเสร็จเมื่อครบ {series.shots_per_episode} ช็อต</p> :
         <div className="drama-episodes">{finished.toReversed().map(e => <article key={e.id} id={e.review === "REJECTED" ? undefined : `ep-${e.number}`} className="drama-episode">
-          {e.flow_clip_id && watchable.has(e.flow_clip_id) && <video controls playsInline preload="none" src={`/api/library/${e.flow_clip_id}/video`} aria-label={e.title} />}
+          {e.flow_clip_id && watchable.has(e.flow_clip_id) && <ClipVideo clipId={e.flow_clip_id} label={e.title} />}
           <h3>EP.{e.number} {e.title}{e.take > 1 || e.review === "REJECTED" ? ` · เวอร์ชัน ${e.take}` : ""}</h3>
           <p className="drama-meta">{e.review === "APPROVED" ? "✓ ผ่านแล้ว" : e.review === "REJECTED" ? "ไม่ผ่าน · เก็บไว้เทียบ" : "รอคุณตรวจ"}</p>
           {e.review === "REJECTED" && <form action={takeAction} className="drama-review-buttons"><input type="hidden" name="seriesId" value={series.id} />

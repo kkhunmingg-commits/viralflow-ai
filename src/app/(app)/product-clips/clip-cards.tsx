@@ -1,4 +1,5 @@
 import { flowClipStatusLabels, flowErrorLabel, type FlowClipStatus } from "@/features/flow-farm/contracts";
+import { ClipVideo } from "@/components/clip-video";
 import { canRecut, type ProductClipView } from "@/features/product-links/service";
 import { SOCIAL_LABEL, SOCIAL_PLATFORMS } from "@/features/social-publish/config";
 import { postErrorLabel } from "@/features/social-publish/publishers";
@@ -39,7 +40,7 @@ function Script({ job }: { job: ProductClipView }) {
 
 export function ReviewCard({ job, ready, back }: { job: ProductClipView; ready: string[]; back?: Back }) {
   return <article className="library-clip pl-card">
-    {job.final_clip_id && <video controls playsInline preload="none" src={`/api/library/${job.final_clip_id}/video`} aria-label={job.title} />}
+    {job.final_clip_id && <ClipVideo clipId={job.final_clip_id} label={job.title} />}
     <div className="library-clip-body">
       <h3>{nameOf(job)}</h3>
       <p className="library-meta">{PLATFORM_LABEL[job.platform]} · {job.length_seconds} วิ · <a href={job.link} target="_blank" rel="noreferrer noopener">เปิดหน้าสินค้า</a></p>

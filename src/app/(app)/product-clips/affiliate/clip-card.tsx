@@ -1,4 +1,5 @@
 import type { ProductClipView } from "@/features/product-links/service";
+import { ClipVideo } from "@/components/clip-video";
 import { PLATFORM_LABEL } from "@/features/product-links/link";
 import { SOCIAL_LABEL, SOCIAL_PLATFORMS } from "@/features/social-publish/config";
 import { postErrorLabel } from "@/features/social-publish/publishers";
@@ -29,7 +30,7 @@ export function AffiliateClipCard({ job, ready, price, phone, phoneLive }: { job
   const tiktok = job.platform === "TIKTOK";
   return <article className="aff-clip">
     <div className="aff-clip-media">
-      {cloud ? <video controls playsInline preload="none" src={`/api/library/${job.final_clip_id}/video`} aria-label={name} />
+      {cloud ? <ClipVideo clipId={job.final_clip_id ?? ""} label={name} />
         // 14 Dec: kept only on the computer that made it: plays from there (on that computer).
         : job.final?.localPath && job.final_clip_id ? <video controls playsInline preload="none" src={`${localClipUrl(job.final_clip_id)}`} data-local-clip={job.final_clip_id} aria-label={name}
           title="เล่นจากคอมที่เก็บคลิป (เปิดหน้านี้บนคอมเครื่องนั้น)" />
