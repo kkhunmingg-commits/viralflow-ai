@@ -500,6 +500,11 @@ def search_and_pick(d, query: str, add_words: list[str], tag: str, fail, scopes:
         if found:
             break
     got_it()
+    # 22 Dec 01:31: TikTok's product search answered with an error and a "ลองอีกครั้ง" (try again) button
+    for _ in range(3):
+        if not (d(text="ลองอีกครั้ง").exists or d(text="Try again").exists or d(text="Retry").exists):
+            break
+        time.sleep(random.uniform(4, 8)); tap_exact(d, ["ลองอีกครั้ง", "Try again", "Retry"], timeout=2); time.sleep(random.uniform(4, 6))
     snap(d, f"{tag}-results", picture=tag.startswith("sp-"))
     for attempt in range(2):
         for t in add_words:
