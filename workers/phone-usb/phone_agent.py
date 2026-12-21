@@ -1450,7 +1450,10 @@ def cmd_ig_post(args: list[str]) -> None:
     def next_step(name: str) -> None:
         tap_any(d, ["เฉพาะครั้งนี้", "Only this time"], timeout=2, desc=False)  # camera / microphone prompt
         btn = d(resourceIdMatches=".*next_button.*")
-        if not btn.wait(timeout=10):
+        if not btn.wait(timeout=10) and reader_blind(d):
+            # 21 Dec (17:32 run): the screen reader saw only the status and navigation bars; restart it and look again
+            restart_reader(d); btn = d(resourceIdMatches=".*next_button.*"); btn.wait(timeout=8)
+        if not btn.exists:
             if not tap_exact(d, ["ถัดไป", "Next"], timeout=5):
                 fail(name, "หาปุ่มถัดไปไม่เจอ")
         else:
