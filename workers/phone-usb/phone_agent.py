@@ -727,18 +727,57 @@ def cmd_meta_clip(args: list[str]) -> None:
     log(f"clip saved: {dest}")
 
 
+def _tiktok_profile_tab(d) -> None:
+    """Tap TikTok's bottom Profile tab: by its label's position when the reader sees it, else by where the tab sits
+    (bottom right). 21 Dec: right after an account switch a plain tap on the label left the Home feed on screen."""
+    w, h = d.window_size()
+    for sel in (d(text="โปรไฟล์"), d(text="Profile"), d(description="โปรไฟล์"), d(description="Profile")):
+        if sel.exists:
+            try:
+                b = sel.info["bounds"]
+                x, y = (b["left"] + b["right"]) // 2, (b["top"] + b["bottom"]) // 2
+                if y > h * 0.8:
+                    human_pause(); d.click(x, y); log("tap Profile tab"); return
+            except Exception:
+                pass
+    human_pause(); d.click(int(w * 0.9), int(h * 0.912)); log("tap Profile tab (by position)")
+
+
 def _tiktok_profile_is(d, username: str) -> bool:
-    """On the Profile tab: the shown @name (or, on TikTok versions that hide it, a label carrying the name) is username."""
-    for _ in range(2):
-        if d(text=f"@{username}").wait(timeout=6):
+    """On the Profile tab: the shown @name (or, on TikTok versions that hide it, a label carrying the name) is username.
+
+    21 Dec: after a switch TikTok reloads and lands on the Home feed, and the first taps can be lost while it reloads, so
+    wait for the bottom bar, tap the Profile tab by position, and try a few times before giving up."""
+    def shown() -> bool:
+        return bool(d(text=f"@{username}").exists or d(textContains=f"@{username}").exists
+                    or d(descriptionContains=username).exists or d(text=username).exists)
+    end = time.time() + 25  # let the app finish reloading after the switch
+    while time.time() < end and not (d(text="โปรไฟล์").exists or d(text="Profile").exists or d(description="โปรไฟล์").exists):
+        time.sleep(1.5)
+    if reader_blind(d):
+        restart_reader(d)
+    for i in range(4):
+        if d(text=f"@{username}").wait(timeout=4 if i else 2) or shown():
             return True
-        tap_any(d, ["โปรไฟล์", "Profile"], timeout=8)
-        human_pause("long")
-        if d(text=f"@{username}").wait(timeout=12) or d(textContains=username).exists or d(descriptionContains=username).exists:
+        _tiktok_profile_tab(d)
+        time.sleep(random.uniform(4, 6))
+        if d(text=f"@{username}").wait(timeout=10) or shown():
             return True
-        w, h = d.window_size()
-        d.swipe(w * 0.5, h * 0.3, w * 0.5, h * 0.85, duration=0.25); time.sleep(1.5)
-    return bool(d(text=f"@{username}").exists or d(textContains=username).exists)
+        if reader_blind(d):
+            restart_reader(d)
+            if shown():
+                return True
+        if i == 1:
+            w, h = d.window_size()
+            d.swipe(w * 0.5, h * 0.3, w * 0.5, h * 0.85, duration=0.25); time.sleep(1.5)
+    other = d(textStartsWith="@")
+    if other.exists:
+        try:
+            log(f"TikTok profile shows {other.info.get('text')} instead of @{username}")
+        except Exception:
+            pass
+    snap(d, "tt-switched-profile", picture=True)
+    return shown()
 
 
 def ensure_tiktok_account(d, username: str) -> None:
