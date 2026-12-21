@@ -968,9 +968,31 @@ def cmd_tiktok_post(args: list[str]) -> None:
                 best = b
         human_pause()
         if best:
-            d.click((best["left"] + best["right"]) // 2, (best["top"] + best["bottom"]) // 2)
+            d.click(*_uncovered_point(best))
         else:
             sel.click()
+
+    # 22 Dec 00:33 (seen in the dump): a clickable bubble [708,1584][1032,2160] lay over the right part of the gallery's
+    # "ถัดไป" [552,2040][1044,2172], so a tap in the middle hit the bubble. Tap a part of the button nothing covers.
+    def _uncovered_point(b: dict) -> tuple[int, int]:
+        covers = []
+        try:
+            for m in re.finditer(r'clickable="true"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', d.dump_hierarchy()):
+                l, t, r, btm = map(int, m.groups())
+                if l <= b["left"] and t <= b["top"] and r >= b["right"] and btm >= b["bottom"]:
+                    continue  # a parent holding the whole button
+                if (l, t, r, btm) == (b["left"], b["top"], b["right"], b["bottom"]):
+                    continue  # the button itself
+                if r > b["left"] and l < b["right"] and btm > b["top"] and t < b["bottom"]:
+                    covers.append((l, t, r, btm))
+        except Exception:
+            pass
+        y = (b["top"] + b["bottom"]) // 2
+        for f in (0.5, 0.2, 0.8, 0.12, 0.9):
+            x = int(b["left"] + (b["right"] - b["left"]) * f)
+            if not any(l <= x <= r and t <= y <= btm for l, t, r, btm in covers):
+                return x, y
+        return int(b["left"] + (b["right"] - b["left"]) * 0.1), y
 
     def in_gallery() -> bool:
         return bool(d(text="ใช้เลย์เอาต์").exists or d(text="การบันทึก LIVE").exists or d(text="ล่าสุด").exists)
