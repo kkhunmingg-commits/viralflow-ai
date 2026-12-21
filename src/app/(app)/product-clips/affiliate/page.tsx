@@ -127,7 +127,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
   const accountOptions = accounts.map(a => ({ id: a.id, name: a.display_name }));
 
   return <StudioPage className="aff">
-    <StudioHeader kicker="Viral Flow AI · Affiliate" title="Affiliate ออโต้">ทำตามขั้นตอนจากซ้ายไปขวา: ตั้งค่าครั้งเดียว → เลือกสินค้า (หรือให้ระบบเลือก) → กด ▶ สร้างคลิป → ตรวจแล้วกดผ่าน → โพสต์เลยหรือตั้งเวลา → ติดตามผล</StudioHeader>
+    <StudioHeader kicker="Viral Flow AI · Affiliate" title="Affiliate ออโต้">ใช้ “โพสต์ออโต้หลายบัญชี” ด้านล่างได้เลย ระบบทำคลิปและโพสต์ให้เองทุกรอบ · ถ้าอยากตรวจคลิปก่อนโพสต์ ใช้ขั้นตอน 1–6 ด้านล่างแทน</StudioHeader>
     {/* Always in the page, whatever step shows: the extension's showcase reader and the background Shopee matching. */}
     <div id="vf-tt" data-urls={JSON.stringify(TIKTOK_PULL_URLS)} hidden />
     <button id="vf-tt-showcase" type="button" data-url={SHOWCASE_URL} disabled hidden>showcase</button>
@@ -136,6 +136,12 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
     {msg && <p className="aff-toast" role="status">{msg.slice(0, 500)}</p>}
     <p id="vf-tt-status" className="aff-toast" role="status" hidden />
 
+    {/* 21 Dec (Lucky: "จัดหน้านี้ใหม่ให้โพสออโต้เด่นๆ"): the multi-account auto-post is the main thing on the page, first. */}
+    <RotationPanel accounts={accounts.map(a => ({ id: a.id, label: a.username ? `@${a.username}` : a.display_name }))} viaPhone={viaPhone} view={rotation} presenters={presenters}
+      blocker={phoneMissing ? "ยังไม่เห็นมือถือ: เสียบมือถือ USB ก่อน (ดูขั้นที่ 1 ด้านล่าง)" : full ? "พื้นที่คลาวด์ฟรีใกล้เต็ม ยังเริ่มไม่ได้ เปิดคอมไว้ให้ย้ายคลิปลง D: ก่อน" : null}
+      lengths={lengths.map(l => ({ value: l, label: `${l} วิ · ${scenesFor(l, shotSeconds)} ซีน` }))}
+      phoneSocials={viaPhone ? phoneTargets(plugged).filter(t => t.platform !== "tiktok").map(t => ({ value: t.value, label: `${phonePlatformLabels[t.platform]} · ${t.account}` })) : undefined} />
+    <h2 className="aff-manual-title">ตั้งค่า และทำคลิปเองทีละขั้น</h2>
     <AffStepFlow steps={steps} initial={initial}>
       {/* ── 1 · Setup ── */}
       <div className="aff-panel" data-panel="setup" id="aff-setup">
@@ -187,10 +193,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
 
       {/* ── 3 · Make ── */}
       <div className="aff-panel" data-panel="make" id="aff-make">
-        <PanelHead n={3} title="สร้างคลิปพักไว้" note="เลือกบัญชี ความยาว และจำนวน แล้วกด ▶ เริ่ม คลิปที่เสร็จจะไปรอในขั้นที่ 4 ยังไม่มีอะไรโพสต์" />
-        <RotationPanel accounts={accounts.map(a => ({ id: a.id, label: a.username ? `@${a.username}` : a.display_name }))} viaPhone={viaPhone} view={rotation} presenters={presenters}
-          lengths={lengths.map(l => ({ value: l, label: `${l} วิ · ${scenesFor(l, shotSeconds)} ซีน` }))}
-          phoneSocials={viaPhone ? phoneTargets(plugged).filter(t => t.platform !== "tiktok").map(t => ({ value: t.value, label: `${phonePlatformLabels[t.platform]} · ${t.account}` })) : undefined} />
+        <PanelHead n={3} title="สร้างคลิปพักไว้ (ตรวจก่อนโพสต์)" note="เลือกบัญชี ความยาว และจำนวน แล้วกด ▶ เริ่ม คลิปที่เสร็จจะไปรอในขั้นที่ 4 ยังไม่มีอะไรโพสต์ · ถ้าอยากให้โพสต์เองเลย ใช้ “โพสต์ออโต้หลายบัญชี” ด้านบน" />
         <section className="aff-start-card" aria-label="ตั้งค่าคลิปและเริ่ม">
           <div className="aff-start-main">
             {accounts.length ? <form id="aff-form" action={startAffiliateAction} className="aff-settings">
