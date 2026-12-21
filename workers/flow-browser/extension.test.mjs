@@ -207,3 +207,25 @@ test("21 Dec (Lucky): only the main ViralFlow page stays open; other idle ViralF
     assert.ok(tabs.has(1) && tabs.has(4));
   } finally { globalThis.Date = RealDate; delete globalThis.chrome; }
 });
+
+test("22 Dec: the worker also refreshes the ViralFlow folders Chrome really loads (unzipped by hand), nothing else", async () => {
+  const { mkdtemp, mkdir: md, writeFile: wf, readFile: rf } = await import("node:fs/promises");
+  const { join: j } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const { chromeExtensionFolders, refreshChromeExtensions, EXTENSION_VERSION } = await import("./extension.mjs");
+  const local = await mkdtemp(j(tmpdir(), "vf-local-"));
+  const vf = j(local, "Downloads", "ViralFlow-extension"), other = j(local, "other-ext");
+  await md(vf, { recursive: true }); await md(other, { recursive: true });
+  await wf(j(vf, "manifest.json"), JSON.stringify({ name: "ViralFlow", version: "1.7.0" }));
+  await wf(j(other, "manifest.json"), JSON.stringify({ name: "Something else", version: "1.0" }));
+  const profile = j(local, "Google", "Chrome", "User Data", "Profile 3");
+  await md(profile, { recursive: true });
+  await wf(j(profile, "Secure Preferences"), JSON.stringify({ extensions: { settings: { a: { location: 4, path: vf }, b: { location: 4, path: other }, c: { location: 1, path: "x" } } } }));
+  const folders = await chromeExtensionFolders({ LOCALAPPDATA: local });
+  assert.deepEqual(folders, [vf]);
+  assert.deepEqual(await refreshChromeExtensions("https://viralflow-ai-ivory.vercel.app", { folders }), [vf]);
+  assert.equal(JSON.parse(await rf(j(vf, "manifest.json"), "utf8")).version, EXTENSION_VERSION);
+  assert.ok((await rf(j(vf, "background.js"), "utf8")).includes("oneMainPage"));
+  assert.equal(JSON.parse(await rf(j(other, "manifest.json"), "utf8")).version, "1.0");
+  assert.deepEqual(await refreshChromeExtensions("https://viralflow-ai-ivory.vercel.app", { folders }), []); // already current
+});

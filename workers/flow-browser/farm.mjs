@@ -156,7 +156,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
 export const PHONE_AGENT_REV = 77; // 21 Dec: phone_agent.py changes reach PCs only with a farm.mjs change: bump this on every phone_agent.py edit
-export const EXTENSION_REV = 32; // 21 Dec: extension 1.11.33 (one ViralFlow page stays open, finished tabs close)
+export const EXTENSION_REV = 33; // 22 Dec: refresh the ViralFlow folders Chrome really loads
 export function workerVersion(files) {
   const hash = createHash("sha256");
   for (const name of VERSION_FILES) hash.update(name).update("\0").update(files[name] ?? "").update("\0");
@@ -660,8 +660,13 @@ async function main() {
     stamp(`เวอร์ชัน ${version} โฟลเดอร์ ${here}`);
     stamp(`เริ่ม pid ${process.pid} เฝ้าคิวทุก ${settings.watchSeconds} วินาที (Ctrl+C เพื่อหยุด) หน้าต่าง Flow: ${settings.windowMode}`);
     // The Chrome extension for Shopee pages (dynamic: a worker updated from an older copy may not have the file yet).
-    try { const { writeExtension } = await import("./extension.mjs"); stamp(`ส่วนขยาย Chrome: ${await writeExtension(here, settings.portal)}`); }
-    catch (error) { stamp(`เขียนส่วนขยาย Chrome ไม่สำเร็จ: ${message(error)}`); }
+    try {
+      const { writeExtension, refreshChromeExtensions } = await import("./extension.mjs");
+      const own = await writeExtension(here, settings.portal);
+      stamp(`ส่วนขยาย Chrome: ${own}`);
+      // 22 Dec: also the ViralFlow folders Chrome really loads (unzipped by hand), which never got an update before.
+      if (refreshChromeExtensions) for (const dir of await refreshChromeExtensions(settings.portal, { own })) stamp(`อัปเดตส่วนขยายที่ Chrome ใช้อยู่: ${dir}`);
+    } catch (error) { stamp(`เขียนส่วนขยาย Chrome ไม่สำเร็จ: ${message(error)}`); }
     let checkedAt = 0;
     await startLocalClipServer().catch(error => stamp(`คลังคลิปในคอม: ${message(error)}`));
     // Product pages are read on their own loop, so a long Flow pass never keeps a pasted link waiting.

@@ -11,8 +11,8 @@
  *
  * The three scripts are plain functions turned into text (this file is shipped as is, never bundled).
  */
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 
 export const EXTENSION_VERSION = "1.11.33";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
@@ -2329,4 +2329,48 @@ export async function writeExtension(baseDir, portal) {
     if (old !== text) await writeFile(join(dir, name), text, "utf8");
   }
   return dir;
+}
+
+/**
+ * 22 Dec (Lucky: "บอกให้ปิดทิ้งให้หมดหลังใช้เสร็จ ทำไมไม่ทำตาม"): Chrome on the owner's computers ran ViralFlow 1.7.0 and
+ * 1.11.0, loaded from folders unzipped by hand (the download, or an older copy), while the worker kept writing 1.11.33
+ * into its own folder, which no Chrome profile loads. So no fix since then ever reached Chrome. The worker now finds
+ * every ViralFlow extension Chrome loads as an unpacked folder (each profile's Preferences) and refreshes that folder
+ * too; the running extension sees the newer manifest within minutes and reloads itself. Only folders whose manifest is
+ * named "ViralFlow" are written, and only this extension's own files.
+ */
+export async function chromeExtensionFolders(env = process.env) {
+  const roots = [["Google", "Chrome"], ["Google", "Chrome Beta"], ["Microsoft", "Edge"]].map(p => env.LOCALAPPDATA ? join(env.LOCALAPPDATA, ...p, "User Data") : null).filter(Boolean);
+  const found = new Set();
+  for (const root of roots) {
+    const profiles = await readdir(root, { withFileTypes: true }).catch(() => []);
+    for (const profile of profiles) {
+      if (!profile.isDirectory()) continue;
+      for (const file of ["Secure Preferences", "Preferences"]) {
+        const prefs = JSON.parse(await readFile(join(root, profile.name, file), "utf8").catch(() => "{}") || "{}");
+        for (const entry of Object.values(prefs?.extensions?.settings ?? {})) {
+          if (!entry || entry.location !== 4 || typeof entry.path !== "string") continue; // 4: loaded unpacked
+          const dir = resolve(entry.path);
+          const manifest = JSON.parse(await readFile(join(dir, "manifest.json"), "utf8").catch(() => "{}") || "{}");
+          if (manifest.name === "ViralFlow") found.add(dir);
+        }
+      }
+    }
+  }
+  return [...found];
+}
+/** Brings every ViralFlow folder Chrome loads up to this version (keeps their icon). Returns the folders that changed. */
+export async function refreshChromeExtensions(portal, { folders, own } = {}) {
+  const changed = [];
+  for (const dir of folders ?? await chromeExtensionFolders()) {
+    if (own && resolve(dir).toLowerCase() === resolve(own).toLowerCase()) continue;
+    const hasIcon = await readFile(join(dir, "icon-128.png")).then(() => true, () => false);
+    let wrote = false;
+    for (const [name, text] of Object.entries(extensionFiles(portal, { icon: hasIcon }))) {
+      const old = await readFile(join(dir, name), "utf8").catch(() => null);
+      if (old !== text) { await writeFile(join(dir, name), text, "utf8"); wrote = true; }
+    }
+    if (wrote) changed.push(dir);
+  }
+  return changed;
 }
