@@ -1093,6 +1093,14 @@ def cmd_tiktok_post(args: list[str]) -> None:
     # 6. caption
     _dismiss_tiktok_prompts(d, pages=False)  # 22 Dec: e.g. the "updates by SMS?" sheet over the lower half
     box = d(className="android.widget.EditText")
+    # 22 Dec 02:27-02:50 (four posts): the editor's "ถัดไป" tap was ignored (the clip was still being prepared), so the
+    # editor stayed on screen. Wait, and tap it again while the editor ("สตอรี่ของคุณ" beside it) is still showing.
+    for _ in range(3):
+        if box.wait(timeout=10):
+            break
+        if not (d(text="สตอรี่ของคุณ").exists and d(text="ถัดไป").exists):
+            break
+        log("TikTok: still on the editor after Next: tapping it again"); time.sleep(random.uniform(3, 5)); tap_next(); human_pause("long")
     if not box.wait(timeout=15):
         fail("caption", "หาช่องคำอธิบายไม่เจอ")
     box.click(); human_pause()
