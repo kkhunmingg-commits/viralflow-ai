@@ -5,6 +5,7 @@ import { claimIssues } from "@/features/creative/claims";
 import { ACTIONS, SETS, type HandAction, type SetStyle } from "@/features/creative/flow-native";
 import { checkProductTruth } from "@/features/compliance/compliance";
 import { PLATFORM_LABEL, type ProductPlatform } from "./link";
+import { roomFor, roomPose, roomSpot, roomSpots, type Room } from "./scene-match";
 
 /**
  * The script writer for clips made from a pasted Shopee / Lazada link. It is deliberately plain: it only repeats
@@ -129,9 +130,15 @@ const WORKSPACES: SetStyle[] = [
     lighting: "soft afternoon daylight from the window", palette: "warm white, light wood and soft grey", hands: "natural hands with short clean nails", mood: "relaxed, homey" },
 ];
 const STUDIO_SETS = new Set(["studio-paper", "pastel-podium", "color-backdrop"]);
-export function sceneFor(family: CategoryFamily, seed: number) {
+/**
+ * 21 Dec (Lucky): a work desk only suits products used at a desk; home, beauty, food, baby and pet products that no
+ * place rule (scene-match.ts) knows stay in their own family's sets instead of landing in an office.
+ */
+const DESK_FAMILIES: CategoryFamily[] = ["GADGET", "WATCH_ACCESSORY", "GENERAL"];
+export function sceneFor(family: CategoryFamily, seed: number, room?: Room | null) {
+  if (room) return roomSpot(room, seed);
   const own = (SETS[family] ?? SETS.GENERAL).filter(s => !STUDIO_SETS.has(s.id));
-  return pick([...own, ...WORKSPACES], seed);
+  return pick(DESK_FAMILIES.includes(family) || !own.length ? [...own, ...WORKSPACES] : own, seed);
 }
 
 /**
@@ -152,7 +159,8 @@ const EXTRA_SPOTS: SetStyle[] = [
 ];
 const ALL_SPOTS = [...Object.values(SETS).flat(), ...WORKSPACES, ...EXTRA_SPOTS].filter((s): s is SetStyle => !!s && !STUDIO_SETS.has(s.id));
 /** The spot of each take: the main spot first, then other spots of the same place, those that suit the product first. */
-export function spotsFor(main: SetStyle, family: CategoryFamily, total: number, seed: number) {
+export function spotsFor(main: SetStyle, family: CategoryFamily, total: number, seed: number, room?: Room | null) {
+  if (room) return roomSpots(room, main, total, seed);
   const zone = zoneOf(main.id), own = new Set((SETS[family] ?? SETS.GENERAL).map(s => s.id));
   const same = ALL_SPOTS.filter((s, i, all) => s.id !== main.id && zoneOf(s.id) === zone && all.findIndex(x => x.id === s.id) === i);
   const fit = [...same.filter(s => own.has(s.id)), ...same.filter(s => !own.has(s.id))];
@@ -168,6 +176,16 @@ const LIFESTYLE_POSES = [
   "leaning back against the headboard of a bed with a pillow behind the back, legs under a light blanket, using the product calmly",
   "sitting at a small desk by the window, turning sideways on the chair toward the camera, using the product as part of the routine",
   "standing in the kitchen leaning a hip against the counter, using the product in an easy, unposed way",
+];
+
+/** 21 Dec (Lucky): the lifestyle take happens in the clip's own place, never a bed or sofa when the clip is at the office or out. */
+const OFFICE_POSES = [
+  "sitting at the office desk, turning sideways on the chair toward the camera, using the product as part of the work day",
+  "standing by the office desk with a coffee cup, using the product naturally between tasks",
+];
+const OUT_POSES = [
+  "sitting at the table by the window, using the product with a relaxed smile",
+  "standing in the same spot outdoors, turning toward the camera and using the product naturally",
 ];
 
 /** Per-role framing and how each take starts and ends, so the cut from one take to the next reads as one movement. */
@@ -468,7 +486,7 @@ export function shotPrompt(input: { title: string; style: SetStyle; role: ShotRo
     ...(input.total > 1 ? [`ADVERT EDIT: this is shot ${input.position + 1} of ${input.total} of one fast, smoothly edited product advert. Each shot is a clearly different camera set-up (shot size and angle change at every cut: selfie medium close-up, macro of the hands, lifestyle wide), while ${input.presenter ? "the presenter, " : ""}the same hands and the light stay the same; the spot may change to another corner of the same place, so the cuts feel like one shoot of one person. Motion carries across the cut: START: ${shot.start}. END: ${shot.end}${input.nextRole && !last ? `, still in gentle motion so the cut to the next shot flows` : ""}. Speech is finished by second ${speechEnd}, because the edit cuts each shot at about second ${cutAt}.`] : []),
     ...(person ? [`PRESENTER (identical in every shot): ${input.presenter}. A real person filmed on a phone: natural skin texture, real expressions, relaxed and genuine like a friend recommending something, not a model posing.`] : []),
     `SET: ${s.set}; props: ${s.props}${input.setTouch ? `; ${input.setTouch}` : ""}. Styled like a premium product advert, uncluttered.`,
-    `SHOT: ${shot.framing}${input.role === "LIFESTYLE" ? "; a lived-in corner of the same home, real and tidy" : ""}.`,
+    `SHOT: ${shot.framing}${input.role === "LIFESTYLE" ? "; a lived-in corner of the same place, real and tidy" : ""}.`,
     `ACTION: ${input.role === "LIFESTYLE" && input.pose ? `the presenter is ${input.pose}` : person ? `${ACTIONS[shot.action].en.replace(/^a hand|^two hands|^one hand/i, "the presenter's hand")}` : ACTIONS[shot.action].en}.${person ? "" : ` Hands: ${s.hands}.`}`,
     `CONTINUITY: the same pair of hands in every take — natural skin, short clean bare nails, no nail polish, no rings or jewellery. There is exactly one product, the same single object from the moment it is in frame to the last frame; it never appears, multiplies or changes on its own. The set and props stay fixed for the whole take.${person ? " The presenter's face, hair and clothes never change." : ""}`,
     `CAMERA: ${first && input.trend && !person ? input.trend.camera : shot.camera}. Shallow depth of field, product always in sharp focus. The camera is never perfectly static: a slow, smooth, motivated move the whole take.`,
@@ -809,7 +827,9 @@ export function productCaption(input: { title: string; facts: string[]; family: 
 export function writeProductClip(input: ScriptInput): ProductClipScript {
   const family = categoryPlaybook("", input.title).family;
   const seed = hash(input.title) + (input.variant ?? 0);
-  const style = sceneFor(family, input.sceneSeed ?? seed);
+  // 21 Dec (Lucky): the place comes from what the product is (a washing machine in the bathroom, cookware in the kitchen).
+  const room = roomFor(mainProductTitle(input.title), input.category, input.sceneSeed ?? seed);
+  const style = sceneFor(family, input.sceneSeed ?? seed, room);
   // Beauty, supplements, food, baby and pet names often carry an effect claim ("หน้าใส"): it is not spoken.
   const name = EFFECT_FAMILIES.includes(family)
     ? shorten(mainProductTitle(input.title).split(" ").filter(w => !EFFECT.test(w)).join(" "), 34) || shortProductName(input.title) : shortProductName(mainProductTitle(input.title));
@@ -834,10 +854,10 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   const handsOnly = family === "HEALTH_SUPPLEMENT" || (ownPresenter === null && (input.variant ?? 0) % 4 === 3);
   const shotSeconds: ShotSeconds = input.shotSeconds === 10 && input.lengthSeconds % 10 === 0 ? 10 : 8;
   const roles = (handsOnly ? HANDS_ROLES : ROLES)[scenesFor(input.lengthSeconds, shotSeconds)];
-  const spots = spotsFor(style, family, roles.length, hash(`spots${input.sceneSeed ?? seed}`));
+  const spots = spotsFor(style, family, roles.length, hash(`spots${input.sceneSeed ?? seed}`), room);
   let slot = 0;
   const presenterIndex = handsOnly ? null : ownPresenter ?? ((((seed >> 2) % PRESENTERS.length) + PRESENTERS.length) % PRESENTERS.length);
-  const presenter = presenterIndex === null ? undefined : PRESENTERS[presenterIndex], pose = pick(LIFESTYLE_POSES, seed >> 4);
+  const presenter = presenterIndex === null ? undefined : PRESENTERS[presenterIndex], pose = room ? roomPose(room, seed >> 4) : pick(zoneOf(style.id) === "OFFICE" ? OFFICE_POSES : zoneOf(style.id) === "OUT" ? OUT_POSES : LIFESTYLE_POSES, seed >> 4);
   const trend = pickTrend(input.title, family, said, sayable, seed);
   const moment = shoppingMoment(input.now ?? new Date());
   const saidAlready = new Set<string>();
