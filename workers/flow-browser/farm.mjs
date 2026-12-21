@@ -155,7 +155,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 // with a touch of farm.mjs, e.g. EXTENSION_REV below).
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
-export const PHONE_AGENT_REV = 75; // 21 Dec: phone_agent.py changes reach PCs only with a farm.mjs change: bump this on every phone_agent.py edit
+export const PHONE_AGENT_REV = 76; // 21 Dec: phone_agent.py changes reach PCs only with a farm.mjs change: bump this on every phone_agent.py edit
 export const EXTENSION_REV = 32; // 21 Dec: extension 1.11.33 (one ViralFlow page stays open, finished tabs close)
 export function workerVersion(files) {
   const hash = createHash("sha256");

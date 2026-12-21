@@ -729,23 +729,34 @@ def cmd_meta_clip(args: list[str]) -> None:
     log(f"clip saved: {dest}")
 
 
-def _dismiss_tiktok_prompts(d) -> bool:
+def _dismiss_tiktok_prompts(d, pages: bool = True) -> bool:
     """Close TikTok's one-time screens that cover the app. True when one was closed.
 
     21 Dec (vjraseee): a freshly added account asks for contacts access ("อนุญาตให้เข้าถึงรายชื่อติดต่อ...").
     22 Dec (Lucky saw it on the phone): after an account switch a "follow new friends" page pops up. Decline / skip /
     close these; never tap a follow button."""
-    asks = ["อนุญาต", "Allow", "ไม่ใช่ตอนนี้", "Not now", "ข้าม", "Skip", "เพื่อน", "friends", "Friends", "รายชื่อติดต่อ", "contacts"]
-    no = ["ไม่อนุญาต", "Don't allow", "Don\u2019t allow", "ไม่ใช่ตอนนี้", "Not now", "ข้าม", "Skip", "ภายหลัง", "Later", "ยกเลิก", "Cancel"]
+    asks = ["อนุญาต", "Allow", "ไม่ใช่ตอนนี้", "Not now", "ข้าม", "Skip", "เพื่อน", "friends", "Friends", "รายชื่อติดต่อ", "contacts",
+            "SMS", "sms", "ข้อความ SMS", "อัปเดต", "อัพเดท"]
+    no = ["ไม่อนุญาต", "Don't allow", "Don\u2019t allow", "ไม่ใช่ตอนนี้", "Not now", "ข้าม", "Skip", "ภายหลัง", "Later", "ยกเลิก", "Cancel",
+          "ไม่ ขอบคุณ", "ไม่, ขอบคุณ", "ไม่ล่ะ ขอบคุณ", "ไม่ ขอบคุณค่ะ", "ไม่รับ", "ไม่", "ปฏิเสธ", "No thanks", "No, thanks", "Decline", "No"]
     closed = False
     for _ in range(4):
         if not any(d(textContains=t).exists or d(descriptionContains=t).exists for t in asks):
             break
         if tap_exact(d, no, timeout=2):
             closed = True; log("TikTok: closed a pop-up"); time.sleep(1.5); continue
+        # 22 Dec 00:46 (Lucky saw it): a sheet "receive updates by SMS?" covering the lower half: decline, else go back
+        if any(d(textContains=t).exists for t in ("SMS", "sms")) and any(
+                d(textContains=t).exists for t in ("อัปเดต", "อัพเดท", "update", "Update", "รับ")):
+            for sel in (d(description="ปิด"), d(description="Close")):
+                if sel.exists:
+                    sel.click(); break
+            else:
+                d.press("back")
+            closed = True; log("TikTok: closed the SMS sheet"); time.sleep(2); continue
         friends = any(d(textContains=t).exists for t in ("เพื่อน", "friends", "Friends"))
         bar = d(text="โปรไฟล์").exists or d(text="Profile").exists
-        if friends and not bar:  # a full page of friend suggestions: close it (X) or go back
+        if pages and friends and not bar:  # a full page of friend suggestions: close it (X) or go back
             for sel in (d(description="ปิด"), d(description="Close"), d(text="ปิด"), d(text="Close")):
                 if sel.exists:
                     sel.click(); break
@@ -1008,6 +1019,7 @@ def cmd_tiktok_post(args: list[str]) -> None:
         fail("editor", "หน้าแก้ไขไม่ขึ้น")
     tap_next(); human_pause("long")
     # 6. caption
+    _dismiss_tiktok_prompts(d, pages=False)  # 22 Dec: e.g. the "updates by SMS?" sheet over the lower half
     box = d(className="android.widget.EditText")
     if not box.wait(timeout=15):
         fail("caption", "หาช่องคำอธิบายไม่เจอ")
@@ -1036,6 +1048,11 @@ def cmd_tiktok_post(args: list[str]) -> None:
         break
     dump(d, "tiktok-before-post")
     red = None
+    if not post_btn.exists and _dismiss_tiktok_prompts(d, pages=False):
+        for t in ("โพสต์", "Post"):
+            sel = d(text=t, className="android.widget.Button")
+            if sel.wait(timeout=4):
+                post_btn = sel; break
     if not post_btn.exists:
         # 18 Dec (seen again): the screen read stayed blind even after a restart. TikTok's Post button is the red
         # button at the bottom right: find it in a screenshot instead (screenshots do not depend on the screen read).
