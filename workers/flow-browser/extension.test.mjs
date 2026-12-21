@@ -164,3 +164,46 @@ test("19 Dec (Lucky): finished ViralFlow fetch and Shopee Affiliate tabs close b
     assert.ok(!removed.includes(9));
   } finally { globalThis.Date = RealDate; delete globalThis.chrome; }
 });
+
+test("21 Dec (Lucky): only the main ViralFlow page stays open; other idle ViralFlow tabs close, other sites never", async () => {
+  const site = "https://viralflow-ai-ivory.vercel.app";
+  const bg = extensionFiles(site)["background.js"];
+  const data = {}, listeners = {}, removed = [];
+  let clock = 10_000_000;
+  const tabs = new Map([
+    [1, { id: 1, url: `${site}/product-clips/affiliate`, active: true, lastAccessed: clock }],          // main, in front
+    [2, { id: 2, url: `${site}/product-clips/fetch?manual=1`, active: false, lastAccessed: clock - 10 * 60_000 }],
+    [3, { id: 3, url: `${site}/dashboard`, active: false, lastAccessed: clock - 60_000 }],             // looked at 1 min ago
+    [4, { id: 4, url: "https://shopee.co.th/x-i.1.2", active: false, lastAccessed: clock - 60 * 60_000 }], // owner's own shop tab
+    [5, { id: 5, url: `${site}/product-clips/affiliate?autopull=1`, active: false, lastAccessed: clock - 60 * 60_000 }],
+  ]);
+  data.openTabs = [{ id: 5, kind: "pull", at: clock }]; // a job tab: its own rule, not this one
+  const on = name => ({ addListener: fn => { (listeners[name] ||= []).push(fn); } });
+  globalThis.chrome = {
+    storage: { local: { get: async k => ({ [k]: data[k] }), set: async o => { Object.assign(data, o); }, remove: async k => { delete data[k]; } } },
+    alarms: { get: async () => ({ periodInMinutes: 1 }), create() {}, clear: async () => {}, onAlarm: on("alarm") },
+    runtime: { onStartup: on("startup"), onInstalled: on("installed"), onMessage: on("message"), getManifest: () => ({ version: "x" }), getURL: u => u },
+    idle: { queryState: async () => "active" }, scripting: { executeScript: async () => [] },
+    tabs: {
+      onRemoved: on("removed"), onUpdated: on("updated"),
+      get: async id => { if (!tabs.has(id)) throw new Error("gone"); return tabs.get(id); },
+      query: async q => [...tabs.values()].filter(t => q.active ? t.active : !q.url || q.url.some(p => t.url.startsWith(p.slice(0, -1)))),
+      update: async () => ({}), sendMessage: async () => ({}), reload: async () => {},
+      remove: async id => { removed.push(id); tabs.delete(id); for (const fn of listeners.removed || []) await fn(id); },
+    },
+  };
+  const RealDate = Date;
+  globalThis.Date = class extends RealDate { static now() { return clock; } };
+  globalThis.fetch = async () => ({ json: async () => ({}) });
+  try {
+    new Function(bg)();
+    for (const fn of listeners.alarm) await fn({ name: "vf-live-tick" });
+    await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual(removed, [2]);
+    clock += 3 * 60_000;
+    for (const fn of listeners.alarm) await fn({ name: "vf-live-tick" });
+    await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual(removed, [2, 3]);
+    assert.ok(tabs.has(1) && tabs.has(4));
+  } finally { globalThis.Date = RealDate; delete globalThis.chrome; }
+});

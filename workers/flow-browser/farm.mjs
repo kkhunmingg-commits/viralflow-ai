@@ -156,7 +156,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
 export const PHONE_AGENT_REV = 68; // 15 Dec: phone_agent.py ships with the worker (YouTube Shorts added)
-export const EXTENSION_REV = 31; // 20 Dec: extension 1.11.32 (the product-read tabs close by themselves)
+export const EXTENSION_REV = 32; // 21 Dec: extension 1.11.33 (one ViralFlow page stays open, finished tabs close)
 export function workerVersion(files) {
   const hash = createHash("sha256");
   for (const name of VERSION_FILES) hash.update(name).update("\0").update(files[name] ?? "").update("\0");

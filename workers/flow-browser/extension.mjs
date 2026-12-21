@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.32";
+export const EXTENSION_VERSION = "1.11.33";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -397,7 +397,7 @@ function background({ portal, sites = [portal], start }) {
    * each page's products go back to the ViralFlow tab, which saves them with the owner's sign-in.
    */
   const ttWaiting = new Map();
-  let ttRunning = false;
+  let ttRunning = false, ttVf = null;
   /**
    * 13 Dec (Lucky: "why does the TikTok Shop page stay open"): the showcase read gives its LIVE Manager tab 6 minutes from
    * a timer in the background; when the extension updated itself in that time (three times on 13 Dec) the timer was gone
@@ -430,8 +430,32 @@ function background({ portal, sites = [portal], start }) {
     }
     await trackTab(tabId, "vf", { job });
   });
+  /**
+   * 21 Dec (Lucky: "ทุกแท็บที่ทำงานเสร็จแล้วให้ปิดทั้งหมด เหลือไว้แค่หน้าเว็บหลักแสดงผลอย่างเดียว"): only one ViralFlow page stays
+   * open. The main one is the ViralFlow tab in front (or the one used last); every other ViralFlow tab that nobody has
+   * looked at for 3 minutes closes, unless a job still needs it (a TikTok read or a Shopee Affiliate lookup reporting to
+   * it, or a job tab with its own rule above). Tabs of other sites the owner opened are never touched.
+   */
+  async function oneMainPage(list) {
+    const pages = await chrome.tabs.query({ url: sites.map(site => site + "/*") }).catch(() => []);
+    if (pages.length < 2) return;
+    const busy = new Set(list.map(t => t.id));
+    const saff = await get("saff");
+    if (saff && saff.vfTab) busy.add(saff.vfTab);
+    if (ttRunning && ttVf) busy.add(ttVf);
+    const [front] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+    const seen = t => t.lastAccessed || 0;
+    const main = pages.find(t => front && t.id === front.id) || [...pages].sort((a, b) => seen(b) - seen(a) || b.id - a.id)[0];
+    const now = Date.now();
+    for (const t of pages) {
+      if (t.id === main.id || t.active || busy.has(t.id)) continue;
+      if (t.lastAccessed && now - t.lastAccessed < 3 * 60_000) continue;
+      chrome.tabs.remove(t.id).catch(() => {});
+    }
+  }
   async function tabSweep() {
     const list = (await get("openTabs")) || [];
+    await oneMainPage(list).catch(() => {});
     if (!list.length) return;
     const now = Date.now(), keep = [];
     const saffTab = ((await get("saff")) || {}).tabId;
@@ -456,7 +480,7 @@ function background({ portal, sites = [portal], start }) {
   }
   async function ttPull(vfTab, urls) {
     if (ttRunning) return;
-    ttRunning = true;
+    ttRunning = true; ttVf = vfTab;
     // 11 Dec: Chrome stops an idle service worker after ~30 s and its timers with it, which left the ViralFlow tab waiting
     // for ever; an extension call every 20 s keeps it awake while a read runs.
     const awake = setInterval(() => { chrome.runtime.getPlatformInfo().catch(() => {}); }, 20_000);
