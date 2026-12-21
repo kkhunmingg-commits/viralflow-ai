@@ -281,6 +281,53 @@ def restart_reader(d) -> None:
     time.sleep(4)
 
 
+def clear_point(d, b: dict) -> tuple[int, int]:
+    """A point on the button with bounds b that nothing else clickable lies over.
+
+    22 Dec (00:33 TikTok gallery, 02:27-02:50 TikTok editor, 02:39 Instagram editor): a clickable floating layer
+    [708,1584][1032,2160] from another app sat over the bottom-right buttons, so taps in their middle never reached them.
+    Search the button (or its clickable parent row) for a spot outside such layers."""
+    nodes = []
+    try:
+        for m in re.finditer(r'<node [^>]*?package="([^"]*)"[^>]*?clickable="(true|false)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', d.dump_hierarchy()):
+            if m.group(2) == "true":
+                nodes.append((m.group(1), *map(int, m.groups()[2:])))
+    except Exception:
+        pass
+    L, T, R, B = b["left"], b["top"], b["right"], b["bottom"]
+    area = max(1, (R - L) * (B - T))
+    # the smallest clickable row that holds the button (a text label inside a clickable row)
+    best = None
+    for _, l, t, r, btm in nodes:
+        if l <= L and t <= T and r >= R and btm >= B and (r - l) * (btm - t) <= area * 8:
+            if best is None or (r - l) * (btm - t) < (best[2] - best[0]) * (best[3] - best[1]):
+                best = (l, t, r, btm)
+    if best:
+        L, T, R, B = best
+    covers = []
+    for pkg, l, t, r, btm in nodes:
+        if l <= L and t <= T and r >= R and btm >= B:
+            continue  # a parent
+        if l >= L and t >= T and r <= R and btm <= B:
+            continue  # inside the button
+        if r > L and l < R and btm > T and t < B:
+            covers.append((l, t, r, btm)); log(f"tap: a layer of {pkg or '?'} at [{l},{t}][{r},{btm}] lies over the button")
+    for fy in (0.5, 0.85, 0.15, 0.95):
+        for fx in (0.5, 0.25, 0.75, 0.1, 0.9, 0.97, 0.03):
+            x, y = int(L + (R - L) * fx), int(T + (B - T) * fy)
+            if not any(l <= x <= r and t <= y <= btm for l, t, r, btm in covers):
+                return x, y
+    return (L + R) // 2, (T + B) // 2
+
+
+def click_clear(d, sel) -> None:
+    """Click a found element at a spot no floating layer covers (see clear_point)."""
+    try:
+        d.click(*clear_point(d, sel.info["bounds"]))
+    except Exception:
+        sel.click()
+
+
 def tap_any(d, texts: list[str], timeout: float = 10, desc: bool = True, _again: bool = True) -> bool:
     """Tap the first element whose text or content-description matches one of texts (Thai or English)."""
     if _tap_any(d, texts, timeout, desc):
@@ -1051,31 +1098,9 @@ def cmd_tiktok_post(args: list[str]) -> None:
                 best = b
         human_pause()
         if best:
-            d.click(*_uncovered_point(best))
+            d.click(*clear_point(d, best))
         else:
             sel.click()
-
-    # 22 Dec 00:33 (seen in the dump): a clickable bubble [708,1584][1032,2160] lay over the right part of the gallery's
-    # "ถัดไป" [552,2040][1044,2172], so a tap in the middle hit the bubble. Tap a part of the button nothing covers.
-    def _uncovered_point(b: dict) -> tuple[int, int]:
-        covers = []
-        try:
-            for m in re.finditer(r'clickable="true"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', d.dump_hierarchy()):
-                l, t, r, btm = map(int, m.groups())
-                if l <= b["left"] and t <= b["top"] and r >= b["right"] and btm >= b["bottom"]:
-                    continue  # a parent holding the whole button
-                if (l, t, r, btm) == (b["left"], b["top"], b["right"], b["bottom"]):
-                    continue  # the button itself
-                if r > b["left"] and l < b["right"] and btm > b["top"] and t < b["bottom"]:
-                    covers.append((l, t, r, btm))
-        except Exception:
-            pass
-        y = (b["top"] + b["bottom"]) // 2
-        for f in (0.5, 0.2, 0.8, 0.12, 0.9):
-            x = int(b["left"] + (b["right"] - b["left"]) * f)
-            if not any(l <= x <= r and t <= y <= btm for l, t, r, btm in covers):
-                return x, y
-        return int(b["left"] + (b["right"] - b["left"]) * 0.1), y
 
     def in_gallery() -> bool:
         return bool(d(text="ใช้เลย์เอาต์").exists or d(text="การบันทึก LIVE").exists or d(text="ล่าสุด").exists)
@@ -1155,7 +1180,7 @@ def cmd_tiktok_post(args: list[str]) -> None:
     if red:
         d.click(*red)
     else:
-        post_btn.click()
+        click_clear(d, post_btn)
     log("tap 'โพสต์'")
     time.sleep(random.uniform(10, 20))
     record_post("tiktok", account, video)
@@ -1637,7 +1662,7 @@ def cmd_ig_post(args: list[str]) -> None:
             if not tap_exact(d, ["ถัดไป", "Next"], timeout=5):
                 fail(name, "หาปุ่มถัดไปไม่เจอ")
         else:
-            human_pause(); btn.click()
+            human_pause(); click_clear(d, btn)
         time.sleep(random.uniform(5, 8)); snap(d, f"ig-{name}")
 
     next_step("4-after-pick")
