@@ -699,6 +699,20 @@ def cmd_meta_clip(args: list[str]) -> None:
     log(f"clip saved: {dest}")
 
 
+def _tiktok_profile_is(d, username: str) -> bool:
+    """On the Profile tab: the shown @name (or, on TikTok versions that hide it, a label carrying the name) is username."""
+    for _ in range(2):
+        if d(text=f"@{username}").wait(timeout=6):
+            return True
+        tap_any(d, ["โปรไฟล์", "Profile"], timeout=8)
+        human_pause("long")
+        if d(text=f"@{username}").wait(timeout=12) or d(textContains=username).exists or d(descriptionContains=username).exists:
+            return True
+        w, h = d.window_size()
+        d.swipe(w * 0.5, h * 0.3, w * 0.5, h * 0.85, duration=0.25); time.sleep(1.5)
+    return bool(d(text=f"@{username}").exists or d(textContains=username).exists)
+
+
 def ensure_tiktok_account(d, username: str) -> None:
     """Switch TikTok to @username via Profile > name > สลับบัญชี (each account logged in once on the phone)."""
     if not username or username == PLACEHOLDER_ACCOUNT:  # name not known: post as whoever is logged in
@@ -728,7 +742,9 @@ def ensure_tiktok_account(d, username: str) -> None:
         dump(d, "tt-switch"); d.press("back")
         sys.exit(f"บัญชี @{username} ยังไม่ได้ล็อกอินใน TikTok ของมือถือนี้ (กด 'เพิ่มบัญชี' ในแอปครั้งแรกครั้งเดียว)")
     acct.click(); time.sleep(random.uniform(6, 10))
-    if not d(text=f"@{username}").wait(timeout=15):
+    # 21 Dec (Lucky's 3-account run): after the switch TikTok opens the Home feed, not the profile, so the @name was never
+    # on screen and every switch was reported as failed. Open the profile again and look for the new account there.
+    if not _tiktok_profile_is(d, username):
         dump(d, "tt-switched"); sys.exit(f"สลับไป @{username} ไม่สำเร็จ")
     log(f"TikTok switched to @{username}")
     tap_any(d, ["หน้าหลัก", "Home"], timeout=5); human_pause()
