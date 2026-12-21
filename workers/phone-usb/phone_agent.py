@@ -509,6 +509,33 @@ def search_and_pick(d, query: str, add_words: list[str], tag: str, fail, scopes:
     fail(f"{tag}-add", "หาปุ่มเพิ่มสินค้าในผลค้นหาไม่เจอ")
 
 
+def _add_dialog_shown(d) -> bool:
+    """A centred white box over a dimmed page (the box is drawn in a web view the screen reader cannot see)."""
+    try:
+        img = d.screenshot().convert("L")
+    except Exception:
+        return False
+    w, h = img.size
+    px = lambda fx, fy: img.getpixel((int(w * fx), int(h * fy)))
+    box = [px(0.5, 0.40), px(0.2, 0.43), px(0.8, 0.43), px(0.5, 0.52), px(0.5, 0.62)]
+    dim = [px(0.03, 0.12), px(0.97, 0.12), px(0.03, 0.80), px(0.97, 0.80), px(0.5, 0.88)]
+    return min(box) > 225 and max(dim) < 200
+
+
+def confirm_add_product_dialog(d) -> None:
+    """21 Dec (seen on @rosierachel._, first product on that account): TikTok asks once per account "เพิ่มสินค้าหรือไม่"
+    (follow the guidelines?) with "เพิ่ม" / "ยกเลิก"; nothing went on until it was answered, so the post button was never
+    found. Answer "เพิ่ม" (the upper of the two buttons, ~59 % down the screen)."""
+    for _ in range(2):
+        if d(text="เพิ่มสินค้าหรือไม่").exists or d(textContains="Add product?").exists:
+            if tap_exact(d, ["เพิ่ม", "Add"], timeout=3):
+                log("TikTok: confirmed 'add product?' dialog"); human_pause("long"); return
+        if _add_dialog_shown(d):
+            w, h = d.window_size()
+            d.click(w * 0.5, h * 0.59); log("TikTok: confirmed 'add product?' dialog (by position)"); human_pause("long"); return
+        time.sleep(1.5)
+
+
 def tiktok_add_product(d, product: dict, fail) -> None:
     """16 Dec (Lucky): pin the clip's product as the basket: Add link → Products → search the showcase → Add → confirm."""
     if not (product.get("tiktokId") or product.get("title")):
@@ -523,6 +550,7 @@ def tiktok_add_product(d, product: dict, fail) -> None:
     tap_exact(d, ["สินค้า", "Products", "Product", "โชว์เคส", "Showcase"], timeout=6)
     human_pause("long"); snap(d, "tt-prod-2-products")
     search_and_pick(d, product.get("query") or product.get("title", ""), ["button_add_product", " เพิ่ม", "เพิ่ม", "Add"], "tt-prod-3", fail)
+    confirm_add_product_dialog(d)
     time.sleep(random.uniform(3, 5)); snap(d, "tt-prod-4-name")
     # 16 Dec (seen on the phone): a name screen opens with the keyboard up; its "เพิ่ม" button
     # (description "edit_anchor_add_button") sits at the bottom, under the keyboard.
@@ -739,6 +767,20 @@ def ensure_tiktok_account(d, username: str) -> None:
     human_pause("long")
     acct = d(description=username, className="android.widget.Button")
     if not acct.wait(timeout=8):
+        # 21 Dec: the switcher sometimes did not open on the first tap (the profile was still on screen): tap the
+        # display name itself (the button just above the @name) once more and wait longer; the list may show plain text.
+        top = d(className="android.widget.Button", textMatches=r"^[^@].*")
+        name_btn = next((el for el in (top[i] for i in range(min(top.count, 6))) if el.info["bounds"]["bottom"] <= b["top"] + 4
+                         and el.info["bounds"]["top"] >= b["top"] - 3 * (b["bottom"] - b["top"])), None)
+        if name_btn is not None:
+            name_btn.click()
+        else:
+            d.click((b["left"] + b["right"]) // 2, b["top"] - (b["bottom"] - b["top"]))
+        human_pause("long")
+        for sel in (d(description=username, className="android.widget.Button"), d(text=username), d(descriptionContains=username)):
+            if sel.wait(timeout=6):
+                acct = sel; break
+    if not acct.exists:
         dump(d, "tt-switch"); d.press("back")
         sys.exit(f"บัญชี @{username} ยังไม่ได้ล็อกอินใน TikTok ของมือถือนี้ (กด 'เพิ่มบัญชี' ในแอปครั้งแรกครั้งเดียว)")
     acct.click(); time.sleep(random.uniform(6, 10))
