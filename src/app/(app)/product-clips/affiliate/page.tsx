@@ -140,6 +140,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
     <RotationPanel accounts={accounts.map(a => ({ id: a.id, label: a.username ? `@${a.username}` : a.display_name }))} viaPhone={viaPhone} view={rotation} presenters={presenters}
       blocker={phoneMissing ? "ยังไม่เห็นมือถือ: เสียบมือถือ USB ก่อน (ดูขั้นที่ 1 ด้านล่าง)" : full ? "พื้นที่คลาวด์ฟรีใกล้เต็ม ยังเริ่มไม่ได้ เปิดคอมไว้ให้ย้ายคลิปลง D: ก่อน" : null}
       lengths={lengths.map(l => ({ value: l, label: `${l} วิ · ${scenesFor(l, shotSeconds)} ซีน` }))}
+      phoneTikTok={viaPhone ? phoneTargets(plugged).filter(t => t.platform === "tiktok").map(t => t.account.trim().replace(/^@+/, "").toLowerCase()) : undefined}
       phoneSocials={viaPhone ? phoneTargets(plugged).filter(t => t.platform !== "tiktok").map(t => ({ value: t.value, label: `${phonePlatformLabels[t.platform]} · ${t.account}` })) : undefined} />
     <h2 className="aff-manual-title">ตั้งค่า และทำคลิปเองทีละขั้น</h2>
     <AffStepFlow steps={steps} initial={initial}>

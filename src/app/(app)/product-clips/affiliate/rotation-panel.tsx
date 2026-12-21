@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { SOCIAL_LABEL, SOCIAL_PLATFORMS } from "@/features/social-publish/config";
 import { postErrorLabel } from "@/features/social-publish/publishers";
-import { ROTATION_MAX_GAP_HOURS, ROTATION_MAX_ROUNDS, ROTATION_MIN_GAP_HOURS, planRunning, type RotationClip, type RotationPlan } from "@/features/affiliate/rotation-plan";
+import { handle, ROTATION_MAX_GAP_HOURS, ROTATION_MAX_ROUNDS, ROTATION_MIN_GAP_HOURS, planRunning, type RotationClip, type RotationPlan } from "@/features/affiliate/rotation-plan";
 import { bangkokTime } from "../clip-cards";
 import { startRotationAction, stopRotationAction } from "./actions";
 import type { PhoneTargetOption } from "./clip-card";
@@ -17,11 +17,14 @@ const CLIP_STATE: Record<string, string> = { PRODUCING: "กำลังทำ�
  * 20 Dec (Lucky): "โพสต์ออโต้วนหลายบัญชี". Tick the TikTok accounts (they post in this order), how many rounds and how
  * many hours apart. Each round: one clip per account, each of a different product, posted with no review.
  */
-export function RotationPanel({ accounts, lengths, viaPhone, phoneSocials, view, presenters, blocker }: {
+export function RotationPanel({ accounts, lengths, viaPhone, phoneSocials, phoneTikTok, view, presenters, blocker }: {
   accounts: Array<{ id: string; label: string }>; presenters: Record<string, number>; lengths: Array<{ value: number; label: string }>; viaPhone: boolean;
-  phoneSocials?: PhoneTargetOption[]; view: { plan: RotationPlan; clips: RotationClip[] } | null; blocker?: string | null;
+  phoneSocials?: PhoneTargetOption[]; phoneTikTok?: string[]; view: { plan: RotationPlan; clips: RotationClip[] } | null; blocker?: string | null;
 }) {
   const running = view && planRunning(view.plan) ? view.plan : null;
+  // 21 Dec (Lucky: only 1 of 3 accounts posted): with the phone, an account that is not in the phone's TikTok list (หน้ามือถือ)
+  // cannot be posted to: say so beside it and leave it unticked.
+  const onPhone = (label: string) => !viaPhone || !phoneTikTok || phoneTikTok.includes(handle(label));
   const name = (id: string) => accounts.find(a => a.id === id)?.label ?? "บัญชีที่ถูกซ่อน";
   const presenterOf = (id: string) => id in presenters ? PRESENTER_LABELS[presenters[id]] ?? "สุ่ม" : "สุ่ม";
   const capField = (p: string) => <label className="aff-auto-cap"><span>ต่อวันไม่เกิน</span>
@@ -52,8 +55,9 @@ export function RotationPanel({ accounts, lengths, viaPhone, phoneSocials, view,
     </div> : accounts.length ? <form action={startRotationAction} className="aff-auto-form">
       <fieldset className="aff-auto-box"><legend><i>1</i> บัญชีและพรีเซนเตอร์</legend>
         <p className="aff-muted">ติ๊กบัญชีที่จะใช้ โพสต์ไล่ตามลำดับนี้ · เลือกพรีเซนเตอร์แล้วจำทันที</p>
-        {accounts.map((a, i) => <div key={a.id} className="aff-rot-account"><label className="aff-toggle"><input type="checkbox" name="account" value={a.id} defaultChecked /><span>{i + 1}. {a.label}</span></label>
-          <PresenterPick accountId={a.id} saved={a.id in presenters ? presenters[a.id] : null} /></div>)}</fieldset>
+        {accounts.map((a, i) => <div key={a.id} className="aff-rot-account"><label className="aff-toggle"><input type="checkbox" name="account" value={a.id} defaultChecked={onPhone(a.label)} /><span>{i + 1}. {a.label}</span></label>
+          <PresenterPick accountId={a.id} saved={a.id in presenters ? presenters[a.id] : null} />
+          {!onPhone(a.label) && <span className="aff-warn">ยังไม่มีในมือถือ: ล็อกอินบัญชีนี้ในแอป TikTok ของมือถือ แล้วเพิ่มชื่อในช่อง TikTok ที่ <Link href="/phones">หน้ามือถือ</Link> ก่อน</span>}</div>)}</fieldset>
       <fieldset className="aff-auto-box"><legend><i>2</i> จำนวนและเวลา</legend>
         <div className="aff-auto-row">
           <label className="aff-select"><span className="aff-label">จำนวนรอบ (คลิปต่อบัญชี)</span>
