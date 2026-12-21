@@ -730,15 +730,37 @@ def cmd_meta_clip(args: list[str]) -> None:
 
 
 def _dismiss_tiktok_prompts(d) -> bool:
-    """21 Dec (vjraseee): a freshly added TikTok account asks for contacts access ("อนุญาตให้เข้าถึงรายชื่อติดต่อ...")
-    and the dialog hides the bottom bar. Decline such one-time prompts. True when one was closed."""
+    """Close TikTok's one-time screens that cover the app. True when one was closed.
+
+    21 Dec (vjraseee): a freshly added account asks for contacts access ("อนุญาตให้เข้าถึงรายชื่อติดต่อ...").
+    22 Dec (Lucky saw it on the phone): after an account switch a "follow new friends" page pops up. Decline / skip /
+    close these; never tap a follow button."""
+    asks = ["อนุญาต", "Allow", "ไม่ใช่ตอนนี้", "Not now", "ข้าม", "Skip", "เพื่อน", "friends", "Friends", "รายชื่อติดต่อ", "contacts"]
+    no = ["ไม่อนุญาต", "Don't allow", "Don\u2019t allow", "ไม่ใช่ตอนนี้", "Not now", "ข้าม", "Skip", "ภายหลัง", "Later", "ยกเลิก", "Cancel"]
     closed = False
-    for _ in range(3):
-        if d(textContains="อนุญาต").exists or d(textContains="Allow").exists or d(text="ไม่ใช่ตอนนี้").exists:
-            if tap_any(d, ["ไม่อนุญาต", "Don't allow", "Don\u2019t allow", "ไม่ใช่ตอนนี้", "Not now"], timeout=3, _again=False):
-                closed = True; time.sleep(1.5); continue
+    for _ in range(4):
+        if not any(d(textContains=t).exists or d(descriptionContains=t).exists for t in asks):
+            break
+        if tap_exact(d, no, timeout=2):
+            closed = True; log("TikTok: closed a pop-up"); time.sleep(1.5); continue
+        friends = any(d(textContains=t).exists for t in ("เพื่อน", "friends", "Friends"))
+        bar = d(text="โปรไฟล์").exists or d(text="Profile").exists
+        if friends and not bar:  # a full page of friend suggestions: close it (X) or go back
+            for sel in (d(description="ปิด"), d(description="Close"), d(text="ปิด"), d(text="Close")):
+                if sel.exists:
+                    sel.click(); break
+            else:
+                d.press("back")
+            closed = True; log("TikTok: closed the friends page"); time.sleep(2); continue
         break
     return closed
+
+
+def _tiktok_clear_screen(d) -> None:
+    """Make sure the app's own bottom bar is reachable: wake a blind reader, then close pop-ups."""
+    if reader_blind(d):
+        restart_reader(d)
+    _dismiss_tiktok_prompts(d)
 
 
 def _tiktok_profile_tab(d) -> None:
@@ -773,6 +795,7 @@ def _tiktok_profile_is(d, username: str) -> bool:
     for i in range(4):
         if d(text=f"@{username}").wait(timeout=4 if i else 2) or shown():
             return True
+        _dismiss_tiktok_prompts(d)
         _tiktok_profile_tab(d)
         time.sleep(random.uniform(4, 6))
         if d(text=f"@{username}").wait(timeout=10) or shown():
@@ -798,7 +821,7 @@ def ensure_tiktok_account(d, username: str) -> None:
     """Switch TikTok to @username via Profile > name > สลับบัญชี (each account logged in once on the phone)."""
     if not username or username == PLACEHOLDER_ACCOUNT:  # name not known: post as whoever is logged in
         return
-    _dismiss_tiktok_prompts(d)
+    _tiktok_clear_screen(d)
     if not tap_any(d, ["โปรไฟล์", "Profile"], timeout=10):
         if _dismiss_tiktok_prompts(d) and tap_any(d, ["โปรไฟล์", "Profile"], timeout=10):
             pass
@@ -847,6 +870,7 @@ def ensure_tiktok_account(d, username: str) -> None:
         dump(d, "tt-switch"); d.press("back")
         sys.exit(f"บัญชี @{username} ยังไม่ได้ล็อกอินใน TikTok ของมือถือนี้ (กด 'เพิ่มบัญชี' ในแอปครั้งแรกครั้งเดียว)")
     acct.click(); time.sleep(random.uniform(6, 10))
+    _tiktok_clear_screen(d)
     # 21 Dec (Lucky's 3-account run): after the switch TikTok opens the Home feed, not the profile, so the @name was never
     # on screen and every switch was reported as failed. Open the profile again and look for the new account there.
     if not _tiktok_profile_is(d, username):
@@ -900,6 +924,7 @@ def cmd_tiktok_post(args: list[str]) -> None:
         sys.exit(f"{msg}{words}")
 
     # 1. "สร้าง" (+) in the bottom bar (calibrated on OPPO CPH1969, TikTok Thai UI, 2026-12-14)
+    _tiktok_clear_screen(d)
     plus = d(description="สร้าง")
     if not plus.exists:
         plus = d(description="Create")
