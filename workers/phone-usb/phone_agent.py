@@ -727,6 +727,18 @@ def cmd_meta_clip(args: list[str]) -> None:
     log(f"clip saved: {dest}")
 
 
+def _dismiss_tiktok_prompts(d) -> bool:
+    """21 Dec (vjraseee): a freshly added TikTok account asks for contacts access ("อนุญาตให้เข้าถึงรายชื่อติดต่อ...")
+    and the dialog hides the bottom bar. Decline such one-time prompts. True when one was closed."""
+    closed = False
+    for _ in range(3):
+        if d(textContains="อนุญาต").exists or d(textContains="Allow").exists or d(text="ไม่ใช่ตอนนี้").exists:
+            if tap_any(d, ["ไม่อนุญาต", "Don't allow", "Don\u2019t allow", "ไม่ใช่ตอนนี้", "Not now"], timeout=3, _again=False):
+                closed = True; time.sleep(1.5); continue
+        break
+    return closed
+
+
 def _tiktok_profile_tab(d) -> None:
     """Tap TikTok's bottom Profile tab: by its label's position when the reader sees it, else by where the tab sits
     (bottom right). 21 Dec: right after an account switch a plain tap on the label left the Home feed on screen."""
@@ -784,8 +796,12 @@ def ensure_tiktok_account(d, username: str) -> None:
     """Switch TikTok to @username via Profile > name > สลับบัญชี (each account logged in once on the phone)."""
     if not username or username == PLACEHOLDER_ACCOUNT:  # name not known: post as whoever is logged in
         return
+    _dismiss_tiktok_prompts(d)
     if not tap_any(d, ["โปรไฟล์", "Profile"], timeout=10):
-        dump(d, "tt-profile"); sys.exit("เปิดหน้าโปรไฟล์ TikTok ไม่ได้")
+        if _dismiss_tiktok_prompts(d) and tap_any(d, ["โปรไฟล์", "Profile"], timeout=10):
+            pass
+        else:
+            dump(d, "tt-profile"); sys.exit("เปิดหน้าโปรไฟล์ TikTok ไม่ได้")
     human_pause("long")
     if d(text=f"@{username}").exists:
         log(f"TikTok already @{username}"); tap_any(d, ["หน้าหลัก", "Home"], timeout=5); human_pause(); return
