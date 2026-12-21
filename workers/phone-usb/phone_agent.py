@@ -831,6 +831,33 @@ def _tiktok_profile_is(d, username: str) -> bool:
     return shown()
 
 
+def _tiktok_switch_via_settings(d, username: str):
+    """22 Dec 01:13 (@rosierachel._): on the profile a clickable layer covered the top of the screen (a holiday banner),
+    so tapping the name never opened the account list. Second way in: menu > Settings and privacy > Switch account."""
+    log("TikTok: opening the account list from Settings")
+    d.press("back"); time.sleep(1.5)
+    if not (d(text="โปรไฟล์").exists or d(text="Profile").exists):
+        d.press("back"); time.sleep(1.5)
+    _tiktok_profile_tab(d); time.sleep(3)
+    if not tap_exact(d, ["เมนูโปรไฟล์", "Profile menu", "เมนู", "Menu"], timeout=6):
+        return None
+    human_pause("long")
+    if not tap_any(d, ["การตั้งค่าและความเป็นส่วนตัว", "Settings and privacy"], timeout=8):
+        d.press("back"); return None
+    human_pause("long")
+    w, h = d.window_size()
+    for _ in range(8):
+        if tap_exact(d, ["สลับบัญชี", "Switch account"], timeout=2):
+            human_pause("long")
+            for sel in (d(description=username, className="android.widget.Button"), d(text=username), d(descriptionContains=username),
+                        d(textContains=username)):
+                if sel.wait(timeout=6):
+                    return sel
+            return None
+        d.swipe(w * 0.5, h * 0.8, w * 0.5, h * 0.3, duration=0.3); time.sleep(1.2)
+    return None
+
+
 def ensure_tiktok_account(d, username: str) -> None:
     """Switch TikTok to @username via Profile > name > สลับบัญชี (each account logged in once on the phone)."""
     if not username or username == PLACEHOLDER_ACCOUNT:  # name not known: post as whoever is logged in
@@ -887,6 +914,8 @@ def ensure_tiktok_account(d, username: str) -> None:
             for sel in (d(description=username, className="android.widget.Button"), d(text=username), d(descriptionContains=username)):
                 if sel.wait(timeout=6):
                     acct = sel; break
+    if not acct.exists:
+        acct = _tiktok_switch_via_settings(d, username) or acct
     if not acct.exists:
         dump(d, "tt-switch"); d.press("back")
         sys.exit(f"บัญชี @{username} ยังไม่ได้ล็อกอินใน TikTok ของมือถือนี้ (กด 'เพิ่มบัญชี' ในแอปครั้งแรกครั้งเดียว)")
