@@ -814,6 +814,12 @@ def ensure_tiktok_account(d, username: str) -> None:
             d.swipe(w * 0.5, h * 0.3, w * 0.5, h * 0.85, duration=0.25); time.sleep(1)
         if d(text=f"@{username}").exists:
             log(f"TikTok already @{username}"); tap_any(d, ["หน้าหลัก", "Home"], timeout=5); human_pause(); return
+    if not handle.wait(timeout=12) and reader_blind(d):
+        # 21 Dec 23:40 (@rosierachel._): the screen reader saw only the status bar on the profile; restart it, look again
+        restart_reader(d); _tiktok_profile_tab(d); time.sleep(4)
+        if d(text=f"@{username}").exists:
+            log(f"TikTok already @{username}"); tap_any(d, ["หน้าหลัก", "Home"], timeout=5); human_pause(); return
+        handle = d(textStartsWith="@")
     if not handle.wait(timeout=12):
         if len(phone_accounts(SERIAL, "tiktok")) <= 1:  # 16 Dec: newer TikTok hides the @name; one account = nothing to switch
             log(f"TikTok: @name not shown, the phone has one TikTok account: going on as @{username}")
@@ -920,10 +926,40 @@ def cmd_tiktok_post(args: list[str]) -> None:
     # 5. Next (gallery) -> Next (editor). Never tap "สตอรี่ของคุณ" (that posts a story).
     if not d(text="ถัดไป").wait(timeout=10):
         fail("pick", "เลือกวิดีโอแล้วไม่เจอปุ่มถัดไป")
-    d(text="ถัดไป").click(); human_pause("long"); time.sleep(4)
+    # 22 Dec 00:00 (three posts in a row): a plain click on "ถัดไป" left the gallery open (the clip ticked, its own
+    # "ถัดไป" button at the bottom), so the editor and the caption never came. Tap the visible button by its centre,
+    # check the gallery closed, and tap again if not.
+    def tap_next() -> None:
+        best = None
+        sel = d(text="ถัดไป")
+        for i in range(min(sel.count, 6)):
+            try:
+                b = sel[i].info["bounds"]
+            except Exception:
+                continue
+            if b["right"] - b["left"] < 20 or b["bottom"] - b["top"] < 20 or b["top"] < 0 or b["bottom"] > h:
+                continue
+            if best is None or b["bottom"] > best["bottom"]:
+                best = b
+        human_pause()
+        if best:
+            d.click((best["left"] + best["right"]) // 2, (best["top"] + best["bottom"]) // 2)
+        else:
+            sel.click()
+
+    def in_gallery() -> bool:
+        return bool(d(text="ใช้เลย์เอาต์").exists or d(text="การบันทึก LIVE").exists or d(text="ล่าสุด").exists)
+
+    tap_next(); human_pause("long"); time.sleep(4)
+    for _ in range(2):
+        if not in_gallery():
+            break
+        log("TikTok: still on the gallery after Next: tapping it again"); tap_next(); time.sleep(6)
+    if in_gallery():
+        fail("pick-next", "กดถัดไปในแกลเลอรีแล้วไม่ไปต่อ")
     if not d(text="ถัดไป").wait(timeout=20):
         fail("editor", "หน้าแก้ไขไม่ขึ้น")
-    d(text="ถัดไป").click(); human_pause("long")
+    tap_next(); human_pause("long")
     # 6. caption
     box = d(className="android.widget.EditText")
     if not box.wait(timeout=15):
