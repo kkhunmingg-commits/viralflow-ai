@@ -517,7 +517,9 @@ def _add_dialog_shown(d) -> bool:
         return False
     w, h = img.size
     px = lambda fx, fy: img.getpixel((int(w * fx), int(h * fy)))
-    box = [px(0.5, 0.40), px(0.2, 0.43), px(0.8, 0.43), px(0.5, 0.52), px(0.5, 0.62)]
+    # 21 Dec (@vjraseee): the box spans ~11-89 % across and ~35-65 % down; sample its side margins, not the middle,
+    # where the title and the two button labels are dark text.
+    box = [px(0.15, 0.40), px(0.85, 0.40), px(0.15, 0.5), px(0.85, 0.5), px(0.15, 0.6), px(0.85, 0.6)]
     dim = [px(0.03, 0.12), px(0.97, 0.12), px(0.03, 0.80), px(0.97, 0.80), px(0.5, 0.88)]
     return min(box) > 225 and max(dim) < 200
 
@@ -525,14 +527,14 @@ def _add_dialog_shown(d) -> bool:
 def confirm_add_product_dialog(d) -> None:
     """21 Dec (seen on @rosierachel._, first product on that account): TikTok asks once per account "เพิ่มสินค้าหรือไม่"
     (follow the guidelines?) with "เพิ่ม" / "ยกเลิก"; nothing went on until it was answered, so the post button was never
-    found. Answer "เพิ่ม" (the upper of the two buttons, ~59 % down the screen)."""
-    for _ in range(2):
+    found. Answer "เพิ่ม" (the upper of the two buttons, ~55 % down the screen; "ยกเลิก" is at ~62 %)."""
+    for _ in range(4):
         if d(text="เพิ่มสินค้าหรือไม่").exists or d(textContains="Add product?").exists:
             if tap_exact(d, ["เพิ่ม", "Add"], timeout=3):
                 log("TikTok: confirmed 'add product?' dialog"); human_pause("long"); return
         if _add_dialog_shown(d):
             w, h = d.window_size()
-            d.click(w * 0.5, h * 0.59); log("TikTok: confirmed 'add product?' dialog (by position)"); human_pause("long"); return
+            d.click(w * 0.5, h * 0.555); log("TikTok: confirmed 'add product?' dialog (by position)"); human_pause("long"); return
         time.sleep(1.5)
 
 
