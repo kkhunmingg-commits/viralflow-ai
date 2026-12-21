@@ -922,7 +922,35 @@ def ensure_tiktok_account(d, username: str) -> None:
     if not acct.exists:
         acct = _tiktok_switch_via_settings(d, username) or acct
     if not acct.exists:
-        dump(d, "tt-switch"); d.press("back")
+        # 22 Dec 01:41 (seen in the list): the list names an account by its display name ("Khunming Pawichaya") instead
+        # of its @name. Try each account the list shows that is not one of the phone's other known @names, and keep it
+        # only if its profile then shows @username.
+        known = {a.lower().lstrip("@") for a in phone_accounts(SERIAL, "tiktok")} - {username.lower()}
+        rows = d(className="android.widget.Button", descriptionMatches=r".+")
+        names = []
+        for i in range(min(rows.count, 10)):
+            try:
+                info = rows[i].info
+            except Exception:
+                continue
+            desc = (info.get("contentDescription") or "").strip()
+            if desc and desc.lower() not in known and desc not in ("เพิ่มบัญชี", "Add account", "ปิด", "Close") \
+                    and info["bounds"]["top"] > d.window_size()[1] * 0.3:
+                names.append(desc)
+        dump(d, "tt-switch")
+        for name in names:
+            sel = d(description=name, className="android.widget.Button")
+            if not sel.exists:
+                break
+            log(f"TikTok: @{username} not listed by name; trying the account shown as '{name}'")
+            sel.click(); time.sleep(random.uniform(6, 10)); _tiktok_clear_screen(d)
+            if _tiktok_profile_is(d, username):
+                log(f"TikTok switched to @{username} (listed as '{name}')")
+                tap_any(d, ["หน้าหลัก", "Home"], timeout=5); human_pause(); return
+            words = screen_words(d); dump(d, "tt-switched-other")
+            sys.exit(f"ในรายการสลับบัญชีไม่มี @{username} มีแต่ '{name}' ซึ่งไม่ใช่ @{username} (ล็อกอิน @{username} ใน TikTok ของมือถืออีกครั้ง){words}")
+    if not acct.exists:
+        d.press("back")
         sys.exit(f"บัญชี @{username} ยังไม่ได้ล็อกอินใน TikTok ของมือถือนี้ (กด 'เพิ่มบัญชี' ในแอปครั้งแรกครั้งเดียว)")
     acct.click(); time.sleep(random.uniform(6, 10))
     _tiktok_clear_screen(d)
