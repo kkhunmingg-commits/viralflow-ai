@@ -18,6 +18,7 @@ const reply = (body: unknown, status = 200) => Response.json(body, { status, hea
  * costs next to nothing. Set PRAEW_BRIDGE_ENABLED=1 on Vercel to turn it back on. The OBS overlay link and the presenter
  * studio (presenters, presenter-upload) keep working.
  */
+const presenterCache = new Map<string, { body: unknown; until: number }>();
 const BRIDGE_ACTIONS = new Set(["poll", "report", "snapshot"]);
 const bridgePaused = (action: string) => process.env.PRAEW_BRIDGE_ENABLED !== "1" && BRIDGE_ACTIONS.has(action);
 const pausedReply = () => Response.json({ error: "bridge_paused" }, { status: 503, headers: { ...headers, "Retry-After": "3600" } });
@@ -41,7 +42,16 @@ export async function GET(request: Request, context: { params: Promise<{ action:
     const overlay = await ownOverlay(createAdminClient(), auth.owner);
     return reply({ url: `${new URL(request.url).origin}/live-overlay?k=${overlayToken(auth.owner, overlay.secret)}`, width: 720, height: 1280 });
   }
-  if (action === "presenters") return reply(await workerJobs(createAdminClient(), auth.owner));
+  if (action === "presenters") {
+    // 21 Dec (Vercel Hobby free CPU): the presenter worker asks about every 45 s; a warm server answers from a 2-minute
+    // copy per owner. A progress report from that computer clears it, so its own changes show at once.
+    const cached = presenterCache.get(auth.owner);
+    if (cached && cached.until > Date.now()) return reply(cached.body);
+    const body = await workerJobs(createAdminClient(), auth.owner);
+    if (presenterCache.size > 1000) presenterCache.clear();
+    presenterCache.set(auth.owner, { body, until: Date.now() + 2 * 60_000 });
+    return reply(body);
+  }
   if (action !== "poll") return reply({ error: "not_found" }, 404);
   const after = Number(new URL(request.url).searchParams.get("after") ?? 0);
   const admin = createAdminClient();
@@ -73,6 +83,7 @@ export async function POST(request: Request, context: { params: Promise<{ action
       return reply({ ok: true });
     }
     if (action === "presenters") {
+      presenterCache.delete(auth.owner);
       try { await saveStudioReport(admin, auth.owner, body); }
       catch (error) { if (error instanceof Error && error.name === "ZodError") return reply({ error: "invalid_report" }, 400); throw error; }
       return reply({ ok: true });
