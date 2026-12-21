@@ -164,7 +164,57 @@ def connect():
     force_thai_apps()
     d = u2.connect(SERIAL)
     d.implicitly_wait(8)
+    clear_phone_screen(d)
     return d
+
+
+# Never switched off: the system itself, keyboards, launchers and the apps the agent posts to.
+_KEEP_OVERLAY = ("com.android.systemui", "android", "com.zhiliaoapp.musically", "com.ss.android.ugc.trill", "com.instagram.android",
+                 "com.facebook.katana", "com.google.android.youtube", "com.shopee.th", "com.github.uiautomator")
+
+
+def clear_phone_screen(d) -> None:
+    """22 Dec (Lucky: "จัดการอะไรก็แล้วแต่ที่จะมาบังทิ้งทั้งหมดก่อนเริ่มงาน"): before every job, clear what can cover the
+    apps: the notification shade, system dialogs, uiautomator's own floating window, and any other app's floating layer
+    (tonight one sat over the bottom-right Next/Post buttons). Such an app loses its "display over other apps"
+    permission on this phone (appops SYSTEM_ALERT_WINDOW ignore); undo with appops set <pkg> SYSTEM_ALERT_WINDOW allow."""
+    for cmd in (("shell", "cmd", "statusbar", "collapse"),
+                ("shell", "am", "broadcast", "-a", "android.intent.action.CLOSE_SYSTEM_DIALOGS")):
+        try:
+            adb(*cmd)
+        except Exception:
+            pass
+    try:
+        if hasattr(d, "show_float_window"):
+            d.show_float_window(False)
+    except Exception:
+        pass
+    try:
+        fg = (d.app_current() or {}).get("package", "")
+        w, h = d.window_size()
+        found = {}
+        for m in re.finditer(r'<node [^>]*?package="([^"]*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', d.dump_hierarchy()):
+            pkg = m.group(1)
+            l, t, r, b = map(int, m.groups()[1:])
+            if not pkg or pkg == fg or pkg in _KEEP_OVERLAY or pkg in APP_PACKAGES or pkg.startswith(("com.android.", "com.google.android.gms")) \
+                    or any(k in pkg for k in ("launcher", "inputmethod", "keyboard", "honeyboard", "permission", "packageinstaller")):
+                continue
+            if b - t < 40 or r - l < 40 or (r - l >= w * 0.95 and b - t >= h * 0.9):
+                continue  # specks, or a whole-screen window of an app that is simply open
+            found.setdefault(pkg, (l, t, r, b))
+        for pkg, box in found.items():
+            log(f"screen: floating layer of {pkg} at {list(box)}: switching off its 'display over other apps'")
+            try:
+                adb("shell", "appops", "set", pkg, "SYSTEM_ALERT_WINDOW", "ignore")
+                adb("shell", "am", "force-stop", pkg)
+            except Exception as e:
+                log(f"screen: could not switch off {pkg}: {e}")
+            try:
+                web_call("phone-dump", {"name": f"overlay-off {pkg}"[:80], "words": f"ปิดหน้าต่างลอยของ {pkg} ที่ {list(box)}", "xml": ""})
+            except Exception:
+                pass
+    except Exception as e:
+        log(f"screen: overlay check failed: {e}")
 
 
 def list_serials() -> list[str]:
