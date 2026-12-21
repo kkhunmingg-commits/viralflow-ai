@@ -501,11 +501,14 @@ def search_and_pick(d, query: str, add_words: list[str], tag: str, fail, scopes:
             break
     got_it()
     snap(d, f"{tag}-results", picture=tag.startswith("sp-"))
-    for t in add_words:
-        for sel in (d(description=t), d(text=t)):  # TikTok's add buttons carry only a description ("button_add_product")
-            if sel.exists:
-                human_pause(); sel[0].click(); log(f"tap first '{t}'"); human_pause("long")
-                return
+    for attempt in range(2):
+        for t in add_words:
+            for sel in (d(description=t), d(text=t)):  # TikTok's add buttons carry only a description ("button_add_product")
+                if sel.wait(timeout=3 if attempt == 0 and t == add_words[0] else 0.5):
+                    human_pause(); sel[0].click(); log(f"tap first '{t}'"); human_pause("long")
+                    return
+        if attempt == 0:  # 22 Dec 00:56: the results came back blind (status bar only): restart the reader, look again
+            restart_reader(d); time.sleep(2)
     fail(f"{tag}-add", "หาปุ่มเพิ่มสินค้าในผลค้นหาไม่เจอ")
 
 
@@ -877,6 +880,13 @@ def ensure_tiktok_account(d, username: str) -> None:
         for sel in (d(description=username, className="android.widget.Button"), d(text=username), d(descriptionContains=username)):
             if sel.wait(timeout=6):
                 acct = sel; break
+        if not acct.exists and reader_blind(d):
+            # 22 Dec 00:03 / 00:47 (@rosierachel._): the account list came back blind (only the system bars): restart
+            # the reader and look again, the list stays open meanwhile
+            restart_reader(d)
+            for sel in (d(description=username, className="android.widget.Button"), d(text=username), d(descriptionContains=username)):
+                if sel.wait(timeout=6):
+                    acct = sel; break
     if not acct.exists:
         dump(d, "tt-switch"); d.press("back")
         sys.exit(f"บัญชี @{username} ยังไม่ได้ล็อกอินใน TikTok ของมือถือนี้ (กด 'เพิ่มบัญชี' ในแอปครั้งแรกครั้งเดียว)")
