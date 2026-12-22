@@ -19,6 +19,7 @@ Commands (run with .venv\\Scripts\\python phone_agent.py <command>):
 """
 from __future__ import annotations
 
+import html
 import json
 import random
 import re
@@ -659,6 +660,7 @@ def tiktok_add_product(d, product: dict, fail) -> None:
     search_and_pick(d, product.get("query") or product.get("title", ""), ["button_add_product", " เพิ่ม", "เพิ่ม", "Add"], "tt-prod-3", fail)
     confirm_add_product_dialog(d)
     time.sleep(random.uniform(3, 5)); snap(d, "tt-prod-4-name")
+    verify_tiktok_product(d, product.get("title") or product.get("query") or "", fail)
     # 16 Dec (seen on the phone): a name screen opens with the keyboard up; its "เพิ่ม" button
     # (description "edit_anchor_add_button") sits at the bottom, under the keyboard.
     addb = d(descriptionContains="edit_anchor_add_button")
@@ -674,6 +676,54 @@ def tiktok_add_product(d, product: dict, fail) -> None:
         fail("prod-confirm", "ยืนยันสินค้าไม่สำเร็จ ยังค้างหน้าเลือกสินค้า")
     snap(d, "tt-prod-6-post")
     log("TikTok: product added as basket")
+
+
+def _norm_title(t: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFC", t.lower()) if c.isalnum())
+
+
+def titles_match(expected: str, shown: str) -> bool:
+    """True when a product title shown on the phone (often cut short) is the expected product."""
+    from difflib import SequenceMatcher
+    a, b = _norm_title(expected), _norm_title(shown)
+    n = min(len(a), len(b), 30)
+    if n < 8:
+        return False
+    return a[:n] == b[:n] or SequenceMatcher(None, a[:n], b[:n]).ratio() >= 0.8
+
+
+def _screen_texts(d) -> list[str]:
+    out = []
+    try:
+        h = d.window_size()[1]
+        for m in re.finditer(r'<node [^>]*?text="([^"]*)"[^>]*?content-desc="([^"]*)"[^>]*?bounds="\[\d+,(\d+)\]', d.dump_hierarchy()):
+            if int(m.group(3)) < h * 0.05:
+                continue  # status bar
+            for t in (m.group(1), m.group(2)):
+                t = html.unescape(t).strip()
+                if len(t) >= 8:
+                    out.append(t)
+    except Exception:
+        pass
+    return out
+
+
+def verify_tiktok_product(d, title: str, fail) -> None:
+    """22 Dec (Lucky: wrong baskets on several posts of the multi-account run): each account has its own showcase, and
+    when the clip's product was not in the posting account's showcase, the shorter fallback searches found another
+    product and its add button was tapped. The name screen after "เพิ่ม" shows the chosen product's title: post only
+    when it is the clip's product; otherwise stop before anything is published."""
+    if not title:
+        return
+    texts = _screen_texts(d)
+    if not texts:
+        restart_reader(d); texts = _screen_texts(d)
+    if any(titles_match(title, t) for t in texts):
+        log("TikTok: the picked product is the clip's product"); return
+    shown = next((t for t in texts if not t.startswith(("Use ", "Open ", "Paste", "Symbol", "Next "))), "") if texts else ""
+    fail("prod-wrong", f"สินค้าที่ได้จากโชว์เคสไม่ตรงกับคลิป ไม่โพสต์ (ต้องการ '{title[:40]}' แต่เจอ '{shown[:40] or 'อ่านชื่อไม่ได้'}'; "
+                       f"สินค้านี้อาจไม่มีในโชว์เคสของบัญชีนี้)")
 
 
 def shopee_add_product(d, product: dict, fail) -> None:
