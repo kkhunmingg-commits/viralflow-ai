@@ -63,7 +63,10 @@ export async function tickRotation(admin: SupabaseClient, owner: string, now = n
   if (roundDue(plan, new Date(now.getTime() + 10 * 60_000))) {
     const step = roundStep(plan, now, await lastShowcaseRead(admin, owner));
     if (step === "ASK_PULL") await savePlan(admin, owner, { ...plan, pullRound: plan.roundsStarted, pullAskedAt: now.toISOString(), pullSentAt: undefined });
-    if (step === "START") await startRound(admin, owner, plan, now);
+    // 22 Dec (Lucky: "คิวที่รอโพสต์ค้างเยอะ ข้ามวัน"): the phone posts one job at a time (~7 min each with its pause), and an
+    // hourly round of 3 accounts plus socials is more than it can post in the hour, so the queue grew all day. A phone
+    // round waits until the last round's posts have left the queue (the round after it is set from when it really starts).
+    if (step === "START" && !(plan.device === "PHONE" && await phoneBusy(admin, owner))) await startRound(admin, owner, plan, now);
   }
   const pending = await pendingClips(admin, owner, plan.id);
   const ready = clipsToPost(plan, pending);
@@ -115,6 +118,12 @@ async function startRound(admin: SupabaseClient, owner: string, plan: RotationPl
   const base = fresh?.id === plan.id ? fresh : plan;
   await savePlan(admin, owner, { ...base, roundsStarted: round + 1, nextRoundAt: nextRoundTime(base, now),
     note: notes.length ? `รอบ ${round + 1}: ${notes.join(" · ")}`.slice(0, 300) : made ? undefined : base.note });
+}
+
+/** More than two posts still waiting on the phone. */
+async function phoneBusy(admin: SupabaseClient, owner: string) {
+  const waiting = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]);
+  return !waiting.error && (waiting.count ?? 0) > 2;
 }
 
 /** tiktok_accounts.id → product ids its showcase is known to miss (from the phone's stops). */

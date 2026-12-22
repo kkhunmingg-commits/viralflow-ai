@@ -9,6 +9,7 @@ describe("showcase fit", () => {
     expect(productMissingNote("หาปุ่มเพิ่มสินค้าในผลค้นหาไม่เจอ · words")).toBe(true);
     expect(productMissingNote("หาปุ่มสร้าง (+) ไม่เจอ")).toBe(false);
     expect(productMissingNote(null)).toBe(false);
+    expect(productMissingNote("สินค้าที่ได้จากโชว์เคสไม่ตรงกับคลิป ไม่โพสต์ (ต้องการ 'A' แต่เจอ 'ย้อนกลับ'; x)")).toBe(false);
   });
 
   it("remembers per account which products are missing", () => {

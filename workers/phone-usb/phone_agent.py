@@ -694,13 +694,15 @@ def titles_match(expected: str, shown: str) -> bool:
 
 
 def _screen_texts(d) -> list[str]:
+    """Readable labels of the app itself: not the status bar, the navigation bar or the keyboard."""
     out = []
     try:
         h = d.window_size()[1]
-        for m in re.finditer(r'<node [^>]*?text="([^"]*)"[^>]*?content-desc="([^"]*)"[^>]*?bounds="\[\d+,(\d+)\]', d.dump_hierarchy()):
-            if int(m.group(3)) < h * 0.05:
-                continue  # status bar
-            for t in (m.group(1), m.group(2)):
+        for m in re.finditer(r'<node [^>]*?text="([^"]*)"[^>]*?resource-id="([^"]*)"[^>]*?package="([^"]*)"[^>]*?content-desc="([^"]*)"[^>]*?bounds="\[\d+,(\d+)\]', d.dump_hierarchy()):
+            top, pkg = int(m.group(5)), m.group(3)
+            if top < h * 0.05 or top >= h * 0.94 or "inputmethod" in pkg or "keyboard" in pkg or pkg == "com.android.systemui":
+                continue
+            for t in (m.group(1), m.group(4)):
                 t = html.unescape(t).strip()
                 if len(t) >= 8:
                     out.append(t)
@@ -713,16 +715,26 @@ def verify_tiktok_product(d, title: str, fail) -> None:
     """22 Dec (Lucky: wrong baskets on several posts of the multi-account run): each account has its own showcase, and
     when the clip's product was not in the posting account's showcase, the shorter fallback searches found another
     product and its add button was tapped. The name screen after "เพิ่ม" shows the chosen product's title: post only
-    when it is the clip's product; otherwise stop before anything is published."""
+    when it is the clip's product; otherwise stop before anything is published.
+    22 Dec 21:21: the name screen can come up blank for a few seconds (only the navigation bar was read, and a product
+    that was there was taken for a missing one): wait and read again before deciding; a screen that stays unreadable
+    stops the post without saying the product is missing."""
     if not title:
         return
-    texts = _screen_texts(d)
+    texts: list[str] = []
+    for attempt in range(4):
+        if attempt:
+            time.sleep(3)
+            if attempt >= 2:
+                restart_reader(d)
+        texts = _screen_texts(d)
+        if any(titles_match(title, t) for t in texts):
+            log("TikTok: the picked product is the clip's product"); return
+        if texts:
+            break
     if not texts:
-        restart_reader(d); texts = _screen_texts(d)
-    if any(titles_match(title, t) for t in texts):
-        log("TikTok: the picked product is the clip's product"); return
-    shown = next((t for t in texts if not t.startswith(("Use ", "Open ", "Paste", "Symbol", "Next "))), "") if texts else ""
-    fail("prod-wrong", f"สินค้าที่ได้จากโชว์เคสไม่ตรงกับคลิป ไม่โพสต์ (ต้องการ '{title[:40]}' แต่เจอ '{shown[:40] or 'อ่านชื่อไม่ได้'}'; "
+        fail("prod-unread", "อ่านชื่อสินค้าในหน้ายืนยันไม่ได้ (จอว่าง) ไม่โพสต์เพื่อกันปักตะกร้าผิด ลองใหม่อีกครั้ง")
+    fail("prod-wrong", f"สินค้าที่ได้จากโชว์เคสไม่ตรงกับคลิป ไม่โพสต์ (ต้องการ '{title[:40]}' แต่เจอ '{texts[0][:40]}'; "
                        f"สินค้านี้อาจไม่มีในโชว์เคสของบัญชีนี้)")
 
 

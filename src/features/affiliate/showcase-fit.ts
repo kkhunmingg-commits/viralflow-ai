@@ -11,7 +11,10 @@
 
 /** The phone's notes for "this product is not in this account's showcase". */
 const MISSING_MARKS = ["ไม่ตรงกับคลิป", "หาปุ่มเพิ่มสินค้าในผลค้นหาไม่เจอ"];
-export const productMissingNote = (note: string | null | undefined) => !!note && MISSING_MARKS.some(mark => note.includes(mark));
+/** 22 Dec 21:21: a blank name screen (only the navigation bar's "ย้อนกลับ" was read) is not a missing product. */
+const UNREAD_MARKS = ["แต่เจอ 'ย้อนกลับ'", "แต่เจอ 'อ่านชื่อไม่ได้'"];
+export const productMissingNote = (note: string | null | undefined) =>
+  !!note && MISSING_MARKS.some(mark => note.includes(mark)) && !UNREAD_MARKS.some(mark => note.includes(mark));
 
 /** How long a "not in this account's showcase" is remembered (the owner may add the product later). */
 export const MISSING_DAYS = 14;
