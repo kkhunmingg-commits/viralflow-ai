@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { clipSignedUrl, closeClip, readStateFile, saveStateFile } from "@/features/flow-farm/service";
+import { MISSING_DAYS, missingByAccount, nextAccount, productMissingNote, type TikTokPhoneJob } from "@/features/affiliate/showcase-fit";
 import { MAX_QUEUED_PHONE_JOBS, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
 
 function check<T>(result: { data: T; error: { message: string } | null }, code: string): T {
@@ -131,9 +132,44 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
   const from = input.status === "RUNNING" ? ["QUEUED"] : ["QUEUED", "RUNNING"];
   const finished = input.status === "RUNNING" ? null : new Date().toISOString();
   const updated = check(await admin.from("phone_post_jobs").update({ status: input.status, note: input.note ?? null, updated_at: new Date().toISOString(), finished_at: finished })
-    .eq("owner_id", owner).eq("id", input.jobId).in("status", from).select("id,clip_id"), "phone_job_not_saved") as { id: string; clip_id: string }[];
+    .eq("owner_id", owner).eq("id", input.jobId).in("status", from).select("id,clip_id,platform,account,caption,product"), "phone_job_not_saved") as
+    { id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null }[];
   if (input.status === "POSTED" && updated[0]) await closePostedClip(admin, owner, updated[0].clip_id).catch(() => {});
+  if (input.status === "FAILED" && updated[0]?.platform === "tiktok" && productMissingNote(input.note)) await moveToAnotherAccount(admin, owner, updated[0], input.note ?? "").catch(() => {});
   return { ok: updated.length > 0 };
+}
+
+/** TikTok handle → product ids its showcase is known to miss (the phone stopped: the basket product was not the clip's). */
+export async function tiktokMissing(admin: SupabaseClient, owner: string, now = new Date()) {
+  const rows = (await admin.from("phone_post_jobs").select("account,status,note,product").eq("owner_id", owner).eq("platform", "tiktok").eq("status", "FAILED")
+    .gte("created_at", new Date(now.getTime() - MISSING_DAYS * 86_400_000).toISOString()).not("product->>tiktokId", "is", null).limit(1000)).data as TikTokPhoneJob[] | null;
+  return missingByAccount(rows ?? []);
+}
+
+/**
+ * 22 Dec (Lucky: "เลือกสินค้าตามโชว์เคสแต่ละบัญชี" · "แต่ไม่ลงสินค้าซ้ำกันนะ"): the phone stopped a TikTok post because the
+ * product is not in that account's showcase. The same clip goes to the next TikTok account of the phone that has not
+ * tried it and is not known to miss the product, so it is still posted once with the right basket.
+ */
+async function moveToAnotherAccount(admin: SupabaseClient, owner: string, job: { id: string; clip_id: string; account: string; caption: string; product: PhoneJobProduct | null }, note: string) {
+  const productId = job.product?.tiktokId;
+  if (!productId) return;
+  const tried = check(await admin.from("phone_post_jobs").select("account,status").eq("owner_id", owner).eq("clip_id", job.clip_id).eq("platform", "tiktok"),
+    "phone_jobs_unavailable") as { account: string; status: string }[];
+  if (tried.some(t => ["QUEUED", "RUNNING", "POSTED", "DRY_RUN_OK"].includes(t.status))) return;
+  const accounts = phoneTargets(await listPhones(admin, owner)).filter(t => t.platform === "tiktok").map(t => t.account);
+  const next = nextAccount(accounts, tried.map(t => t.account), await tiktokMissing(admin, owner), productId);
+  if (!next) {
+    await admin.from("phone_post_jobs").update({ note: `${note} · ไม่มีบัญชีอื่นที่มีสินค้านี้ในโชว์เคส คลิปนี้ไม่ถูกโพสต์`.slice(0, 300) }).eq("owner_id", owner).eq("id", job.id);
+    return;
+  }
+  await queuePhoneJob(admin, owner, { clipId: job.clip_id, target: `tiktok:${next}`, caption: job.caption });
+  await admin.from("phone_post_jobs").update({ note: `ย้ายไปโพสต์ที่ @${next} (สินค้านี้ไม่มีในโชว์เคสของบัญชีนี้) · ${note}`.slice(0, 300) }).eq("owner_id", owner).eq("id", job.id);
+  // The clip's card and the account dashboard follow the account that posts it.
+  const h = next.trim().replace(/^@+/, "").toLowerCase();
+  const rows = (await admin.from("tiktok_accounts").select("id,username,display_name").eq("owner_id", owner)).data as Array<{ id: string; username: string | null; display_name: string | null }> | null;
+  const account = (rows ?? []).find(r => [r.username, r.display_name].some(v => (v ?? "").trim().replace(/^@+/, "").toLowerCase() === h));
+  if (account) await admin.from("product_link_clips").update({ tiktok_account_id: account.id }).eq("owner_id", owner).eq("final_clip_id", job.clip_id);
 }
 
 /**
@@ -142,8 +178,11 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
  * owner had pressed "โพสต์แล้ว · ลบไฟล์".
  */
 export async function closePostedClip(admin: SupabaseClient, owner: string, clipId: string, now = new Date()) {
-  const jobs = check(await admin.from("phone_post_jobs").select("platform,account,status,updated_at").eq("owner_id", owner).eq("clip_id", clipId)
-    .order("updated_at", { ascending: false }).limit(60), "phone_jobs_unavailable") as { platform: string; account: string; status: string }[];
+  const all = check(await admin.from("phone_post_jobs").select("platform,account,status,note,updated_at").eq("owner_id", owner).eq("clip_id", clipId)
+    .order("updated_at", { ascending: false }).limit(60), "phone_jobs_unavailable") as { platform: string; account: string; status: string; note: string | null }[];
+  // 22 Dec: a TikTok account that stopped because the product is not in its showcase does not hold the clip once another account posted it.
+  const tiktokPosted = all.some(job => job.platform === "tiktok" && job.status === "POSTED");
+  const jobs = all.filter(job => !(tiktokPosted && job.platform === "tiktok" && job.status === "FAILED" && productMissingNote(job.note)));
   if (jobs.some(job => job.status === "QUEUED" || job.status === "RUNNING")) return false;
   // 21 Dec: a platform whose latest try failed keeps the clip (and its file), so it can still be posted there again.
   const latest = new Map<string, string>();

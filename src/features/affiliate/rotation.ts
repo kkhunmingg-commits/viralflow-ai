@@ -7,6 +7,7 @@ import { factsFromTitle } from "@/features/tiktok-shop/items";
 import { SOCIAL_PLATFORMS, type SocialPlatform } from "@/features/social-publish/config";
 import { affiliateRanking, needsClip, type RankedProduct } from "./auto";
 import { CLOUD_STOP_BYTES, storageUsedBytes } from "./library";
+import { firstFit } from "./showcase-fit";
 import { clipsToPost, handle, nextRoundTime, planRunning, PULL_WAIT_MS, roundDue, roundStep, socialsFor, type RotationClip, type RotationMark, type RotationPlan } from "./rotation-plan";
 
 /** See rotation-plan.ts. The plan is one small private file per owner (no new table); its clips carry script.rotation. */
@@ -87,10 +88,15 @@ async function startRound(admin: SupabaseClient, owner: string, plan: RotationPl
     // The best products without a clip, from rank 1 down; each account gets the next one, so no two are the same.
     const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
     const todo = ranking.filter(p => needsClip(p) && !furnitureNeedsSize(p.product.title, p.product.category));
+    // 22 Dec (Lucky: "เลือกสินค้าตามโชว์เคสแต่ละบัญชี"): an account only gets products not known to be missing from its
+    // own showcase (see showcase-fit.ts); the others stay for the next accounts. Each product still goes to one account.
+    const missing = plan.device === "PHONE" ? await accountMissing(admin, owner, plan.accounts, now).catch(() => new Map<string, Set<string>>()) : new Map<string, Set<string>>();
     for (const [slot, accountId] of plan.accounts.entries()) {
       let done = false;
-      for (let tries = 0; tries < 3 && todo.length && !done; tries++) {
-        const pick = todo.shift()!, p = pick.product;
+      for (let tries = 0; tries < 3 && !done; tries++) {
+        const at = firstFit(todo, missing.get(accountId));
+        if (at < 0) break;
+        const pick = todo.splice(at, 1)[0], p = pick.product;
         try {
           const clip = await createProductClip(admin, owner, { tiktokAccountId: accountId, platform: "TIKTOK", source: "TIKTOK_SHOP", link: p.product_url, productUrl: p.product_url,
             externalId: p.product_id, title: p.title, facts: factsFromTitle(p.title, 6), lengthSeconds: plan.lengthSeconds as ClipLength, category: p.category,
@@ -101,7 +107,7 @@ async function startRound(admin: SupabaseClient, owner: string, plan: RotationPl
           done = true; made++;
         } catch { /* this product's photo or script failed: the account takes the next product */ }
       }
-      if (!done) notes.push(todo.length ? `บัญชีที่ ${slot + 1} ทำคลิปไม่สำเร็จ` : `สินค้าหมด (บัญชีที่ ${slot + 1})`);
+      if (!done) notes.push(firstFit(todo, missing.get(accountId)) >= 0 ? `บัญชีที่ ${slot + 1} ทำคลิปไม่สำเร็จ` : `สินค้าในโชว์เคสของบัญชีที่ ${slot + 1} หมด`);
     }
   }
   // Read again: the owner may have pressed stop while the clips were queued.
@@ -109,6 +115,19 @@ async function startRound(admin: SupabaseClient, owner: string, plan: RotationPl
   const base = fresh?.id === plan.id ? fresh : plan;
   await savePlan(admin, owner, { ...base, roundsStarted: round + 1, nextRoundAt: nextRoundTime(base, now),
     note: notes.length ? `รอบ ${round + 1}: ${notes.join(" · ")}`.slice(0, 300) : made ? undefined : base.note });
+}
+
+/** tiktok_accounts.id → product ids its showcase is known to miss (from the phone's stops). */
+async function accountMissing(admin: SupabaseClient, owner: string, accounts: string[], now: Date) {
+  const phone = await import("@/features/phone-usb/service");
+  const byHandle = await phone.tiktokMissing(admin, owner, now);
+  const rows = (await admin.from("tiktok_accounts").select("id,username,display_name").eq("owner_id", owner).in("id", accounts)).data as Array<{ id: string; username: string | null; display_name: string | null }> | null;
+  const out = new Map<string, Set<string>>();
+  for (const row of rows ?? []) {
+    const set = new Set([...(byHandle.get(handle(row.username)) ?? []), ...(byHandle.get(handle(row.display_name)) ?? [])]);
+    if (set.size) out.set(row.id, set);
+  }
+  return out;
 }
 
 /** Passes the clip without review and posts it on its own account (Chrome: TikTok Studio; phone: that TikTok account). */
