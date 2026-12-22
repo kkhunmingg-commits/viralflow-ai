@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.33";
+export const EXTENSION_VERSION = "1.11.34";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -453,6 +453,16 @@ function background({ portal, sites = [portal], start }) {
       chrome.tabs.remove(t.id).catch(() => {});
     }
   }
+  /**
+   * 22 Dec (Lucky: "หน้า shopee หาสินค้าเปิดทิ้งไว้เต็มไปหมด"): a page the extension opened for a job can open more tabs by
+   * itself (Shopee's app-download / sign-in pages, a product opened from Shopee Affiliate). Those were on no list and
+   * stayed open. A tab opened from a job tab now joins the list as that job's tab and closes with it.
+   */
+  chrome.tabs.onCreated.addListener(async tab => {
+    if (!tab || typeof tab.openerTabId !== "number") return;
+    const parent = ((await get("openTabs")) || []).find(t => t.id === tab.openerTabId);
+    if (parent) await trackTab(tab.id, "child", { parent: parent.id });
+  });
   async function tabSweep() {
     const list = (await get("openTabs")) || [];
     await oneMainPage(list).catch(() => {});
@@ -462,7 +472,8 @@ function background({ portal, sites = [portal], start }) {
     for (const t of list) {
       const tab = await chrome.tabs.get(t.id).catch(() => null);
       if (!tab) { seenAuto.delete(t.id); continue; }
-      const over = t.kind === "tt" ? !ttWaiting.has(t.id) && now - t.at > 60_000
+      const over = t.kind === "child" ? !(await chrome.tabs.get(t.parent).catch(() => null)) || now - t.at > 6 * 60_000
+        : t.kind === "tt" ? !ttWaiting.has(t.id) && now - t.at > 60_000
         : t.kind === "vf" ? now - t.at > 4 * 60_000
         // 20 Dec (Lucky: "หน้า shop ที่เด้งอัพเดทสินค้าไม่ปิดเอง"): the read's own ViralFlow tab closes 45 s after the read ended
         // (time to save), or 10 minutes after it opened when the read never started.

@@ -128,7 +128,7 @@ test("19 Dec (Lucky): finished ViralFlow fetch and Shopee Affiliate tabs close b
     idle: { queryState: async () => "active" },
     scripting: { executeScript: async () => [] },
     tabs: {
-      onRemoved: on("removed"), onUpdated: on("updated"),
+      onRemoved: on("removed"), onUpdated: on("updated"), onCreated: on("created"),
       get: async id => { if (!tabs.has(id)) throw new Error("gone"); return tabs.get(id); },
       query: async () => [], update: async () => ({}), sendMessage: async () => ({}), reload: async () => {},
       create: async ({ url }) => { const tab = { id: nextId++, url }; tabs.set(tab.id, tab); return tab; },
@@ -185,7 +185,7 @@ test("21 Dec (Lucky): only the main ViralFlow page stays open; other idle ViralF
     runtime: { onStartup: on("startup"), onInstalled: on("installed"), onMessage: on("message"), getManifest: () => ({ version: "x" }), getURL: u => u },
     idle: { queryState: async () => "active" }, scripting: { executeScript: async () => [] },
     tabs: {
-      onRemoved: on("removed"), onUpdated: on("updated"),
+      onRemoved: on("removed"), onUpdated: on("updated"), onCreated: on("created"),
       get: async id => { if (!tabs.has(id)) throw new Error("gone"); return tabs.get(id); },
       query: async q => [...tabs.values()].filter(t => q.active ? t.active : !q.url || q.url.some(p => t.url.startsWith(p.slice(0, -1)))),
       update: async () => ({}), sendMessage: async () => ({}), reload: async () => {},
@@ -228,4 +228,46 @@ test("22 Dec: the worker also refreshes the ViralFlow folders Chrome really load
   assert.ok((await rf(j(vf, "background.js"), "utf8")).includes("oneMainPage"));
   assert.equal(JSON.parse(await rf(j(other, "manifest.json"), "utf8")).version, "1.0");
   assert.deepEqual(await refreshChromeExtensions("https://viralflow-ai-ivory.vercel.app", { folders }), []); // already current
+});
+
+test("22 Dec (Lucky): tabs a job tab opens by itself (Shopee sign-in / app pages) close with it", async () => {
+  const site = "https://viralflow-ai-ivory.vercel.app";
+  const bg = extensionFiles(site)["background.js"];
+  const data = {}, listeners = {}, removed = [], tabs = new Map();
+  let clock = 1_000_000, nextId = 100;
+  const on = name => ({ addListener: fn => { (listeners[name] ||= []).push(fn); } });
+  globalThis.chrome = {
+    storage: { local: { get: async k => ({ [k]: data[k] }), set: async o => { Object.assign(data, o); }, remove: async k => { delete data[k]; } } },
+    alarms: { get: async () => ({ periodInMinutes: 1 }), create() {}, clear: async () => {}, onAlarm: on("alarm") },
+    runtime: { onStartup: on("startup"), onInstalled: on("installed"), onMessage: on("message"), getManifest: () => ({ version: "x" }), getURL: u => u },
+    idle: { queryState: async () => "active" }, scripting: { executeScript: async () => [] },
+    tabs: {
+      onRemoved: on("removed"), onUpdated: on("updated"), onCreated: on("created"),
+      get: async id => { if (!tabs.has(id)) throw new Error("gone"); return tabs.get(id); },
+      query: async () => [], update: async () => ({}), sendMessage: async () => ({}), reload: async () => {},
+      create: async ({ url }) => { const tab = { id: nextId++, url }; tabs.set(tab.id, tab); return tab; },
+      remove: async id => { removed.push(id); tabs.delete(id); for (const fn of listeners.removed || []) await fn(id); },
+    },
+  };
+  const RealDate = Date;
+  globalThis.Date = class extends RealDate { static now() { return clock; } };
+  globalThis.fetch = async () => ({ json: async () => ({}) });
+  const tick = async () => { for (const fn of listeners.alarm) await fn({ name: "vf-live-tick" }); await new Promise(r => setTimeout(r, 20)); };
+  try {
+    new Function(bg)();
+    tabs.set(9, { id: 9, url: `${site}/product-clips/fetch?job=a` });
+    let answer;
+    for (const fn of listeners.message) fn({ type: "vf-open", link: "https://shopee.co.th/x-i.1.2", job: "a" }, { tab: { id: 9 } }, a => { answer = a; });
+    await new Promise(r => setTimeout(r, 20));
+    const shop = answer.tab;
+    const child = { id: 50, url: "https://shopee.co.th/buyer/login", openerTabId: shop };
+    tabs.set(50, child); for (const fn of listeners.created) await fn(child);
+    const own = { id: 51, url: "https://shopee.co.th/", openerTabId: 9 }; // opened from a page that is not a job tab
+    tabs.set(51, own); for (const fn of listeners.created) await fn(own);
+    await tick();
+    assert.deepEqual(removed, []);
+    await chrome.tabs.remove(shop); await tick();
+    assert.deepEqual(removed, [shop, 50]);
+    assert.ok(tabs.has(51));
+  } finally { globalThis.Date = RealDate; delete globalThis.chrome; }
 });
