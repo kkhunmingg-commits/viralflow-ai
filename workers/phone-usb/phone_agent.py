@@ -660,24 +660,28 @@ def tiktok_add_product(d, product: dict, fail) -> None:
     search_and_pick(d, product.get("query") or product.get("title", ""), ["button_add_product", " เพิ่ม", "เพิ่ม", "Add"], "tt-prod-3", fail)
     confirm_add_product_dialog(d)
     time.sleep(random.uniform(3, 5)); snap(d, "tt-prod-4-name")
-    verify_tiktok_product(d, product.get("title") or product.get("query") or "", fail)
+    title = product.get("title") or product.get("query") or ""
+    verified = verify_tiktok_product(d, title, fail)
+    typed = ""
     # 16 Dec (seen on the phone): a name screen opens with the keyboard up; its "เพิ่ม" button
     # (description "edit_anchor_add_button") sits at the bottom, under the keyboard.
+    def name_box():
+        for sel in (d(descriptionContains="edit_anchor_name_input"), d(resourceIdMatches=".*edit_anchor_name_input"), d(className="android.widget.EditText")):
+            if sel.exists:
+                return sel
+        return None
     addb = d(descriptionContains="edit_anchor_add_button")
-    # 22 Dec 21:56 (seen live: "SOARFLY คูปอง 350฿ ลู่วิ่ง ลูว", its "เพิ่ม" greyed out "disabled"): TikTok refuses some
-    # prefilled names (symbols such as ฿, words such as คูปอง, too long). Type a plain short name and try again.
-    if addb.exists and "disabled" in (addb.info.get("contentDescription") or ""):
-        name = tiktok_anchor_name(product.get("title") or product.get("query") or "")
-        box = d(descriptionContains="edit_anchor_name_input")
-        if not box.exists:
-            box = d(resourceIdMatches=".*edit_anchor_name_input")
-        if not box.exists:
-            box = d(className="android.widget.EditText")
-        if name and box.exists:
-            box.click(); human_pause(); d.send_keys(name, clear=True); human_pause()
-            log(f"TikTok: product name shortened to '{name}'"); snap(d, "tt-prod-4b-name")
-    if not addb.exists and (d(descriptionContains="edit_anchor_name_input").exists or d(resourceIdMatches=".*edit_anchor_name_input").exists):
+    if not addb.exists and name_box() is not None:
         d.press("back"); time.sleep(1.5)  # hides the keyboard only
+    # 22 Dec 21:56 / 22:53 (seen live: "SOARFLY คูปอง 350฿ ลู่วิ่ง ลูว", its "เพิ่ม" greyed out "disabled"): TikTok refuses
+    # some prefilled names (symbols such as ฿, words such as คูปอง, too long). Type a plain short name, then add.
+    if addb.wait(timeout=5) and "disabled" in (addb.info.get("contentDescription") or ""):
+        typed = tiktok_anchor_name(title)
+        box = name_box()
+        if typed and box is not None:
+            box.click(); human_pause(); d.send_keys(typed, clear=True); human_pause()
+            log(f"TikTok: product name shortened to '{typed}'"); snap(d, "tt-prod-4b-name")
+            d.press("back"); time.sleep(1.5)
     if addb.wait(timeout=5):
         human_pause(); addb.click(); log("TikTok: product name confirmed")
     else:
@@ -687,7 +691,44 @@ def tiktok_add_product(d, product: dict, fail) -> None:
     if d(descriptionContains="button_add_product").exists or (d(descriptionContains="edit_anchor_name_input").exists or d(resourceIdMatches=".*edit_anchor_name_input").exists):
         fail("prod-confirm", "ยืนยันสินค้าไม่สำเร็จ ยังค้างหน้าเลือกสินค้า")
     snap(d, "tt-prod-6-post")
+    if not verified:
+        tiktok_anchor_check(d, [title] + ([typed] if typed else []), fail)
     log("TikTok: product added as basket")
+
+
+def tiktok_anchor_labels(d) -> list[str]:
+    """The basket product's label on the post screen (under "เพิ่มลิงก์"), never the caption."""
+    out = []
+    try:
+        xml = d.dump_hierarchy()
+        link = re.search(r'(?:text|content-desc)="เพิ่มลิงก์"[^>]*?bounds="\[\d+,\d+\]\[\d+,(\d+)\]', xml)
+        below = int(link.group(1)) if link else None
+        for m in re.finditer(r'<node [^>]*?text="([^"]*)"[^>]*?resource-id="([^"]*)"[^>]*?class="([^"]*)"[^>]*?bounds="\[\d+,(\d+)\]', xml):
+            text, rid, cls, top = html.unescape(m.group(1)).strip(), m.group(2), m.group(3), int(m.group(4))
+            if not text or "EditText" in cls:
+                continue
+            if rid.endswith("/col") or (below is not None and below <= top <= below + 320):
+                out.append(text)
+    except Exception:
+        pass
+    return out
+
+
+def tiktok_anchor_check(d, names: list[str], fail) -> None:
+    """22 Dec: when the name screen could not be read, check the added product on the post screen before posting."""
+    labels = []
+    for attempt in range(3):
+        if attempt:
+            time.sleep(2); restart_reader(d)
+        labels = tiktok_anchor_labels(d)
+        if any(titles_match(n, l) for n in names if n for l in labels):
+            log("TikTok: the basket on the post screen is the clip's product"); return
+        if labels:
+            break
+    if not labels:
+        fail("prod-unread", "อ่านชื่อสินค้าในตะกร้าไม่ได้ ไม่โพสต์เพื่อกันปักตะกร้าผิด ลองใหม่อีกครั้ง")
+    fail("prod-wrong", f"สินค้าที่ได้จากโชว์เคสไม่ตรงกับคลิป ไม่โพสต์ (ต้องการ '{names[0][:40]}' แต่เจอ '{labels[0][:40]}'; "
+                       f"สินค้านี้อาจไม่มีในโชว์เคสของบัญชีนี้)")
 
 
 def tiktok_anchor_name(title: str, limit: int = 25) -> str:
@@ -737,7 +778,7 @@ def _screen_texts(d) -> list[str]:
     return out
 
 
-def verify_tiktok_product(d, title: str, fail) -> None:
+def verify_tiktok_product(d, title: str, fail) -> bool:
     """22 Dec (Lucky: wrong baskets on several posts of the multi-account run): each account has its own showcase, and
     when the clip's product was not in the posting account's showcase, the shorter fallback searches found another
     product and its add button was tapped. The name screen after "เพิ่ม" shows the chosen product's title: post only
@@ -746,7 +787,7 @@ def verify_tiktok_product(d, title: str, fail) -> None:
     that was there was taken for a missing one): wait and read again before deciding; a screen that stays unreadable
     stops the post without saying the product is missing."""
     if not title:
-        return
+        return True
     texts: list[str] = []
     for attempt in range(4):
         if attempt:
@@ -755,11 +796,13 @@ def verify_tiktok_product(d, title: str, fail) -> None:
                 restart_reader(d)
         texts = _screen_texts(d)
         if any(titles_match(title, t) for t in texts):
-            log("TikTok: the picked product is the clip's product"); return
+            log("TikTok: the picked product is the clip's product"); return True
         # 22 Dec 22:00: the name screen fills in a moment after it opens (first read: only the keyboard's clipboard
         # line): a mismatch is read again too, and only a mismatch on every read stops the post.
     if not texts:
-        fail("prod-unread", "อ่านชื่อสินค้าในหน้ายืนยันไม่ได้ (จอว่าง) ไม่โพสต์เพื่อกันปักตะกร้าผิด ลองใหม่อีกครั้ง")
+        # 22 Dec 22:40 (vjraseee): this screen can stay unreadable for good; the post screen shows the added product
+        # as a plain label, so the check is made there instead (tiktok_anchor_check), still before anything is posted.
+        log("TikTok: name screen unreadable, the product is checked on the post screen"); return False
     fail("prod-wrong", f"สินค้าที่ได้จากโชว์เคสไม่ตรงกับคลิป ไม่โพสต์ (ต้องการ '{title[:40]}' แต่เจอ '{texts[0][:40]}'; "
                        f"สินค้านี้อาจไม่มีในโชว์เคสของบัญชีนี้)")
 
