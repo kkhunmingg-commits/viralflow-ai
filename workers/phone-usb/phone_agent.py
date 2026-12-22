@@ -664,6 +664,18 @@ def tiktok_add_product(d, product: dict, fail) -> None:
     # 16 Dec (seen on the phone): a name screen opens with the keyboard up; its "เพิ่ม" button
     # (description "edit_anchor_add_button") sits at the bottom, under the keyboard.
     addb = d(descriptionContains="edit_anchor_add_button")
+    # 22 Dec 21:56 (seen live: "SOARFLY คูปอง 350฿ ลู่วิ่ง ลูว", its "เพิ่ม" greyed out "disabled"): TikTok refuses some
+    # prefilled names (symbols such as ฿, words such as คูปอง, too long). Type a plain short name and try again.
+    if addb.exists and "disabled" in (addb.info.get("contentDescription") or ""):
+        name = tiktok_anchor_name(product.get("title") or product.get("query") or "")
+        box = d(descriptionContains="edit_anchor_name_input")
+        if not box.exists:
+            box = d(resourceIdMatches=".*edit_anchor_name_input")
+        if not box.exists:
+            box = d(className="android.widget.EditText")
+        if name and box.exists:
+            box.click(); human_pause(); d.send_keys(name, clear=True); human_pause()
+            log(f"TikTok: product name shortened to '{name}'"); snap(d, "tt-prod-4b-name")
     if not addb.exists and (d(descriptionContains="edit_anchor_name_input").exists or d(resourceIdMatches=".*edit_anchor_name_input").exists):
         d.press("back"); time.sleep(1.5)  # hides the keyboard only
     if addb.wait(timeout=5):
@@ -676,6 +688,20 @@ def tiktok_add_product(d, product: dict, fail) -> None:
         fail("prod-confirm", "ยืนยันสินค้าไม่สำเร็จ ยังค้างหน้าเลือกสินค้า")
     snap(d, "tt-prod-6-post")
     log("TikTok: product added as basket")
+
+
+def tiktok_anchor_name(title: str, limit: int = 25) -> str:
+    """A basket name TikTok accepts: letters, digits and spaces only, no coupon or price words, at most `limit` characters."""
+    t = re.sub(r"[【\[(（].*?[】\])）]", " ", title)
+    t = re.sub(r"คูปอง\s*\S*|ส่วนลด\s*\S*|ขายดีอันดับ\s*\d*|ของแท้\s*\d*%?|\d+\s*฿|฿\s*\d+", " ", t)
+    t = re.sub(r"[^\w\s\u0E00-\u0E7F-]", " ", t)
+    words, out = t.split(), ""
+    for w in words:
+        nxt = f"{out} {w}".strip()
+        if len(nxt) > limit:
+            break
+        out = nxt
+    return out or (words[0][:limit] if words else "")
 
 
 def _norm_title(t: str) -> str:
@@ -730,8 +756,8 @@ def verify_tiktok_product(d, title: str, fail) -> None:
         texts = _screen_texts(d)
         if any(titles_match(title, t) for t in texts):
             log("TikTok: the picked product is the clip's product"); return
-        if texts:
-            break
+        # 22 Dec 22:00: the name screen fills in a moment after it opens (first read: only the keyboard's clipboard
+        # line): a mismatch is read again too, and only a mismatch on every read stops the post.
     if not texts:
         fail("prod-unread", "อ่านชื่อสินค้าในหน้ายืนยันไม่ได้ (จอว่าง) ไม่โพสต์เพื่อกันปักตะกร้าผิด ลองใหม่อีกครั้ง")
     fail("prod-wrong", f"สินค้าที่ได้จากโชว์เคสไม่ตรงกับคลิป ไม่โพสต์ (ต้องการ '{title[:40]}' แต่เจอ '{texts[0][:40]}'; "
