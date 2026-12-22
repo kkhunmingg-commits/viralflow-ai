@@ -933,6 +933,15 @@ def _dismiss_tiktok_prompts(d, pages: bool = True) -> bool:
     no = ["ไม่อนุญาต", "Don't allow", "Don\u2019t allow", "ไม่ใช่ตอนนี้", "Not now", "ข้าม", "Skip", "ภายหลัง", "Later", "ยกเลิก", "Cancel",
           "ไม่ ขอบคุณ", "ไม่, ขอบคุณ", "ไม่ล่ะ ขอบคุณ", "ไม่ ขอบคุณค่ะ", "ไม่รับ", "ไม่", "ปฏิเสธ", "No thanks", "No, thanks", "Decline", "No"]
     closed = False
+    # 22 Dec 22:15 (seen live): a post cut off half way (the computer restarted) leaves "แก้ไขโพสต์นี้ต่อหรือไม่" (continue
+    # editing this post?) over the app. Throw the old edit away (its clip is posted again from the queue), else keep it
+    # as a draft; never continue it.
+    for _ in range(2):
+        if not any(d(textContains=t).exists for t in ("แก้ไขโพสต์นี้ต่อ", "Continue editing", "continue editing")):
+            break
+        if not tap_exact(d, ["ทิ้ง", "ละทิ้ง", "Discard", "บันทึกแบบร่าง", "Save draft"], timeout=2):
+            d.press("back")
+        closed = True; log("TikTok: closed the continue-editing question"); time.sleep(2)
     for _ in range(4):
         if not any(d(textContains=t).exists or d(descriptionContains=t).exists for t in asks):
             break

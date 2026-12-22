@@ -155,7 +155,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 // with a touch of farm.mjs, e.g. EXTENSION_REV below).
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
-export const PHONE_AGENT_REV = 86; // 21 Dec: phone_agent.py changes reach PCs only with a farm.mjs change: bump this on every phone_agent.py edit
+export const PHONE_AGENT_REV = 87; // 21 Dec: phone_agent.py changes reach PCs only with a farm.mjs change: bump this on every phone_agent.py edit
 export const EXTENSION_REV = 34; // 22 Dec: extension 1.11.34 (tabs a job tab opened close with it)
 export function workerVersion(files) {
   const hash = createHash("sha256");
@@ -677,7 +677,10 @@ async function main() {
     for (;;) {
       if (Date.now() - checkedAt >= 10 * 60_000) {
         checkedAt = Date.now();
-        try { if (await selfUpdate(settings, version)) return; } catch (error) { stamp(`อัปเดตตัวเองไม่สำเร็จ: ${message(error)}`); }
+        // 22 Dec (Lucky: posts stuck "running"): a restart in the middle of a phone post killed it half way (left as
+        // RUNNING, and a "continue editing?" question on the phone). Update only while no phone post is running.
+        if (phoneChild && phoneChildCmd === "web-run") checkedAt = Date.now() - 9 * 60_000;
+        else try { if (await selfUpdate(settings, version)) return; } catch (error) { stamp(`อัปเดตตัวเองไม่สำเร็จ: ${message(error)}`); }
         try { await libraryPass(settings); } catch (error) { stamp(`คลังคลิปในคอม: ${message(error)}`); }
         await cleanShotCache();
         // Phones plugged in or out reach the web here (the agent sends only when the list changed).
