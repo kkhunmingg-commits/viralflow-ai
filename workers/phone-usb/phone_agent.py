@@ -1177,6 +1177,12 @@ def ensure_tiktok_account(d, username: str) -> None:
         if d(text=f"@{username}").exists:
             log(f"TikTok already @{username}"); tap_any(d, ["หน้าหลัก", "Home"], timeout=5); human_pause(); return
         handle = d(textStartsWith="@")
+    if not handle.wait(timeout=12) and _dismiss_tiktok_prompts(d):
+        # 23 Dec 16:50 (@rosierachel._): a dialog ("ตกลง" / "ไม่อนุญาต") came up over the profile: closed, look again
+        _tiktok_profile_tab(d); time.sleep(4)
+        if d(text=f"@{username}").exists:
+            log(f"TikTok already @{username}"); tap_any(d, ["หน้าหลัก", "Home"], timeout=5); human_pause(); return
+        handle = d(textStartsWith="@")
     if not handle.wait(timeout=12):
         if len(phone_accounts(SERIAL, "tiktok")) <= 1:  # 16 Dec: newer TikTok hides the @name; one account = nothing to switch
             log(f"TikTok: @name not shown, the phone has one TikTok account: going on as @{username}")

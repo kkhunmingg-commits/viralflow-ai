@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { firstFit, missingByAccount, nextAccount, productMissingNote } from "./showcase-fit";
+import { firstFit, foundByAccount, missingByAccount, nextAccount, productMissingNote } from "./showcase-fit";
 
 const wrong = "สินค้าที่ได้จากโชว์เคสไม่ตรงกับคลิป ไม่โพสต์ (ต้องการ 'A' แต่เจอ 'B')";
 
@@ -22,11 +22,18 @@ describe("showcase fit", () => {
     expect(m.has("lunarissie")).toBe(false);
   });
 
+  it("remembers per account which products it posted", () => {
+    const f = foundByAccount([{ account: "@Rosierachel._", status: "POSTED", note: null, product: { tiktokId: "9" } }, { account: "x", status: "FAILED", note: wrong, product: { tiktokId: "8" } }]);
+    expect([...f.get("rosierachel._")!]).toEqual(["9"]);
+    expect(f.has("x")).toBe(false);
+  });
+
   it("gives an account the best product it may have, leaving the rest for the others", () => {
     const todo = [{ product: { product_id: "111" } }, { product: { product_id: "222" } }];
     expect(firstFit(todo, new Set(["111"]))).toBe(1);
     expect(firstFit(todo, undefined)).toBe(0);
     expect(firstFit(todo, new Set(["111", "222"]))).toBe(-1);
+    expect(firstFit(todo, undefined, new Set(["222"]))).toBe(1);
   });
 
   it("moves a stopped clip to an untried account that may have the product", () => {

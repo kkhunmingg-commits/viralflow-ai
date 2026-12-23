@@ -33,9 +33,26 @@ export function missingByAccount(jobs: TikTokPhoneJob[]) {
   return out;
 }
 
-/** Index of the first product this account may take (ranking order), or -1. */
-export function firstFit<T extends { product: { product_id: string } }>(todo: T[], missing: Set<string> | undefined) {
-  return todo.findIndex(p => !missing?.has(p.product.product_id));
+/** account handle → TikTok product ids its phone posted with a checked basket (so they are in its showcase). */
+export function foundByAccount(jobs: TikTokPhoneJob[]) {
+  const out = new Map<string, Set<string>>();
+  for (const job of jobs) {
+    const id = job.product?.tiktokId, account = job.account.trim().replace(/^@+/, "").toLowerCase();
+    if (!id || job.status !== "POSTED") continue;
+    if (!out.has(account)) out.set(account, new Set());
+    out.get(account)!.add(id);
+  }
+  return out;
+}
+
+/**
+ * Index of the product this account should take, or -1: the best-ranked one it is known to have (posted from it
+ * before), else the best-ranked one not known to be missing from its showcase.
+ * 23 Dec (Lucky: "ทำไมมันโพสอยู่แค่ช่องเดียว"): an account whose showcase lacks most products kept handing its clips on.
+ */
+export function firstFit<T extends { product: { product_id: string } }>(todo: T[], missing: Set<string> | undefined, found?: Set<string>) {
+  const known = found ? todo.findIndex(p => found.has(p.product.product_id)) : -1;
+  return known >= 0 ? known : todo.findIndex(p => !missing?.has(p.product.product_id));
 }
 
 /** The TikTok account a stopped clip moves to: the first one (in `order`) not tried for this clip and not known to miss it. */

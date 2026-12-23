@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { clipSignedUrl, closeClip, readStateFile, saveStateFile } from "@/features/flow-farm/service";
-import { MISSING_DAYS, missingByAccount, nextAccount, productMissingNote, type TikTokPhoneJob } from "@/features/affiliate/showcase-fit";
+import { foundByAccount, MISSING_DAYS, missingByAccount, nextAccount, productMissingNote, type TikTokPhoneJob } from "@/features/affiliate/showcase-fit";
 import { MAX_QUEUED_PHONE_JOBS, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
 
 function check<T>(result: { data: T; error: { message: string } | null }, code: string): T {
@@ -166,6 +166,14 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
   if (input.status === "POSTED" && updated[0]) await closePostedClip(admin, owner, updated[0].clip_id).catch(() => {});
   if (input.status === "FAILED" && updated[0]?.platform === "tiktok" && productMissingNote(input.note)) await moveToAnotherAccount(admin, owner, updated[0], input.note ?? "").catch(() => {});
   return { ok: updated.length > 0 };
+}
+
+/** TikTok handle → product ids its phone posted with the basket checked (from 22 Dec 12:20 Bangkok, when the check began). */
+export async function tiktokFound(admin: SupabaseClient, owner: string, now = new Date()) {
+  const since = new Date(Math.max(Date.parse("2026-12-22T05:20:00Z"), now.getTime() - 30 * 86_400_000)).toISOString();
+  const rows = (await admin.from("phone_post_jobs").select("account,status,note,product").eq("owner_id", owner).eq("platform", "tiktok").eq("status", "POSTED")
+    .gte("created_at", since).not("product->>tiktokId", "is", null).limit(1000)).data as TikTokPhoneJob[] | null;
+  return foundByAccount(rows ?? []);
 }
 
 /** TikTok handle → product ids its showcase is known to miss (the phone stopped: the basket product was not the clip's). */

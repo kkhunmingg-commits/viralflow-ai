@@ -93,11 +93,15 @@ async function startRound(admin: SupabaseClient, owner: string, plan: RotationPl
     const todo = ranking.filter(p => needsClip(p) && !furnitureNeedsSize(p.product.title, p.product.category));
     // 22 Dec (Lucky: "เลือกสินค้าตามโชว์เคสแต่ละบัญชี"): an account only gets products not known to be missing from its
     // own showcase (see showcase-fit.ts); the others stay for the next accounts. Each product still goes to one account.
-    const missing = plan.device === "PHONE" ? await accountMissing(admin, owner, plan.accounts, now).catch(() => new Map<string, Set<string>>()) : new Map<string, Set<string>>();
-    for (const [slot, accountId] of plan.accounts.entries()) {
+    const empty = { missing: new Map<string, Set<string>>(), found: new Map<string, Set<string>>() };
+    const { missing, found } = plan.device === "PHONE" ? await accountShowcases(admin, owner, plan.accounts, now).catch(() => empty) : empty;
+    // 23 Dec: the account that misses the most products picks first, so the main showcase's account does not take the
+    // products the others have; the posting order stays the plan's (slot).
+    const picking = [...plan.accounts.entries()].sort((a, b) => (missing.get(b[1])?.size ?? 0) - (missing.get(a[1])?.size ?? 0));
+    for (const [slot, accountId] of picking) {
       let done = false;
       for (let tries = 0; tries < 3 && !done; tries++) {
-        const at = firstFit(todo, missing.get(accountId));
+        const at = firstFit(todo, missing.get(accountId), found.get(accountId));
         if (at < 0) break;
         const pick = todo.splice(at, 1)[0], p = pick.product;
         try {
@@ -126,17 +130,20 @@ async function phoneBusy(admin: SupabaseClient, owner: string) {
   return !waiting.error && (waiting.count ?? 0) > 2;
 }
 
-/** tiktok_accounts.id → product ids its showcase is known to miss (from the phone's stops). */
-async function accountMissing(admin: SupabaseClient, owner: string, accounts: string[], now: Date) {
+/** tiktok_accounts.id → product ids its showcase is known to miss / known to have (from the phone's posts and stops). */
+async function accountShowcases(admin: SupabaseClient, owner: string, accounts: string[], now: Date) {
   const phone = await import("@/features/phone-usb/service");
-  const byHandle = await phone.tiktokMissing(admin, owner, now);
+  const [missingBy, foundBy] = await Promise.all([phone.tiktokMissing(admin, owner, now), phone.tiktokFound(admin, owner, now)]);
   const rows = (await admin.from("tiktok_accounts").select("id,username,display_name").eq("owner_id", owner).in("id", accounts)).data as Array<{ id: string; username: string | null; display_name: string | null }> | null;
-  const out = new Map<string, Set<string>>();
+  const missing = new Map<string, Set<string>>(), found = new Map<string, Set<string>>();
+  const merge = (by: Map<string, Set<string>>, row: { username: string | null; display_name: string | null }) =>
+    new Set([...(by.get(handle(row.username)) ?? []), ...(by.get(handle(row.display_name)) ?? [])]);
   for (const row of rows ?? []) {
-    const set = new Set([...(byHandle.get(handle(row.username)) ?? []), ...(byHandle.get(handle(row.display_name)) ?? [])]);
-    if (set.size) out.set(row.id, set);
+    const m = merge(missingBy, row), f = merge(foundBy, row);
+    if (m.size) missing.set((row as { id: string }).id, m);
+    if (f.size) found.set((row as { id: string }).id, f);
   }
-  return out;
+  return { missing, found };
 }
 
 /** Passes the clip without review and posts it on its own account (Chrome: TikTok Studio; phone: that TikTok account). */
