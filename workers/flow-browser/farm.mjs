@@ -155,7 +155,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 // with a touch of farm.mjs, e.g. EXTENSION_REV below).
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
-export const PHONE_AGENT_REV = 94; // 21 Dec: phone_agent.py changes reach PCs only with a farm.mjs change: bump this on every phone_agent.py edit
+export const PHONE_AGENT_REV = 95; // 21 Dec: phone_agent.py changes reach PCs only with a farm.mjs change: bump this on every phone_agent.py edit
 export const EXTENSION_REV = 36; // 23 Dec: extension 1.11.36 (a Meta AI take is also handed to this computer's shot cache)
 export function workerVersion(files) {
   const hash = createHash("sha256");
@@ -489,7 +489,7 @@ async function ensurePhoneRuntime() {
   setPhoneStatus({ setup: "ready", note: "" });
   stamp("โหมดมือถือ: ติดตั้งเสร็จแล้ว เสียบมือถือ Android (เปิด USB debugging) แล้วเว็บจะเห็นภายใน 10 นาที");
 }
-let phoneChild = null;
+let phoneChild = null, updateWaiting = false;
 async function phoneAgent(settings, command, state) {
   if (phoneChild) return false;
   const dir = phoneDir(), python = join(dir, ".venv", process.platform === "win32" ? "Scripts\\python.exe" : "bin/python");
@@ -588,6 +588,8 @@ function handPhoneState(settings, state) {
   // Python starts only for queued jobs or when the web's account lists changed, not every minute.
   const accounts = JSON.stringify((state?.devices ?? []).map(device => [device.serial, device.accounts]));
   if (!state?.jobs?.length && accounts === phoneAccountsSeen) return;
+  // 23 Dec: an update waits for the running phone post; meanwhile no new post starts, so the update is not put off for hours.
+  if (updateWaiting) return;
   phoneAgent(settings, "web-run", state).then(started => { if (started) phoneAccountsSeen = accounts; }).catch(error => stamp(`โหมดมือถือ: ${message(error)}`));
 }
 /** Sends each live step to the web page and writes a log line whenever a clip's step changes. */
@@ -696,8 +698,8 @@ async function main() {
         checkedAt = Date.now();
         // 22 Dec (Lucky: posts stuck "running"): a restart in the middle of a phone post killed it half way (left as
         // RUNNING, and a "continue editing?" question on the phone). Update only while no phone post is running.
-        if (phoneChild && phoneChildCmd === "web-run") checkedAt = Date.now() - 9 * 60_000;
-        else try { if (await selfUpdate(settings, version)) return; } catch (error) { stamp(`อัปเดตตัวเองไม่สำเร็จ: ${message(error)}`); }
+        if (phoneChild && phoneChildCmd === "web-run") { checkedAt = Date.now() - 9 * 60_000; updateWaiting = true; }
+        else try { updateWaiting = false; if (await selfUpdate(settings, version)) return; } catch (error) { stamp(`อัปเดตตัวเองไม่สำเร็จ: ${message(error)}`); }
         try { await libraryPass(settings); } catch (error) { stamp(`คลังคลิปในคอม: ${message(error)}`); }
         await cleanShotCache();
         // Phones plugged in or out reach the web here (the agent sends only when the list changed).
