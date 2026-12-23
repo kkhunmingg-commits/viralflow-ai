@@ -1,14 +1,15 @@
 "use client";
 import { useState } from "react";
-import { PRESENTER_LABELS } from "@/features/product-links/presenters";
+import { PRESENTER_LABELS, presenterChoiceFor } from "@/features/product-links/presenters";
 
 /**
+ * 23 Dec (Lucky): an account with nothing saved shows its own fixed person (never a new one per product by itself).
  * 10 Dec (Lucky): the account and its presenter side by side. "สุ่ม" = a different person per product; a person = that
  * same person in every clip of the account (one-host channels). The choice is saved when "เริ่ม" is pressed.
  */
-export function AccountPresenterFields({ accounts, saved }: { accounts: Array<{ id: string; label: string }>; saved: Record<string, number> }) {
+export function AccountPresenterFields({ accounts, saved }: { accounts: Array<{ id: string; label: string }>; saved: Record<string, number | null> }) {
   const [account, setAccount] = useState(accounts[0]?.id ?? "");
-  const value = account in saved ? String(saved[account]) : "RANDOM";
+  const choice = presenterChoiceFor(saved, account), value = choice === null ? "RANDOM" : String(choice);
   return <>
     <label className="aff-select"><span className="aff-label">บัญชี TikTok</span>
       <select name="tiktokAccountId" value={account} onChange={e => setAccount(e.target.value)}>

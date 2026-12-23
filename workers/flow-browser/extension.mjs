@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.34";
+export const EXTENSION_VERSION = "1.11.35";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -2127,7 +2127,7 @@ function metaPage() {
       const who = (person || "a young Thai woman").replace(/[.\s]+$/, "");
       // The spoken line is never cut: the description before it gives way first (about 1,100 characters in all).
       const speech = talking
-        ? ` Same person, face and clothes throughout. She speaks Thai, lively and casual like a young Thai TikToker telling a friend${said} She talks steadily to the very end, no pause and no laughing at the end.`
+        ? ` The very same person, face, hair and clothes from the first frame to the last. ${/\bman\b/.test(who) ? "He" : "She"} speaks Thai, lively and casual like a young Thai TikToker telling a friend${said} ${/\bman\b/.test(who) ? "He" : "She"} talks steadily to the very end, no pause and no laughing at the end.`
         : ` A lively, casual young Thai voice-over${said} The voice talks steadily to the very end, no silence at the end.`;
       const scene = talking
         ? `${start} of ${who}${where}, casually chatting to the camera like talking to a friend ${withIt}.${size === "LARGE" ? ` ${scale} True real-world size, never miniature, never on a table.`.replace("  ", " ") : ""} ${look}`

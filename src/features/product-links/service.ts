@@ -13,6 +13,7 @@ import { detailsFromBrowser, LOOKUP_MAX_ATTEMPTS, lookupErrorLabel, type LookupR
 import { factCandidates } from "./source";
 import { factsFromTitle } from "@/features/tiktok-shop/items";
 import { accountPresenter } from "./presenter-choice";
+import { defaultPresenterFor, PRESENTERS, presenterIndexOk, swapPresenter } from "./presenters";
 import { furnitureDimensions, isFurniture, productCaption, writeProductClip, type ClipLength, type PostSchedule, type ProductClipScript, type ShotSeconds } from "./script";
 import { shopeeSocialText, type ShopeeMatch } from "./shopee-match";
 import { buildProductSubtitles } from "./subtitles";
@@ -102,7 +103,7 @@ async function prepare(admin: SupabaseClient, owner: string, id: string, input: 
     paths = await saveImages(admin, owner, id, [...input.uploads, ...fetched].slice(0, MAX_IMAGES));
   }
   if (!paths.length) throw new Error("NO_USABLE_IMAGE");
-  const presenterIndex = await accountPresenter(admin, owner, input.tiktokAccountId).catch(() => null);
+  const presenterIndex = await accountPresenter(admin, owner, input.tiktokAccountId).catch(() => defaultPresenterFor(input.tiktokAccountId));
   const script = writeProductClip({ platform: input.platform, link: input.link, title: input.title, facts: input.facts, imageCount: paths.length,
     lengthSeconds: input.lengthSeconds, variant: input.variant, presenterIndex, category: input.category, sceneSeed: crypto.getRandomValues(new Uint32Array(1))[0], shotSeconds: input.shotSeconds ?? (input.lengthSeconds % 8 === 0 ? 8 : 10) });
   if (script.compliance.status === "REJECT") throw new Error("SCRIPT_REJECTED");
@@ -856,4 +857,41 @@ export async function reportShopeeLookup(admin: SupabaseClient, owner: string, i
   const job = await loadJob(admin, owner, id);
   await save(admin, owner, id, { script: { ...job.script, shopeeTry: { at: now.toISOString(), error: String(result.error ?? "BAD_MATCH").slice(0, 80), seen: result.seen ?? null, paying: result.paying ?? null } } });
   return false;
+}
+
+/**
+ * 23 Dec (Lucky: "ถ้ากดเลือกใหม่ก็ให้เปลี่ยนเป็นคนใหม่ทั้งหมด ไม่กลับเป็นคนเก่า"): a newly picked presenter also takes over
+ * the account's clips that are queued but not started yet (every take still QUEUED), so no clip made after the pick
+ * shows the old person. A clip with a take already being made keeps its person, so one clip never mixes two people.
+ * "สุ่ม" (null) changes nothing that is already queued. Returns how many clips were switched.
+ */
+export async function recastWaitingClips(admin: SupabaseClient, owner: string, accountId: string, index: number | null) {
+  if (index === null || !presenterIndexOk(index)) return 0;
+  const jobs = ((await admin.from("product_link_clips").select("id,script,shot_clip_ids,updated_at").eq("owner_id", owner).eq("tiktok_account_id", accountId)
+    .eq("status", "PRODUCING").limit(50)).data ?? []) as Array<{ id: string; script: ProductClipScript; shot_clip_ids: string[]; updated_at: string }>;
+  let switched = 0;
+  for (const job of jobs) {
+    const from = job.script?.presenterIndex;
+    if (!job.shot_clip_ids?.length || !presenterIndexOk(from) || from === index || !Array.isArray(job.script.shots)) continue;
+    const rows = ((await admin.from("flow_clips").select("id,status,prompt").eq("owner_id", owner).in("id", job.shot_clip_ids)).data ?? []) as Array<{ id: string; status: string; prompt: string }>;
+    if (rows.length !== job.shot_clip_ids.length || rows.some(r => r.status !== "QUEUED")) continue;
+    // Every take that shows a person must carry the old person's words in full, or the swap would leave one take behind.
+    if (rows.some(r => /^(PERSON|PRESENTER)\b/m.test(r.prompt) && !r.prompt.includes(PRESENTERS[from]))) continue;
+    const swap = (text: string) => swapPresenter(text, from, index);
+    const done: Array<{ id: string; prompt: string }> = [];
+    for (const row of rows) {
+      const taken = (await admin.from("flow_clips").update({ prompt: swap(row.prompt) }).eq("owner_id", owner).eq("id", row.id).eq("status", "QUEUED").select("id")).data;
+      if (!taken?.length) break;
+      done.push(row);
+    }
+    if (done.length !== rows.length) {
+      // A take started meanwhile: put the ones already changed back, so the clip keeps one person.
+      for (const row of done) await admin.from("flow_clips").update({ prompt: row.prompt }).eq("owner_id", owner).eq("id", row.id).eq("status", "QUEUED");
+      continue;
+    }
+    const script = { ...job.script, presenterIndex: index, shots: job.script.shots.map(s => ({ ...s, prompt: swap(s.prompt) })) };
+    await admin.from("product_link_clips").update({ script }).eq("owner_id", owner).eq("id", job.id);
+    switched++;
+  }
+  return switched;
 }

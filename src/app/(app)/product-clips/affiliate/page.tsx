@@ -66,7 +66,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
     client.from("tiktok_accounts").select("id,display_name,username,is_mock").eq("owner_id", owner).is("hidden_at", null).order("created_at", { ascending: true }),
     client.from("tiktok_shop_products").select("showcase_seen_at").eq("owner_id", owner).eq("in_showcase", true).order("showcase_seen_at", { ascending: false, nullsFirst: false }).limit(1).maybeSingle(),
     storageUsedBytes(admin).catch(() => null),
-    accountPresenters(admin, owner).catch(() => ({} as Record<string, number>)),
+    accountPresenters(admin, owner).catch(() => ({} as Record<string, number | null>)),
     rotationView(admin, owner).catch(() => null),
   ]);
   // 14 Dec (Lucky): the owner works either on the computer or on an Android phone plugged in over USB (picked at the top).

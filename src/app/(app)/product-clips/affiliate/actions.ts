@@ -12,6 +12,7 @@ import { MAX_PER_RUN, startAffiliateRun } from "@/features/affiliate/auto";
 import { CLOUD_STOP_BYTES, storageUsedBytes } from "@/features/affiliate/library";
 import { CLIP_LENGTHS, lengthsFor, PRESENTERS, SHOT_SECONDS, type ClipLength } from "@/features/product-links/script";
 import { setAccountPresenter } from "@/features/product-links/presenter-choice";
+import { recastWaitingClips } from "@/features/product-links/service";
 import { pickTikTokProducts, setTikTokLive } from "@/features/tiktok-shop/catalog";
 import { SOCIAL_PLATFORMS } from "@/features/social-publish/config";
 import { startRotation, stopRotation, tickRotation } from "@/features/affiliate/rotation";
@@ -57,8 +58,11 @@ export async function startAffiliateAction(formData: FormData) {
   const used = await storageUsedBytes(admin);
   if (used !== null && used > CLOUD_STOP_BYTES) done(`พื้นที่คลาวด์ใช้ไป ${Math.round(used / 1e6)} MB จาก 1,000 MB (ฟรี) ระบบหยุดทำคลิปใหม่ไว้ก่อน เปิดคอมไว้ให้เก็บคลิปลง D: (เกิน 90% ระบบย้ายคลิปไปเก็บในคอมเอง) พื้นที่จะคืนเอง`);
   // 10 Dec (Lucky): the account's own presenter (or random), remembered for every later clip of the account.
-  if (parsed.data.presenter !== undefined) await setAccountPresenter(admin, data.user.id, parsed.data.tiktokAccountId,
-    parsed.data.presenter === "RANDOM" ? null : parsed.data.presenter).catch(() => {});
+  if (parsed.data.presenter !== undefined) {
+    const index = parsed.data.presenter === "RANDOM" ? null : parsed.data.presenter;
+    await setAccountPresenter(admin, data.user.id, parsed.data.tiktokAccountId, index)
+      .then(() => recastWaitingClips(admin, data.user.id, parsed.data.tiktokAccountId, index)).catch(() => {});
+  }
   const { engine } = await clipEngine(admin, data.user.id).catch(() => ({ engine: DEFAULT_CLIP_ENGINE }));
   const shotSeconds = engine === "META" ? SHOT_SECONDS.META : SHOT_SECONDS.GOOGLE;
   const lengths = lengthsFor(shotSeconds);
@@ -163,6 +167,10 @@ export async function savePresenterAction(accountId: string, value: string): Pro
   const admin = createAdminClient();
   const mine = (await admin.from("tiktok_accounts").select("id").eq("owner_id", data.user.id).eq("id", parsed.data.accountId).maybeSingle()).data;
   if (!mine) return { ok: false };
-  try { await setAccountPresenter(admin, data.user.id, parsed.data.accountId, parsed.data.value === "RANDOM" ? null : parsed.data.value); return { ok: true }; }
+  const index = parsed.data.value === "RANDOM" ? null : parsed.data.value;
+  try { await setAccountPresenter(admin, data.user.id, parsed.data.accountId, index); }
   catch { return { ok: false }; }
+  // 23 Dec (Lucky): clips of this account not started yet switch to the new person too.
+  await recastWaitingClips(admin, data.user.id, parsed.data.accountId, index).catch(() => 0);
+  return { ok: true };
 }
