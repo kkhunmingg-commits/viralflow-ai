@@ -109,12 +109,7 @@ async function startRound(admin: SupabaseClient, owner: string, plan: RotationPl
         if (at < 0) break;
         const pick = todo.splice(at, 1)[0], p = pick.product;
         try {
-          const clip = await createProductClip(admin, owner, { tiktokAccountId: accountId, platform: "TIKTOK", source: "TIKTOK_SHOP", link: p.product_url, productUrl: p.product_url,
-            externalId: p.product_id, title: p.title, facts: factsFromTitle(p.title, 6), lengthSeconds: plan.lengthSeconds as ClipLength, category: p.category,
-            shotSeconds: plan.shotSeconds as ShotSeconds, imageUrls: p.image_url ? [p.image_url] : [], uploads: [] }, now);
-          await admin.from("tiktok_shop_products").update({ clip_id: clip.id, updated_at: now.toISOString() }).eq("owner_id", owner).eq("id", p.id);
-          const rotation: RotationMark = { plan: plan.id, round, slot };
-          await admin.from("product_link_clips").update({ script: { ...clip.script, rotation } }).eq("owner_id", owner).eq("id", clip.id);
+          await makeRotationClip(admin, owner, plan, accountId, p, { plan: plan.id, round, slot }, now);
           done = true; made++;
         } catch { /* this product's photo or script failed: the account takes the next product */ }
       }
@@ -126,6 +121,42 @@ async function startRound(admin: SupabaseClient, owner: string, plan: RotationPl
   const base = fresh?.id === plan.id ? fresh : plan;
   await savePlan(admin, owner, { ...base, roundsStarted: round + 1, nextRoundAt: nextRoundTime(base, now),
     note: notes.length ? `รอบ ${round + 1}: ${notes.join(" · ")}`.slice(0, 300) : made ? undefined : base.note });
+}
+
+async function makeRotationClip(admin: SupabaseClient, owner: string, plan: RotationPlan, accountId: string, p: RankedProduct["product"], rotation: RotationMark, now: Date) {
+  const clip = await createProductClip(admin, owner, { tiktokAccountId: accountId, platform: "TIKTOK", source: "TIKTOK_SHOP", link: p.product_url, productUrl: p.product_url,
+    externalId: p.product_id, title: p.title, facts: factsFromTitle(p.title, 6), lengthSeconds: plan.lengthSeconds as ClipLength, category: p.category,
+    shotSeconds: plan.shotSeconds as ShotSeconds, imageUrls: p.image_url ? [p.image_url] : [], uploads: [] }, now);
+  await admin.from("tiktok_shop_products").update({ clip_id: clip.id, updated_at: now.toISOString() }).eq("owner_id", owner).eq("id", p.id);
+  await admin.from("product_link_clips").update({ script: { ...clip.script, rotation } }).eq("owner_id", owner).eq("id", clip.id);
+}
+
+/** At most this many new products for one account's place in a round, so a showcase that refuses everything cannot loop all day. */
+export const MAX_REPLACEMENTS = 5;
+
+/**
+ * 24 Dec (Lucky: "ถ้าอันนั้นไม่ขึ้นให้หาชิ้นใหม่ทำซ่อมเลยจนกว่าจะได้"): a TikTok clip that could not be posted on its
+ * account (its product would not go into that account's showcase) is replaced by a clip of the next best product, for
+ * the same account and the same place in the round, so every account still posts its share. Returns the note to show.
+ */
+export async function replaceFailedClip(admin: SupabaseClient, owner: string, finalClipId: string, now = new Date()) {
+  const row = (await admin.from("product_link_clips").select("tiktok_account_id,external_id,rotation:script->rotation")
+    .eq("owner_id", owner).eq("final_clip_id", finalClipId).maybeSingle()).data as { tiktok_account_id: string; external_id: string | null; rotation: RotationMark | null } | null;
+  const mark = row?.rotation;
+  if (!row || !mark) return null;
+  const plan = await readRotation(admin, owner).catch(() => null);
+  if (!plan || plan.id !== mark.plan || !planRunning(plan)) return null;
+  const replaces = (mark.replaces ?? 0) + 1;
+  if (replaces > MAX_REPLACEMENTS) return `เปลี่ยนสินค้าให้บัญชีนี้ครบ ${MAX_REPLACEMENTS} ครั้งแล้วยังโพสต์ไม่ได้ ข้ามที่นี้ในรอบนี้`;
+  const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
+  const todo = ranking.filter(p => needsClip(p) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category));
+  for (const pick of todo.slice(0, 3)) {
+    try {
+      await makeRotationClip(admin, owner, plan, row.tiktok_account_id, pick.product, { plan: plan.id, round: mark.round, slot: mark.slot, replaces }, now);
+      return `ทำคลิปสินค้าใหม่ให้บัญชีเดิมแทนแล้ว (${pick.product.title.slice(0, 40)})`;
+    } catch { /* next product */ }
+  }
+  return "หาสินค้าใหม่มาทำแทนไม่ได้";
 }
 
 /** More than two posts still waiting on the phone. */

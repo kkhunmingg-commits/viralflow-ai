@@ -45,6 +45,8 @@ export interface RotationPlan {
 
 /** The rotation mark kept in the clip's script. */
 export interface RotationMark { plan: string; round: number; slot: number; handedAt?: string; error?: string;
+  /** 24 Dec: how many clips before this one failed for the same account and place (see replaceFailedClip). */
+  replaces?: number;
   /** The places besides TikTok this clip was sent to (for the daily caps). */
   socials?: string[] }
 
@@ -110,6 +112,7 @@ export const bangkokDay = (at: Date | string) => new Date(at).toLocaleDateString
  * had nothing from the auto-post in the last hour (all accounts together). `sent` = what earlier clips were sent to.
  */
 export function socialsFor(plan: RotationPlan, mark: RotationMark, sent: Array<{ at: string; socials: string[] }> = [], now = new Date()) {
+  if (mark.replaces) return []; // a replacement only makes up the TikTok post; the other platforms already had this place
   if (!plan.socialCaps) return plan.socialsEveryClip || mark.slot === 0 ? plan.socials : [];
   const today = bangkokDay(now);
   return plan.socials.filter(social => {

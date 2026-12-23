@@ -199,7 +199,9 @@ async function retrySameAccount(admin: SupabaseClient, owner: string, job: { id:
     "phone_jobs_unavailable") as { account: string; status: string }[];
   if (tried.some(t => ["QUEUED", "RUNNING", "POSTED", "DRY_RUN_OK"].includes(t.status))) return;
   if (tried.filter(t => t.account === job.account).length >= 2) {
-    await admin.from("phone_post_jobs").update({ note: `${note} · ลองที่บัญชีนี้ 2 ครั้งแล้ว สินค้ายังไม่เข้าโชว์เคส คลิปนี้ไม่ถูกโพสต์`.slice(0, 300) }).eq("owner_id", owner).eq("id", job.id);
+    const { replaceFailedClip } = await import("@/features/affiliate/rotation");
+    const replaced = await replaceFailedClip(admin, owner, job.clip_id).catch(() => null);
+    await admin.from("phone_post_jobs").update({ note: `${replaced ?? "ลองที่บัญชีนี้ 2 ครั้งแล้ว สินค้ายังไม่เข้าโชว์เคส คลิปนี้ไม่ถูกโพสต์"} · ${note}`.slice(0, 300) }).eq("owner_id", owner).eq("id", job.id);
     return;
   }
   await queuePhoneJob(admin, owner, { clipId: job.clip_id, target: `tiktok:${job.account}`, caption: job.caption });
