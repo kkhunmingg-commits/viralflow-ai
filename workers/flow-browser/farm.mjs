@@ -156,7 +156,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
 export const PHONE_AGENT_REV = 92; // 21 Dec: phone_agent.py changes reach PCs only with a farm.mjs change: bump this on every phone_agent.py edit
-export const EXTENSION_REV = 35; // 23 Dec: extension 1.11.35 (short Meta prompt keeps one person, "He" for a man)
+export const EXTENSION_REV = 36; // 23 Dec: extension 1.11.36 (a Meta AI take is also handed to this computer's shot cache)
 export function workerVersion(files) {
   const hash = createHash("sha256");
   for (const name of VERSION_FILES) hash.update(name).update("\0").update(files[name] ?? "").update("\0");
@@ -307,6 +307,23 @@ async function startLocalClipServer() {
     if (req.method === "OPTIONS") { res.writeHead(204, head); return res.end(); }
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     if (url.pathname === "/ping") { res.writeHead(200, { ...head, "content-type": "application/json" }); return res.end(JSON.stringify({ ok: true })); }
+    // 23 Dec (Supabase free egress): the Chrome extension hands each Meta AI take it uploaded to this computer's shot cache
+    // as well, so cutting the product clip here no longer downloads every take again from the cloud (~5 MB each).
+    // Only the extension can send it: the x-vf-extension header needs a CORS preflight this server never allows.
+    const shotPut = url.pathname.match(/^\/shot\/([0-9a-f-]{36})$/i);
+    if (shotPut && req.method === "PUT") {
+      if (req.headers["x-vf-extension"] !== "1") { res.writeHead(403, head); return res.end(); }
+      const chunks = []; let size = 0;
+      for await (const chunk of req) { size += chunk.length; if (size > 60_000_000) { res.writeHead(413, head); return res.end(); } chunks.push(chunk); }
+      const bytes = Buffer.concat(chunks);
+      if (bytes.length < 10_000 || bytes.toString("ascii", 4, 8) !== "ftyp") { res.writeHead(400, head); return res.end(); }
+      try {
+        await mkdir(dirs.shots, { recursive: true });
+        const path = join(dirs.shots, `${shotPut[1].toLowerCase()}.mp4`);
+        await writeFile(`${path}.part`, bytes); await rm(path, { force: true }); await rename(`${path}.part`, path);
+        res.writeHead(204, head); return res.end();
+      } catch { res.writeHead(500, head); return res.end(); }
+    }
     const m = url.pathname.match(/^\/clip\/([0-9a-f-]{36})$/i);
     const path = m && (req.method === "GET" || req.method === "HEAD") ? await findLocalClip(m[1]) : null;
     const info = path ? await stat(path).catch(() => null) : null;

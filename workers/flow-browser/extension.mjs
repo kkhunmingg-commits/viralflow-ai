@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.35";
+export const EXTENSION_VERSION = "1.11.36";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -246,6 +246,9 @@ function background({ portal, sites = [portal], start }) {
         if (!put.ok) throw new Error("STORAGE_" + put.status);
         await metaCall({ action: "complete", clipId: job.clip.id, sha256, width: Math.round(msg.width), height: Math.round(msg.height), durationSeconds: Number(msg.duration) || 0 });
       });
+      // 23 Dec (Supabase free egress): the same take also goes to the PC worker on this computer, which cuts the product
+      // clip from its shot cache instead of downloading the take again. Best effort: no worker here, nothing happens.
+      fetch("http://127.0.0.1:47391/shot/" + job.clip.id, { method: "PUT", headers: { "content-type": "video/mp4", "x-vf-extension": "1" }, body: bytes }).catch(() => {});
       if (!(await get("metaReady"))) { await metaCall({ action: "login", state: "READY" }).catch(() => {}); await store.set({ metaReady: true }); }
       await store.remove("metaJob");
       setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), 3000);
