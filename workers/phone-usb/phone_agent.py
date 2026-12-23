@@ -555,6 +555,19 @@ def upload_screen(name: str, xml: str) -> None:
         log(f"web: screen upload failed: {e}")
 
 
+def _showcase_ticked(d) -> bool:
+    """True when the basket icon at the top right of TikTok's unfolded promotion panel carries its green tick."""
+    try:
+        img = d.screenshot().convert("RGB")
+        W, H = img.size
+        box = img.crop((int(W * 0.78), int(H * 0.12), int(W * 0.95), int(H * 0.23))).resize((60, 40))
+        green = sum(1 for r, g, b in box.getdata() if g > 140 and g - r > 50 and g - b > 20)
+        return green >= 6
+    except Exception as e:
+        log(f"TikTok: could not read the showcase tick ({e})")
+        return True
+
+
 def snap(d, name: str, picture: bool = False) -> None:
     """A screen at one step, sent to the web for calibration (no screenshot file kept). A screen with no labels
     (TikTok's web-like pages) goes as a small picture instead, so it can still be read."""
@@ -723,6 +736,17 @@ def tiktok_add_to_showcase(d, pkg: str, product: dict) -> None:
             d.click(w * 0.465, h * 0.768); time.sleep(random.uniform(2, 3))
             d.swipe(w * 0.3, h * 0.80, w * 0.3, h * 0.35, duration=0.4); time.sleep(random.uniform(2, 3))
             snap(d, "tt-sc-0c-panel", picture=True)
+            # 23 Dec 22:42 (picture): the unfolded "ข้อมูลโปรโมชั่น" panel has a basket icon at its top right
+            # (≈85 % across, 17.5 % down). A green tick on it means the product is in this account's showcase;
+            # without it, tapping it adds the product. Never tap a ticked basket: that could take it out again.
+            if _showcase_ticked(d):
+                log("TikTok: the product is already in this account's showcase (green tick)")
+            else:
+                human_pause(); d.click(w * 0.85, h * 0.175); time.sleep(random.uniform(3, 5))
+                tap_exact(d, ["เพิ่ม", "ยืนยัน", "ตกลง", "Add", "Confirm", "OK"], timeout=3)
+                time.sleep(2)
+                snap(d, "tt-sc-0d-tapped", picture=True)
+                log("TikTok: showcase basket tapped; " + ("now ticked" if _showcase_ticked(d) else "no tick seen"))
             break
         if any(d(textContains=t).exists or d(descriptionContains=t).exists for t in pdp):
             log(f"TikTok: product page open ({link.split('/')[2]})"); break
