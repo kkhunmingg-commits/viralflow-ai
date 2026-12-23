@@ -717,6 +717,11 @@ def tiktok_add_to_showcase(d, pkg: str, product: dict) -> None:
             human_pause(); d.click(w * 0.24, h * 0.56); log("TikTok: opened the first search result")
             time.sleep(random.uniform(6, 9))
             snap(d, f"tt-sc-0b-pdp{i}", picture=True)
+            # 23 Dec 19:45 (seen live, picture): the product page opens, unreadable to the screen reader; the
+            # affiliate panel ("ขายดีที่สุด #… รับ ฿… ต่อชิ้น") sits folded at the bottom with a ^ handle. Unfold it.
+            d.click(w * 0.465, h * 0.73); time.sleep(random.uniform(3, 4))
+            snap(d, "tt-sc-0c-panel", picture=True)
+            break
         if any(d(textContains=t).exists or d(descriptionContains=t).exists for t in pdp):
             log(f"TikTok: product page open ({link.split('/')[2]})"); break
         if any(d(textContains=t).exists or d(descriptionContains=t).exists for t in ["ซื้อเลย", "Buy now", "เพิ่มลงรถเข็น", "หยิบใส่รถเข็น"]):
