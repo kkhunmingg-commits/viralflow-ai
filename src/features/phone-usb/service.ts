@@ -134,13 +134,14 @@ export async function queuePhoneJob(admin: SupabaseClient, owner: string, input:
   const base = clip.caption ?? "", tags = (clip.hashtags ?? []).filter(tag => !base.includes(tag)).join(" ");
   let caption = input.caption.trim() || [base, tags].filter(Boolean).join("\n").slice(0, 2200);
   // 16 Dec (Lucky): the clip's product goes with the post: TikTok basket, Shopee product tag, Shopee link elsewhere.
-  const made = (await admin.from("product_link_clips").select("platform,external_id,title,script").eq("owner_id", owner).eq("final_clip_id", input.clipId)
-    .order("created_at", { ascending: false }).limit(1).maybeSingle()).data as { platform: string; external_id: string | null; title: string; script: { caption?: string; shortName?: string; shopee?: { itemId: string; title: string; link: string } } } | null;
+  const made = (await admin.from("product_link_clips").select("platform,external_id,product_url,title,script").eq("owner_id", owner).eq("final_clip_id", input.clipId)
+    .order("created_at", { ascending: false }).limit(1).maybeSingle()).data as { platform: string; external_id: string | null; product_url: string | null; title: string; script: { caption?: string; shortName?: string; shopee?: { itemId: string; title: string; link: string } } } | null;
   let product: PhoneJobProduct | null = null;
   if (made) {
     const { shopeeQuery, shopeeSocialText } = await import("@/features/product-links/shopee-match");
     const shopee = made.script.shopee;
-    product = { ...(made.platform === "TIKTOK" && made.external_id ? { tiktokId: made.external_id } : {}), title: made.title.slice(0, 200), query: shopeeQuery(made.title),
+    product = { ...(made.platform === "TIKTOK" && made.external_id ? { tiktokId: made.external_id } : {}),
+      ...(made.platform === "TIKTOK" && made.product_url?.startsWith("https://") ? { tiktokUrl: made.product_url.slice(0, 600) } : {}), title: made.title.slice(0, 200), query: shopeeQuery(made.title),
       ...(shopee ? { shopeeItemId: shopee.itemId, shopeeTitle: shopee.title.slice(0, 200), shopeeLink: shopee.link } : {}) };
     if (shopee && ["facebook", "instagram", "youtube"].includes(platform)) caption = shopeeSocialText(made.script.caption ?? caption, shopee).caption.slice(0, 2200);
   }

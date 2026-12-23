@@ -8,6 +8,8 @@ import { SOCIAL_PLATFORMS, type SocialPlatform } from "@/features/social-publish
 import { affiliateRanking, needsClip, type RankedProduct } from "./auto";
 import { CLOUD_STOP_BYTES, storageUsedBytes } from "./library";
 import { firstFit } from "./showcase-fit";
+
+const USE_SHOWCASE_MEMORY = false;
 import { clipsToPost, handle, nextRoundTime, planRunning, PULL_WAIT_MS, roundDue, roundStep, socialsFor, type RotationClip, type RotationMark, type RotationPlan } from "./rotation-plan";
 
 /** See rotation-plan.ts. The plan is one small private file per owner (no new table); its clips carry script.rotation. */
@@ -94,7 +96,9 @@ async function startRound(admin: SupabaseClient, owner: string, plan: RotationPl
     // 22 Dec (Lucky: "เลือกสินค้าตามโชว์เคสแต่ละบัญชี"): an account only gets products not known to be missing from its
     // own showcase (see showcase-fit.ts); the others stay for the next accounts. Each product still goes to one account.
     const empty = { missing: new Map<string, Set<string>>(), found: new Map<string, Set<string>>() };
-    const { missing, found } = plan.device === "PHONE" ? await accountShowcases(admin, owner, plan.accounts, now).catch(() => empty) : empty;
+    // 23 Dec (Lucky: "ไม่ต้องดึงของเก่า … ไม่มีก็ให้ระบบทำเพิ่มมาเลย"): the phone now adds the product to the posting
+    // account's showcase itself, so a round no longer steers products by what each showcase had before.
+    const { missing, found } = USE_SHOWCASE_MEMORY && plan.device === "PHONE" ? await accountShowcases(admin, owner, plan.accounts, now).catch(() => empty) : empty;
     // 23 Dec: the account that misses the most products picks first, so the main showcase's account does not take the
     // products the others have; the posting order stays the plan's (slot).
     const picking = [...plan.accounts.entries()].sort((a, b) => (missing.get(b[1])?.size ?? 0) - (missing.get(a[1])?.size ?? 0));

@@ -46,7 +46,7 @@ export const phoneJobRefSchema = z.object({ jobId: z.uuid() });
 /** 16 Dec: what the phone's screen showed at a step, so the web side can see the phone (kept: the newest 60). */
 export const phoneDumpSchema = z.object({ name: z.string().max(80), words: z.string().max(4000).default(""), xml: z.string().max(120000).default("") });
 /** The product a phone post carries: TikTok basket, Shopee Video product tag, link in Facebook / Instagram / YouTube. */
-export interface PhoneJobProduct { tiktokId?: string; title?: string; query?: string; shopeeItemId?: string; shopeeTitle?: string; shopeeLink?: string }
+export interface PhoneJobProduct { tiktokId?: string; tiktokUrl?: string; title?: string; query?: string; shopeeItemId?: string; shopeeTitle?: string; shopeeLink?: string }
 
 export const queuePhoneJobSchema = z.object({
   clipId: z.uuid(),

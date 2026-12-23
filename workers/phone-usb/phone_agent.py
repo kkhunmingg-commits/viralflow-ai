@@ -695,6 +695,45 @@ def confirm_add_product_dialog(d) -> None:
         time.sleep(1.5)
 
 
+def tiktok_add_to_showcase(d, pkg: str, product: dict) -> None:
+    """Open the product's TikTok Shop page in TikTok (signed in as the posting account) and press its "add to showcase"
+    button when the product is not in this account's showcase yet. Never fatal: the basket check still guards the post."""
+    pid, url = product.get("tiktokId"), product.get("tiktokUrl")
+    if not (pid or url):
+        return
+    url = url or f"https://shop.tiktok.com/view/product/{pid}?region=TH&locale=th-TH"
+    adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, "-p", pkg)
+    time.sleep(random.uniform(8, 11))
+    _dismiss_tiktok_prompts(d, pages=False)
+    snap(d, "tt-sc-0-page", picture=True)
+    added = ["อยู่ในโชว์เคสแล้ว", "ในโชว์เคสแล้ว", "เพิ่มในโชว์เคสแล้ว", "เพิ่มลงโชว์เคสแล้ว", "Added to showcase", "In showcase"]
+    if any(d(textContains=t).exists or d(descriptionContains=t).exists for t in added):
+        log("TikTok: the product is already in this account's showcase")
+    else:
+        buttons = ["เพิ่มลงในโชว์เคส", "เพิ่มลงโชว์เคส", "เพิ่มไปยังโชว์เคส", "เพิ่มในโชว์เคส", "เพิ่มเข้าโชว์เคส", "Add to showcase", "Add to Showcase"]
+        hit = None
+        for _ in range(2):
+            for t in buttons:
+                for sel in (d(text=t), d(description=t), d(textContains=t), d(descriptionContains=t)):
+                    if sel.exists:
+                        hit = sel; break
+                if hit is not None:
+                    break
+            if hit is not None or not reader_blind(d):
+                break
+            restart_reader(d); time.sleep(2)
+        if hit is None:
+            log("TikTok: no add-to-showcase button on the product page")
+        else:
+            human_pause(); hit[0].click(); log("TikTok: added the product to this account's showcase"); time.sleep(random.uniform(3, 5))
+            # a confirmation sheet may follow
+            tap_exact(d, ["เพิ่ม", "ยืนยัน", "ตกลง", "Add", "Confirm", "OK"], timeout=3)
+            time.sleep(2)
+        snap(d, "tt-sc-1-after", picture=True)
+    d.app_start(pkg, stop=True); time.sleep(random.uniform(6, 9))
+    _tiktok_clear_screen(d)
+
+
 def tiktok_add_product(d, product: dict, fail) -> None:
     """16 Dec (Lucky): pin the clip's product as the basket: Add link → Products → search the showcase → Add → confirm."""
     if not (product.get("tiktokId") or product.get("title")):
@@ -1292,6 +1331,12 @@ def cmd_tiktok_post(args: list[str]) -> None:
     w, h = d.window_size()
     if account:
         ensure_tiktok_account(d, account)
+        # 23 Dec (Lucky: "ให้ระบบปักตะกร้าโชว์เคสใหม่เองเลย ไม่มีก็ให้ระบบทำเพิ่มมาเลย"): put the clip's product in this
+        # account's showcase first, so the basket can always be pinned on every account.
+        try:
+            tiktok_add_to_showcase(d, pkg, job_product())
+        except Exception as e:
+            log(f"TikTok showcase add skipped: {e}")
     # browse a little first, like a person
     for _ in range(random.randint(1, 3)):
         d.swipe(w * 0.5, h * 0.75, w * 0.5, h * 0.25, duration=random.uniform(0.2, 0.45))
