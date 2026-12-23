@@ -1,4 +1,5 @@
 import "server-only";
+import { countedDownload } from "@/lib/storage-egress";
 import { spendVideoEgress } from "./egress-budget";
 import { ANGLE_REFERENCE } from "@/features/drama/showrunner";
 import { FACE_PICTURE_MARK } from "@/features/channel-girl/marks";
@@ -518,8 +519,7 @@ export async function clipVideo(admin: SupabaseClient, owner: string, id: string
   const clip = check(await admin.from("flow_clips").select("id,status,storage_path,tiktok_account_id,video_bytes").eq("owner_id", owner).eq("id", id).maybeSingle(), "flow_clips_unavailable") as
     { id: string; status: FlowClipStatus; storage_path: string | null; tiktok_account_id: string; video_bytes: number | null } | null;
   if (!clip || !LIBRARY_STATUSES.includes(clip.status) || !clip.storage_path) throw new Error("CLIP_NOT_IN_LIBRARY");
-  await spendVideoEgress(admin, clip.video_bytes, false);
-  const file = await admin.storage.from(BUCKET).download(clip.storage_path);
+  const file = await countedDownload(admin, BUCKET, clip.storage_path);
   if (file.error || !file.data) throw new Error("VIDEO_UNAVAILABLE");
   return { tiktokAccountId: clip.tiktok_account_id, bytes: new Uint8Array(await file.data.arrayBuffer()) };
 }

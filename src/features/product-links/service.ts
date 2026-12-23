@@ -1,4 +1,5 @@
 import "server-only";
+import { countedDownload } from "@/lib/storage-egress";
 import { localClipUrl } from "@/features/affiliate/local-clip";
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -499,7 +500,7 @@ async function assemble(admin: SupabaseClient, owner: string, job: ProductClipJo
     const inputs = [];
     for (const [i, shot] of shots.entries()) {
       if (!shot.storage_path) throw new Error("SHOT_VIDEO_MISSING");
-      const file = await admin.storage.from(BUCKET).download(shot.storage_path);
+      const file = await countedDownload(admin, BUCKET, shot.storage_path);
       if (file.error || !file.data) throw new Error("SHOT_VIDEO_MISSING");
       // 10 Nov (owner): the first frames showed the shop's banner photo fading into the scene; each take starts after it.
       inputs.push({ bytes: new Uint8Array(await file.data.arrayBuffer()), durationSeconds: Number(shot.duration_seconds ?? 8), subtitle: job.script.shots[i]?.narration ?? "",
@@ -544,7 +545,7 @@ async function publishStep(admin: SupabaseClient, owner: string, job: ProductCli
       meta: metaConfig(), youtube: youtubeConfig(), now,
       videoBytes: async () => {
         if (bytes) return bytes;
-        const file = await admin.storage.from(BUCKET).download(clip.storage_path!);
+        const file = await countedDownload(admin, BUCKET, clip.storage_path!);
         if (file.error || !file.data) throw new Error("CLIP_FILE_MISSING");
         return (bytes = new Uint8Array(await file.data.arrayBuffer()));
       } };

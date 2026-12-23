@@ -1,4 +1,5 @@
 import "server-only";
+import { countedDownload } from "@/lib/storage-egress";
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { bangkokDate } from "@/features/flow-farm/contracts";
@@ -698,7 +699,7 @@ export const TAKE_CREDIT_BUDGET = 100;
 /** Checks the finished take; a good one becomes part of the episode, a bad one is thrown away. Returns why it was bad. */
 async function absorbShot(admin: SupabaseClient, owner: string, series: SeriesRow, episode: EpisodeRow, shot: DramaShotRow,
   clip: { id: string; storage_path: string; duration_seconds: number | null }, now: Date): Promise<string | null> {
-  const file = await admin.storage.from(BUCKET).download(clip.storage_path);
+  const file = await countedDownload(admin, BUCKET, clip.storage_path);
   if (file.error || !file.data) return "ไม่พบไฟล์วิดีโอ";
   const bytes = new Uint8Array(await file.data.arrayBuffer());
   const { checkShot, lastFrameJpeg } = await import("./media");
@@ -733,7 +734,7 @@ async function assemble(admin: SupabaseClient, owner: string, series: SeriesRow,
   try {
     const inputs = [];
     for (const shot of done) {
-      const file = await admin.storage.from(BUCKET).download(shot.video_path as string);
+      const file = await countedDownload(admin, BUCKET, shot.video_path as string);
       if (file.error || !file.data) throw new Error("SHOT_VIDEO_MISSING");
       inputs.push({ bytes: new Uint8Array(await file.data.arrayBuffer()), durationSeconds: Number(shot.duration_seconds ?? 8), subtitle: shot.subtitle });
     }
@@ -878,7 +879,7 @@ export async function beginCutRestore(admin: SupabaseClient, owner: string, clip
 export async function finishCutRestore(admin: SupabaseClient, owner: string, clipId: string, now = new Date()) {
   const clip = await postedCutWithoutFile(admin, owner, clipId);
   const path = episodeVideoPath(owner, clip.id);
-  const file = await admin.storage.from(BUCKET).download(path);
+  const file = await countedDownload(admin, BUCKET, path);
   if (file.error || !file.data) throw new Error("CUT_NOT_UPLOADED");
   const sha256 = createHash("sha256").update(new Uint8Array(await file.data.arrayBuffer())).digest("hex");
   if (sha256 !== clip.video_sha256) {
