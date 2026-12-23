@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.36";
+export const EXTENSION_VERSION = "1.11.37";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -466,9 +466,28 @@ function background({ portal, sites = [portal], start }) {
     const parent = ((await get("openTabs")) || []).find(t => t.id === tab.openerTabId);
     if (parent) await trackTab(tab.id, "child", { parent: parent.id });
   });
+  /**
+   * 23 Dec (Lucky: "browser shopee affiliate เปิดทิ้งไว้ 4 อัน ไม่ยอมปิดเอง"): a Shopee Affiliate tab can drop off the job
+   * list (opened by an older copy of the extension, or the list was rewritten while it opened), and then nothing closed
+   * it. Now, whatever the list says, every Shopee Affiliate tab that is not the lookup running now, not in front, and
+   * not looked at for 5 minutes closes.
+   */
+  async function affiliateSweep() {
+    const saff = await get("saff");
+    const now = Date.now(), seen = (await get("affSeen")) || {}, next = {};
+    for (const t of await chrome.tabs.query({ url: "https://affiliate.shopee.co.th/*" }).catch(() => [])) {
+      // When Chrome gives no "last looked at" time, count from the first minute this check saw the tab.
+      const since = Math.max(t.lastAccessed || 0, t.active ? now : 0, seen[t.id] || (t.lastAccessed ? 0 : now));
+      next[t.id] = seen[t.id] || now;
+      if (t.active || (saff && saff.tabId === t.id) || now - since < 5 * 60_000) continue;
+      chrome.tabs.remove(t.id).catch(() => {});
+    }
+    await store.set({ affSeen: next });
+  }
   async function tabSweep() {
     const list = (await get("openTabs")) || [];
     await oneMainPage(list).catch(() => {});
+    await affiliateSweep().catch(() => {});
     if (!list.length) return;
     const now = Date.now(), keep = [];
     const saffTab = ((await get("saff")) || {}).tabId;
