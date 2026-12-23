@@ -701,11 +701,18 @@ def tiktok_add_to_showcase(d, pkg: str, product: dict) -> None:
     pid, url = product.get("tiktokId"), product.get("tiktokUrl")
     if not (pid or url):
         return
-    url = url or f"https://shop.tiktok.com/view/product/{pid}?region=TH&locale=th-TH"
-    adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, "-p", pkg)
-    time.sleep(random.uniform(8, 11))
-    _dismiss_tiktok_prompts(d, pages=False)
-    snap(d, "tt-sc-0-page", picture=True)
+    # 23 Dec 17:57 (seen live): the showcase's "shop.tiktok.com/th/pdp/<id>" link opened TikTok Shop's search, not the
+    # product. The product links TikTok itself shares ("/view/product/<id>") open the product page in the app.
+    pdp = ["อยู่ในโชว์เคส", "โชว์เคส", "Showcase", "showcase", "ซื้อเลย", "Buy now", "เพิ่มลงรถเข็น", "Add to cart", "รีวิว"]
+    links = ([f"https://www.tiktok.com/view/product/{pid}", f"https://shop.tiktok.com/view/product/{pid}?region=TH&locale=th-TH"] if pid else []) + ([url] if url else [])
+    for i, link in enumerate(links):
+        adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", link, "-p", pkg)
+        time.sleep(random.uniform(8, 11))
+        _dismiss_tiktok_prompts(d, pages=False)
+        snap(d, f"tt-sc-0-page{i}", picture=True)
+        if any(d(textContains=t).exists or d(descriptionContains=t).exists for t in pdp):
+            log(f"TikTok: product page open ({link.split('/')[2]})"); break
+        d.press("back"); time.sleep(1.5)
     added = ["อยู่ในโชว์เคสแล้ว", "ในโชว์เคสแล้ว", "เพิ่มในโชว์เคสแล้ว", "เพิ่มลงโชว์เคสแล้ว", "Added to showcase", "In showcase"]
     if any(d(textContains=t).exists or d(descriptionContains=t).exists for t in added):
         log("TikTok: the product is already in this account's showcase")
