@@ -737,12 +737,15 @@ def tiktok_add_to_showcase(d, pkg: str, product: dict) -> None:
             d.swipe(w * 0.3, h * 0.80, w * 0.3, h * 0.35, duration=0.4); time.sleep(random.uniform(2, 3))
             snap(d, "tt-sc-0c-panel", picture=True)
             # 23 Dec 22:42 (picture): the unfolded "ข้อมูลโปรโมชั่น" panel has a basket icon at its top right
-            # (≈85 % across, 17.5 % down). A green tick on it means the product is in this account's showcase;
-            # without it, tapping it adds the product. Never tap a ticked basket: that could take it out again.
+            # (≈85 % across, 17.5 % down). A green tick on it means the product is in this account's showcase.
             if _showcase_ticked(d):
                 log("TikTok: the product is already in this account's showcase (green tick)")
             else:
-                human_pause(); d.click(w * 0.85, h * 0.175); time.sleep(random.uniform(3, 5))
+                # 23:55 (picture): the add button is the wide red "เพิ่มในโชว์เคส" bar at the bottom of the panel
+                # (it reads "สร้างตอนนี้เลย" once added). The basket icon at the top right opens the share sheet.
+                human_pause(); d.click(w * 0.5, h * 0.893); time.sleep(random.uniform(3, 5))
+                if d(textContains="ส่งไปยัง").exists or d(descriptionContains="ส่งไปยัง").exists:
+                    d.press("back"); time.sleep(1.5)
                 tap_exact(d, ["เพิ่ม", "ยืนยัน", "ตกลง", "Add", "Confirm", "OK"], timeout=3)
                 time.sleep(2)
                 snap(d, "tt-sc-0d-tapped", picture=True)
