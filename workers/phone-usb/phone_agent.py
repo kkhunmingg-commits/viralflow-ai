@@ -797,11 +797,35 @@ def tiktok_add_product(d, product: dict, fail) -> None:
     human_pause("long"); snap(d, "tt-prod-1-link")
     tap_exact(d, ["สินค้า", "Products", "Product", "โชว์เคส", "Showcase"], timeout=6)
     human_pause("long"); snap(d, "tt-prod-2-products")
-    search_and_pick(d, product.get("query") or product.get("title", ""), ["button_add_product", " เพิ่ม", "เพิ่ม", "Add"], "tt-prod-3", fail)
-    confirm_add_product_dialog(d)
-    time.sleep(random.uniform(3, 5)); snap(d, "tt-prod-4-name")
     title = product.get("title") or product.get("query") or ""
-    verified = verify_tiktok_product(d, title, fail)
+    # 24 Dec 01:27 (seen: wanted "Duchess CM5810B เครื่องชงกาแฟ", got "Duchess - เครื่องชงกาแฟสด รุ่น"): the showcase search
+    # can list a look-alike of the same brand first, and the result names cannot be read. When the picked product is
+    # another one, go back to the results and try the next one (up to the third) before giving up.
+    class _Other(Exception):
+        pass
+    def other(name, msg):
+        raise _Other(msg)
+    verified, last = False, ""
+    for pick in range(3):
+        if pick == 0:
+            search_and_pick(d, product.get("query") or title, ["button_add_product", " เพิ่ม", "เพิ่ม", "Add"], "tt-prod-3", fail)
+        else:
+            for _ in range(3):
+                if d(description="button_add_product").exists:
+                    break
+                d.press("back"); time.sleep(2)
+            adds = d(description="button_add_product")
+            rows = sorted((adds[i] for i in range(adds.count)), key=lambda e: e.info["bounds"]["top"])
+            if len(rows) <= pick:
+                fail("prod-wrong", last)
+            human_pause(); rows[pick].click(); log(f"TikTok: trying result {pick + 1}"); human_pause("long")
+        confirm_add_product_dialog(d)
+        time.sleep(random.uniform(3, 5)); snap(d, f"tt-prod-4-name{pick}")
+        try:
+            verified = verify_tiktok_product(d, title, other if pick < 2 else fail)
+            break
+        except _Other as e:
+            last = str(e); log(f"TikTok: result {pick + 1} is another product")
     typed = ""
     # 16 Dec (seen on the phone): a name screen opens with the keyboard up; its "เพิ่ม" button
     # (description "edit_anchor_add_button") sits at the bottom, under the keyboard.
