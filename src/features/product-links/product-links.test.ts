@@ -270,7 +270,7 @@ describe("affiliate auto lengths (9 Dec)", () => {
       const script = writeProductClip({ ...input, lengthSeconds: 30, shotSeconds: 10, sceneSeed: seed, presenterIndex: 4, variant: 3 });
       expect(["studio-paper", "pastel-podium", "color-backdrop"]).not.toContain(script.setId);
       expect(script.presenterIndex).toBe(4);
-      expect(script.shots[0].prompt).toContain("glasses");
+      expect(script.shots[0].prompt).toContain("a handsome Thai man aged 24");
     }
     const sets = new Set(Array.from({ length: 30 }, (_, seed) => writeProductClip({ ...input, lengthSeconds: 10, shotSeconds: 10, sceneSeed: seed }).setId));
     expect(sets.size).toBeGreaterThan(2);

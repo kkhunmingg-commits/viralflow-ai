@@ -469,6 +469,14 @@ const MIDDLE_ROLES: ShotRole[] = ["HERO", "DETAIL", "IN_USE", "LIFESTYLE", "OVER
 const FALLBACK: Partial<Record<ShotRole, string>> = { HERO: "ตัวจริงหน้าตาแบบนี้เลยอะ", DETAIL: "ดูตรงนี้ดิ งานละเอียดมากอะ", IN_USE: "มุมนี้คือเห็นทรงชัดเลยอะ",
   LIFESTYLE: "ใช้ทุกวันจริง ๆ นะ ง่ายมากอะ", OVERVIEW: "อีกมุมนึง สวยไปอีกแบบอะ" };
 
+/**
+ * 23 Dec (Lucky: "ปรับฉากให้สอดคล้องกับสินค้า แล้วให้ฉากไม่รก ให้สินค้าเด่นๆ"): the place already comes from the product
+ * (21 Dec rooms); now it is also kept bare. One small prop at most, set to the side and out of focus, lots of empty
+ * space and a blurred background, so the product is the only thing the eye goes to.
+ */
+const oneProp = (props: string) => props.split(/,\s*/)[0];
+const CLEAN_SET = "clean, minimal and uncluttered, with plenty of empty space and nothing in front of or crowding the product; the background softly blurred, so the product is the clear hero of every frame";
+
 export function shotPrompt(input: { title: string; style: SetStyle; role: ShotRole; position: number; total: number; narration: string; trend?: TrendFormat; setTouch?: string;
   presenter?: string; pose?: string; nextRole?: ShotRole; shotSeconds?: ShotSeconds; category?: string | null; exactSize?: Dimensions | null; details?: string[] }) {
   const take = input.shotSeconds ?? 8, speechEnd = take - 2, cutAt = take - 1;
@@ -484,9 +492,9 @@ export function shotPrompt(input: { title: string; style: SetStyle; role: ShotRo
     ...(first && person ? ["OPENING (first second, made to stop the scroll): the presenter is already talking straight into the lens with eye contact and lively expression, product coming up beside the face. Never start on a still frame."] : []),
     ...(last && input.total > 1 ? ["LOOP: the final frame mirrors the composition of the advert's first frame, so the clip loops seamlessly when it replays."] : []),
     ...(input.total > 1 ? [`ADVERT EDIT: this is shot ${input.position + 1} of ${input.total} of one fast, smoothly edited product advert. Each shot is a clearly different camera set-up (shot size and angle change at every cut: selfie medium close-up, macro of the hands, lifestyle wide), while ${input.presenter ? "the presenter, " : ""}the same hands and the light stay the same; the spot may change to another corner of the same place, so the cuts feel like one shoot of one person. Motion carries across the cut: START: ${shot.start}. END: ${shot.end}${input.nextRole && !last ? `, still in gentle motion so the cut to the next shot flows` : ""}. Speech is finished by second ${speechEnd}, because the edit cuts each shot at about second ${cutAt}.`] : []),
-    ...(person ? [`PRESENTER (identical in every shot): ${input.presenter}. A real person filmed on a phone: natural skin texture, real expressions, relaxed and genuine like a friend recommending something, not a model posing.`] : []),
-    `SET: ${s.set}; props: ${s.props}${input.setTouch ? `; ${input.setTouch}` : ""}. Styled like a premium product advert, uncluttered.`,
-    `SHOT: ${shot.framing}${input.role === "LIFESTYLE" ? "; a lived-in corner of the same place, real and tidy" : ""}.`,
+    ...(person ? [`PRESENTER (identical in every shot): ${input.presenter}. A real, good-looking young person (20 to 25 years old, never older) filmed on a phone: attractive face, natural skin texture, real expressions, relaxed and genuine like a friend recommending something, not stiff posing.`] : []),
+    `SET: ${s.set}; at most one small prop, kept to the side and out of focus: ${oneProp(s.props)}${input.setTouch ? `; ${input.setTouch}` : ""}. Styled like a premium product advert: ${CLEAN_SET}.`,
+    `SHOT: ${shot.framing}${input.role === "LIFESTYLE" ? "; a tidy, uncluttered corner of the same place, real and clean" : ""}.`,
     `ACTION: ${input.role === "LIFESTYLE" && input.pose ? `the presenter is ${input.pose}` : person ? `${ACTIONS[shot.action].en.replace(/^a hand|^two hands|^one hand/i, "the presenter's hand")}` : ACTIONS[shot.action].en}.${person ? "" : ` Hands: ${s.hands}.`}`,
     `CONTINUITY: the same pair of hands in every take — natural skin, short clean bare nails, no nail polish, no rings or jewellery. There is exactly one product, the same single object from the moment it is in frame to the last frame; it never appears, multiplies or changes on its own. The set and props stay fixed for the whole take.${person ? " The presenter's face, hair and clothes never change." : ""}`,
     `CAMERA: ${first && input.trend && !person ? input.trend.camera : shot.camera}. Shallow depth of field, product always in sharp focus. The camera is never perfectly static: a slow, smooth, motivated move the whole take.`,
@@ -680,8 +688,8 @@ export function metaShotPrompt(input: { title: string; style: SetStyle; role: Sh
       : `VOICE-OVER, THAI ONLY: a natural ${voice} Thai voice (ภาษาไทย, native Bangkok accent) says exactly this Thai line and nothing else: "${input.narration}". Never English or any other language.${person ? " The person's mouth stays closed." : ""} The voice talks at a relaxed, steady pace from the first second to about second 9.5: no long pause, no silence and no laughing at the end. Soft room sound, no music.`,
     sizeLine(size, !!person, input.title, input.exactSize),
     ...(input.details?.length ? [productDetailsLine(input.details)] : []),
-    ...(person ? [`PERSON: ${input.presenter}; a real person with natural skin and genuine expressions, not a model.`] : []),
-    `PLACE: ${s.set}; ${s.props}. ${s.lighting}; ${s.palette}. A real, lived-in place, not a studio backdrop.${size === "LARGE" ? " Open floor space where the product stands at its real size." : ""}`,
+    ...(person ? [`PERSON: ${input.presenter}; a real, good-looking young person aged 20 to 25 (never older) with an attractive face, natural skin and genuine expressions, not stiff posing.`] : []),
+    `PLACE: ${s.set}; only one small prop to the side: ${oneProp(s.props)}. ${s.lighting}; ${s.palette}. A real, tidy place, not a studio backdrop: ${CLEAN_SET}.${size === "LARGE" ? " Open floor space where the product stands at its real size." : ""}`,
     size === "LARGE"
       ? `SHOT: ${person ? "vertical medium-wide shot, the presenter and the whole product in frame at true scale; the presenter stands or sits beside it, gestures and points toward it while talking to the camera" : "the product standing in its place at full real size, nobody lifting it"}. Camera: a slow, smooth glide past the product at eye level. Moving from the first frame${first ? "; the very first second grabs attention" : ""}.`
       : `SHOT: ${shot.framing}. ${input.role === "LIFESTYLE" && input.pose ? `The presenter is ${input.pose}.` : person ? ACTIONS[shot.action].en.replace(/^a hand|^two hands|^one hand/i, "The presenter's hand") + "." : `${ACTIONS[shot.action].en}. Hands only, no face: natural hands, short clean nails.`} Camera: ${shot.camera}. Moving from the first frame${first ? "; the very first second grabs attention" : ""}.`,
@@ -695,9 +703,9 @@ export function metaShotPrompt(input: { title: string; style: SetStyle; role: Sh
     p => p.startsWith("SPEECH") ? p.replace(" like a young Thai TikToker talking to a friend", "") : p,
     p => p.startsWith("AVOID: ") ? "" : p,
     p => p.startsWith("PRODUCT DETAILS") ? p.replace(/: (.*)\.$/, (_, list: string) => `: ${list.split(" · ").slice(0, 2).join(" · ")}.`) : p,
-    p => p.startsWith("PLACE: ") ? `PLACE: ${s.set}; a real, lived-in place.${size === "LARGE" ? " Open floor space where the product stands at its real size." : ""}` : p,
-    p => p.startsWith("PERSON: ") ? p.replace(/; a real person with natural skin[^.]*\./, ".") : p,
-    p => p.startsWith("PLACE: ") ? `PLACE: ${s.set.split(",")[0]}; real, lived-in.` : p,
+    p => p.startsWith("PLACE: ") ? `PLACE: ${s.set}; a real, tidy place, clean and uncluttered, background blurred, the product the clear hero.${size === "LARGE" ? " Open floor space where the product stands at its real size." : ""}` : p,
+    p => p.startsWith("PERSON: ") ? p.replace(/; a real, good-looking young person[^.]*\./, ".") : p,
+    p => p.startsWith("PLACE: ") ? `PLACE: ${s.set.split(",")[0]}; tidy, uncluttered.` : p,
     p => p.startsWith("Real-looking") ? p.replace(shorten(input.title, 80), shorten(input.title, 36)).replace(", never the photo itself or its background or text", "") : p,
     p => p.startsWith("Part ") ? p.replace(": the same person and clothes, another spot in the same place (not far away)", "") : p,
     p => p.startsWith("Part ") && !last ? "" : p,
