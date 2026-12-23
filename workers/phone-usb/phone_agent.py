@@ -703,15 +703,24 @@ def tiktok_add_to_showcase(d, pkg: str, product: dict) -> None:
         return
     # 23 Dec 17:57 (seen live): the showcase's "shop.tiktok.com/th/pdp/<id>" link opened TikTok Shop's search, not the
     # product. The product links TikTok itself shares ("/view/product/<id>") open the product page in the app.
-    pdp = ["อยู่ในโชว์เคส", "โชว์เคส", "Showcase", "showcase", "ซื้อเลย", "Buy now", "เพิ่มลงรถเข็น", "Add to cart", "รีวิว"]
+    pdp = ["อยู่ในโชว์เคส", "โชว์เคส", "Showcase", "showcase", "ซื้อเลย", "Buy now", "เพิ่มลงรถเข็น", "Add to cart"]
     links = ([f"https://www.tiktok.com/view/product/{pid}", f"https://shop.tiktok.com/view/product/{pid}?region=TH&locale=th-TH"] if pid else []) + ([url] if url else [])
-    for i, link in enumerate(links):
+    # 23 Dec 19:12 (seen live): every product link opens TikTok Shop's search sheet with the product's name typed in;
+    # the product is the first result card (top left). Open it from there.
+    w, h = d.window_size()
+    for i, link in enumerate(links[:1] + links[-1:] if len(links) > 1 else links):
         adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", link, "-p", pkg)
         time.sleep(random.uniform(8, 11))
         _dismiss_tiktok_prompts(d, pages=False)
         snap(d, f"tt-sc-0-page{i}", picture=True)
+        if d(description="แผ่นล่าง").exists or d(text="ค้นหา").exists or d(description="ค้นหา").exists:
+            human_pause(); d.click(w * 0.24, h * 0.56); log("TikTok: opened the first search result")
+            time.sleep(random.uniform(6, 9))
+            snap(d, f"tt-sc-0b-pdp{i}", picture=True)
         if any(d(textContains=t).exists or d(descriptionContains=t).exists for t in pdp):
             log(f"TikTok: product page open ({link.split('/')[2]})"); break
+        if any(d(textContains=t).exists or d(descriptionContains=t).exists for t in ["ซื้อเลย", "Buy now", "เพิ่มลงรถเข็น", "หยิบใส่รถเข็น"]):
+            break
         d.press("back"); time.sleep(1.5)
     added = ["อยู่ในโชว์เคสแล้ว", "ในโชว์เคสแล้ว", "เพิ่มในโชว์เคสแล้ว", "เพิ่มลงโชว์เคสแล้ว", "Added to showcase", "In showcase"]
     if any(d(textContains=t).exists or d(descriptionContains=t).exists for t in added):
