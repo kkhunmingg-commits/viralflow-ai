@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { clipSignedUrl, closeClip, readStateFile, saveStateFile } from "@/features/flow-farm/service";
-import { foundByAccount, MISSING_DAYS, missingByAccount, nextAccount, productMissingNote, type TikTokPhoneJob } from "@/features/affiliate/showcase-fit";
+import { foundByAccount, MISSING_DAYS, missingByAccount, productMissingNote, type TikTokPhoneJob } from "@/features/affiliate/showcase-fit";
 import { MAX_QUEUED_PHONE_JOBS, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
 
 function check<T>(result: { data: T; error: { message: string } | null }, code: string): T {
@@ -165,7 +165,7 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
     .eq("owner_id", owner).eq("id", input.jobId).in("status", from).select("id,clip_id,platform,account,caption,product"), "phone_job_not_saved") as
     { id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null }[];
   if (input.status === "POSTED" && updated[0]) await closePostedClip(admin, owner, updated[0].clip_id).catch(() => {});
-  if (input.status === "FAILED" && updated[0]?.platform === "tiktok" && productMissingNote(input.note)) await moveToAnotherAccount(admin, owner, updated[0], input.note ?? "").catch(() => {});
+  if (input.status === "FAILED" && updated[0]?.platform === "tiktok" && productMissingNote(input.note)) await retrySameAccount(admin, owner, updated[0], input.note ?? "").catch(() => {});
   return { ok: updated.length > 0 };
 }
 
@@ -189,25 +189,21 @@ export async function tiktokMissing(admin: SupabaseClient, owner: string, now = 
  * product is not in that account's showcase. The same clip goes to the next TikTok account of the phone that has not
  * tried it and is not known to miss the product, so it is still posted once with the right basket.
  */
-async function moveToAnotherAccount(admin: SupabaseClient, owner: string, job: { id: string; clip_id: string; account: string; caption: string; product: PhoneJobProduct | null }, note: string) {
-  const productId = job.product?.tiktokId;
-  if (!productId) return;
+/**
+ * 24 Dec (Lucky: "ห้ามเอาอีกบัญชีไปลงอีกบัญชี"): each account keeps its own clips so every account posts the same
+ * number a day. A clip whose product was not in the account's showcase is tried once more on the same account
+ * (the phone adds the product to that showcase before it posts); it never moves to another account.
+ */
+async function retrySameAccount(admin: SupabaseClient, owner: string, job: { id: string; clip_id: string; account: string; caption: string; product: PhoneJobProduct | null }, note: string) {
   const tried = check(await admin.from("phone_post_jobs").select("account,status").eq("owner_id", owner).eq("clip_id", job.clip_id).eq("platform", "tiktok"),
     "phone_jobs_unavailable") as { account: string; status: string }[];
   if (tried.some(t => ["QUEUED", "RUNNING", "POSTED", "DRY_RUN_OK"].includes(t.status))) return;
-  const accounts = phoneTargets(await listPhones(admin, owner)).filter(t => t.platform === "tiktok").map(t => t.account);
-  const next = nextAccount(accounts, tried.map(t => t.account), await tiktokMissing(admin, owner), productId);
-  if (!next) {
-    await admin.from("phone_post_jobs").update({ note: `${note} · ไม่มีบัญชีอื่นที่มีสินค้านี้ในโชว์เคส คลิปนี้ไม่ถูกโพสต์`.slice(0, 300) }).eq("owner_id", owner).eq("id", job.id);
+  if (tried.filter(t => t.account === job.account).length >= 2) {
+    await admin.from("phone_post_jobs").update({ note: `${note} · ลองที่บัญชีนี้ 2 ครั้งแล้ว สินค้ายังไม่เข้าโชว์เคส คลิปนี้ไม่ถูกโพสต์`.slice(0, 300) }).eq("owner_id", owner).eq("id", job.id);
     return;
   }
-  await queuePhoneJob(admin, owner, { clipId: job.clip_id, target: `tiktok:${next}`, caption: job.caption });
-  await admin.from("phone_post_jobs").update({ note: `ย้ายไปโพสต์ที่ @${next} (สินค้านี้ไม่มีในโชว์เคสของบัญชีนี้) · ${note}`.slice(0, 300) }).eq("owner_id", owner).eq("id", job.id);
-  // The clip's card and the account dashboard follow the account that posts it.
-  const h = next.trim().replace(/^@+/, "").toLowerCase();
-  const rows = (await admin.from("tiktok_accounts").select("id,username,display_name").eq("owner_id", owner)).data as Array<{ id: string; username: string | null; display_name: string | null }> | null;
-  const account = (rows ?? []).find(r => [r.username, r.display_name].some(v => (v ?? "").trim().replace(/^@+/, "").toLowerCase() === h));
-  if (account) await admin.from("product_link_clips").update({ tiktok_account_id: account.id }).eq("owner_id", owner).eq("final_clip_id", job.clip_id);
+  await queuePhoneJob(admin, owner, { clipId: job.clip_id, target: `tiktok:${job.account}`, caption: job.caption });
+  await admin.from("phone_post_jobs").update({ note: `ลองใหม่ที่บัญชีเดิมหลังเพิ่มสินค้าลงโชว์เคส · ${note}`.slice(0, 300) }).eq("owner_id", owner).eq("id", job.id);
 }
 
 /**
