@@ -174,6 +174,30 @@ _KEEP_OVERLAY = ("com.android.systemui", "android", "com.zhiliaoapp.musically", 
                  "com.facebook.katana", "com.google.android.youtube", "com.shopee.th", "com.github.uiautomator")
 
 
+def close_pip() -> None:
+    """24 Dec 03:27 (Lucky: a small shrunk screen stayed on the phone): leaving TikTok's product page with the home key
+    shrinks its video into a picture-in-picture window that floats over everything. TikTok may no longer make one
+    (appops PICTURE_IN_PICTURE ignore; undo with "allow"), and one that is already there is closed."""
+    for pkg in ("com.ss.android.ugc.trill", "com.zhiliaoapp.musically"):
+        try:
+            adb("shell", "appops", "set", pkg, "PICTURE_IN_PICTURE", "ignore")
+        except Exception:
+            pass
+    try:
+        out = adb("shell", "dumpsys", "activity", "activities")
+        pinned = set()
+        for block in re.split(r"\n\s*\* Task\{|\n\s*Task id #", out):
+            if "mode=pinned" in block or "windowingMode=pinned" in block or "WINDOWING_MODE_PINNED" in block:
+                m = re.search(r"(?:A=|affinity=|cmp=|ActivityRecord\{\S+ \S+ )([\w.]+)", block)
+                if m:
+                    pinned.add(m.group(1).split("/")[0])
+        for pkg in pinned:
+            log(f"screen: closing the shrunk picture-in-picture window of {pkg}")
+            adb("shell", "am", "force-stop", pkg)
+    except Exception as e:
+        log(f"screen: picture-in-picture check failed: {e}")
+
+
 def clear_phone_screen(d) -> None:
     """22 Dec (Lucky: "จัดการอะไรก็แล้วแต่ที่จะมาบังทิ้งทั้งหมดก่อนเริ่มงาน"): before every job, clear what can cover the
     apps: the notification shade, system dialogs, uiautomator's own floating window, and any other app's floating layer
@@ -190,6 +214,7 @@ def clear_phone_screen(d) -> None:
             d.show_float_window(False)
     except Exception:
         pass
+    close_pip()
     try:
         fg = (d.app_current() or {}).get("package", "")
         w, h = d.window_size()
@@ -1416,7 +1441,7 @@ def cmd_tiktok_post(args: list[str]) -> None:
         d.swipe(w * 0.5, h * 0.75, w * 0.5, h * 0.25, duration=random.uniform(0.2, 0.45))
         time.sleep(random.uniform(3, 9))
     def fail(name: str, msg: str):
-        words = screen_words(d); dump(d, f"tiktok-{name}"); d.press("home")
+        words = screen_words(d); dump(d, f"tiktok-{name}"); d.press("home"); time.sleep(1); close_pip()
         sys.exit(f"{msg}{words}")
 
     # 1. "สร้าง" (+) in the bottom bar (calibrated on OPPO CPH1969, TikTok Thai UI, 2026-12-14)
