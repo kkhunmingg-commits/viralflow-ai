@@ -54,13 +54,38 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string) {
   await admin.from("phone_post_jobs").update({ status: "FAILED", note: "ค้างเพราะคอมรีสตาร์ตระหว่างโพสต์ เช็กในแอปว่าโพสต์ไปแล้วหรือยัง ถ้ายังให้สั่งใหม่", finished_at: new Date().toISOString(), updated_at: new Date().toISOString() })
     .eq("owner_id", owner).eq("status", "RUNNING").lt("updated_at", new Date(Date.now() - 40 * 60_000).toISOString());
   const jobs = check(await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,live,product").eq("owner_id", owner).eq("status", "QUEUED")
-    .order("created_at").limit(3), "phone_jobs_unavailable") as { id: string; clip_id: string; platform: string; account: string; caption: string; live: boolean }[];
+    .order("created_at").limit(3), "phone_jobs_unavailable") as { id: string; clip_id: string; platform: string; account: string; caption: string; live: boolean; product: PhoneJobProduct | null }[];
+  await addLateShopee(admin, owner, jobs);
   // Product clips are already kept on the PC (D:\ViralFlowAI\clip-library): the worker uses that copy instead of downloading.
   const clipIds = [...new Set(jobs.map(job => job.clip_id))];
   const local = clipIds.length ? check(await admin.from("flow_clips").select("id,local_path").eq("owner_id", owner).in("id", clipIds), "flow_clips_unavailable") as
     { id: string; local_path: string | null }[] : [];
   const paths = new Map(local.map(row => [row.id, row.local_path]));
   return { devices, jobs: jobs.map(job => ({ ...job, localPath: paths.get(job.clip_id) ?? null })) };
+}
+
+/**
+ * 23 Dec (Lucky: the Facebook product link stopped): auto-post rounds queue the posts as soon as a clip is made, while
+ * the Shopee match is still being looked up (it landed a minute later), so the jobs went out with no Shopee link. Before
+ * the phone takes a job, a match found since then is added to it (and to the Facebook / Instagram / YouTube caption).
+ */
+async function addLateShopee(admin: SupabaseClient, owner: string, jobs: { id: string; clip_id: string; platform: string; caption: string; product: PhoneJobProduct | null }[]) {
+  const missing = jobs.filter(job => job.platform !== "tiktok" && job.product && !job.product.shopeeLink);
+  if (!missing.length) return;
+  const made = (await admin.from("product_link_clips").select("final_clip_id,script").eq("owner_id", owner).in("final_clip_id", [...new Set(missing.map(job => job.clip_id))])).data as
+    { final_clip_id: string; script: { caption?: string; shopee?: { itemId: string; title: string; link: string } } }[] | null;
+  const byClip = new Map((made ?? []).filter(row => row.script?.shopee?.link).map(row => [row.final_clip_id, row.script]));
+  if (!byClip.size) return;
+  const { shopeeSocialText } = await import("@/features/product-links/shopee-match");
+  for (const job of missing) {
+    const script = byClip.get(job.clip_id);
+    if (!script?.shopee) continue;
+    const shopee = script.shopee;
+    job.product = { ...job.product, shopeeItemId: shopee.itemId, shopeeTitle: (shopee.title ?? "").slice(0, 200), shopeeLink: shopee.link };
+    if (["facebook", "instagram", "youtube"].includes(job.platform) && !job.caption.includes(shopee.link))
+      job.caption = shopeeSocialText(script.caption ?? job.caption, shopee).caption.slice(0, 2200);
+    await admin.from("phone_post_jobs").update({ product: job.product, caption: job.caption }).eq("owner_id", owner).eq("id", job.id).eq("status", "QUEUED");
+  }
 }
 
 /** The worker's report of the phones it sees. Accounts typed on the PC fill an empty web list; after that the web list wins. */
