@@ -379,10 +379,59 @@ def click_clear(d, sel) -> None:
         sel.click()
 
 
+_BLOCKER_WORDS = ("เพิ่มการเข้าถึง", "เข้าถึงผู้คน", "เข้าถึงคนได้มากขึ้น", "บูสต์", "โปรโมท", "โฆษณาโพสต์", "Boost", "boost",
+                  "Promote", "Reach more", "reach more", "Increase your reach", "ให้คะแนน", "Rate this app", "แอปเวอร์ชันใหม่",
+                  "อัปเดตแอป", "Update the app", "เปิดการแจ้งเตือน", "Turn on notifications", "ลองใช้ Premium", "Try Premium",
+                  "YouTube Premium", "ซิงค์รายชื่อ", "Sync contacts", "ค้นหาเพื่อน", "Find friends", "ฟีเจอร์ใหม่", "What's new")
+_BLOCKER_NO = ["ไม่ใช่ตอนนี้", "Not now", "ไว้ทีหลัง", "ไว้คราวหน้า", "ภายหลัง", "Later", "Maybe later", "ไม่เป็นไร", "ไม่ ขอบคุณ",
+               "ไม่, ขอบคุณ", "No thanks", "No, thanks", "ข้าม", "Skip", "ปฏิเสธ", "ไม่อนุญาต", "Don't allow", "Dismiss",
+               "ปิด", "Close", "เข้าใจแล้ว", "Got it", "ตกลง", "OK"]
+
+
+def dismiss_blockers(d, back: bool = False) -> bool:
+    """23 Dec (Lucky: the phone stayed on Facebook's "เพิ่มการเข้าถึงของคุณ" page; close every page that gets in the way).
+
+    Only acts when a known pop-up title is on screen (boost/promote, rate us, update, notifications, Premium, find
+    friends...), so it never closes a composer by mistake: tap its decline or close button, else (back=True) go back.
+    True when something was closed."""
+    closed = False
+    for _ in range(4):
+        try:
+            seen = next((t for t in _BLOCKER_WORDS if d(textContains=t).exists or d(descriptionContains=t).exists), None)
+        except Exception:
+            seen = None
+        if not seen:
+            break
+        if not _tap_exact(d, _BLOCKER_NO, 2):
+            if not back:
+                break
+            d.press("back")
+        closed = True
+        log(f"closed a pop-up: '{seen}'"); time.sleep(2)
+    if closed:
+        snap(d, "popup-closed", picture=True)
+    return closed
+
+
+def after_post(d, app: str) -> None:
+    """After a post: close any page the app puts up (boost your reach, share to story...) and leave the app, so the
+    phone is not left sitting on it until the next job."""
+    try:
+        time.sleep(2)
+        dismiss_blockers(d, back=True)
+        snap(d, f"{app}-after-post", picture=True)
+        d.press("home")
+    except Exception as e:
+        log(f"after-post cleanup: {e}")
+
+
 def tap_any(d, texts: list[str], timeout: float = 10, desc: bool = True, _again: bool = True) -> bool:
     """Tap the first element whose text or content-description matches one of texts (Thai or English)."""
     if _tap_any(d, texts, timeout, desc):
         return True
+    if _again and dismiss_blockers(d):
+        if _tap_any(d, texts, max(timeout, 6), desc):
+            return True
     if _again and reader_blind(d):
         restart_reader(d)
         return _tap_any(d, texts, max(timeout, 6), desc)
@@ -540,6 +589,8 @@ def job_product() -> dict:
 def tap_exact(d, texts: list[str], timeout: float = 8) -> bool:
     """Tap an element whose text or description is exactly one of texts (no partial matches)."""
     if _tap_exact(d, texts, timeout):
+        return True
+    if not set(texts) & set(_BLOCKER_NO) and dismiss_blockers(d) and _tap_exact(d, texts, max(timeout, 6)):
         return True
     if reader_blind(d):
         restart_reader(d)
@@ -1375,6 +1426,7 @@ def cmd_tiktok_post(args: list[str]) -> None:
     time.sleep(random.uniform(10, 20))
     record_post("tiktok", account, video)
     log(f"POSTED to TikTok: {video.name}")
+    after_post(d, "tiktok")
 
 
 _RUN_TAG = time.strftime("%H%M%S")
@@ -1517,6 +1569,7 @@ def cmd_fb_post(args: list[str]) -> None:
     human_pause(); post.click(); time.sleep(random.uniform(10, 20))
     record_post("facebook", account, video)
     log(f"POSTED to Facebook: {video.name}")
+    after_post(d, "facebook")
 
 
 _FB_LINK = ""
@@ -1790,6 +1843,7 @@ def cmd_shopee_post(args: list[str]) -> None:
     human_pause(); post.click(); time.sleep(random.uniform(15, 25))
     record_post("shopee", account, video)
     log(f"POSTED to Shopee Video: {video.name}")
+    after_post(d, "shopee")
 
 
 def ig_home(d) -> None:
