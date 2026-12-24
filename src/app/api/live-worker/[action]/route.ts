@@ -19,6 +19,9 @@ const reply = (body: unknown, status = 200) => Response.json(body, { status, hea
  * studio (presenters, presenter-upload) keep working.
  */
 const presenterCache = new Map<string, { body: unknown; until: number }>();
+/** 24 Dec (Vercel Hobby free CPU): the presenter worker reports every minute; the same report again is saved every 5 min. */
+const lastReport = new Map<string, { key: string; at: number }>();
+const REPORT_KEEP_MS = 5 * 60_000;
 const BRIDGE_ACTIONS = new Set(["poll", "report", "snapshot"]);
 const bridgePaused = (action: string) => process.env.PRAEW_BRIDGE_ENABLED !== "1" && BRIDGE_ACTIONS.has(action);
 const pausedReply = () => Response.json({ error: "bridge_paused" }, { status: 503, headers: { ...headers, "Retry-After": "3600" } });
@@ -83,8 +86,10 @@ export async function POST(request: Request, context: { params: Promise<{ action
       return reply({ ok: true });
     }
     if (action === "presenters") {
+      const key = JSON.stringify(body), last = lastReport.get(auth.owner);
+      if (last && last.key === key && Date.now() - last.at < REPORT_KEEP_MS) return reply({ ok: true });
       presenterCache.delete(auth.owner);
-      try { await saveStudioReport(admin, auth.owner, body); }
+      try { await saveStudioReport(admin, auth.owner, body); lastReport.set(auth.owner, { key, at: Date.now() }); if (lastReport.size > 1000) lastReport.clear(); }
       catch (error) { if (error instanceof Error && error.name === "ZodError") return reply({ error: "invalid_report" }, 400); throw error; }
       return reply({ ok: true });
     }

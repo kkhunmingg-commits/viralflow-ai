@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.37";
+export const EXTENSION_VERSION = "1.11.38";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -331,7 +331,9 @@ function background({ portal, sites = [portal], start }) {
   const ensureAlarm = (name, periodInMinutes) => chrome.alarms.get(name).then(a => { if (!a || a.periodInMinutes !== periodInMinutes) chrome.alarms.create(name, { periodInMinutes }); });
   // 14 Dec (Vercel Hobby free quota): every 3 min (2 min on each Chrome with the extension was ~65 calls/h). A finished
   // clip or post still checks again 6-8 s later, and ViralFlow's "look now" still starts a check at once.
-  ensureAlarm("vf-post", 3);
+  // 24 Dec (Vercel Hobby free CPU, ~3 Chromes): every 10 min. Work in hand never waits for it: a finished clip or post looks
+  // again 6-8 s later, and each ViralFlow page that opens (approve, order, paste a link) starts a check at once (vf-kick).
+  ensureAlarm("vf-post", 10);
   chrome.alarms.onAlarm.addListener(async alarm => { if (alarm.name === "vf-post" && !(await reloadIfUpdated())) poll(); });
   // 1 Dec: Chrome slows timers in a hidden or minimized tab; during a live LIVE Manager is often behind other windows. An alarm
   // here (service worker, not throttled like a page) nudges the LIVE Manager tab every 30 s to run its basket/pin/chat step.
@@ -710,6 +712,14 @@ function viralflowPage() {
   document.documentElement.dataset.vfVersion = chrome.runtime.getManifest().version;
   // A clip was just approved for posting (or the page was opened): look for work now instead of within a minute.
   try { chrome.runtime.sendMessage({ type: "vf-kick" }); } catch { /* extension reloading */ }
+  // 24 Dec (the idle check is every 10 min now): a click on a ViralFlow page (approve, order, paste a link; the page moves
+  // without loading again) looks for work 4 s later, at most once a minute.
+  let kickedAt = Date.now();
+  document.addEventListener("click", () => {
+    if (Date.now() - kickedAt < 60_000) return;
+    kickedAt = Date.now();
+    setTimeout(() => { try { chrome.runtime.sendMessage({ type: "vf-kick" }); } catch { /* extension reloading */ } }, 4000);
+  }, { capture: true, passive: true });
   // 14 Dec (Lucky): clips live on this computer. Chrome keeps a web page from reading 127.0.0.1 without asking, so the
   // extension reads each clip from the PC worker and gives the player a local copy (one at a time).
   (async () => {

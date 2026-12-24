@@ -52,7 +52,7 @@ describe("presenter studio", () => {
     const r = studioReportSchema.parse({ jobs: { p00000001: { state: "building", percent: 40, message: "กำลังสร้าง" } }, liveRunning: false });
     expect(r.jobs.p00000001.rev).toBe(0);
     expect(workerOnline({ receivedAt: new Date(Date.now() - 10_000).toISOString() })).toBe(true);
-    expect(workerOnline({ receivedAt: new Date(Date.now() - 120_000).toISOString() })).toBe(false);
+    expect(workerOnline({ receivedAt: new Date(Date.now() - 7 * 60_000).toISOString() })).toBe(false);
   });
 });
 

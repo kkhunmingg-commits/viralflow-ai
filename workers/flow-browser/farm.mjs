@@ -64,7 +64,7 @@ export function portalApi({ portal, token }, fetchImpl = fetch) {
   async function call(action, body) {
     const response = await fetchImpl(`${portal}/api/flow-worker/${action}`, {
       method: body === undefined ? "GET" : "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-flow-worker": "self-update-1", ...(Date.now() > cutBrokenUntil ? { "x-flow-cut": "1" } : {}) },
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-flow-worker": "self-update-1", "x-flow-lookups": "1", ...(Date.now() > cutBrokenUntil ? { "x-flow-cut": "1" } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const data = await response.json().catch(() => ({}));
@@ -78,6 +78,8 @@ export function portalApi({ portal, token }, fetchImpl = fetch) {
       if (data.phone) handPhoneState({ portal, token }, data.phone);
       // 20 Dec: and whether a product clip waits for this computer to cut it.
       cutWaiting = data.cut === true;
+      // 24 Dec (Vercel Hobby free CPU): and whether a pasted link waits for its product page to be read.
+      lookupWaiting = data.lookups === true;
       return data.accounts;
     },
     claim: async accountId => (await call("claim", { flowAccountId: accountId })).clip,
@@ -156,7 +158,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
 export const PHONE_AGENT_REV = 100; // 21 Dec: phone_agent.py changes reach PCs only with a farm.mjs change: bump this on every phone_agent.py edit
-export const EXTENSION_REV = 37; // 23 Dec: extension 1.11.37 (idle Shopee Affiliate tabs close even when off the list)
+export const EXTENSION_REV = 38; // 24 Dec: extension 1.11.38 (Vercel free CPU: the idle check every 10 min, a click kicks one)
 export function workerVersion(files) {
   const hash = createHash("sha256");
   for (const name of VERSION_FILES) hash.update(name).update("\0").update(files[name] ?? "").update("\0");
@@ -353,7 +355,7 @@ async function startLocalClipServer() {
  * joins them like the site did, the cut goes straight into the clip library on D: and to the cloud (upload is free), and
  * the site only records it. If anything fails the site is told and cuts the clip itself, so no clip is ever stuck.
  */
-let cutWaiting = false;
+let cutWaiting = false, lookupWaiting = false;
 let cutBrokenUntil = 0;
 async function cutPass(settings) {
   if (!cutWaiting) return 0;
@@ -414,7 +416,12 @@ async function lookupLoop(settings) {
   while (lookupsRunning) {
     let busy = 0;
     try { busy = await lookupPass(settings); } catch (error) { stamp(`ดึงข้อมูลสินค้าไม่สำเร็จ: ${message(error)}`); }
-    await new Promise(done => setTimeout(done, busy ? 2_000 : 120_000)); // 14 Dec (Vercel Hobby free quota): 2 min when idle
+    if (busy) { await new Promise(done => setTimeout(done, 2_000)); continue; }
+    // 24 Dec (Vercel Hobby free CPU): idle, it asked product-lookups every 2 min on every computer (half of all its calls).
+    // Now it waits until the queue check (every 3-5 min) says a link waits, and looks anyway every 30 min.
+    lookupWaiting = false;
+    const until = Date.now() + 30 * 60_000;
+    while (lookupsRunning && !lookupWaiting && Date.now() < until) await new Promise(done => setTimeout(done, 5_000));
   }
 }
 
@@ -694,7 +701,8 @@ async function main() {
     setInterval(() => { phoneWatch(settings).catch(() => {}); }, 20_000).unref();
     usbPowerSaveOff().catch(() => {});
     for (;;) {
-      if (Date.now() - checkedAt >= 10 * 60_000) {
+      // 24 Dec (Vercel Hobby free CPU): self-update and the clip library every 20 min (was 10).
+      if (Date.now() - checkedAt >= 20 * 60_000) {
         checkedAt = Date.now();
         // 22 Dec (Lucky: posts stuck "running"): a restart in the middle of a phone post killed it half way (left as
         // RUNNING, and a "continue editing?" question on the phone). Update only while no phone post is running.

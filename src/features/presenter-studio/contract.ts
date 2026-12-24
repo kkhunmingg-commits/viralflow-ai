@@ -275,7 +275,8 @@ export type StudioReport = z.infer<typeof studioReportSchema> & { receivedAt: st
 export type PraewSceneReport = NonNullable<StudioReport["praew"]>;
 
 /** The worker reports every ~10 s: seen in the last 60 s means it is running. */
-export const WORKER_ONLINE_MS = 60_000;
+// 24 Dec (Vercel Hobby free CPU): an unchanged report from the PC is saved at most every 5 min, so "online" allows 6.
+export const WORKER_ONLINE_MS = 6 * 60_000;
 export const workerOnline = (r: Pick<StudioReport, "receivedAt"> | null, now = Date.now()) => r !== null && now - Date.parse(r.receivedAt) < WORKER_ONLINE_MS;
 
 /** The status the page shows for one presenter, from the owner's wish + the PC's report. */

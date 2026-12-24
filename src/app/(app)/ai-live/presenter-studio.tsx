@@ -33,7 +33,7 @@ function takeTitle(t: PresenterTake) {
   return `${what} · ${t.status === "QUEUED" ? "กำลังสร้าง" : "รอคิว"}`;
 }
 /** The Flow worker polls every minute: seen in the last 3 minutes means it is running. */
-function workerOnline(lastSeen: string | null) { return lastSeen !== null && Date.now() - Date.parse(lastSeen) < 3 * 60_000; }
+function workerOnline(lastSeen: string | null) { return lastSeen !== null && Date.now() - Date.parse(lastSeen) < 6 * 60_000; } // 24 Dec: unchanged reports are saved every 5 min
 const takeShort = (t: PresenterTake) => t.role === "FACE" ? "หน้า" : t.role === "TALK" ? `พ${t.key.split("-")[1]}` : `น${t.key.split("-")[1]}`;
 
 export async function PresenterStudio({ owner, hasTikTok, message }: { owner: string; hasTikTok: boolean; message?: string }) {

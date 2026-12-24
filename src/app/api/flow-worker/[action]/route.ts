@@ -81,7 +81,11 @@ export async function GET(request: Request, context: { params: Promise<{ action:
   const canCut = request.headers.get("x-flow-cut") === "1";
   if (canCut && tickDue("pcCut", auth.owner, 10 * 60_000)) after(() => import("@/features/product-links/service").then(m => m.notePcCutWorker(admin, auth.owner)).catch(() => {}));
   const cut = canCut && await import("@/features/product-links/service").then(m => m.pcCutWaiting(admin, auth.owner)).catch(() => false);
-  return reply({ accounts: flow, ...(phone ? { phone } : {}), ...(cut ? { cut: true } : {}) });
+  // 24 Dec (Vercel Hobby free CPU): a worker that says so reads Shopee/Lazada pages only when this check says one waits,
+  // instead of asking product-lookups every 2 minutes (that was half of all its calls).
+  const lookups = request.headers.get("x-flow-lookups") === "1"
+    && await import("@/features/product-links/service").then(m => m.productLookupWaiting(admin, auth.owner)).catch(() => true);
+  return reply({ accounts: flow, ...(phone ? { phone } : {}), ...(cut ? { cut: true } : {}), ...(lookups ? { lookups: true } : {}) });
 }
 
 export async function POST(request: Request, context: { params: Promise<{ action: string }> }) {

@@ -427,6 +427,14 @@ async function pcCutAvailable(admin: SupabaseClient, owner: string, now: Date) {
 }
 
 /** Is a product clip waiting for the computer to cut it? (one tiny count, on the worker's regular check) */
+/** 24 Dec: whether a pasted link waits for the worker's Chrome to read its page (PENDING, or a claim that may have run out). */
+export async function productLookupWaiting(admin: SupabaseClient, owner: string, now = new Date()) {
+  const stale = new Date(now.getTime() - LOOKUP_CLAIM_MS).toISOString();
+  const result = await admin.from("product_link_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("status", "PRODUCING")
+    .or(`script->lookup->>state.eq.PENDING,and(script->lookup->>state.eq.CLAIMED,script->lookup->>claimedAt.lt.${stale})`);
+  return result.error ? true : (result.count ?? 0) > 0;
+}
+
 export async function pcCutWaiting(admin: SupabaseClient, owner: string) {
   const result = await admin.from("product_link_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("status", "PRODUCING")
     .not("script->pc->>readyAt", "is", null).is("script->pc->>claimedAt", null).is("script->pc->>failed", null);
