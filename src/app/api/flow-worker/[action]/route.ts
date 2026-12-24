@@ -52,6 +52,7 @@ export async function GET(request: Request, context: { params: Promise<{ action:
   if (action === "presenters") {
     // The owner's computer turns a ready AI LIVE presenter into a lip-sync bundle: ?id= gives its takes' links.
     const service = await import("@/features/ai-live/presenter-service");
+    if (service.aiLivePaused()) return reply({ presenters: [] }); // 25 Dec: AI LIVE paused (Lucky)
     const id = new URL(request.url).searchParams.get("id");
     const admin = createAdminClient();
     if (!id) return reply({ presenters: await service.readyPresenters(admin, auth.owner) });

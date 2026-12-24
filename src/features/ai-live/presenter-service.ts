@@ -124,7 +124,11 @@ export async function readyPresenters(admin: SupabaseClient, owner: string) {
 
 // ---------------------------------------------------------------- Worker poll
 
+/** 25 Dec (Lucky: pause all AI LIVE presenter work; Vercel Hobby free CPU): nothing runs until AI_LIVE_ENABLED=1 is set on Vercel. */
+export const aiLivePaused = () => process.env.AI_LIVE_ENABLED !== "1";
+
 export async function tickPresenters(admin: SupabaseClient, owner: string, now = new Date()) {
+  if (aiLivePaused()) return { presenters: 0 };
   const result = await admin.from("ai_live_presenters").select(COLUMNS).eq("owner_id", owner).in("status", ["FACE", "CLIPS"]).limit(5);
   if (result.error) return { presenters: 0 }; // migration not applied yet
   const presenters = (result.data ?? []) as PresenterRow[];
