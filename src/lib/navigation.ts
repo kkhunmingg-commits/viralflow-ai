@@ -21,7 +21,7 @@ export const navigationGroups: ReadonlyArray<{ label: string; items: readonly Na
     items: [
       { href: "/auto", label: "หน้าหลัก", short: "⌂" },
       { href: "/post", label: "สร้างคลิป", short: "▶", also: [...clipStudioTabs.map(tab => tab.href), "/girl"] },
-      { href: "/ai-live", label: "AI LIVE", short: "●" },
+      // 25 Dec (Lucky: live is finished, everything for it off): AI LIVE left the menu; the page is not deleted.
     ],
   },
   {

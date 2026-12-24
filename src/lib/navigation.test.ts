@@ -4,12 +4,12 @@ import { clipStudioTabs, isNavActive, navigation, navigationGroups, primaryNavig
 describe("application navigation", () => {
   it("shows the everyday owner workflow without exposing internal feature pages", () => {
     const routes = navigation.map((item) => item.href);
-    expect(routes).toEqual(["/auto", "/post", "/ai-live", "/accounts", "/analytics/finance", "/profile"]);
+    expect(routes).toEqual(["/auto", "/post", "/accounts", "/analytics/finance", "/profile"]);
     expect(primaryNavigation).toBe(navigation);
   });
 
   it("groups daily work apart from accounts and income", () => {
-    expect(navigationGroups.map((group) => group.items.length)).toEqual([3, 3]);
+    expect(navigationGroups.map((group) => group.items.length)).toEqual([2, 3]);
   });
 
   it("keeps one clip entry; the AI girl and the clip library are tabs inside the page", () => {
@@ -22,8 +22,7 @@ describe("application navigation", () => {
     expect(isNavActive("/product-clips/affiliate", clip)).toBe(true);
   });
 
-  it("keeps one AI LIVE entry; its Lite presenter page stays under it", () => {
-    const live = navigation.find((item) => item.href === "/ai-live")!;
-    for (const path of ["/ai-live", "/ai-live/lite"]) expect(isNavActive(path, live)).toBe(true);
+  it("has no AI LIVE entry (25 Dec, Lucky: live is off)", () => {
+    expect(navigation.some((item) => item.href.startsWith("/ai-live"))).toBe(false);
   });
 });

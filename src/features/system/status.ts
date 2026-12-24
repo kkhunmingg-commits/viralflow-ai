@@ -30,9 +30,4 @@ export const SYSTEM_STATUS: readonly SystemStatusItem[] = [
     detail: "ระหว่างรอ ใช้รายงานออเดอร์ Affiliate ที่นำเข้าเอง",
     href: "/analytics/import", hrefLabel: "นำเข้ารายงาน",
   },
-  {
-    key: "live", title: "AI LIVE", state: "รอ TikTok อนุมัติ LIVE API", tone: "waiting",
-    detail: "ไลฟ์ตรงเข้า TikTok ไม่ใช้ OBS หรือ Stream key",
-    href: "/ai-live", hrefLabel: "ดูแผนไลฟ์",
-  },
 ];
