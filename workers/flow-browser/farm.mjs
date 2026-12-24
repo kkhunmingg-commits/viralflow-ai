@@ -158,7 +158,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
 export const PHONE_AGENT_REV = 100; // 21 Dec: phone_agent.py changes reach PCs only with a farm.mjs change: bump this on every phone_agent.py edit
-export const EXTENSION_REV = 39; // 24 Dec: extension 1.11.39 (Meta AI: one chat per account and presenter, the presenter shown first)
+export const EXTENSION_REV = 40; // 25 Dec: extension 1.11.40 (Vercel free CPU: the idle check every 20 min)
 export function workerVersion(files) {
   const hash = createHash("sha256");
   for (const name of VERSION_FILES) hash.update(name).update("\0").update(files[name] ?? "").update("\0");
@@ -720,8 +720,9 @@ async function main() {
       try { await cutPass(settings); } catch (error) { stamp(`ตัดต่อในคอม: ${message(error)}`); }
       // 20 Dec (Vercel Hobby free quota): nothing queued (or no Flow account) and nothing made → look again in 5 min, so a
       // newly ordered clip still starts within 5 min. Work in hand, or a cut waiting, keeps the 3-minute pace.
+      // 25 Dec (Lucky: Vercel must not fill before 8 Jan): idle → 20 min (was 5). Work in hand keeps the 3-minute pace.
       const idle = summary && (summary.queueEmpty || summary.stoppedBy === "NO_FLOW_ACCOUNTS") && !summary.made && !summary.failed && !cutWaiting;
-      await new Promise(done => setTimeout(done, (idle ? Math.max(300, settings.watchSeconds) : settings.watchSeconds) * 1000));
+      await new Promise(done => setTimeout(done, (idle ? Math.max(1200, settings.watchSeconds) : settings.watchSeconds) * 1000));
     }
   } finally { lookupsRunning = false; await release(); }
 }
