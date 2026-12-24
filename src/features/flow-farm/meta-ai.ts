@@ -85,7 +85,44 @@ export async function claimMetaClip(admin: SupabaseClient, owner: string) {
     if (/claim_meta_clip|PGRST202|42883/.test(`${result.error.message} ${(result.error as { code?: string }).code ?? ""}`)) return null;
     throw new Error("claim_failed");
   }
-  return claimedClipTask(admin, owner, (result.data as ClaimedClip[] | null)?.[0]);
+  const row = (result.data as Array<ClaimedClip & { tiktok_account_id?: string }> | null)?.[0];
+  const task = await claimedClipTask(admin, owner, row);
+  if (!task || !row) return task;
+  const thread = await metaThreadFor(admin, owner, row).catch(() => null);
+  return thread ? { ...task, thread } : task;
+}
+
+/** The presenter's words in a product take (the PERSON line of Meta's prompt, or the PRESENTER line of Flow's). */
+export function presenterWords(prompt: string) {
+  return (/^(?:PERSON|PRESENTER \(identical in every shot\)): ([^;.\n]{5,300})/m.exec(prompt)?.[1] ?? "").trim() || null;
+}
+/**
+ * 24 Dec (Lucky: "ไม่เปลี่ยนโพส เพื่อให้พรีเซนเตอร์คนนี้ล็อคกับบัญชีนี้"): every product take of one account and one
+ * presenter goes into the same Meta AI chat. The key changes when the account's presenter changes (other words), so a
+ * new presenter starts a new chat, which first shows Meta AI who she is. `face`: she is a presenter made on the AI-girl
+ * page, so the chat starts with a picture from her approved sample clip.
+ */
+async function metaThreadFor(admin: SupabaseClient, owner: string, clip: ClaimedClip & { tiktok_account_id?: string }) {
+  if (clip.kind !== "PRODUCT_SHOT" || !clip.tiktok_account_id) return null;
+  const who = presenterWords(clip.prompt);
+  if (!who) return null;
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${clip.tiktok_account_id}:${who}`)));
+  const key = [...digest.slice(0, 10)].map(b => b.toString(16).padStart(2, "0")).join("");
+  const own = await import("@/features/product-links/presenter-choice").then(m => m.accountCustomPresenter(admin, owner, clip.tiktok_account_id!)).catch(() => null);
+  return { key, who, face: !!own && own.description.replace(/[;"“”]/g, ",").replace(/\s+/g, " ").trim() === who };
+}
+
+/** A signed link to the sample clip of the presenter a Meta take shows (null when she has none, or the video budget is used up). */
+export async function presenterFaceLink(admin: SupabaseClient, owner: string, clipId: string) {
+  const row = await admin.from("flow_clips").select("tiktok_account_id,kind").eq("owner_id", owner).eq("id", clipId).maybeSingle();
+  const clip = row.data as { tiktok_account_id: string; kind: string } | null;
+  if (!clip || clip.kind !== "PRODUCT_SHOT") return null;
+  const own = await import("@/features/product-links/presenter-choice").then(m => m.accountCustomPresenter(admin, owner, clip.tiktok_account_id)).catch(() => null);
+  if (!own) return null;
+  const sample = await import("@/features/custom-presenters/service").then(m => m.presenterSampleClip(admin, owner, own.id)).catch(() => null);
+  if (!sample) return null;
+  // Counted toward the cycle's video budget like any preview (src/lib/storage-egress.ts rules); refused past it.
+  return import("./service").then(m => m.clipSignedUrl(admin, owner, sample, false, true)).catch(() => null);
 }
 
 /** A clip claimed by Meta AI (no Google account on it), still being made. */

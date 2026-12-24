@@ -97,6 +97,7 @@ async function metaReport(owner: string, input: unknown) {
       return NextResponse.json({ ok: true }, { headers: noStore });
     }
     await meta.assertMetaClip(admin, owner, report.clipId);
+    if (report.action === "presenter-face") return NextResponse.json({ ok: true, url: await meta.presenterFaceLink(admin, owner, report.clipId) }, { headers: noStore });
     if (report.action === "upload-url") return NextResponse.json({ ok: true, ...await farm.clipUploadUrl(admin, owner, report.clipId) }, { headers: noStore });
     if (report.action === "complete") {
       const done = await farm.completeClip(admin, owner, report);

@@ -69,7 +69,7 @@ test("13 Dec: old ViralFlow tabs on meta.ai close by themselves, the owner's own
   assert.match(bg, /async function metaSweep\(\)/);
   assert.match(bg, /if \(job && t\.id === job\.tabId\) continue;/);
   assert.match(bg, /ViralFlow กำลังทำคลิปด้วย Meta AI/);
-  assert.match(bg, /await metaSweep\(\)\.catch\(\(\) => \{\}\);\s*const tab = await chrome\.tabs\.create/);
+  assert.match(bg, /await metaSweep\(\)\.catch\(\(\) => \{\}\);[\s\S]{0,900}?const tab = await chrome\.tabs\.create/);
   assert.match(files["meta.js"], /ViralFlow กำลังทำคลิปด้วย Meta AI/);
 });
 test("13 Dec: the Meta AI tab closes only after ViralFlow confirmed the clip; a failed upload is tried again first", () => {
@@ -314,4 +314,17 @@ test("23 Dec (Lucky): idle Shopee Affiliate tabs close even when they are on no 
     assert.deepEqual(removed, [1, 4]);
     assert.ok(tabs.has(2) && tabs.has(3) && tabs.has(5));
   } finally { globalThis.Date = RealDate; delete globalThis.chrome; }
+});
+
+test("24 Dec: product takes of one account and presenter go on in one Meta AI chat, the presenter shown first", async () => {
+  // uses the module-level files
+  const bg = files["background.js"], meta = files["meta.js"];
+  assert.match(bg, /metaThreads/);
+  assert.match(bg, /vf-meta-thread/);
+  assert.match(bg, /action: "presenter-face"/);
+  assert.match(meta, /async function introduce\(thread\)/);
+  assert.match(meta, /if \(thread && !thread\.url\) await introduce\(thread\)/);
+  assert.match(meta, /the same presenter shown at the start of this chat/);
+  assert.match(meta, /DOCUMENT_POSITION_FOLLOWING/);
+  assert.doesNotThrow(() => new Function(meta));
 });

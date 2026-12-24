@@ -167,6 +167,12 @@ export async function deleteCustomPresenter(admin: SupabaseClient, owner: string
   await saveFile(admin, owner, { ...file, presenters: file.presenters.filter(p => p.id !== id) });
 }
 
+/** The passed sample clip of a made presenter (its id), for showing her to Meta AI at the start of a new chat. */
+export async function presenterSampleClip(admin: SupabaseClient, owner: string, presenterId: string) {
+  const presenter = (await readFile(admin, owner)).presenters.find(p => p.id === presenterId);
+  return presenter?.status === "PASSED" && presenter.clipId ? presenter.clipId : null;
+}
+
 /** Made presenters the owner confirmed (offered on the product-clip page). */
 export async function confirmedPresenters(admin: SupabaseClient, owner: string) {
   return (await readFile(admin, owner)).presenters.filter(p => p.confirmed && p.status === "PASSED").map(p => ({ id: p.id, name: p.name, description: p.description, look: p.look }));

@@ -21,6 +21,8 @@ export const metaReportSchema = z.discriminatedUnion("action", [
   }),
   /** notStarted: Meta AI refused before making anything (signed out, no video access yet): the clip goes back to the queue. */
   z.object({ action: z.literal("fail"), clipId: z.uuid(), reason: z.string().trim().min(1).max(300), notStarted: z.boolean().default(false) }),
+  /** 24 Dec (Lucky): a new Meta AI chat for an account starts by showing Meta the account's presenter (her sample clip). */
+  z.object({ action: z.literal("presenter-face"), clipId: z.uuid() }),
   z.object({ action: z.literal("login"), state: z.enum(["READY", "FAILED"]), note: z.string().trim().max(200).optional() }),
 ]);
 export type MetaReport = z.infer<typeof metaReportSchema>;

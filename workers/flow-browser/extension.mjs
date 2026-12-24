@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.38";
+export const EXTENSION_VERSION = "1.11.39";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -73,7 +73,8 @@ function background({ portal, sites = [portal], start }) {
     setTimeout(poll, 8000);
   }
   /** Meta AI: one clip at a time, in a background tab of meta.ai that meta.js drives. */
-  const META_LIMIT_MS = 15 * 60_000;
+  // 24 Dec: a new chat first shows Meta the presenter (up to ~3 min), so a take may run a little longer.
+  const META_LIMIT_MS = 18 * 60_000;
   async function metaCall(body) {
     const response = await fetch(api, { method: "POST", credentials: "include", headers: { "content-type": "application/json", "x-viralflow-extension": "1" },
       body: JSON.stringify({ meta: body }) });
@@ -205,7 +206,12 @@ function background({ portal, sites = [portal], start }) {
     const [before] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
     // 13 Dec (Lucky): old ViralFlow tabs on meta.ai close before a new one opens, so only the clip being made has a tab.
     await metaSweep().catch(() => {});
-    const tab = await chrome.tabs.create({ url: "https://www.meta.ai/", active: true });
+    // 24 Dec (Lucky: "ไม่เปลี่ยนโพส"): a product take of an account with a presenter goes on in that account's own Meta AI
+    // chat (one per account and presenter); a new presenter has no chat yet, so meta.js starts one and shows Meta who she is.
+    const threads = (await get("metaThreads")) || {};
+    const saved = clip.thread && threads[clip.thread.key];
+    const url = saved && /^https:\/\/www\.meta\.ai\/[^\s]+$/.test(saved.url || "") ? saved.url : "https://www.meta.ai/";
+    const tab = await chrome.tabs.create({ url, active: true });
     chrome.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {});
     // The job first, so the minute check never takes the new tab for an old one.
     await store.set({ metaJob: { tabId: tab.id, clip, short: useShort, oneImage: useOne, at: Date.now(), started: false, submitted: false, back: before && before.id !== tab.id ? before.id : null } });
@@ -652,7 +658,26 @@ function background({ portal, sites = [portal], start }) {
         const job = await get("metaJob");
         if (!job || job.tabId !== tabId) return {};
         await store.set({ metaJob: { ...job, started: true } });
-        return { clip: job.clip, short: !!job.short, oneImage: !!job.oneImage };
+        const threads = (await get("metaThreads")) || {};
+        const thread = job.clip.thread ? { ...job.clip.thread, url: (threads[job.clip.thread.key] || {}).url || null } : null;
+        return { clip: job.clip, short: !!job.short, oneImage: !!job.oneImage, thread };
+      }
+      // 24 Dec: the account's Meta AI chat (its address once Meta gave it one), forgotten when it no longer opens.
+      if (msg.type === "vf-meta-thread") {
+        const job = await get("metaJob");
+        if (!job || job.tabId !== tabId || !job.clip.thread || job.clip.thread.key !== msg.key) return { ok: false };
+        const threads = (await get("metaThreads")) || {};
+        if (msg.url && /^https:\/\/www\.meta\.ai\/[^\s]+$/.test(msg.url)) threads[msg.key] = { url: msg.url, at: Date.now() };
+        else delete threads[msg.key];
+        const kept = Object.entries(threads).sort((a, b) => b[1].at - a[1].at).slice(0, 60);
+        await store.set({ metaThreads: Object.fromEntries(kept) });
+        return { ok: true };
+      }
+      if (msg.type === "vf-meta-face") {
+        const job = await get("metaJob");
+        if (!job || job.tabId !== tabId) return {};
+        const answer = await metaCall({ action: "presenter-face", clipId: job.clip.id }).catch(() => null);
+        return { url: answer && typeof answer.url === "string" ? answer.url : null };
       }
       if (msg.type === "vf-meta-step") {
         const job = await get("metaJob");
@@ -2075,7 +2100,24 @@ function metaPage() {
     const response = await fetch(url, { cache: "no-store" }).catch(() => null);
     if (!response || !response.ok) fail("META_IMAGE: download", true);
     const blob = await response.blob();
-    const file = new File([blob], "product." + (/png/.test(blob.type) ? "png" : /webp/.test(blob.type) ? "webp" : "jpg"), { type: blob.type || "image/jpeg" });
+    await attachFile(new File([blob], "product." + (/png/.test(blob.type) ? "png" : /webp/.test(blob.type) ? "webp" : "jpg"), { type: blob.type || "image/jpeg" }), more);
+  }
+  /** 24 Dec: one still from the presenter's sample clip (taken here, in this Chrome: nothing for the server to cut). */
+  async function frameOf(url) {
+    const video = document.createElement("video");
+    video.crossOrigin = "anonymous"; video.muted = true; video.playsInline = true; video.preload = "auto"; video.src = url;
+    await new Promise((ok, bad) => { video.onloadeddata = ok; video.onerror = bad; setTimeout(() => bad(new Error("timeout")), 90_000); });
+    video.currentTime = Math.min(1.5, (Number.isFinite(video.duration) ? video.duration : 3) / 2);
+    await new Promise(ok => { video.onseeked = ok; setTimeout(ok, 10_000); });
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+    canvas.getContext("2d").drawImage(video, 0, 0);
+    const blob = await new Promise(ok => canvas.toBlob(ok, "image/jpeg", 0.92));
+    video.removeAttribute("src"); video.load();
+    if (!blob) throw new Error("no frame");
+    return new File([blob], "presenter.jpg", { type: "image/jpeg" });
+  }
+  async function attachFile(file, more) {
     let input = all('input[type="file"]').find(i => /image|\*/.test(i.accept || "*"));
     if (!input) {
       const add = all('[data-testid="composer-add-attachment-button"], button[aria-label*="ttach" i], button[aria-label*="แนบ"], button[aria-label*="photo" i], button[aria-label*="image" i]').find(shown);
@@ -2098,8 +2140,9 @@ function metaPage() {
     await wait(1500);
   }
   const srcOf = v => v.currentSrc || v.getAttribute("src") || (v.querySelector("source") && v.querySelector("source").getAttribute("src")) || "";
+  let lastOld = null;
   function newVideos(known) {
-    return all("video").filter(v => { const src = srcOf(v); return src && !known.has(src); });
+    return all("video").filter(v => { const src = srcOf(v); return src && !known.has(src) && (!lastOld || v === lastOld || !!(lastOld.compareDocumentPosition(v) & Node.DOCUMENT_POSITION_FOLLOWING)); });
   }
   async function metadata(video) {
     if (!(video.readyState >= 1)) {
@@ -2117,10 +2160,57 @@ function metaPage() {
     return btoa(text);
   }
 
+  /** Waits until Meta AI's answer stops changing (at least `min` ms after sending; up to `max`). */
+  async function settled(min, max) {
+    const start = Date.now();
+    let last = pageText(), still = Date.now();
+    while (Date.now() - start < max) {
+      if (stopped) fail("META_STOPPED");
+      await wait(1000);
+      const now = pageText();
+      if (now !== last) { last = now; still = Date.now(); }
+      const busy = all('[role="progressbar"], [aria-busy="true"], progress').some(shown);
+      if (Date.now() - start > min && Date.now() - still > 5000 && !busy) return;
+    }
+  }
+  async function press(target) {
+    let go = sendButton();
+    for (let i = 0; i < 300 && !go; i++) { await wait(300); go = sendButton(); }
+    if (go) click(go);
+    else target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true }));
+  }
+  /**
+   * 24 Dec (Lucky: "สร้างโพสใหม่ใน meta และส่งคลิปพรีเซนเตอร์เข้าไปก่อนให้ meta รู้จัก"): the first message of an account's
+   * new chat shows Meta AI its presenter: a still from her approved sample clip (made presenters), or, for a built-in
+   * presenter, a portrait Meta makes of her here. The chat's address is kept, and every later take of the account goes on in it.
+   */
+  async function introduce(thread) {
+    step("แชทใหม่ของบัญชีนี้: กำลังแนะนำพรีเซนเตอร์ให้ Meta AI รู้จัก…");
+    let shownFace = false;
+    if (thread.face) {
+      const { url } = await send({ type: "vf-meta-face" });
+      const file = url ? await frameOf(url).catch(() => null) : null;
+      if (file) { await attachFile(file); shownFace = true; }
+    }
+    const who = String(thread.who || "").replace(/[.\s]+$/, "");
+    const text = shownFace
+      ? `This photo is the presenter of my shop channel: ${who}. Remember this person exactly: the same face, hair, skin tone and clothes. Every video I ask for in this chat must show this exact same person. Do not create anything now, just reply OK.`
+      : `Create one photo of the presenter of my shop channel: ${who}, waist-up, looking at the camera, soft natural light, vertical. Remember this person exactly: every video I ask for later in this chat must show this exact same person with the same face, hair, skin tone and clothes.`;
+    const box = await until(composer, 30_000, "META_PROMPT_BOX", true);
+    await typeVerified(box, text);
+    const home = location.pathname;
+    await press(box);
+    await settled(shownFace ? 6000 : 20_000, shownFace ? 60_000 : 150_000);
+    // Meta gives the chat its own address once the first message is sent.
+    await until(() => location.pathname !== home && location.pathname.length > 2 ? true : null, 30_000, "META_THREAD").catch(() => null);
+    if (location.pathname.length > 2) await send({ type: "vf-meta-thread", key: thread.key, url: location.href });
+    await wait(2000);
+  }
+
   (async () => {
     // Give the page a moment, then ask whether this tab is one the extension opened for a clip.
     await wait(1500);
-    const { clip, short, oneImage } = await send({ type: "vf-meta-task" });
+    const { clip, short, oneImage, thread } = await send({ type: "vf-meta-task" });
     if (!clip) return;
     showOverlay(clip);
     try {
@@ -2129,6 +2219,14 @@ function metaPage() {
       await wait(2500);
       // Signed out: meta.ai still shows a message box, next to a "Log in" button.
       if (all('[data-testid="login-button"]').some(shown) || all("button,a").some(el => shown(el) && /^(log in|เข้าสู่ระบบ)$/i.test((el.innerText || "").trim()))) fail("META_LOGIN", true);
+      // 24 Dec: the account's chat did not open (deleted, or Meta sent us home): forget it and start a new one here.
+      if (thread && thread.url && (location.pathname.length <= 2 || !pageText().length)) { await send({ type: "vf-meta-thread", key: thread.key, url: null }); thread.url = null; }
+      if (thread && !thread.url) await introduce(thread);
+      else if (thread) {
+        // An old chat: let its earlier videos finish loading so none of them is taken for the new one.
+        window.scrollTo(0, document.body.scrollHeight);
+        await wait(4000);
+      }
       if (clip.imageUrl) { step("กำลังใส่รูปสินค้า…"); await attachImage(clip.imageUrl); }
       // 12 Dec (Lucky): a second photo of the same product, so the video matches the listing (ตรงปก). Each photo has
       // finished uploading before the next step (attachImage waits), and the send button waits for both.
@@ -2156,7 +2254,9 @@ function metaPage() {
       const start = !clip.imageUrl ? "Create a vertical 9:16 video" : size === "LARGE" ? "Make a vertical 9:16 video (the photo only shows the product's look)" : "Animate this image into a vertical 9:16 video";
       const where = place ? ` in ${short ? place.split(",")[0] : place}` : " at home";
       const said = line ? `: "${line}"` : ".";
-      const who = (person || "a young Thai woman").replace(/[.\s]+$/, "");
+      // 24 Dec: in the account's own chat, the person is the presenter shown at its start.
+      const who = thread ? `the same presenter shown at the start of this chat (${(person || thread.who || "").replace(/[.\s]+$/, "")}), exactly the same face, hair, skin tone and clothes`
+        : (person || "a young Thai woman").replace(/[.\s]+$/, "");
       // The spoken line is never cut: the description before it gives way first (about 1,100 characters in all).
       const speech = talking
         ? ` The very same person, face, hair and clothes from the first frame to the last. ${/\bman\b/.test(who) ? "He" : "She"} speaks Thai, lively and casual like a young Thai TikToker telling a friend${said} ${/\bman\b/.test(who) ? "He" : "She"} talks steadily to the very end, no pause and no laughing at the end.`
@@ -2166,12 +2266,14 @@ function metaPage() {
         : `${start} of ${handsWith}${where}, relaxed and natural, no face. ${look}`;
       const prompt = short
         ? scene.trim().slice(0, Math.max(300, 1100 - speech.length)) + speech
-        : `${start}. ` + String(clip.prompt || "").replace(/\s+/g, " ").trim();
+        : `${start}.${thread ? " Use exactly the same presenter shown at the start of this chat: the same face, hair, skin tone and clothes." : ""} ` + String(clip.prompt || "").replace(/\s+/g, " ").trim();
       step("กำลังใส่คำสั่ง…");
       const target = composer() || box;
       await typeVerified(target, prompt.slice(0, 2000));
       await until(() => boxText(target).length > 10, 10_000, "META_PROMPT_BOX", true);
       const known = new Set(all("video").map(srcOf).filter(Boolean)), before = pageText();
+      // 24 Dec: in a chat with earlier videos only one that comes after all of them is the new one.
+      lastOld = all("video").pop() || null;
       const counts = { no: count(NO_VIDEO, before), limit: count(LIMIT, before), refused: count(REFUSED, before), busy: count(BUSY, before) };
       await wait(800);
       // 12 Dec: the send button stays disabled while the photo is still uploading. Pressing Enter then sent the prompt
