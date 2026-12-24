@@ -18,6 +18,7 @@ const cutDoneSchema = z.object({ jobId: z.uuid(), clipId: z.uuid(), ok: z.boolea
   bytes: z.number().int().positive().max(500_000_000).optional(), durationSeconds: z.number().positive().max(600).optional(), width: z.number().int().positive().max(4096).optional(),
   height: z.number().int().positive().max(4096).optional(), localPath: z.string().max(500).optional() });
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers });
+const accountsCache = new Map<string, { body: unknown; until: number }>();
 let bundleCache: { body: unknown; until: number } | null = null;
 
 /** Endpoints for each owner's local Flow worker (workers/flow-browser/farm.mjs). The token decides whose queue it serves. */
@@ -71,6 +72,11 @@ export async function GET(request: Request, context: { params: Promise<{ action:
   if (tickDue("presenters", auth.owner, TICK_MS.presenters)) after(() => import("@/features/ai-live/presenter-service").then(m => m.tickPresenters(admin, auth.owner)).catch(() => {}));
   // And the channel's AI girl: keep finished candidate faces as pictures, retry failed ones.
   if (tickDue("girl", auth.owner, TICK_MS.girl)) after(() => import("@/features/channel-girl/service").then(m => m.tickGirl(admin, auth.owner)).catch(() => {}));
+  // 25 Dec (Vercel Hobby free CPU, Supabase free egress): an owner's computers check within seconds of each other; the
+  // answer is kept 60 s per owner so the second one costs no database reads. The background work above still runs.
+  const cacheKey = `${auth.owner}|${request.headers.get("x-flow-cut") === "1"}|${request.headers.get("x-flow-lookups") === "1"}`;
+  const cached = accountsCache.get(cacheKey);
+  if (cached && cached.until > Date.now()) return reply(cached.body);
   // 9 Dec (Lucky): while Meta AI alone makes the clips (Chrome extension), the PC's Flow worker gets no Google account.
   const { clipEngine, googleMakesClips } = await import("@/features/flow-farm/meta-ai");
   // 14 Dec phone mode rides on this same check: phones, their accounts and queued phone posts (only for owners with phones).
@@ -85,7 +91,11 @@ export async function GET(request: Request, context: { params: Promise<{ action:
   // instead of asking product-lookups every 2 minutes (that was half of all its calls).
   const lookups = request.headers.get("x-flow-lookups") === "1"
     && await import("@/features/product-links/service").then(m => m.productLookupWaiting(admin, auth.owner)).catch(() => true);
-  return reply({ accounts: flow, ...(phone ? { phone } : {}), ...(cut ? { cut: true } : {}), ...(lookups ? { lookups: true } : {}) });
+  const body = { accounts: flow, ...(phone ? { phone } : {}), ...(cut ? { cut: true } : {}), ...(lookups ? { lookups: true } : {}) };
+  // Queued phone posts are never served from the copy.
+  if (accountsCache.size > 1000) accountsCache.clear();
+  if (!phone?.jobs?.length) accountsCache.set(cacheKey, { body, until: Date.now() + 60_000 });
+  return reply(body);
 }
 
 export async function POST(request: Request, context: { params: Promise<{ action: string }> }) {
