@@ -35,10 +35,20 @@ export function defaultPresenterFor(accountId: string) {
 export const presenterChoiceFor = (saved: Record<string, number | null>, accountId: string): number | null =>
   accountId in saved ? saved[accountId] ?? null : defaultPresenterFor(accountId);
 
-const isMan = (i: number) => /\bman\b/.test(PRESENTERS[i]);
+const isManText = (words: string) => /\bman\b/.test(words);
 /** A take's prompt with one presenter put in place of another (their words, and the voice when the gender differs). */
 export function swapPresenter(prompt: string, from: number, to: number) {
-  let text = prompt.split(PRESENTERS[from]).join(PRESENTERS[to]);
-  if (isMan(from) !== isMan(to)) text = text.replace(/\b(female|male)( (?:Thai )?voice)/g, (_, _g: string, rest: string) => `${isMan(to) ? "male" : "female"}${rest}`);
+  return swapPresenterText(prompt, PRESENTERS[from], PRESENTERS[to]);
+}
+/** The same, by the presenters' words (24 Dec: a presenter made on the AI-girl page has no number). */
+export function swapPresenterText(prompt: string, from: string, to: string) {
+  let text = prompt.split(from).join(to);
+  if (isManText(from) !== isManText(to)) text = text.replace(/\b(female|male)( (?:Thai )?voice)/g, (_, _g: string, rest: string) => `${isManText(to) ? "male" : "female"}${rest}`);
+  // A made presenter keeps her own age; the built-in ones are 20 to 25.
+  const age = (words: string) => Number(/\baged (\d{2})\b/.exec(words)?.[1] ?? 0);
+  if ((age(from) > 25) !== (age(to) > 25)) {
+    const wanted = age(to) > 25 ? `person aged about ${age(to)}` : "young person aged 20 to 25 (never older)";
+    text = text.replace(/(good-looking )(?:young person (?:aged 20 to 25 \(never older\)|\(20 to 25 years old, never older\))|person aged about \d{2})/g, `$1${wanted}`);
+  }
   return text;
 }

@@ -13,8 +13,8 @@ import type { ProductCapture } from "./capture";
 import { detailsFromBrowser, LOOKUP_MAX_ATTEMPTS, lookupErrorLabel, type LookupResult, type LookupState } from "./browser-lookup";
 import { factCandidates } from "./source";
 import { factsFromTitle } from "@/features/tiktok-shop/items";
-import { accountPresenter } from "./presenter-choice";
-import { defaultPresenterFor, PRESENTERS, presenterIndexOk, swapPresenter } from "./presenters";
+import { accountCustomPresenter, accountPresenter } from "./presenter-choice";
+import { defaultPresenterFor, PRESENTERS, presenterIndexOk, swapPresenterText } from "./presenters";
 import { furnitureDimensions, isFurniture, productCaption, writeProductClip, type ClipLength, type PostSchedule, type ProductClipScript, type ShotSeconds } from "./script";
 import { shopeeSocialText, type ShopeeMatch } from "./shopee-match";
 import { buildProductSubtitles } from "./subtitles";
@@ -105,7 +105,9 @@ async function prepare(admin: SupabaseClient, owner: string, id: string, input: 
   }
   if (!paths.length) throw new Error("NO_USABLE_IMAGE");
   const presenterIndex = await accountPresenter(admin, owner, input.tiktokAccountId).catch(() => defaultPresenterFor(input.tiktokAccountId));
-  const script = writeProductClip({ platform: input.platform, link: input.link, title: input.title, facts: input.facts, imageCount: paths.length,
+  // 24 Dec (Lucky): an account that uses a presenter made on the AI-girl page shows her, in her own words.
+  const presenterText = (await accountCustomPresenter(admin, owner, input.tiktokAccountId).catch(() => null))?.description ?? null;
+  const script = writeProductClip({ presenterText, platform: input.platform, link: input.link, title: input.title, facts: input.facts, imageCount: paths.length,
     lengthSeconds: input.lengthSeconds, variant: input.variant, presenterIndex, category: input.category, sceneSeed: crypto.getRandomValues(new Uint32Array(1))[0], shotSeconds: input.shotSeconds ?? (input.lengthSeconds % 8 === 0 ? 8 : 10) });
   if (script.compliance.status === "REJECT") throw new Error("SCRIPT_REJECTED");
   // 17 Dec (Lucky: furniture clips were flagged): no clip of a furniture product whose listing gives no size.
@@ -874,19 +876,22 @@ export async function reportShopeeLookup(admin: SupabaseClient, owner: string, i
  * shows the old person. A clip with a take already being made keeps its person, so one clip never mixes two people.
  * "สุ่ม" (null) changes nothing that is already queued. Returns how many clips were switched.
  */
-export async function recastWaitingClips(admin: SupabaseClient, owner: string, accountId: string, index: number | null) {
-  if (index === null || !presenterIndexOk(index)) return 0;
+export async function recastWaitingClips(admin: SupabaseClient, owner: string, accountId: string, index: number | null, customText?: string | null) {
+  // 24 Dec: a made presenter (her words) takes over the waiting clips the same way a built-in one does.
+  const toText = customText?.trim() || (index !== null && presenterIndexOk(index) ? PRESENTERS[index] : null);
+  if (!toText) return 0;
   const jobs = ((await admin.from("product_link_clips").select("id,script,shot_clip_ids,updated_at").eq("owner_id", owner).eq("tiktok_account_id", accountId)
     .eq("status", "PRODUCING").limit(50)).data ?? []) as Array<{ id: string; script: ProductClipScript; shot_clip_ids: string[]; updated_at: string }>;
   let switched = 0;
   for (const job of jobs) {
-    const from = job.script?.presenterIndex;
-    if (!job.shot_clip_ids?.length || !presenterIndexOk(from) || from === index || !Array.isArray(job.script.shots)) continue;
+    const fromIndex = job.script?.presenterIndex;
+    const fromText = job.script?.presenterText || (presenterIndexOk(fromIndex) ? PRESENTERS[fromIndex] : null);
+    if (!job.shot_clip_ids?.length || !fromText || fromText === toText || !Array.isArray(job.script.shots)) continue;
     const rows = ((await admin.from("flow_clips").select("id,status,prompt").eq("owner_id", owner).in("id", job.shot_clip_ids)).data ?? []) as Array<{ id: string; status: string; prompt: string }>;
     if (rows.length !== job.shot_clip_ids.length || rows.some(r => r.status !== "QUEUED")) continue;
     // Every take that shows a person must carry the old person's words in full, or the swap would leave one take behind.
-    if (rows.some(r => /^(PERSON|PRESENTER)\b/m.test(r.prompt) && !r.prompt.includes(PRESENTERS[from]))) continue;
-    const swap = (text: string) => swapPresenter(text, from, index);
+    if (rows.some(r => /^(PERSON|PRESENTER)\b/m.test(r.prompt) && !r.prompt.includes(fromText))) continue;
+    const swap = (text: string) => swapPresenterText(text, fromText, toText);
     const done: Array<{ id: string; prompt: string }> = [];
     for (const row of rows) {
       const taken = (await admin.from("flow_clips").update({ prompt: swap(row.prompt) }).eq("owner_id", owner).eq("id", row.id).eq("status", "QUEUED").select("id")).data;
@@ -898,7 +903,7 @@ export async function recastWaitingClips(admin: SupabaseClient, owner: string, a
       for (const row of done) await admin.from("flow_clips").update({ prompt: row.prompt }).eq("owner_id", owner).eq("id", row.id).eq("status", "QUEUED");
       continue;
     }
-    const script = { ...job.script, presenterIndex: index, shots: job.script.shots.map(s => ({ ...s, prompt: swap(s.prompt) })) };
+    const script = { ...job.script, presenterIndex: customText ? null : index, presenterText: customText ? toText : null, shots: job.script.shots.map(s => ({ ...s, prompt: swap(s.prompt) })) };
     await admin.from("product_link_clips").update({ script }).eq("owner_id", owner).eq("id", job.id);
     switched++;
   }

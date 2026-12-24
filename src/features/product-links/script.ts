@@ -61,6 +61,8 @@ export interface ProductClipScript {
   format?: AdFormat; formatTh?: string; hookText?: string; moment?: string | null;
   /** The presenter used (index into PRESENTERS), when the clip has one. */
   presenterIndex?: number | null;
+  /** 24 Dec (Lucky): the words of a presenter the owner made on the AI-girl page, when the clip uses her (presenterIndex is then null). */
+  presenterText?: string | null;
   /** 10 Dec: the same product found in Shopee Affiliate with a commission (TikTok Shop clips): its link goes on Facebook / Instagram / YouTube. */
   shopee?: ShopeeMatch;
   /** 17 Dec (Lucky): a furniture product and the size its listing gives (null: none found, the clip is not made). */
@@ -83,6 +85,8 @@ export interface ScriptInput {
   now?: Date;
   /** 10 Dec (Lucky): the account's own recurring presenter (index into PRESENTERS); unset = a different person per product. */
   presenterIndex?: number | null;
+  /** 24 Dec (Lucky): the account's own made presenter (her fixed words); wins over presenterIndex. */
+  presenterText?: string | null;
   /** Picks the scene (a desk/workspace or a room that suits the product); random per clip, so clips of one product differ. */
   sceneSeed?: number;
   /** The marketplace's own category when known (TikTok Shop: "เฟอร์นิเจอร์"). */
@@ -477,6 +481,11 @@ const FALLBACK: Partial<Record<ShotRole, string>> = { HERO: "ตัวจริ�
 const oneProp = (props: string) => props.split(/,\s*/)[0];
 const CLEAN_SET = "clean, minimal and uncluttered, with plenty of empty space and nothing in front of or crowding the product; the background softly blurred, so the product is the clear hero of every frame";
 
+/** 24 Dec: a made presenter older than 25 keeps her own age; the built-in presenters stay 20 to 25. */
+export const ageWords = (presenter?: string) => {
+  const age = Number(/\baged (\d{2})\b/.exec(presenter ?? "")?.[1] ?? 0);
+  return age > 25 ? `person aged about ${age}` : "young person aged 20 to 25 (never older)";
+};
 export function shotPrompt(input: { title: string; style: SetStyle; role: ShotRole; position: number; total: number; narration: string; trend?: TrendFormat; setTouch?: string;
   presenter?: string; pose?: string; nextRole?: ShotRole; shotSeconds?: ShotSeconds; category?: string | null; exactSize?: Dimensions | null; details?: string[] }) {
   const take = input.shotSeconds ?? 8, speechEnd = take - 2, cutAt = take - 1;
@@ -492,7 +501,7 @@ export function shotPrompt(input: { title: string; style: SetStyle; role: ShotRo
     ...(first && person ? ["OPENING (first second, made to stop the scroll): the presenter is already talking straight into the lens with eye contact and lively expression, product coming up beside the face. Never start on a still frame."] : []),
     ...(last && input.total > 1 ? ["LOOP: the final frame mirrors the composition of the advert's first frame, so the clip loops seamlessly when it replays."] : []),
     ...(input.total > 1 ? [`ADVERT EDIT: this is shot ${input.position + 1} of ${input.total} of one fast, smoothly edited product advert. Each shot is a clearly different camera set-up (shot size and angle change at every cut: selfie medium close-up, macro of the hands, lifestyle wide), while ${input.presenter ? "the presenter, " : ""}the same hands and the light stay the same; the spot may change to another corner of the same place, so the cuts feel like one shoot of one person. Motion carries across the cut: START: ${shot.start}. END: ${shot.end}${input.nextRole && !last ? `, still in gentle motion so the cut to the next shot flows` : ""}. Speech is finished by second ${speechEnd}, because the edit cuts each shot at about second ${cutAt}.`] : []),
-    ...(person ? [`PRESENTER (identical in every shot): ${input.presenter}. A real, good-looking young person (20 to 25 years old, never older) filmed on a phone: attractive face, natural skin texture, real expressions, relaxed and genuine like a friend recommending something, not stiff posing.`] : []),
+    ...(person ? [`PRESENTER (identical in every shot): ${input.presenter}. A real, good-looking ${ageWords(input.presenter)} filmed on a phone: attractive face, natural skin texture, real expressions, relaxed and genuine like a friend recommending something, not stiff posing.`] : []),
     `SET: ${s.set}; at most one small prop, kept to the side and out of focus: ${oneProp(s.props)}${input.setTouch ? `; ${input.setTouch}` : ""}. Styled like a premium product advert: ${CLEAN_SET}.`,
     `SHOT: ${shot.framing}${input.role === "LIFESTYLE" ? "; a tidy, uncluttered corner of the same place, real and clean" : ""}.`,
     `ACTION: ${input.role === "LIFESTYLE" && input.pose ? `the presenter is ${input.pose}` : person ? `${ACTIONS[shot.action].en.replace(/^a hand|^two hands|^one hand/i, "the presenter's hand")}` : ACTIONS[shot.action].en}.${person ? "" : ` Hands: ${s.hands}.`}`,
@@ -688,7 +697,7 @@ export function metaShotPrompt(input: { title: string; style: SetStyle; role: Sh
       : `VOICE-OVER, THAI ONLY: a natural ${voice} Thai voice (ภาษาไทย, native Bangkok accent) says exactly this Thai line and nothing else: "${input.narration}". Never English or any other language.${person ? " The person's mouth stays closed." : ""} The voice talks at a relaxed, steady pace from the first second to about second 9.5: no long pause, no silence and no laughing at the end. Soft room sound, no music.`,
     sizeLine(size, !!person, input.title, input.exactSize),
     ...(input.details?.length ? [productDetailsLine(input.details)] : []),
-    ...(person ? [`PERSON: ${input.presenter}; a real, good-looking young person aged 20 to 25 (never older) with an attractive face, natural skin and genuine expressions, not stiff posing.`] : []),
+    ...(person ? [`PERSON: ${input.presenter}; a real, good-looking ${ageWords(input.presenter)} with an attractive face, natural skin and genuine expressions, not stiff posing.`] : []),
     `PLACE: ${s.set}; only one small prop to the side: ${oneProp(s.props)}. ${s.lighting}; ${s.palette}. A real, tidy place, not a studio backdrop: ${CLEAN_SET}.${size === "LARGE" ? " Open floor space where the product stands at its real size." : ""}`,
     size === "LARGE"
       ? `SHOT: ${person ? "vertical medium-wide shot, the presenter and the whole product in frame at true scale; the presenter stands or sits beside it, gestures and points toward it while talking to the camera" : "the product standing in its place at full real size, nobody lifting it"}. Camera: a slow, smooth glide past the product at eye level. Moving from the first frame${first ? "; the very first second grabs attention" : ""}.`
@@ -704,7 +713,7 @@ export function metaShotPrompt(input: { title: string; style: SetStyle; role: Sh
     p => p.startsWith("AVOID: ") ? "" : p,
     p => p.startsWith("PRODUCT DETAILS") ? p.replace(/: (.*)\.$/, (_, list: string) => `: ${list.split(" · ").slice(0, 2).join(" · ")}.`) : p,
     p => p.startsWith("PLACE: ") ? `PLACE: ${s.set}; a real, tidy place, clean and uncluttered, background blurred, the product the clear hero.${size === "LARGE" ? " Open floor space where the product stands at its real size." : ""}` : p,
-    p => p.startsWith("PERSON: ") ? p.replace(/; a real, good-looking young person[^.]*\./, ".") : p,
+    p => p.startsWith("PERSON: ") ? p.replace(/; a real, good-looking [^.]*\./, ".") : p,
     p => p.startsWith("PLACE: ") ? `PLACE: ${s.set.split(",")[0]}; tidy, uncluttered.` : p,
     p => p.startsWith("Real-looking") ? p.replace(shorten(input.title, 80), shorten(input.title, 36)).replace(", never the photo itself or its background or text", "") : p,
     p => p.startsWith("Part ") ? p.replace(": the same person and clothes, another spot in the same place (not far away)", "") : p,
@@ -858,14 +867,16 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   // Supplements stay hands only; every other family gets the presenter plan, and one variant in four keeps the
   // hands-only look so a product's remakes do not all look alike.
   // An account with its own presenter (10 Dec, single-presenter channels) always shows that person.
-  const ownPresenter = presenterIndexOk(input.presenterIndex) ? input.presenterIndex : null;
-  const handsOnly = family === "HEALTH_SUPPLEMENT" || (ownPresenter === null && (input.variant ?? 0) % 4 === 3);
+  const ownText = input.presenterText?.replace(/[;"“”]/g, ",").replace(/\s+/g, " ").trim().slice(0, 300) || null;
+  const ownPresenter = ownText ? null : presenterIndexOk(input.presenterIndex) ? input.presenterIndex : null;
+  const handsOnly = family === "HEALTH_SUPPLEMENT" || (ownPresenter === null && !ownText && (input.variant ?? 0) % 4 === 3);
   const shotSeconds: ShotSeconds = input.shotSeconds === 10 && input.lengthSeconds % 10 === 0 ? 10 : 8;
   const roles = (handsOnly ? HANDS_ROLES : ROLES)[scenesFor(input.lengthSeconds, shotSeconds)];
   const spots = spotsFor(style, family, roles.length, hash(`spots${input.sceneSeed ?? seed}`), room);
   let slot = 0;
-  const presenterIndex = handsOnly ? null : ownPresenter ?? ((((seed >> 2) % PRESENTERS.length) + PRESENTERS.length) % PRESENTERS.length);
-  const presenter = presenterIndex === null ? undefined : PRESENTERS[presenterIndex], pose = room ? roomPose(room, seed >> 4) : pick(zoneOf(style.id) === "OFFICE" ? OFFICE_POSES : zoneOf(style.id) === "OUT" ? OUT_POSES : LIFESTYLE_POSES, seed >> 4);
+  const presenterIndex = handsOnly || ownText ? null : ownPresenter ?? ((((seed >> 2) % PRESENTERS.length) + PRESENTERS.length) % PRESENTERS.length);
+  const presenterText = handsOnly ? null : ownText;
+  const presenter = presenterText ?? (presenterIndex === null ? undefined : PRESENTERS[presenterIndex]), pose = room ? roomPose(room, seed >> 4) : pick(zoneOf(style.id) === "OFFICE" ? OFFICE_POSES : zoneOf(style.id) === "OUT" ? OUT_POSES : LIFESTYLE_POSES, seed >> 4);
   const trend = pickTrend(input.title, family, said, sayable, seed);
   const moment = shoppingMoment(input.now ?? new Date());
   const saidAlready = new Set<string>();
@@ -917,5 +928,6 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   return { version: PRODUCT_SCRIPT_VERSION, lengthSeconds: input.lengthSeconds, shotSeconds, family, setId: style.id, setTh: style.nameTh, shortName: name, facts: kept, dropped,
     shots, caption, hashtags, comment, youtubeTitle, compliance: { status, issues }, disclosure,
     format: trend.format.format, formatTh: trend.format.nameTh, hookText: trend.hookText, moment: moment?.key ?? null, presenterIndex,
+    ...(presenterText ? { presenterText } : {}),
     ...(furniture ? { furniture: { size: sizeFact || null } } : {}) };
 }

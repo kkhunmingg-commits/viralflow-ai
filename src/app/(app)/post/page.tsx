@@ -4,8 +4,9 @@ import { createClient } from "@/lib/supabase/server";
 import { FlowStudio, type StudioAccount } from "./flow-studio";
 import Link from "next/link";
 import { StudioHeader, StudioMessage, StudioPage, StudioSteps, StudioBar } from "@/components/studio";
+import { PresenterBuilder } from "../girl/presenter-builder";
 import "./post.css";
-export const metadata = { title: "สร้างคลิปโปรโมท · Viral Flow AI" };
+export const metadata = { title: "สร้างพรีเซนเตอร์ · คลิปสาว AI · Viral Flow AI" };
 export const dynamic = "force-dynamic";
 
 /** Free Google Flow clips of the channel's AI girl. 9 Dec (Lucky: remove what is not used): the paid backup path is gone. */
@@ -24,16 +25,18 @@ export default async function ManualPostPage({ searchParams }: { searchParams: P
   const accountId = z.uuid().safeParse(account).success && accounts.some(a => a.id === account) ? account : accounts[0]?.id;
   const selected = accounts.find(a => a.id === accountId);
   return <StudioPage>
-    <StudioHeader kicker="Viral Flow AI · Google Flow · ฟรี ไม่เสียเงินต่อคลิป" title="คลิปสาว AI ปั้นช่อง">
-      ทุกคลิปเป็นน้องคนเดิม คอนเทนต์ใหม่ไม่ซ้ำแนว ใช้เครดิตฟรีของบัญชี Google ที่ผูกไว้ ระบบสร้างเบื้องหลังในคอมของคุณ แล้วเก็บไว้ในคลังรอโพสต์</StudioHeader>
+    <StudioHeader kicker="Viral Flow AI · Meta AI / Google Flow · ฟรี ไม่เสียเงินต่อคลิป" title="สร้างพรีเซนเตอร์ AI">
+      เลือกประเภท สีผม สีผิว อายุ แล้วกดสร้าง ระบบเจน prompt ส่งไปทำคลิปตัวอย่างด้วยตัวสร้างคลิปที่เลือกไว้ ตรวจว่าผ่านไหม ผ่านแล้วเลือกบัญชีที่จะใช้ คลิปสินค้าของบัญชีนั้นจะเป็นคนนี้อัตโนมัติ</StudioHeader>
     <StudioBar owner={data.user.id} back="/post" />
     <StudioSteps steps={[
-      { href: "#google", title: "ผูกบัญชี Google", hint: "ทำครั้งเดียว ใช้ร่วมทุกหน้า" },
-      { href: "#girl", title: "เลือกหน้าน้อง", hint: "คนเดิมทุกคลิป" },
-      { href: "#make", title: "กดสร้างคลิป", hint: "ระบบทำเบื้องหลัง" },
-      { href: "#library", title: "โพสต์จากคลัง", hint: "ลบไฟล์ให้เองเมื่อโพสต์" },
+      { href: "#presenter", title: "เลือกลุค", hint: "ประเภท สีผม สีผิว อายุ" },
+      { href: "#presenters", title: "คลิปตัวอย่าง", hint: "ระบบทำและตรวจให้" },
+      { href: "#presenters", title: "ยืนยัน + เลือกบัญชี", hint: "ส่งคนนี้เข้าบัญชี" },
+      { href: "#presenter-use", title: "ทำคลิปสินค้าออโต้", hint: "คนเดิมทุกคลิป" },
     ]} />
     <StudioMessage msg={msg} />
+    <PresenterBuilder owner={data.user.id} current={accountId ?? null}
+      accounts={accounts.map(a => ({ id: a.id, label: a.username ? `@${a.username}` : a.display_name }))} />
 
     {accounts.length === 0 ? <section className="manual-panel"><div className="manual-empty"><h3>ยังไม่มีบัญชี TikTok</h3><p>เชื่อมบัญชี TikTok ก่อน แล้วกลับมาผูกบัญชี Google เพื่อสร้างคลิปฟรี</p>
       <Link className="manual-primary" href="/accounts">เชื่อม TikTok →</Link></div></section> : <>

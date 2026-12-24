@@ -27,3 +27,35 @@
 .girl-rename { border-top: 1px solid #2b3244; padding-top: 12px; }
 .girl-face button.girl-delete { min-height: 36px; background: transparent; border: 1px solid #5a2a35; color: #ff9aa8; font-weight: 600; }
 .girl-face button.girl-delete:hover { background: #3a1a22; }
+
+/* 24 Dec: presenter builder */
+.pb-form { display: grid; gap: 14px; }
+.pb-field { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
+.pb-field legend { font-weight: 700; font-size: 14px; margin-bottom: 6px; }
+.pb-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.pb-chip { position: relative; display: inline-flex; align-items: center; min-height: 40px; padding: 6px 14px; border-radius: 999px; border: 1px solid #2b3244;
+  background: #111725; cursor: pointer; font-size: 14px; }
+.pb-chip input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
+.pb-chip.on { border-color: #7164f5; background: rgba(113, 100, 245, .22); color: #fff; font-weight: 700; }
+.pb-chip:focus-within { outline: 2px solid #428ee8; outline-offset: 2px; }
+.pb-name { display: grid; gap: 6px; font-size: 14px; max-width: 420px; }
+.pb-name input { padding: 10px; border-radius: 10px; border: 1px solid #2b3244; background: #0d1119; color: inherit; font: inherit; }
+.pb-prompt summary { cursor: pointer; color: #c5b9ff; min-height: 36px; display: flex; align-items: center; }
+.pb-prompt code { display: block; padding: 10px; border-radius: 10px; background: #0d1119; color: #b9c6dd; font-size: 12px; overflow-wrap: anywhere; }
+.pb-prompt small { display: block; color: #9aa7bc; margin-top: 6px; }
+.pb-form > .girl-button { justify-self: start; }
+.pb-form > .girl-button:disabled { opacity: .45; cursor: not-allowed; }
+.pb-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+.pb-card { display: grid; grid-template-columns: 120px 1fr; gap: 12px; padding: 12px; border: 1px solid #2b3244; border-radius: 14px; background: #111725; }
+.pb-card.passed { border-color: #2f6b55; }
+.pb-card-video video, .pb-card-video .clip-video-start, .pb-card-video .girl-face-empty { width: 100%; aspect-ratio: 9 / 16; border-radius: 10px; }
+.pb-card-body { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.pb-card-body h3 { margin: 0; font-size: 16px; }
+.pb-badge { margin: 0; font-size: 13px; font-weight: 700; }
+.pb-badge.making { color: #cbbfff; } .pb-badge.passed { color: #7ee2a8; } .pb-badge.failed { color: #ff9aa8; }
+.pb-confirm { display: grid; gap: 6px; padding: 10px; border-radius: 10px; background: rgba(47, 107, 85, .14); }
+.pb-confirm-title { font-weight: 700; font-size: 13px; }
+.pb-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.pb-actions .girl-button { min-height: 40px; font-size: 13px; }
+.pb-delete { background: none; border: 0; color: #ff9aa8; cursor: pointer; min-height: 40px; font: inherit; font-size: 13px; }
+@media (max-width: 520px) { .pb-card { grid-template-columns: 1fr; } .pb-card-video { max-width: 220px; } }

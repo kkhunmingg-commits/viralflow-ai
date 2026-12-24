@@ -1,14 +1,15 @@
 "use client";
 import { useState, useTransition } from "react";
 import { PRESENTER_LABELS } from "@/features/product-links/presenters";
+import { customChoice, NO_MADE, presenterValueFor, type MadePresenters } from "@/features/custom-presenters/plan";
 import { savePresenterAction } from "./actions";
 
 /**
  * 20 Dec (Lucky: "เอาแบบเซ็ตแยกตั้งแต่แรก แล้วจำไปทุกครั้งเลย"): each account's presenter, beside it on the auto-post card.
  * Saved the moment it is picked (no clip is made) and used for every later clip of that account.
  */
-export function PresenterPick({ accountId, saved }: { accountId: string; saved: number | null }) {
-  const [value, setValue] = useState(saved === null ? "RANDOM" : String(saved));
+export function PresenterPick({ accountId, saved, made = NO_MADE }: { accountId: string; saved: number | null; made?: MadePresenters }) {
+  const [value, setValue] = useState(presenterValueFor(made, accountId, saved));
   const [note, setNote] = useState<string | null>(null);
   const [busy, start] = useTransition();
   return <span className="aff-presenter-pick">
@@ -18,6 +19,7 @@ export function PresenterPick({ accountId, saved }: { accountId: string; saved: 
       start(async () => { const r = await savePresenterAction(accountId, next); setNote(r.ok ? "✓ จำแล้ว" : "บันทึกไม่สำเร็จ"); });
     }}>
       <option value="RANDOM">สุ่มคนใหม่ทุกสินค้า</option>
+      {made.list.map(p => <option key={p.id} value={customChoice(p.id)}>สร้างเอง: {p.name}</option>)}
       {PRESENTER_LABELS.map((label, i) => <option key={label} value={i}>คนเดิมทุกคลิป: {label}</option>)}
     </select>
     {note && <small className="aff-muted">{note}</small>}

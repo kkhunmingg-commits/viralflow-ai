@@ -12,6 +12,8 @@ import { MAX_PER_RUN, startAffiliateRun } from "@/features/affiliate/auto";
 import { CLOUD_STOP_BYTES, storageUsedBytes } from "@/features/affiliate/library";
 import { CLIP_LENGTHS, lengthsFor, PRESENTERS, SHOT_SECONDS, type ClipLength } from "@/features/product-links/script";
 import { setAccountPresenter } from "@/features/product-links/presenter-choice";
+import { customIdOf } from "@/features/custom-presenters/plan";
+import { pickCustomForAccount } from "@/features/custom-presenters/service";
 import { recastWaitingClips } from "@/features/product-links/service";
 import { pickTikTokProducts, setTikTokLive } from "@/features/tiktok-shop/catalog";
 import { SOCIAL_PLATFORMS } from "@/features/social-publish/config";
@@ -38,11 +40,26 @@ export async function setWorkDeviceAction(formData: FormData) {
   redirect(HOME);
 }
 
+/** "RANDOM", a built-in presenter's number, or "C:<id>" for a presenter the owner made on the AI-girl page (24 Dec). */
+const presenterValue = z.union([z.literal("RANDOM"), z.string().regex(/^C:[0-9a-f-]{36}$/i), z.coerce.number().int().min(0).max(PRESENTERS.length - 1)]);
+/** Saves the account's presenter and switches its untouched queued clips to that person. */
+async function applyPresenter(admin: ReturnType<typeof createAdminClient>, owner: string, accountId: string, value: z.infer<typeof presenterValue>) {
+  const custom = typeof value === "string" ? customIdOf(value) : null;
+  if (custom) {
+    const words = await pickCustomForAccount(admin, owner, accountId, custom);
+    await recastWaitingClips(admin, owner, accountId, null, words).catch(() => 0);
+    return;
+  }
+  const index = value === "RANDOM" || typeof value === "string" ? null : value;
+  await setAccountPresenter(admin, owner, accountId, index);
+  await recastWaitingClips(admin, owner, accountId, index).catch(() => 0);
+}
+
 const schema = z.object({
   tiktokAccountId: z.uuid(),
   count: z.coerce.number().int().min(1).max(MAX_PER_RUN),
   lengthSeconds: z.coerce.number().int(),
-  presenter: z.union([z.literal("RANDOM"), z.coerce.number().int().min(0).max(PRESENTERS.length - 1)]).optional(),
+  presenter: presenterValue.optional(),
 });
 
 /** 9 Dec (Lucky): "เริ่ม" — rank the commission products and queue clips from the best down. */
@@ -58,11 +75,7 @@ export async function startAffiliateAction(formData: FormData) {
   const used = await storageUsedBytes(admin);
   if (used !== null && used > CLOUD_STOP_BYTES) done(`พื้นที่คลาวด์ใช้ไป ${Math.round(used / 1e6)} MB จาก 1,000 MB (ฟรี) ระบบหยุดทำคลิปใหม่ไว้ก่อน เปิดคอมไว้ให้เก็บคลิปลง D: (เกิน 90% ระบบย้ายคลิปไปเก็บในคอมเอง) พื้นที่จะคืนเอง`);
   // 10 Dec (Lucky): the account's own presenter (or random), remembered for every later clip of the account.
-  if (parsed.data.presenter !== undefined) {
-    const index = parsed.data.presenter === "RANDOM" ? null : parsed.data.presenter;
-    await setAccountPresenter(admin, data.user.id, parsed.data.tiktokAccountId, index)
-      .then(() => recastWaitingClips(admin, data.user.id, parsed.data.tiktokAccountId, index)).catch(() => {});
-  }
+  if (parsed.data.presenter !== undefined) await applyPresenter(admin, data.user.id, parsed.data.tiktokAccountId, parsed.data.presenter).catch(() => {});
   const { engine } = await clipEngine(admin, data.user.id).catch(() => ({ engine: DEFAULT_CLIP_ENGINE }));
   const shotSeconds = engine === "META" ? SHOT_SECONDS.META : SHOT_SECONDS.GOOGLE;
   const lengths = lengthsFor(shotSeconds);
@@ -159,7 +172,7 @@ export async function stopRotationAction() {
 
 /** 20 Dec: one account's presenter, saved straight away from the auto-post card (no clip is made). */
 export async function savePresenterAction(accountId: string, value: string): Promise<{ ok: boolean }> {
-  const parsed = z.object({ accountId: z.uuid(), value: z.union([z.literal("RANDOM"), z.coerce.number().int().min(0).max(PRESENTERS.length - 1)]) }).safeParse({ accountId, value });
+  const parsed = z.object({ accountId: z.uuid(), value: presenterValue }).safeParse({ accountId, value });
   if (!parsed.success) return { ok: false };
   const client = await createClient(), { data } = await client.auth.getUser();
   if (!data.user) return { ok: false };
@@ -167,10 +180,8 @@ export async function savePresenterAction(accountId: string, value: string): Pro
   const admin = createAdminClient();
   const mine = (await admin.from("tiktok_accounts").select("id").eq("owner_id", data.user.id).eq("id", parsed.data.accountId).maybeSingle()).data;
   if (!mine) return { ok: false };
-  const index = parsed.data.value === "RANDOM" ? null : parsed.data.value;
-  try { await setAccountPresenter(admin, data.user.id, parsed.data.accountId, index); }
-  catch { return { ok: false }; }
   // 23 Dec (Lucky): clips of this account not started yet switch to the new person too.
-  await recastWaitingClips(admin, data.user.id, parsed.data.accountId, index).catch(() => 0);
+  try { await applyPresenter(admin, data.user.id, parsed.data.accountId, parsed.data.value); }
+  catch { return { ok: false }; }
   return { ok: true };
 }

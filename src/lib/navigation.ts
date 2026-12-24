@@ -9,7 +9,7 @@ export const AFFILIATE_HREF = "/product-clips/affiliate";
 /** 9 Dec (Lucky: merge pages that overlap): the TikTok best-seller tab lives inside Affiliate ออโต้ now. */
 export const clipStudioTabs: ReadonlyArray<NavigationItem & { note: string }> = [
   { href: AFFILIATE_HREF, label: "Affiliate ออโต้", short: "★", note: "คลิปสินค้าทั้งหมด · ปุ่มเดียว" },
-  { href: "/post", label: "คลิปสาว AI", short: "💃", note: "ปั้นช่อง · น้องคนเดิม" },
+  { href: "/post", label: "คลิปสาว AI", short: "💃", note: "สร้างพรีเซนเตอร์ · ปั้นช่อง" },
   { href: "/drama", label: "หนัง/ละครซีรีส์", short: "🎬", note: "ซีรีส์ตอนต่อตอน" },
 ];
 /** 14 Dec (Lucky): Affiliate ออโต้ left the sidebar (it is the first tab of สร้างคลิป) and phone mode is a choice inside

@@ -21,7 +21,9 @@ import { AffiliateClipCard, BatchSchedule, type PhoneTargetOption } from "./clip
 import { deleteProductClipAction } from "../actions";
 import { StartButton } from "./start-button";
 import { AccountPresenterFields } from "./account-presenter";
-import { accountPresenters } from "@/features/product-links/presenter-choice";
+import { accountCustomPresenters, accountPresenters } from "@/features/product-links/presenter-choice";
+import { confirmedPresenters } from "@/features/custom-presenters/service";
+import { NO_MADE, type MadePresenters } from "@/features/custom-presenters/plan";
 import { RefreshButton } from "./refresh-button";
 import { AutoPostSetup, LinkTools } from "./link-tools";
 import { AffStepFlow, type AffStep } from "./step-tabs";
@@ -59,7 +61,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
   const owner = data.user.id, { msg, ...filter } = await searchParams;
   const admin = createAdminClient();
   after(() => tickProductClips(admin, owner).catch(() => {}));
-  const [board, clips, engineState, accountsResult, lastPullResult, storage, presenters, rotation] = await Promise.all([
+  const [board, clips, engineState, accountsResult, lastPullResult, storage, presenters, rotation, made] = await Promise.all([
     affiliateBoard(admin, owner).catch(() => ({ ranking: [] as RankedProduct[], resting: [] as RestingProduct[] })),
     listProductClips(client, owner).catch(() => [] as ProductClipView[]),
     clipEngine(admin, owner).catch(() => ({ engine: DEFAULT_CLIP_ENGINE as ClipEngine, metaLogin: null, device: "PC" as const, phoneLive: false })),
@@ -68,6 +70,10 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
     storageUsedBytes(admin).catch(() => null),
     accountPresenters(admin, owner).catch(() => ({} as Record<string, number | null>)),
     rotationView(admin, owner).catch(() => null),
+    // 24 Dec (Lucky): presenters made and confirmed on the AI-girl page, offered beside the built-in ones.
+    Promise.all([confirmedPresenters(admin, owner), accountCustomPresenters(admin, owner)])
+      .then(([list, saved]): MadePresenters => ({ list: list.map(p => ({ id: p.id, name: p.name })), saved: Object.fromEntries(Object.entries(saved).map(([a, c]) => [a, c.id])) }))
+      .catch(() => NO_MADE),
   ]);
   // 14 Dec (Lucky): the owner works either on the computer or on an Android phone plugged in over USB (picked at the top).
   const viaPhone = engineState.device === "PHONE";
@@ -137,7 +143,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
     <p id="vf-tt-status" className="aff-toast" role="status" hidden />
 
     {/* 21 Dec (Lucky: "จัดหน้านี้ใหม่ให้โพสออโต้เด่นๆ"): the multi-account auto-post is the main thing on the page, first. */}
-    <RotationPanel accounts={accounts.map(a => ({ id: a.id, label: a.username ? `@${a.username}` : a.display_name }))} viaPhone={viaPhone} view={rotation} presenters={presenters}
+    <RotationPanel accounts={accounts.map(a => ({ id: a.id, label: a.username ? `@${a.username}` : a.display_name }))} viaPhone={viaPhone} view={rotation} presenters={presenters} made={made}
       blocker={phoneMissing ? "ยังไม่เห็นมือถือ: เสียบมือถือ USB ก่อน (ดูขั้นที่ 1 ด้านล่าง)" : full ? "พื้นที่คลาวด์ฟรีใกล้เต็ม ยังเริ่มไม่ได้ เปิดคอมไว้ให้ย้ายคลิปลง D: ก่อน" : null}
       lengths={lengths.map(l => ({ value: l, label: `${l} วิ · ${scenesFor(l, shotSeconds)} ซีน` }))}
       phoneTikTok={viaPhone ? phoneTargets(plugged).filter(t => t.platform === "tiktok").map(t => t.account.trim().replace(/^@+/, "").toLowerCase()) : undefined}
@@ -198,7 +204,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
         <section className="aff-start-card" aria-label="ตั้งค่าคลิปและเริ่ม">
           <div className="aff-start-main">
             {accounts.length ? <form id="aff-form" action={startAffiliateAction} className="aff-settings">
-              <AccountPresenterFields accounts={accounts.map(a => ({ id: a.id, label: a.username ? `@${a.username}` : a.display_name }))} saved={presenters} />
+              <AccountPresenterFields accounts={accounts.map(a => ({ id: a.id, label: a.username ? `@${a.username}` : a.display_name }))} saved={presenters} made={made} />
               <label className="aff-select"><span className="aff-label">ความยาวคลิป</span><select name="lengthSeconds" defaultValue={String(lengths[0])}>
                 {lengths.map(l => <option key={l} value={l}>{l} วิ · {scenesFor(l, shotSeconds)} ซีน</option>)}</select></label>
               <label className="aff-select"><span className="aff-label">จำนวนคลิป</span><select name="count" defaultValue="1">

@@ -7,6 +7,7 @@ import { startRotationAction, stopRotationAction } from "./actions";
 import type { PhoneTargetOption } from "./clip-card";
 import { PresenterPick } from "./presenter-pick";
 import { PRESENTER_LABELS, presenterChoiceFor } from "@/features/product-links/presenters";
+import { NO_MADE, type MadePresenters } from "@/features/custom-presenters/plan";
 
 const CAP_PLATFORMS = ["FACEBOOK", "INSTAGRAM", "YOUTUBE", "SHOPEE"] as const;
 const CAP_LABEL: Record<string, string> = { FACEBOOK: "Facebook Reels", INSTAGRAM: "Instagram Reels", YOUTUBE: "YouTube Shorts", SHOPEE: "Shopee Video" };
@@ -17,8 +18,8 @@ const CLIP_STATE: Record<string, string> = { PRODUCING: "กำลังทำ�
  * 20 Dec (Lucky): "โพสต์ออโต้วนหลายบัญชี". Tick the TikTok accounts (they post in this order), how many rounds and how
  * many hours apart. Each round: one clip per account, each of a different product, posted with no review.
  */
-export function RotationPanel({ accounts, lengths, viaPhone, phoneSocials, phoneTikTok, view, presenters, blocker }: {
-  accounts: Array<{ id: string; label: string }>; presenters: Record<string, number | null>; lengths: Array<{ value: number; label: string }>; viaPhone: boolean;
+export function RotationPanel({ accounts, lengths, viaPhone, phoneSocials, phoneTikTok, view, presenters, blocker, made = NO_MADE }: {
+  accounts: Array<{ id: string; label: string }>; presenters: Record<string, number | null>; made?: MadePresenters; lengths: Array<{ value: number; label: string }>; viaPhone: boolean;
   phoneSocials?: PhoneTargetOption[]; phoneTikTok?: string[]; view: { plan: RotationPlan; clips: RotationClip[] } | null; blocker?: string | null;
 }) {
   const running = view && planRunning(view.plan) ? view.plan : null;
@@ -26,7 +27,11 @@ export function RotationPanel({ accounts, lengths, viaPhone, phoneSocials, phone
   // cannot be posted to: say so beside it and leave it unticked.
   const onPhone = (label: string) => !viaPhone || !phoneTikTok || phoneTikTok.includes(handle(label));
   const name = (id: string) => accounts.find(a => a.id === id)?.label ?? "บัญชีที่ถูกซ่อน";
-  const presenterOf = (id: string) => { const i = presenterChoiceFor(presenters, id); return i === null ? "สุ่ม" : PRESENTER_LABELS[i] ?? "สุ่ม"; };
+  const presenterOf = (id: string) => {
+    const own = made.list.find(p => p.id === made.saved[id]);
+    if (own) return `สร้างเอง: ${own.name}`;
+    const i = presenterChoiceFor(presenters, id); return i === null ? "สุ่ม" : PRESENTER_LABELS[i] ?? "สุ่ม";
+  };
   const capField = (p: string) => <label className="aff-auto-cap"><span>ต่อวันไม่เกิน</span>
     <input name={`cap:${p}`} type="number" inputMode="numeric" min={0} max={1000} step={1} defaultValue={10} aria-label={`${CAP_LABEL[p]} ต่อวันไม่เกินกี่คลิป`} /><span>คลิป</span></label>;
   const phoneCaps = CAP_PLATFORMS.filter(p => phoneSocials?.some(t => t.value.split(":")[0].toUpperCase() === p));
@@ -56,7 +61,7 @@ export function RotationPanel({ accounts, lengths, viaPhone, phoneSocials, phone
       <fieldset className="aff-auto-box"><legend><i>1</i> บัญชีและพรีเซนเตอร์</legend>
         <p className="aff-muted">ติ๊กบัญชีที่จะใช้ โพสต์ไล่ตามลำดับนี้ · เลือกพรีเซนเตอร์แล้วจำทันที</p>
         {accounts.map((a, i) => <div key={a.id} className="aff-rot-account"><label className="aff-toggle"><input type="checkbox" name="account" value={a.id} defaultChecked={onPhone(a.label)} /><span>{i + 1}. {a.label}</span></label>
-          <PresenterPick accountId={a.id} saved={presenterChoiceFor(presenters, a.id)} />
+          <PresenterPick accountId={a.id} saved={presenterChoiceFor(presenters, a.id)} made={made} />
           {!onPhone(a.label) && <span className="aff-warn">ยังไม่มีในมือถือ: ล็อกอินบัญชีนี้ในแอป TikTok ของมือถือ แล้วเพิ่มชื่อในช่อง TikTok ที่ <Link href="/phones">หน้ามือถือ</Link> ก่อน</span>}</div>)}</fieldset>
       <fieldset className="aff-auto-box"><legend><i>2</i> จำนวนและเวลา</legend>
         <div className="aff-auto-row">

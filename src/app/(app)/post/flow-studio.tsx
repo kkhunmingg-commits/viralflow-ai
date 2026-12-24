@@ -93,7 +93,7 @@ export async function FlowStudio({ client, owner, account }: { client: SupabaseC
         <p className="manual-muted">ไฟล์นี้ผูกกับบัญชีเว็บที่ล็อกอินอยู่ ให้เพื่อนล็อกอินเว็บด้วยบัญชีของตัวเองแล้วดาวน์โหลดเอง ถอนการติดตั้งได้ที่ Settings &gt; Apps</p>
       </section>}
 
-    <StudioSection id="google" step={1} kicker="ฟรี · ใช้ร่วมกันทุกหน้าและทุกบัญชี TikTok" title={`บัญชี Google Flow (${own.length}/${MAX_SHARED_FLOW_ACCOUNTS})`}>
+    <StudioSection id="google" kicker="ฟรี · ใช้ร่วมกันทุกหน้าและทุกบัญชี TikTok" title={`บัญชี Google Flow (${own.length}/${MAX_SHARED_FLOW_ACCOUNTS})`}>
       <p className="manual-muted">ผูกบัญชี Google ได้สูงสุด {MAX_SHARED_FLOW_ACCOUNTS} บัญชี ทุกบัญชี TikTok ใช้ร่วมกัน หมุนใช้เครดิตฟรีทุกวัน ระบบใช้บัญชีบนสุดจนเครดิตหมดก่อนแล้วค่อยย้ายบัญชีถัดไป
         ถ้ามีบัญชีที่เครดิตเหลือเยอะ ผูกบัญชีเดียวก็พอ ระบบจะใช้บัญชีนั้นไปเรื่อย ๆ จนเครดิตหมด</p>
       {own.length ? <ol className="flow-google-list">{own.map((f, index) => <li key={f.id} className={!f.active || f.loginState !== "READY" ? "wait" : f.exhaustedToday || f.remainingEstimate === 0 ? "empty" : "ok"}>
@@ -117,11 +117,13 @@ export async function FlowStudio({ client, owner, account }: { client: SupabaseC
         หลังจากนั้นการสร้างคลิปทำงานเบื้องหลังทั้งหมด ไม่มีหน้าต่างโผล่ และไม่กดสร้างถ้าคลิปใช้เกิน 10 เครดิต</p>
     </StudioSection>
 
-    <StudioSection id="girl" step={2} kicker="สาว AI ประจำช่อง" title="หน้าน้อง: คนเดิมทุกคลิป">
+    {/* 24 Dec (Lucky): the page is now the presenter builder; the older AI-girl warm-up clips stay here, folded. */}
+    <details className="manual-panel flow-backup" id="girl-clips"><summary>คลิปสาว AI ปั้นช่อง (แบบเดิม)<small>หน้าน้องประจำช่อง สร้างคลิปปั้นช่อง และคลังคลิปรอโพสต์</small></summary>
+    <StudioSection id="girl" kicker="สาว AI ประจำช่อง" title="หน้าน้อง: คนเดิมทุกคลิป">
       <GirlStudio owner={owner} />
     </StudioSection>
 
-    <StudioSection id="make" step={3} kicker={`วันนี้ ${bangkokDate()}`} title="สร้างคลิปสาว AI" note={<span className="manual-private">เครดิตฟรีวันนี้ทำได้อีกประมาณ {capacity} คลิป</span>}>
+    <StudioSection id="make" kicker={`วันนี้ ${bangkokDate()}`} title="สร้างคลิปสาว AI" note={<span className="manual-private">เครดิตฟรีวันนี้ทำได้อีกประมาณ {capacity} คลิป</span>}>
       <form action={startBatchAction} className="library-start">
         <input type="hidden" name="accountId" value={account.id} />{back}
         <label className="manual-filter">จำนวนคลิปที่จะสร้างเพิ่ม<input name="count" type="number" min={1} max={30} defaultValue={1} /></label>
@@ -135,7 +137,8 @@ export async function FlowStudio({ client, owner, account }: { client: SupabaseC
       {live && <LiveClipProgressPanel key={account.id} accountId={account.id} initial={live} />}
     </StudioSection>
 
-    <ClipLibrary library={library} now={now} back={account.id} publishable={publishScope ? [account.id] : []} eyebrow="ขั้นที่ 4 · รอโพสต์" title="คลังคลิปสาว AI"
+    <ClipLibrary library={library} now={now} back={account.id} publishable={publishScope ? [account.id] : []} eyebrow="รอโพสต์" title="คลังคลิปสาว AI"
       empty="คลิปที่สร้างเสร็จและผ่านการตรวจ (MP4 แนวตั้ง 9:16 ไม่ซ้ำ) จะมาอยู่ตรงนี้ ตอนละครอยู่ในแท็บ “ละครซีรีส์”" />
+    </details>
   </>;
 }
