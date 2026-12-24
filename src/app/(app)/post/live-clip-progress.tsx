@@ -35,9 +35,9 @@ export function LiveClipProgressPanel({ accountId, initial }: { accountId: strin
           if (changed.length) router.refresh();
         } catch { if (!cancelled) setStale(true); }
       }
-      if (!cancelled) timer = setTimeout(poll, busy ? 15000 : 60000);
+      if (!cancelled) timer = setTimeout(poll, busy ? 30000 : 60000); // 25 Dec (Vercel free CPU): 30 s while making (was 15)
     }
-    timer = setTimeout(poll, busy ? 15000 : 60000);
+    timer = setTimeout(poll, busy ? 30000 : 60000); // 25 Dec (Vercel free CPU): 30 s while making (was 15)
     const onVisible = () => { if (document.visibilityState === "visible") { clearTimeout(timer); void poll(); } };
     document.addEventListener("visibilitychange", onVisible);
     return () => { cancelled = true; clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); };

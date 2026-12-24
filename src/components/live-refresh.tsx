@@ -16,7 +16,7 @@ export function LiveRefresh() {
   const version = useRef<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false, timer: ReturnType<typeof setTimeout> | undefined, failures = 0, inFlight = false;
+    let cancelled = false, timer: ReturnType<typeof setTimeout> | undefined, failures = 0, inFlight = false, checkedAt = 0;
     const schedule = (ms: number) => { clearTimeout(timer); if (!cancelled) timer = setTimeout(check, ms); };
     async function check() {
       if (cancelled) return;
@@ -25,12 +25,15 @@ export function LiveRefresh() {
       // 20 Dec, later (Lucky: no self-updating pages until the PC programs stop going through Vercel): no timer at all.
       // A page checks once when it opens and again whenever its tab or window comes back to the front.
       if (document.visibilityState !== "visible" || !document.hasFocus() || inFlight) return;
+      // 25 Dec (Vercel Hobby free CPU): windows switching back and forth (tabs the extension opens) checked every few
+      // seconds; a check within a minute of the last good one is skipped.
+      if (!failures && Date.now() - checkedAt < 60_000) return;
       inFlight = true;
       try {
         const response = await fetch("/api/live/version", { cache: "no-store" });
         if (!response.ok) throw new Error(String(response.status));
         const { version: next } = await response.json() as { version?: string };
-        failures = 0;
+        failures = 0; checkedAt = Date.now();
         if (next && version.current !== null && next !== version.current) router.refresh();
         if (next) version.current = next;
       } catch { failures++; }
