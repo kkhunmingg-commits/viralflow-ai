@@ -706,7 +706,7 @@ async function main() {
         checkedAt = Date.now();
         // 22 Dec (Lucky: posts stuck "running"): a restart in the middle of a phone post killed it half way (left as
         // RUNNING, and a "continue editing?" question on the phone). Update only while no phone post is running.
-        if (phoneChild && phoneChildCmd === "web-run") { checkedAt = Date.now() - 9 * 60_000; updateWaiting = true; }
+        if (phoneChild && phoneChildCmd === "web-run") { checkedAt = Date.now() - 19 * 60_000; updateWaiting = true; }
         else try { updateWaiting = false; if (await selfUpdate(settings, version)) return; } catch (error) { stamp(`อัปเดตตัวเองไม่สำเร็จ: ${message(error)}`); }
         try { await libraryPass(settings); } catch (error) { stamp(`คลังคลิปในคอม: ${message(error)}`); }
         await cleanShotCache();
