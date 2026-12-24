@@ -6,7 +6,7 @@ import Link from "next/link";
 import { StudioHeader, StudioMessage, StudioPage, StudioSteps, StudioBar } from "@/components/studio";
 import { PresenterBuilder } from "../girl/presenter-builder";
 import "./post.css";
-export const metadata = { title: "สร้างพรีเซนเตอร์ · คลิปสาว AI · Viral Flow AI" };
+export const metadata = { title: "สร้างพรีเซนเตอร์ · Viral Flow AI" };
 export const dynamic = "force-dynamic";
 
 /** Free Google Flow clips of the channel's AI girl. 9 Dec (Lucky: remove what is not used): the paid backup path is gone. */
@@ -25,7 +25,7 @@ export default async function ManualPostPage({ searchParams }: { searchParams: P
   const accountId = z.uuid().safeParse(account).success && accounts.some(a => a.id === account) ? account : accounts[0]?.id;
   const selected = accounts.find(a => a.id === accountId);
   return <StudioPage>
-    <StudioHeader kicker="Viral Flow AI · Meta AI / Google Flow · ฟรี ไม่เสียเงินต่อคลิป" title="สร้างพรีเซนเตอร์ AI">
+    <StudioHeader kicker="Viral Flow AI · Meta AI / Google Flow · ฟรี ไม่เสียเงินต่อคลิป" title="สร้างพรีเซนเตอร์">
       เลือกประเภท สีผม สีผิว อายุ แล้วกดสร้าง ระบบเจน prompt ส่งไปทำคลิปตัวอย่างด้วยตัวสร้างคลิปที่เลือกไว้ ตรวจว่าผ่านไหม ผ่านแล้วเลือกบัญชีที่จะใช้ คลิปสินค้าของบัญชีนั้นจะเป็นคนนี้อัตโนมัติ</StudioHeader>
     <StudioBar owner={data.user.id} back="/post" />
     <StudioSteps steps={[
