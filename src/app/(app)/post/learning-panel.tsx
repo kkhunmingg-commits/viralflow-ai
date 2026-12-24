@@ -1,5 +1,6 @@
 import { CTA_VARIANTS, type GroupResult } from "@/features/flow-farm/learning";
 import { after } from "next/server";
+import { secondaryPaused } from "@/lib/tick-throttle";
 import { loadLearning, statsScopeGranted, syncStaleAccounts, type LearningView } from "@/features/flow-farm/learning-store";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { saveClipStatsAction, syncClipStatsAction } from "./flow-actions";
@@ -21,7 +22,7 @@ export async function LearningPanel({ owner, accountId, scopes }: { owner: strin
   const admin = createAdminClient();
   try { view = await loadLearning(admin, owner, accountId); } catch { view = null; }
   // Fresh numbers for the next visit, without making this one wait.
-  after(() => syncStaleAccounts(admin, owner).catch(() => {}));
+  if (!secondaryPaused()) after(() => syncStaleAccounts(admin, owner).catch(() => {})); // 25 Dec: stats paused until 9 Jan
   const back = <input type="hidden" name="back" value={accountId} />;
   const canSync = statsScopeGranted(scopes);
   const posted = (view?.clips ?? []).filter(c => c.status === "POSTED" && c.kind === "GROWTH")

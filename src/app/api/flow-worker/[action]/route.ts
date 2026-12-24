@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { after } from "next/server";
-import { tickDue, TICK_MS } from "@/lib/tick-throttle";
+import { secondaryPaused, tickDue, TICK_MS } from "@/lib/tick-throttle";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { authorizeFlowWorker } from "@/features/flow-farm/worker-auth";
 import { claimSchema, clipRefSchema, completeSchema, exhaustedSchema, failSchema, loginStateSchema, progressSchema } from "@/features/flow-farm/contracts";
@@ -64,9 +64,9 @@ export async function GET(request: Request, context: { params: Promise<{ action:
   const admin = createAdminClient();
   // The worker polls every minute, which makes it a free clock for pulling clip stats from TikTok (hourly per account).
   // 20 Dec (Vercel Hobby free CPU): at most every 10 min per owner (it ran on every check; each account syncs hourly anyway).
-  if (tickDue("tiktokStats", auth.owner, 10 * 60_000)) after(() => import("@/features/flow-farm/learning-store").then(m => m.syncStaleAccounts(admin, auth.owner)).catch(() => {}));
+  if (!secondaryPaused() && tickDue("tiktokStats", auth.owner, 10 * 60_000)) after(() => import("@/features/flow-farm/learning-store").then(m => m.syncStaleAccounts(admin, auth.owner)).catch(() => {}));
   // The same poll drives Drama Studio: queue each series' next shot, take finished shots' last frames, cut episodes.
-  if (tickDue("drama", auth.owner, TICK_MS.drama)) after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, auth.owner)).catch(() => {}));
+  if (!secondaryPaused() && tickDue("drama", auth.owner, TICK_MS.drama)) after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, auth.owner)).catch(() => {}));
   // And product clips from pasted Shopee/Lazada links: requeue failed takes, cut finished ones, advance posting.
   if (tickDue("productClips", auth.owner, TICK_MS.productClips)) after(() => import("@/features/product-links/service").then(m => m.tickProductClips(admin, auth.owner)).catch(() => {}));
   // And AI LIVE presenters: face take, then the talking and idle takes that start from it.
@@ -92,7 +92,10 @@ export async function GET(request: Request, context: { params: Promise<{ action:
   // instead of asking product-lookups every 2 minutes (that was half of all its calls).
   const lookups = request.headers.get("x-flow-lookups") === "1"
     && await import("@/features/product-links/service").then(m => m.productLookupWaiting(admin, auth.owner)).catch(() => true);
-  const body = { accounts: flow, ...(phone ? { phone } : {}), ...(cut ? { cut: true } : {}), ...(lookups ? { lookups: true } : {}) };
+  // 25 Dec (Lucky: posting earns the money): an auto-post run, a scheduled post or phone posts keep the worker's fast pace.
+  const posting = request.headers.get("x-flow-lookups") === "1"
+    && await import("@/features/affiliate/posting-active").then(m => m.postingActive(admin, auth.owner)).catch(() => true);
+  const body = { accounts: flow, ...(phone ? { phone } : {}), ...(cut ? { cut: true } : {}), ...(lookups ? { lookups: true } : {}), ...(posting ? { posting: true } : {}) };
   // Queued phone posts are never served from the copy.
   if (accountsCache.size > 1000) accountsCache.clear();
   if (!phone?.jobs?.length) accountsCache.set(cacheKey, { body, until: Date.now() + 60_000 });
@@ -129,7 +132,7 @@ export async function POST(request: Request, context: { params: Promise<{ action
       case "complete": {
         const done = await completeClip(admin, owner, completeSchema.parse(body));
         // A finished drama shot lets the series queue its next shot straight away.
-        after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, owner)).catch(() => {}));
+        if (!secondaryPaused()) after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, owner)).catch(() => {}));
         after(() => import("@/features/product-links/service").then(m => m.tickProductClips(admin, owner)).catch(() => {}));
         after(() => import("@/features/ai-live/presenter-service").then(m => m.tickPresenters(admin, owner)).catch(() => {}));
         after(() => import("@/features/channel-girl/service").then(m => m.tickGirl(admin, owner)).catch(() => {}));

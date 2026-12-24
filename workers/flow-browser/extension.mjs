@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.40";
+export const EXTENSION_VERSION = "1.11.41";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -303,6 +303,8 @@ function background({ portal, sites = [portal], start }) {
       const response = await fetch(api + (query ? "?" + query : ""), { credentials: "include", headers: { "x-viralflow-extension": "1" }, cache: "no-store" });
       body = await response.json();
     } catch { return; }
+    // 25 Dec (Lucky: posting earns the money): while posting is going on, look again in 5 min instead of 20.
+    if (body && body.posting) chrome.alarms.create("vf-post-soon", { delayInMinutes: 5 });
     if (metaIdle && body && body.meta && body.meta.id) await metaStart(body.meta);
     if (body && body.shopee && body.shopee.job && !(await get("saff"))) {
       const ask = body.shopee;
@@ -341,7 +343,7 @@ function background({ portal, sites = [portal], start }) {
   // again 6-8 s later, and each ViralFlow page that opens (approve, order, paste a link) starts a check at once (vf-kick).
   // 25 Dec (Lucky: Vercel must not fill before 8 Jan): every 20 min.
   ensureAlarm("vf-post", 20);
-  chrome.alarms.onAlarm.addListener(async alarm => { if (alarm.name === "vf-post" && !(await reloadIfUpdated())) poll(); });
+  chrome.alarms.onAlarm.addListener(async alarm => { if ((alarm.name === "vf-post" || alarm.name === "vf-post-soon") && !(await reloadIfUpdated())) poll(); });
   // 1 Dec: Chrome slows timers in a hidden or minimized tab; during a live LIVE Manager is often behind other windows. An alarm
   // here (service worker, not throttled like a page) nudges the LIVE Manager tab every 30 s to run its basket/pin/chat step.
   ensureAlarm("vf-live-tick", 1);

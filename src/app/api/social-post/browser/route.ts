@@ -1,5 +1,5 @@
 import { after, NextResponse, type NextRequest } from "next/server";
-import { tickDue, TICK_MS } from "@/lib/tick-throttle";
+import { secondaryPaused, tickDue, TICK_MS } from "@/lib/tick-throttle";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -40,7 +40,7 @@ export async function GET(request: NextRequest) {
       meta = await claimMetaClip(admin, owner).catch(error => { console.error("[social-post/browser] meta claim failed", error); return null; });
       // 11 Dec: with Meta AI as the main maker the PC worker may be off, so an idle extension's regular check also moves
       // drama series on (queues their next shot). Same request, no extra calls.
-      if (!meta && tickDue("drama", owner, TICK_MS.drama)) after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, owner)).catch(() => {}));
+      if (!meta && !secondaryPaused() && tickDue("drama", owner, TICK_MS.drama)) after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, owner)).catch(() => {}));
       // 13 Dec (Lucky: had to refresh the page): a product clip whose take failed is queued again only by a tick; with the
       // product-clips page closed nothing ticked it. The idle extension's regular check ticks it too (same request).
       if (!meta && tickDue("productClips", owner, TICK_MS.productClips)) after(() => import("@/features/product-links/service").then(m => m.tickProductClips(admin, owner)).catch(() => {}));
@@ -51,7 +51,9 @@ export async function GET(request: NextRequest) {
       shopee = await import("@/features/product-links/service").then(m => m.claimShopeeLookup(admin, owner)).catch(error => { console.error("[social-post/browser] shopee claim failed", error); return null; });
     // 20 Dec 20:48 (Lucky): before each round of the multi-account auto-post, this Chrome reads the TikTok showcase again.
     const showcase = await import("@/features/affiliate/rotation").then(m => m.rotationWantsShowcase(admin, owner)).catch(() => false);
-    return NextResponse.json({ ok: true, signedIn: true, task, meta, shopee, ...(showcase ? { showcase: true } : {}) }, { headers: noStore });
+    // 25 Dec (Lucky: posting earns the money): while posting is going on, the extension looks again in 5 min (idle: 20 min).
+    const posting = await import("@/features/affiliate/posting-active").then(m => m.postingActive(admin, owner)).catch(() => true);
+    return NextResponse.json({ ok: true, signedIn: true, task, meta, shopee, ...(showcase ? { showcase: true } : {}), ...(posting ? { posting: true } : {}) }, { headers: noStore });
   } catch (error) {
     console.error("[social-post/browser] next failed", error);
     return NextResponse.json({ ok: false, signedIn: true, task: null }, { status: 500, headers: noStore });
@@ -103,13 +105,13 @@ async function metaReport(owner: string, input: unknown) {
       const done = await farm.completeClip(admin, owner, report);
       after(() => meta.clearMetaPause(admin, owner).catch(() => {}));
       // A finished drama shot, product take or presenter take moves its series/clip/presenter on, as after Flow.
-      after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, owner)).catch(() => {}));
+      if (!secondaryPaused()) after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, owner)).catch(() => {}));
       after(() => import("@/features/product-links/service").then(m => m.tickProductClips(admin, owner)).catch(() => {}));
       after(() => import("@/features/ai-live/presenter-service").then(m => m.tickPresenters(admin, owner)).catch(() => {}));
       return NextResponse.json({ ok: true, ...done }, { headers: noStore });
     }
     await farm.failClip(admin, owner, { clipId: report.clipId, reason: report.reason, notStarted: report.notStarted });
-    after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, owner)).catch(() => {}));
+    if (!secondaryPaused()) after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, owner)).catch(() => {}));
     after(() => import("@/features/product-links/service").then(m => m.tickProductClips(admin, owner)).catch(() => {}));
     // Signed out of Meta AI, or the account cannot make videos yet: stop claiming until the owner presses "ลองใหม่".
     if (/^META_(LOGIN|NO_VIDEO)/.test(report.reason)) await meta.setMetaLogin(admin, owner, { state: "FAILED", note: report.reason });

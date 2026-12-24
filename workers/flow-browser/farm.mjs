@@ -80,6 +80,8 @@ export function portalApi({ portal, token }, fetchImpl = fetch) {
       cutWaiting = data.cut === true;
       // 24 Dec (Vercel Hobby free CPU): and whether a pasted link waits for its product page to be read.
       lookupWaiting = data.lookups === true;
+      // 25 Dec (Lucky: posting earns the money): an auto-post run, a scheduled post or phone posts keep the 5-min pace.
+      postingBusy = data.posting === true;
       return data.accounts;
     },
     claim: async accountId => (await call("claim", { flowAccountId: accountId })).clip,
@@ -158,7 +160,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
 export const PHONE_AGENT_REV = 100; // 21 Dec: phone_agent.py changes reach PCs only with a farm.mjs change: bump this on every phone_agent.py edit
-export const EXTENSION_REV = 40; // 25 Dec: extension 1.11.40 (Vercel free CPU: the idle check every 20 min)
+export const EXTENSION_REV = 41; // 25 Dec: extension 1.11.41 (posting going on: look again in 5 min)
 export function workerVersion(files) {
   const hash = createHash("sha256");
   for (const name of VERSION_FILES) hash.update(name).update("\0").update(files[name] ?? "").update("\0");
@@ -355,7 +357,7 @@ async function startLocalClipServer() {
  * joins them like the site did, the cut goes straight into the clip library on D: and to the cloud (upload is free), and
  * the site only records it. If anything fails the site is told and cuts the clip itself, so no clip is ever stuck.
  */
-let cutWaiting = false, lookupWaiting = false;
+let cutWaiting = false, lookupWaiting = false, postingBusy = false;
 let cutBrokenUntil = 0;
 async function cutPass(settings) {
   if (!cutWaiting) return 0;
@@ -722,7 +724,7 @@ async function main() {
       // newly ordered clip still starts within 5 min. Work in hand, or a cut waiting, keeps the 3-minute pace.
       // 25 Dec (Lucky: Vercel must not fill before 8 Jan): idle → 20 min (was 5). Work in hand keeps the 3-minute pace.
       const idle = summary && (summary.queueEmpty || summary.stoppedBy === "NO_FLOW_ACCOUNTS") && !summary.made && !summary.failed && !cutWaiting;
-      await new Promise(done => setTimeout(done, (idle ? Math.max(1200, settings.watchSeconds) : settings.watchSeconds) * 1000));
+      await new Promise(done => setTimeout(done, (idle ? Math.max(postingBusy ? 300 : 1200, settings.watchSeconds) : settings.watchSeconds) * 1000));
     }
   } finally { lookupsRunning = false; await release(); }
 }

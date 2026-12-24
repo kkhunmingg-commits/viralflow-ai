@@ -15,3 +15,10 @@ export function tickDue(name: string, owner: string, ms: number, now = Date.now(
 
 // 20 Dec (Vercel Hobby free CPU): drama 5 min (was 2); product clips stay at 2 min (customers wait on them).
 export const TICK_MS = { drama: 5 * 60_000, productClips: 2 * 60_000, presenters: 5 * 60_000, girl: 5 * 60_000 } as const;
+
+/**
+ * 25 Dec (Lucky: "งานอื่นพักได้พวกซีรีย์ ไลฟ์"; Vercel Hobby free CPU until the heavy days of 9-14 Dec leave the 30-day
+ * window): drama series and the TikTok stats sync are paused until 9 Jan (Bangkok); posting is untouched.
+ */
+export const SECONDARY_PAUSED_UNTIL = Date.parse("2027-01-09T00:00:00+07:00");
+export const secondaryPaused = (now = Date.now()) => now < SECONDARY_PAUSED_UNTIL;
