@@ -713,7 +713,9 @@ def search_and_pick(d, query: str, add_words: list[str], tag: str, fail, scopes:
                     sel[0].click(); log(f"closed tips '{t}'"); time.sleep(1.5); return
     got_it()
     words = query.split()
-    tries = [query[:40]] + [" ".join(words[:n]) for n in (3, 2) if len(words) > n]
+    # 25 Dec: a cut at 40 letters broke the brand in two ("Arboleaf" -> "Arbol"); cut between words only.
+    head = query if len(query) <= 60 else (query[:60].rsplit(" ", 1)[0] or query[:60])
+    tries = [head] + [" ".join(words[:n]) for n in (3, 2) if len(words) > n]
     # 17 Dec (seen live: "Thames โซฟาเบด" finds nothing, "Thames BEDDY" does): brand + model words, then the model alone.
     model = [w for w in words[1:] if (any(c.isdigit() for c in w) and any(c.isalpha() for c in w)) or (len(w) >= 3 and w.isascii() and w.isupper())]
     if words and model:
