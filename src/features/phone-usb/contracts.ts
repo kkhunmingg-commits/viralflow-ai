@@ -22,7 +22,7 @@ export type PhoneAccounts = z.infer<typeof phoneAccountsSchema>;
 /** 15 Dec: what the computer's phone mode is doing (sent by the worker only when it changes). */
 /** 26 Dec (Lucky): every Shopee post carries the AI label. A computer whose phone program cannot turn it on yet (before
  * rev 109, and the strict product check of rev 112) is not given Shopee posts; they wait in the queue until it has updated itself. */
-export const SHOPEE_AI_LABEL_REV = 116;
+export const SHOPEE_AI_LABEL_REV = 117;
 export const phoneAgentCan = (platform: string, agentRev: number) => platform !== "shopee" || agentRev >= SHOPEE_AI_LABEL_REV;
 
 export const phoneStatusSchema = z.object({

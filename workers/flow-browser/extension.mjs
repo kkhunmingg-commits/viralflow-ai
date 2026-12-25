@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.43";
+export const EXTENSION_VERSION = "1.11.44";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -2365,6 +2365,8 @@ function shopeeAffiliatePage() {
   /** Spec-like words ("65w", "20000mah", "a15"): a different number here is a different product. */
   const specs = value => new Set(tokens(value).filter(t => /\d/.test(t) && /[a-z]/.test(t) && t.length >= 2 && t.length <= 12));
   const COMMON = new Set("sofa bed with for the and pro max mini plus new set auto smart machine coffee portable wireless bluetooth original official store shop free gift size color black white pink blue green premium style home edition series model version".split(" "));
+  /** "เครื่องสั่น", "เครื่องชั่ง": the first machine a name speaks of, never the general "exercise machine". */
+  const machineOf = value => { const m = /เครื่อง(?!ออกก|ใช้|มือ|สำอาง)([\u0E00-\u0E7F]{3,4})/.exec(String(value || "").normalize("NFKC")); return m ? "เครื่อง" + m[1] : ""; };
   function score(title, price, item) {
     const a = grams(title), b = grams(item.title);
     let shared = 0; a.forEach(g => { if (b.has(g)) shared++; });
@@ -2379,12 +2381,16 @@ function shopeeAffiliatePage() {
     const latin = v => tokens(v).filter(t => /^[a-z][a-z0-9-]{3,}$/.test(t) && !COMMON.has(t));
     const mine = latin(title), theirs = new Set(latin(item.title));
     const brand = mine.length > 0 && theirs.has(mine[0]) && mine.slice(1).some(t => theirs.has(t));
-    return { name, spec, ratio, brand, hasSpec: wanted.size > 0 && have.size > 0, total: name * 0.6 + spec * 0.1 + (ratio === null ? 0.15 : ratio * 0.3) };
+    // 26 Dec (seen: TikTok "RIFOAM เครื่องสั่นสลายไขมัน", Shopee "RIFOAM เครื่องสั่นออกกำลังกายทั้งตัว"): the same brand and the same machine.
+    const machine = machineOf(title), kind = mine.length > 0 && theirs.has(mine[0]) && !!machine && String(item.title).normalize("NFKC").replace(/\s+/g, "").includes(machine.normalize("NFKC"));
+    const gen = v => (/(?:รุ่นที่|\bgen(?:eration)?\.?)\s*(\d+)/i.exec(String(v || "")) || [])[1];
+    const other = (!!gen(title) && !!gen(item.title) && gen(title) !== gen(item.title)) || !!machine && !kind && !!machineOf(item.title) && !String(item.title).normalize("NFKC").includes(machine) && !brand && !(wanted.size && have.size && spec === 1); // another machine or generation
+    return { name, spec, ratio, brand, kind, other, hasSpec: wanted.size > 0 && have.size > 0, total: name * 0.6 + spec * 0.1 + (ratio === null ? 0.15 : ratio * 0.3) };
   }
   /** Strict on purpose (Lucky: "check as well as possible"): same name, same specs, a price in the same range, and a commission. */
   // 17 Dec: a shared model code with a close price is the same product even when the shop words the name differently.
-  const passes = (s, item) => item.rate > 0 && s.spec >= 0.5 && (s.ratio === null || s.ratio >= 0.6)
-    && (s.name >= 0.45 || (s.name >= 0.3 && s.spec === 1 && s.hasSpec && s.ratio !== null && s.ratio >= 0.8) || (s.name >= 0.3 && s.brand && s.ratio !== null && s.ratio >= 0.6));
+  const passes = (s, item) => item.rate > 0 && !s.other && s.spec >= 0.5 && (s.ratio === null || s.ratio >= 0.6)
+    && (s.name >= 0.45 || (s.name >= 0.3 && s.spec === 1 && s.hasSpec && s.ratio !== null && s.ratio >= 0.8) || (s.name >= 0.3 && s.brand && s.ratio !== null && s.ratio >= 0.6) || (s.name >= 0.3 && s.kind && s.spec === 1 && s.ratio !== null && s.ratio >= 0.6));
   function cards() {
     return all(".AffiliateItemCard").map(card => {
       const href = (card.querySelector("a") || {}).getAttribute ? card.querySelector("a").getAttribute("href") || "" : "";
@@ -2437,7 +2443,7 @@ function shopeeAffiliatePage() {
       const latin = (wantedTitle.match(/[A-Za-z0-9][A-Za-z0-9.+-]{2,}/g) || []);
       const brandWord = latin.find(w => !/\d/.test(w) && !COMMON.has(w.toLowerCase())) || "";
       const codes = latin.filter(w => w.length >= 4 && /[A-Za-z]/.test(w) && /\d/.test(w) && !/^[\d.]+[A-Za-z]{1,4}$/.test(w));
-      const queries = [task.query, brandWord && codes[0] ? brandWord + " " + codes[0] : "", brandWord, words.slice(0, 3).join(" ").slice(0, 28).trim(), [words[0], ...model].filter((w, i, a) => w && a.indexOf(w) === i).join(" "), words.slice(0, 2).join(" ")]
+      const queries = [task.query, brandWord && codes[0] ? brandWord + " " + codes[0] : "", brandWord && machineOf(wantedTitle) ? brandWord + " " + machineOf(wantedTitle) : "", brandWord, words.slice(0, 3).join(" ").slice(0, 28).trim(), [words[0], ...model].filter((w, i, a) => w && a.indexOf(w) === i).join(" "), words.slice(0, 2).join(" ")]
         .filter((q, i, a) => q && q.length >= 4 && a.indexOf(q) === i);
       const seen = new Map();
       let ranked = [];

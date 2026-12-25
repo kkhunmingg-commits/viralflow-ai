@@ -1107,7 +1107,7 @@ def _brand_of(title: str) -> str:
 def _models_of(title: str) -> list[str]:
     """Model codes: letters and digits together with at least 4 signs ("CS10P", "CP2200"), not sizes or watts ("120W")."""
     return [w for w in _latin_words(title) if len(w) >= 4 and re.search(r"[A-Za-z]", w) and re.search(r"\d", w)
-            and not re.fullmatch(r"[\d.]+[A-Za-z]{1,4}(/[A-Za-z])?", w)]
+            and not re.fullmatch(r"[\d.]+[A-Za-z]{1,4}(/[A-Za-z])?|[\d.]+-(inch|in|point|way|pack|piece|pcs|step|speed)(-\d+)?|\d+x\d+[a-z]*|\d+-in-\d+", w, re.I)]
 
 
 def shopee_searches(product: dict) -> list[str]:
@@ -1176,6 +1176,19 @@ def same_kind(title: str, shown: str) -> bool:
     return bool(pieces) and sum(x in there for x in pieces) / len(pieces) >= 0.6
 
 
+def _specs(t: str) -> dict:
+    """Numbers that tell two versions of a product apart, when a name says them: camera pixels, screen inches, generation."""
+    raw, t, out = (t or "").lower(), _thai(t), {}
+    for unit, words in (("mp", r"mp\b|ล้านพิกเซล"), ("inch", r"-?\s*(?:นิ้ว|inch)")):
+        m = re.search(rf"(\d+(?:\.\d+)?)\s*(?:{words})", t)
+        if m:
+            out[unit] = float(m.group(1))
+    m = re.search(r"(?:รุ่นที่|\bgen(?:eration)?\.?)\s*(\d+)", raw)
+    if m:
+        out["gen"] = float(m.group(1))
+    return out
+
+
 def price_ratio(want, low, high=None):
     """How close the clip's price is to a Shopee price or price range (1 = inside it)."""
     if not want or not low:
@@ -1203,6 +1216,8 @@ def shopee_same_product(product: dict, shown: str, price: float | None, high: fl
     brand = _brand_of(title).lower()
     if brand and brand not in shown.lower():
         return 0.0
+    if not same_model and _specs(title) and _specs(shown) and any(_specs(shown).get(u, v) != v for u, v in _specs(title).items()):
+        return 0.0  # an 8MP camera is not the shop's 5MP one
     kind = same_kind(title, shown)
     whole, there = _grams(title), _grams(shown)
     name = len(whole & there) / max(1, min(len(whole), len(there)))
