@@ -20,14 +20,21 @@ const allowedOrigin = (request: NextRequest) => {
   const origin = request.headers.get("origin");
   return !origin || origin === new URL(request.url).origin || /^chrome-extension:\/\/[a-p]{32}$/.test(origin);
 };
-async function signedIn() {
+async function signedIn(request: NextRequest) {
+  // 25 Dec (Vercel Hobby free CPU): on the second, free posting host the extension has no sign-in cookie; it sends the
+  // worker token of the clip maker on the same computer instead (the same owner, see farm.mjs /post-host).
+  if ((request.headers.get("authorization") ?? "").startsWith("Bearer ")) {
+    const { authorizeFlowWorker } = await import("@/features/flow-farm/worker-auth");
+    const auth = await authorizeFlowWorker(request);
+    return auth.ok ? auth.owner : null;
+  }
   const { data, error } = await (await createClient()).auth.getUser();
   return error || !data.user ? null : data.user.id;
 }
 
 export async function GET(request: NextRequest) {
   if (!allowedOrigin(request)) return NextResponse.json({ ok: false }, { status: 403, headers: noStore });
-  const owner = await signedIn();
+  const owner = await signedIn(request);
   if (!owner) return NextResponse.json({ ok: false, signedIn: false }, { status: 401, headers: noStore });
   try {
     const admin = createAdminClient();
@@ -69,7 +76,7 @@ const reportSchema = z.object({
 });
 export async function POST(request: NextRequest) {
   if (!allowedOrigin(request)) return NextResponse.json({ ok: false }, { status: 403, headers: noStore });
-  const owner = await signedIn();
+  const owner = await signedIn(request);
   if (!owner) return NextResponse.json({ ok: false }, { status: 401, headers: noStore });
   const body = await request.json().catch(() => null) as { meta?: unknown } | null;
   if (body && typeof body === "object" && "meta" in body) return metaReport(owner, body.meta);

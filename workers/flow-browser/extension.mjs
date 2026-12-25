@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.41";
+export const EXTENSION_VERSION = "1.11.42";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -42,6 +42,8 @@ const META_AI = ["https://www.meta.ai/*"];
 const META_CDN = ["https://*.fbcdn.net/*"];
 /** 14 Dec (Lucky): clips stay on the computer; the PC worker serves them here (see farm.mjs startLocalClipServer). */
 const LOCAL_CLIPS = ["http://127.0.0.1:47391/*"];
+/** 25 Dec (Vercel Hobby free CPU): the second, free host that can take the posting checks (see farm.mjs setPostHost). */
+const POST_HOSTS = ["https://*.onrender.com/*"];
 
 /* global chrome */
 /**
@@ -55,10 +57,37 @@ function background({ portal, sites = [portal], start }) {
   const store = chrome.storage.local;
   const get = async key => (await store.get(key))[key];
   const api = portal + "/api/social-post/browser";
+  // 25 Dec (Vercel Hobby free CPU): when the clip maker on this computer sends its posting calls to a second, free host,
+  // this extension's posting checks go there too, with that computer's worker token (no sign-in cookie on that host).
+  // A host that does not answer, or no clip maker here: the site itself with the owner's sign-in, as before.
+  async function postHost() {
+    const known = await get("postHost");
+    if (known && Date.now() - known.at < 10 * 60_000) return known.api ? known : null;
+    let next = { at: Date.now(), api: "", token: "" };
+    try {
+      const response = await fetch("http://127.0.0.1:47391/post-host", { headers: { "x-vf-extension": "1" }, cache: "no-store", signal: AbortSignal.timeout(3000) });
+      const body = response.ok ? await response.json() : null;
+      if (body && /^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(String(body.api || "")) && String(body.token || "").length >= 32) next = { at: Date.now(), api: body.api, token: body.token };
+    } catch { /* no clip maker running here */ }
+    await store.set({ postHost: next });
+    return next.api ? next : null;
+  }
+  async function postFetch(query, init = {}) {
+    const host = await postHost();
+    if (host) {
+      try {
+        const response = await fetch(host.api + "/api/social-post/browser" + query, { ...init, cache: "no-store", signal: AbortSignal.timeout(90_000),
+          headers: { ...(init.headers || {}), "x-viralflow-extension": "1", authorization: `Bearer ${host.token}` } });
+        if (response.status < 500 && response.status !== 401) return response;
+      } catch { /* asleep too long or down */ }
+      await store.set({ postHost: { at: Date.now(), api: "", token: "" } });
+    }
+    return fetch(api + query, { ...init, credentials: "include", cache: "no-store", headers: { ...(init.headers || {}), "x-viralflow-extension": "1" } });
+  }
   const POST_LIMIT_MS = 25 * 60_000;
   async function report(task, result) {
     try {
-      await fetch(api, { method: "POST", credentials: "include", headers: { "content-type": "application/json", "x-viralflow-extension": "1" },
+      await postFetch("", { method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ jobId: task.jobId, platform: task.platform, ok: !!result.ok, url: result.url || null,
           // 13 Dec: a post that went up can carry a warning (WARN_…), e.g. TikTok's AI label was not found.
           error: result.ok ? (/^WARN_/.test(String(result.warning || "")) ? String(result.warning).slice(0, 280) : null) : String(result.error || "UI").slice(0, 280) }) });
@@ -76,8 +105,7 @@ function background({ portal, sites = [portal], start }) {
   // 24 Dec: a new chat first shows Meta the presenter (up to ~3 min), so a take may run a little longer.
   const META_LIMIT_MS = 18 * 60_000;
   async function metaCall(body) {
-    const response = await fetch(api, { method: "POST", credentials: "include", headers: { "content-type": "application/json", "x-viralflow-extension": "1" },
-      body: JSON.stringify({ meta: body }) });
+    const response = await postFetch("", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ meta: body }) });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(String(data.error || "HTTP_" + response.status));
     return data;
@@ -300,7 +328,7 @@ function background({ portal, sites = [portal], start }) {
       // made clip that still has no Shopee commission link, when no Shopee Affiliate lookup is running.
       const saffIdle = !(await get("saff"));
       const query = [metaIdle ? "meta=1" : "", saffIdle ? "shopee=1" : ""].filter(Boolean).join("&");
-      const response = await fetch(api + (query ? "?" + query : ""), { credentials: "include", headers: { "x-viralflow-extension": "1" }, cache: "no-store" });
+      const response = await postFetch(query ? "?" + query : "");
       body = await response.json();
     } catch { return; }
     // 25 Dec (Lucky: posting earns the money): while posting is going on, look again in 5 min instead of 20.
@@ -575,7 +603,7 @@ function background({ portal, sites = [portal], start }) {
         if (!job || job.tabId !== tabId) return { ok: false };
         await store.remove("saff");
         if (job.auto) {
-          await fetch(api, { method: "POST", credentials: "include", headers: { "content-type": "application/json", "x-viralflow-extension": "1" }, body: JSON.stringify({ shopee: { job: job.job, result: msg.result || { ok: false, error: "UI" } } }) }).catch(() => {});
+          await postFetch("", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ shopee: { job: job.job, result: msg.result || { ok: false, error: "UI" } } }) }).catch(() => {});
         } else chrome.tabs.sendMessage(job.vfTab, { type: "vf-saff-result", job: job.job, result: msg.result || { ok: false, error: "UI" } }).catch(() => {});
         setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), 1500);
         return { ok: true };
@@ -2442,7 +2470,7 @@ export function extensionFiles(portal, { icon = false } = {}) {
     manifest_version: 3, name: "ViralFlow", version: EXTENSION_VERSION,
     description: "ส่งสินค้าจาก Shopee/Lazada และสินค้าขายดีจาก TikTok Shop เข้า ViralFlow, เติมและปักตะกร้าไลฟ์ใน LIVE Manager ให้เอง โพสต์คลิปที่คุณกดผ่านไป Facebook, Instagram, YouTube และทำคลิปด้วย Meta AI ด้วยบัญชีใน Chrome ของคุณ",
     permissions: ["storage", "alarms", "scripting", "idle"],
-    host_permissions: [...sites.map((site) => `${site}/*`), ...SHOPEE, ...LAZADA, ...SOCIAL, ...TIKTOK_SHOP, ...META_AI, ...META_CDN, ...LOCAL_CLIPS],
+    host_permissions: [...sites.map((site) => `${site}/*`), ...SHOPEE, ...LAZADA, ...SOCIAL, ...TIKTOK_SHOP, ...META_AI, ...META_CDN, ...LOCAL_CLIPS, ...POST_HOSTS],
     ...(icon ? { icons: { 128: "icon-128.png" }, action: { default_icon: { 128: "icon-128.png" }, default_title: "ViralFlow" } } : {}),
     background: { service_worker: "background.js" },
     content_scripts: [

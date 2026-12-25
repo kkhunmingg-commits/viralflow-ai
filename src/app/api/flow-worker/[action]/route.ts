@@ -19,7 +19,18 @@ const cutDoneSchema = z.object({ jobId: z.uuid(), clipId: z.uuid(), ok: z.boolea
   height: z.number().int().positive().max(4096).optional(), localPath: z.string().max(500).optional() });
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers });
 const accountsCache = new Map<string, { body: unknown; until: number }>();
-let bundleCache: { body: unknown; until: number } | null = null;
+/**
+ * 25 Dec (Vercel Hobby free CPU): POSTING_HOST (https origin of the second, free host that runs this same app) takes the
+ * PC workers' and extensions' posting calls off Vercel. Unset (the default) or invalid: everything stays here.
+ */
+function postingHost(owner: string) {
+  // POSTING_HOST_OWNERS (optional, comma-separated account ids): only these accounts' computers move.
+  const only = (process.env.POSTING_HOST_OWNERS ?? "").split(",").map(id => id.trim()).filter(Boolean);
+  if (only.length && !only.includes(owner)) return "";
+  const value = (process.env.POSTING_HOST ?? "").trim();
+  try { const url = new URL(value); return url.protocol === "https:" && !url.username && url.pathname === "/" ? url.origin : ""; } catch { return ""; }
+}
+let bundleCache: { body: { version: string } & Record<string, unknown>; until: number } | null = null;
 
 /** Endpoints for each owner's local Flow worker (workers/flow-browser/farm.mjs). The token decides whose queue it serves. */
 export async function GET(request: Request, context: { params: Promise<{ action: string }> }) {
@@ -33,7 +44,11 @@ export async function GET(request: Request, context: { params: Promise<{ action:
       const { workerBundle } = await import("@/features/flow-farm/installer");
       bundleCache = { body: await workerBundle(), until: Date.now() + 10 * 60_000 };
     }
-    return reply(bundleCache.body);
+    // 25 Dec (Vercel Hobby free CPU): a computer that already runs this version gets the version alone (not ~0.5 MB of
+    // files every 20 minutes), and every answer names the second, free host for posting calls when one is set.
+    const postHost = postingHost(auth.owner);
+    if (new URL(request.url).searchParams.get("have") === bundleCache.body.version) return reply({ version: bundleCache.body.version, postHost });
+    return reply({ ...bundleCache.body, postHost });
   }
   if (action === "product-lookups") {
     // Product pages Shopee/Lazada would not show the server: the worker opens them in its own Chrome.

@@ -59,14 +59,35 @@ function config() {
   };
 }
 
+/**
+ * 25 Dec (Vercel Hobby free CPU): the site can name a second, free host that runs the same app (worker-files postHost);
+ * this computer's calls, its phone posts and its Chrome extension's posting checks then go there. A host that does not
+ * answer (asleep for more than 90 s, down, gone) sends the calls back to the site itself for 10 minutes.
+ */
+let postHost = "", postHostDownUntil = 0;
+export function setPostHost(value) {
+  let next = "";
+  try { const url = new URL(String(value || "")); if (url.protocol === "https:" && !url.username && url.pathname === "/") next = url.origin; } catch { /* none */ }
+  if (next !== postHost) { postHost = next; postHostDownUntil = 0; if (next || value === "") stamp(next ? `งานโพสต์ไปที่ ${next}` : "งานโพสต์กลับไปที่เว็บหลัก"); }
+}
+export const apiBase = portal => postHost && Date.now() > postHostDownUntil ? postHost : portal;
+
 /** Talks to ViralFlow's /api/flow-worker endpoints with the worker token. */
 export function portalApi({ portal, token }, fetchImpl = fetch) {
   async function call(action, body) {
-    const response = await fetchImpl(`${portal}/api/flow-worker/${action}`, {
+    const send = base => fetchImpl(`${base}/api/flow-worker/${action}`, {
       method: body === undefined ? "GET" : "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-flow-worker": "self-update-1", "x-flow-lookups": "1", ...(Date.now() > cutBrokenUntil ? { "x-flow-cut": "1" } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
+      ...(base !== portal ? { signal: AbortSignal.timeout(90_000) } : {}),
     });
+    const base = apiBase(portal);
+    let response = null;
+    if (base !== portal) {
+      response = await send(base).catch(() => null);
+      if (!response || response.status >= 500) { postHostDownUntil = Date.now() + 10 * 60_000; stamp(`โฮสต์งานโพสต์ไม่ตอบ (${response?.status ?? "ไม่มีสัญญาณ"}) ใช้เว็บหลัก 10 นาที`); response = null; }
+    }
+    if (!response) response = await send(portal);
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(`PORTAL_${action.toUpperCase()}_${data.error ?? response.status}`);
     return data;
@@ -160,7 +181,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
 export const PHONE_AGENT_REV = 105; // 21 Dec: phone_agent.py changes reach PCs only with a farm.mjs change: bump this on every phone_agent.py edit
-export const EXTENSION_REV = 41; // 25 Dec: extension 1.11.41 (posting going on: look again in 5 min)
+export const EXTENSION_REV = 42; // 25 Dec: extension 1.11.42 (posting checks can go to the second, free posting host)
 export function workerVersion(files) {
   const hash = createHash("sha256");
   for (const name of VERSION_FILES) hash.update(name).update("\0").update(files[name] ?? "").update("\0");
@@ -178,11 +199,13 @@ async function ownVersion() {
  */
 async function selfUpdate(settings, current) {
   if (process.env.FLOW_INSTALLED !== "1" || process.env.FLOW_AUTO_UPDATE === "0") return false;
-  const response = await fetch(`${settings.portal}/api/flow-worker/worker-files`, { headers: { authorization: `Bearer ${settings.token}` } });
-  if (!response.ok) return false;
-  const bundle = await response.json().catch(() => null);
   // A file this version needs but an older updater never wrote (extension.mjs) is fetched even at the same version.
   const missing = (await Promise.all(WORKER_FILES.map(name => access(join(here, name)).then(() => false, () => true)))).some(Boolean);
+  // 25 Dec (Vercel Hobby free CPU): with every file here, the site answers "same version" without sending ~0.5 MB.
+  const response = await fetch(`${settings.portal}/api/flow-worker/worker-files${missing ? "" : `?have=${encodeURIComponent(current)}`}`, { headers: { authorization: `Bearer ${settings.token}` } });
+  if (!response.ok) return false;
+  const bundle = await response.json().catch(() => null);
+  if (bundle && "postHost" in bundle) setPostHost(bundle.postHost ?? "");
   if (!bundle?.version || (bundle.version === current && !missing) || !WORKER_FILES.every(name => typeof bundle.files?.[name] === "string" && bundle.files[name].length > 100)) return false;
   if (workerVersion(bundle.files) !== bundle.version) return false;
   const { spawnSync } = await import("node:child_process");
@@ -302,7 +325,9 @@ async function findLocalClip(clipId) {
   }
   return localIndex.get(clipId.slice(0, 8).toLowerCase()) ?? null;
 }
-async function startLocalClipServer() {
+let localSettings = null;
+async function startLocalClipServer(settings = null) {
+  localSettings = settings;
   const { createServer } = await import("node:http");
   const { createReadStream } = await import("node:fs");
   const server = createServer(async (req, res) => {
@@ -310,6 +335,14 @@ async function startLocalClipServer() {
       "access-control-expose-headers": "content-length, content-range, accept-ranges", "cache-control": "no-store" };
     if (req.method === "OPTIONS") { res.writeHead(204, head); return res.end(); }
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    // 25 Dec (Vercel Hobby free CPU): the Chrome extension asks where its posting checks go and with which token. The
+    // x-vf-extension header needs a CORS preflight this server never allows, so a web page cannot read the token.
+    if (url.pathname === "/post-host") {
+      if (req.headers["x-vf-extension"] !== "1" || !localSettings) { res.writeHead(403, head); return res.end(); }
+      const api = apiBase(localSettings.portal);
+      res.writeHead(200, { ...head, "content-type": "application/json" });
+      return res.end(JSON.stringify(api === localSettings.portal ? { api: "" } : { api, token: localSettings.token }));
+    }
     if (url.pathname === "/ping") { res.writeHead(200, { ...head, "content-type": "application/json" }); return res.end(JSON.stringify({ ok: true })); }
     // 23 Dec (Supabase free egress): the Chrome extension hands each Meta AI take it uploaded to this computer's shot cache
     // as well, so cutting the product clip here no longer downloads every take again from the cloud (~5 MB each).
@@ -509,7 +542,7 @@ async function phoneAgent(settings, command, state) {
   const log = await open(join(dir, "out", "web-run.log"), "a");
   phoneChildAt = Date.now(); phoneChildCmd = command;
   phoneChild = spawn(python, [join(dir, "phone_agent.py"), command], { cwd: dir, windowsHide: true, stdio: ["ignore", log.fd, log.fd],
-    env: { ...process.env, VF_PORTAL: settings.portal, VF_WORKER_TOKEN: settings.token, PYTHONIOENCODING: "utf-8" } });
+    env: { ...process.env, VF_PORTAL: apiBase(settings.portal), VF_WORKER_TOKEN: settings.token, PYTHONIOENCODING: "utf-8" } });
   const child = phoneChild;
   const done = () => { if (phoneChild === child) phoneChild = null; void log.close().catch(() => {}); };
   child.on("exit", done); child.on("error", done);
@@ -696,7 +729,7 @@ async function main() {
       if (refreshChromeExtensions) for (const dir of await refreshChromeExtensions(settings.portal, { own })) stamp(`อัปเดตส่วนขยายที่ Chrome ใช้อยู่: ${dir}`);
     } catch (error) { stamp(`เขียนส่วนขยาย Chrome ไม่สำเร็จ: ${message(error)}`); }
     let checkedAt = 0;
-    await startLocalClipServer().catch(error => stamp(`คลังคลิปในคอม: ${message(error)}`));
+    await startLocalClipServer(settings).catch(error => stamp(`คลังคลิปในคอม: ${message(error)}`));
     // Product pages are read on their own loop, so a long Flow pass never keeps a pasted link waiting.
     void lookupLoop(settings);
     // unref: the watch must never keep an old copy alive after a self-update (15 Dec: it did, and nothing restarted it).

@@ -1,0 +1,68 @@
+# 25 Dec (Vercel Hobby free CPU): builds the image of the second, free posting host (deploy/posting-host) and, when the
+# host's deploy hook is saved as the RENDER_DEPLOY_HOOK secret, asks the host to take it. The repository is public, so
+# the Actions minutes and the public package cost nothing; only the newest 3 image versions are kept.
+name: Posting host image
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-s1uqs1-web]
+    paths: ['src/**', 'workers/**', 'public/**', 'assets/**', 'package.json', 'pnpm-lock.yaml', 'next.config.ts', 'proxy.ts', 'deploy/posting-host/**', '.github/workflows/posting-host-image.yml']
+
+concurrency:
+  group: posting-host-image
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    # Off until the owner turns it on (repository variable POSTING_HOST_IMAGE = 1).
+    if: vars.POSTING_HOST_IMAGE == '1' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VF_STANDALONE: '1'
+      APP_ENV: production
+      APP_URL: https://viralflow-ai-ivory.vercel.app
+      # Public values (they are in every page the site sends).
+      NEXT_PUBLIC_SUPABASE_URL: https://nbtshqmtspgzrfzkqjxx.supabase.co
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_zlvEDuJXvvrfCkYH7iodNg_7v2aoCi2
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.19.0
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec next build
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        run: |
+          image=ghcr.io/${GITHUB_REPOSITORY,,}-posting
+          # Only the built app goes into the build context (not the whole checkout with node_modules).
+          mkdir -p ctx/.next && cp -r .next/standalone ctx/standalone && cp -r .next/static ctx/.next/static && cp -r public ctx/public
+          docker build -f deploy/posting-host/Dockerfile -t "$image:latest" -t "$image:${GITHUB_SHA::12}" ctx
+          docker push --all-tags "$image"
+      - name: Keep the newest 3 versions
+        uses: actions/delete-package-versions@v5
+        with:
+          package-name: viralflow-ai-posting
+          package-type: container
+          min-versions-to-keep: 3
+        continue-on-error: true
+      - name: Tell the host
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        if: env.HOOK != ''
+        run: curl -fsS -X POST "$HOOK" > /dev/null

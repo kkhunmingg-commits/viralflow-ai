@@ -37,6 +37,8 @@ const nextConfig: NextConfig = {
     // Product clips from a pasted link: opening the tab may cut a finished clip in the background.
     "/product-clips/affiliate": ["./assets/fonts/**"],
   },
+  // 25 Dec (Vercel Hobby free CPU): the posting host off Vercel runs the same app from a standalone build (Docker).
+  ...(process.env.VF_STANDALONE === "1" ? { output: "standalone" as const } : {}),
   poweredByHeader: false,
   // 9 Dec (Lucky): unused and duplicate pages were removed; old links and bookmarks land on the page that does the job now.
   async redirects() {
