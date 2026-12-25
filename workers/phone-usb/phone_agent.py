@@ -741,12 +741,31 @@ def search_and_pick(d, query: str, add_words: list[str], tag: str, fail, scopes:
             break
     got_it()
     # 22 Dec 01:31: TikTok's product search answered with an error and a "ลองอีกครั้ง" (try again) button
+    # 26 Dec 00:19 (@rosierachel._): that button's words sit in its description, with a space in front (" ลองอีกครั้ง"),
+    # so an exact text match never saw it and the page was never loaded again.
+    again = ["ลองอีกครั้ง", "Try again", "Retry"]
+
+    def retry_button():
+        for t in again:
+            for sel in (d(text=t), d(description=t), d(descriptionContains=t)):
+                if sel.exists:
+                    return sel
+        return None
+
     def failed_to_load() -> bool:
-        return d(text="ลองอีกครั้ง").exists or d(text="Try again").exists or d(text="Retry").exists
+        return retry_button() is not None
+
+    def tap_retry() -> None:
+        sel = retry_button()
+        if sel is not None:
+            try:
+                human_pause(); sel[0].click(); log("tap 'try again'")
+            except Exception:
+                pass
     for _ in range(3):
         if not failed_to_load():
             break
-        time.sleep(random.uniform(4, 8)); tap_exact(d, ["ลองอีกครั้ง", "Try again", "Retry"], timeout=2); time.sleep(random.uniform(4, 6))
+        time.sleep(random.uniform(4, 8)); tap_retry(); time.sleep(random.uniform(4, 6))
     snap(d, f"{tag}-results", picture=tag.startswith("sp-"))
     # 25 Dec (@rosierachel._): the error page came up only after the check above, so it was never tapped. Look for it again
     # each time no result is there; the shorter name is typed on the later tries.
@@ -764,10 +783,19 @@ def search_and_pick(d, query: str, add_words: list[str], tag: str, fail, scopes:
                 box.click(); human_pause()
                 d.send_keys(tries[min(attempt, len(tries) - 1)], clear=True); human_pause(); d.press("enter")
             else:
-                tap_exact(d, ["ลองอีกครั้ง", "Try again", "Retry"], timeout=2)
+                tap_retry()
             time.sleep(random.uniform(5, 8)); continue
-        if attempt >= 1:
+        if attempt >= 3:
             break
+        if attempt >= 1:  # 26 Dec: the list stayed empty with no error shown: type the same search again
+            box = d(className="android.widget.EditText")
+            if not box.exists:
+                restart_reader(d); time.sleep(2)
+            if box.exists:
+                log(f"no results on screen, search again ({attempt + 1})")
+                box.click(); human_pause()
+                d.send_keys(tries[0], clear=True); human_pause(); d.press("enter")
+            time.sleep(random.uniform(6, 9)); continue
         if attempt == 0:  # 22 Dec 00:56: the results came back blind (status bar only): restart the reader, look again
             restart_reader(d); time.sleep(2)
     fail(f"{tag}-add", "หาปุ่มเพิ่มสินค้าในผลค้นหาไม่เจอ")
@@ -2012,7 +2040,11 @@ def cmd_shopee_post(args: list[str]) -> None:
 
     if not tap_any(d, ["Live & Video"], timeout=10, desc=False):
         d.app_start("com.shopee.th"); time.sleep(random.uniform(10, 14))  # 16 Dec: the first start sometimes stays on the home screen
-        if not tap_any(d, ["Live & Video"], timeout=10, desc=False):
+        ok = tap_any(d, ["Live & Video"], timeout=10, desc=False)
+        if not ok:  # 26 Dec 00:13: the screen read stayed blind; start the app and the reader afresh once more
+            d.app_start("com.shopee.th", stop=True); time.sleep(random.uniform(12, 16)); restart_reader(d)
+            ok = tap_any(d, ["Live & Video"], timeout=15, desc=False)
+        if not ok:
             fail("tab", "หาแท็บ Live & Video ไม่เจอ")
     time.sleep(random.uniform(6, 12))  # watch a moment like a person
     d.click(int(w * 0.926), int(h * 0.077)); human_pause("long")  # create (+) icon, top-right
