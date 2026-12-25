@@ -684,12 +684,22 @@ export async function postProductClipToTikTok(admin: SupabaseClient, owner: stri
 
 /** 10 Dec: keeps (or clears) the Shopee Affiliate offer the owner's Chrome matched to a TikTok Shop clip's product. */
 export async function saveShopeeMatch(admin: SupabaseClient, owner: string, id: string, match: Omit<ShopeeMatch, "at"> | null, now = new Date()) {
-  const job = await loadJob(admin, owner, id);
-  if (!["REVIEW", "APPROVED", "PUBLISHED"].includes(job.status)) throw new Error("NOT_APPROVED");
-  if (job.platform !== "TIKTOK") throw new Error("NOT_TIKTOK_PRODUCT");
-  const { shopee: _old, ...rest } = job.script;
-  void _old;
-  await save(admin, owner, id, { script: match ? { ...rest, shopee: { ...match, at: now.toISOString() } } : rest, updated_at: now.toISOString() });
+  for (let tries = 0; tries < 3; tries++) {
+    const job = await loadJob(admin, owner, id);
+    if (!["REVIEW", "APPROVED", "PUBLISHED"].includes(job.status)) throw new Error("NOT_APPROVED");
+    if (job.platform !== "TIKTOK") throw new Error("NOT_TIKTOK_PRODUCT");
+    const { shopee: _old, ...rest } = job.script;
+    void _old;
+    if (await saveScript(admin, owner, id, job.script, { script: match ? { ...rest, shopee: { ...match, at: now.toISOString() } } : rest, updated_at: now.toISOString() })) return;
+  }
+  throw new Error("product_clip_not_saved");
+}
+
+/** 25 Dec: writes a whole script back only when auto-post has not handed the clip off since it was read, so that mark is never lost. */
+async function saveScript(admin: SupabaseClient, owner: string, id: string, read: { rotation?: { handedAt?: string } }, patch: Record<string, unknown>) {
+  let query = admin.from("product_link_clips").update(patch).eq("owner_id", owner).eq("id", id);
+  if (!read.rotation?.handedAt) query = query.is("script->rotation->>handedAt", null);
+  return (check(await query.select("id"), "product_clip_not_saved") as unknown[]).length > 0;
 }
 
 /** 9 Dec: an approved clip the owner posted from the phone (TikTok basket, Shopee Video). */
@@ -851,10 +861,10 @@ export async function claimShopeeLookup(admin: SupabaseClient, owner: string, no
   const rows = ((await admin.from("product_link_clips").select("id,title,external_id,script").eq("owner_id", owner).eq("platform", "TIKTOK")
     .in("status", ["REVIEW", "APPROVED", "PUBLISHED"]).is("script->shopee", null)
     .gte("created_at", new Date(now.getTime() - 30 * 86_400_000).toISOString()).order("created_at", { ascending: false }).limit(20)).data ?? []) as
-    Array<{ id: string; title: string; external_id: string | null; script: Record<string, unknown> & { shopeeTry?: { at?: string } } }>;
+    Array<{ id: string; title: string; external_id: string | null; script: Record<string, unknown> & { shopeeTry?: { at?: string }; rotation?: { handedAt?: string } } }>;
   const next = rows.find(r => !r.script.shopeeTry?.at || now.getTime() - Date.parse(r.script.shopeeTry.at) > 12 * 3_600_000);
   if (!next) return null;
-  await admin.from("product_link_clips").update({ script: { ...next.script, shopeeTry: { at: now.toISOString() } } }).eq("owner_id", owner).eq("id", next.id);
+  if (!(await saveScript(admin, owner, next.id, next.script, { script: { ...next.script, shopeeTry: { at: now.toISOString() } } }))) return null; // changed meanwhile: the next check takes it
   const price = next.external_id ? ((await admin.from("tiktok_shop_products").select("price").eq("owner_id", owner).eq("product_id", next.external_id).maybeSingle()).data as { price: number | null } | null)?.price ?? null : null;
   const { shopeeQuery } = await import("./shopee-match");
   return { job: next.id, query: shopeeQuery(next.title), title: next.title, price: price === null ? null : Number(price) };
@@ -866,7 +876,7 @@ export async function reportShopeeLookup(admin: SupabaseClient, owner: string, i
   const parsed = result.ok ? shopeeMatchSchema.safeParse(result.match) : null;
   if (parsed?.success) { await saveShopeeMatch(admin, owner, id, parsed.data, now); return true; }
   const job = await loadJob(admin, owner, id);
-  await save(admin, owner, id, { script: { ...job.script, shopeeTry: { at: now.toISOString(), error: String(result.error ?? "BAD_MATCH").slice(0, 80), seen: result.seen ?? null, paying: result.paying ?? null } } });
+  await saveScript(admin, owner, id, job.script, { script: { ...job.script, shopeeTry: { at: now.toISOString(), error: String(result.error ?? "BAD_MATCH").slice(0, 80), seen: result.seen ?? null, paying: result.paying ?? null } } });
   return false;
 }
 

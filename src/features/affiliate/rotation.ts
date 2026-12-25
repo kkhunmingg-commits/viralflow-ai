@@ -262,7 +262,12 @@ async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan,
       if (!target) throw new Error(`ในมือถือยังไม่มีบัญชี TikTok @${names[0] ?? "?"}`);
       const final = (await admin.from("product_link_clips").select("final_clip_id,script->>caption").eq("owner_id", owner).eq("id", clip.id).maybeSingle()).data as { final_clip_id: string | null; caption: string | null } | null;
       if (!final?.final_clip_id) throw new Error("ไม่พบไฟล์คลิป");
-      for (const value of [target.value, ...socials]) await phone.queuePhoneJob(admin, owner, { clipId: final.final_clip_id, target: value, caption: final.caption ?? "" });
+      // 25 Dec: a clip was handed off twice five minutes apart (its "handed" mark had been overwritten) and queued again for
+      // the same account. A place that already has a post of this clip is never queued a second time here.
+      const before = await admin.from("phone_post_jobs").select("platform,account").eq("owner_id", owner).eq("clip_id", final.final_clip_id).neq("status", "CANCELLED").limit(50);
+      if (before.error) throw new Error("phone_jobs_unavailable");
+      const has = new Set(((before.data ?? []) as { platform: string; account: string }[]).map(j => `${j.platform}:${j.account}`));
+      for (const value of [target.value, ...socials].filter(v => !has.has(v))) await phone.queuePhoneJob(admin, owner, { clipId: final.final_clip_id, target: value, caption: final.caption ?? "" });
     } else {
       await postProductClipToTikTok(admin, owner, clip.id, socials.filter((s): s is SocialPlatform => (SOCIAL_PLATFORMS as string[]).includes(s)), now);
     }
