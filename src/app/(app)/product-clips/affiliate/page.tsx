@@ -28,6 +28,7 @@ import { RefreshButton } from "./refresh-button";
 import { AutoPostSetup, LinkTools } from "./link-tools";
 import { AffStepFlow, type AffStep } from "./step-tabs";
 import { setWorkDeviceAction, startAffiliateAction } from "./actions";
+import { RecheckButton } from "@/components/recheck-button";
 import { listPhones, phoneHelp, phoneTargets, readPhoneStatus } from "@/features/phone-usb/service";
 import { phonePlatformLabels } from "@/features/phone-usb/contracts";
 import { ManualPick, type PickFilter } from "./manual-pick";
@@ -171,7 +172,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
                 <em className={plugged.length ? "aff-phone-state ok" : "aff-phone-state"}>{plugged.length ? `● เชื่อมต่อแล้ว · ${phoneNames}` : "○ ยังไม่เชื่อมต่อมือถือ"}</em></button></form>
           </div>
           {viaPhone && (phoneMissing
-            ? <p className="aff-warn">ยังไม่เห็นมือถือ · {phoneProblem} <Link href="/phones" prefetch={false}>ตั้งค่ามือถือ →</Link></p>
+            ? <p className="aff-warn">ยังไม่เห็นมือถือ · {phoneProblem} <Link href="/phones" prefetch={false}>ตั้งค่ามือถือ →</Link> <RecheckButton /></p>
             : <p className="aff-muted">เสียบอยู่: {phoneNames} · <Link href="/phones" prefetch={false}>ตั้งค่ามือถือและบัญชี →</Link></p>)}
         </section>
         {accounts.length === 0 && <p className="aff-warn">ต้องมีบัญชี TikTok ในระบบก่อน <Link href="/accounts">เชื่อมบัญชี →</Link></p>}

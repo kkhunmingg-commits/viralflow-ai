@@ -2647,12 +2647,14 @@ def cmd_devices(_: list[str]) -> None:
             ("youtube", ["com.google.android.youtube"]), ("shopee", ["com.shopee.th"]), ("meta_ai", META_AI_PACKAGES)]}
         info = d.device_info
         accounts = dict(known.get(s, {}).get("accounts") or {})
+        # accounts already set on the web: not a new phone, so no first-day second looks (see rescan_due)
+        first = "2000-01-02T00:00:00" if accounts else datetime.now().isoformat(timespec="seconds")
         for platform in ("tiktok", "facebook", "instagram", "youtube", "shopee"):
             if apps.get(platform) and not accounts.get(platform):
                 accounts[platform] = read_accounts(d, platform, apps[platform]) or [PLACEHOLDER_ACCOUNT]
         known[s] = {**known.get(s, {}), "accounts": accounts, "model": info.get("model"), "brand": info.get("brand"), "android": info.get("version"),
                     "screen": list(d.window_size()), "apps": apps, "last_seen": datetime.now().isoformat(timespec="seconds"),
-                    "first_seen": known.get(s, {}).get("first_seen", datetime.now().isoformat(timespec="seconds"))}
+                    "first_seen": known.get(s, {}).get("first_seen", first)}
         print(f"{s}  {info.get('brand')} {info.get('model')}  " + "  ".join(f"{k}:{'มี' if v else '-'}" for k, v in apps.items()))
     DEVICES_FILE.write_text(json.dumps(known, ensure_ascii=False, indent=1), encoding="utf-8")
 
@@ -2780,8 +2782,17 @@ def cmd_web_sync(_: list[str]) -> None:
     serials = list_serials()
     for s in serials:
         keep_awake_on_usb(s)
-    if any(s not in registry() for s in serials):
-        cmd_devices([])  # a new phone: one-time inventory (installs the uiautomator helper)
+    # 25 Dec: a phone known only from the web's account list has no name or apps yet, so it is looked at once too. A failed
+    # look must not keep the web from hearing that the phone is plugged in.
+    if any(not registry().get(s, {}).get("apps") for s in serials):
+        try:
+            cmd_devices([])  # one-time inventory (installs the uiautomator helper)
+        except (Exception, SystemExit) as e:
+            log(f"phone inventory failed: {e}")
+            reg = registry()
+            for s in serials:
+                reg.setdefault(s, {})
+            save_registry(reg)
     found: dict = {}
     for s in serials:
         if rescan_due(registry().get(s, {}), time.time()):

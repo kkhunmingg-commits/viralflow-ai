@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { RecheckButton } from "@/components/recheck-button";
 import { PageHeading } from "@/components/page-heading";
 import { createClient } from "@/lib/supabase/server";
 import { PHONE_PLATFORMS, phoneJobStatusLabels, phonePlatformLabels } from "@/features/phone-usb/contracts";
@@ -30,6 +31,7 @@ export default async function PhonesPage({ searchParams }: { searchParams: Promi
     client.from("flow_clips").select("id,title,caption,hashtags,ready_at").eq("owner_id", owner).in("status", ["READY", "SCHEDULED"])
       .order("ready_at", { ascending: false }).limit(40).then(result => (result.data ?? []) as { id: string; title: string; caption: string | null; hashtags: string[] | null; ready_at: string | null }[]),
   ]);
+  const anyPlugged = phones.some(phone => phone.connected), shown = [...phones].sort((a, b) => Number(b.connected) - Number(a.connected));
   const targets = phoneTargets(phones);
   const clipTitle = new Map(clips.map(clip => [clip.id, clip.title]));
 
@@ -41,11 +43,12 @@ export default async function PhonesPage({ searchParams }: { searchParams: Promi
     <section className="manual-panel" aria-labelledby="phones-list-title">
       <p className="manual-eyebrow">ขั้นที่ 1 · มือถือของคุณ</p>
       <h2 id="phones-list-title">มือถือ ({phones.length})</h2>
+      {!anyPlugged && <RecheckButton className="manual-secondary" />}
       {phones.length === 0 ? <div className="manual-empty"><h3>ยังไม่เห็นมือถือ</h3>
         <p>เปิด USB debugging ในมือถือ เสียบสายเข้าคอมที่ลงโปรแกรม ClipMaker แล้วกด “อนุญาต” บนมือถือ จากนั้นรอสักครู่แล้วรีเฟรชหน้านี้</p></div>
-        : <div className="phones-grid">{phones.map(phone => <article key={phone.id} className="phones-card">
+        : <div className="phones-grid">{shown.map(phone => <article key={phone.id} className="phones-card">
           <header><h3>{phone.label || [phone.brand, phone.model].filter(Boolean).join(" ") || phone.serial}</h3>
-            <span className={phone.connected ? "phones-on" : "phones-off"}>{phone.connected ? "เสียบอยู่" : "ไม่ได้เสียบ"}</span></header>
+            <span className={phone.connected ? "phones-on" : "phones-off"}>{phone.connected ? "● เสียบอยู่" : anyPlugged ? "เครื่องสำรอง (ไม่ได้เสียบ)" : "ไม่ได้เสียบ"}</span></header>
           <p className="manual-muted">{phone.serial} · เห็นล่าสุด {bangkok(phone.last_seen_at)}</p>
           <p className="phones-apps">{Object.entries(phone.apps ?? {}).filter(([, has]) => has).map(([app]) => APP_LABELS[app] ?? app).join(" · ") || "ยังไม่รู้ว่ามีแอปอะไร"}</p>
           <form action={savePhoneAction} className="manual-fields phones-form">
