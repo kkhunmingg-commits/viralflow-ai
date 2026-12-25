@@ -174,6 +174,13 @@ export async function cancelPhoneJob(admin: SupabaseClient, owner: string, id: s
 
 /** The worker's progress on one job: QUEUED → RUNNING → a final state, or back to QUEUED when the phone dropped off USB before the post began. */
 export async function updatePhoneJob(admin: SupabaseClient, owner: string, input: { jobId: string; status: "RUNNING" | "QUEUED" | "DRY_RUN_OK" | "POSTED" | "FAILED"; note?: string }) {
+  // 26 Dec (Lucky: "หาสินค้าไม่เจอ ... อย่าให้เป็นอีก"): a product Shopee does not sell is not a failed post. The clip skips Shopee and is done.
+  if (input.status === "FAILED" && input.note?.startsWith("ค้น Shopee ")) {
+    const at = new Date().toISOString();
+    const skipped = check(await admin.from("phone_post_jobs").update({ status: "CANCELLED", note: `ข้าม Shopee: ไม่มีสินค้าตัวนี้ใน Shopee · ${input.note}`.slice(0, 299), updated_at: at, finished_at: at })
+      .eq("owner_id", owner).eq("id", input.jobId).eq("platform", "shopee").in("status", ["QUEUED", "RUNNING"]).select("clip_id"), "phone_job_not_saved") as { clip_id: string }[];
+    if (skipped[0]) { await closePostedClip(admin, owner, skipped[0].clip_id).catch(() => {}); return { ok: true }; }
+  }
   const from = input.status === "RUNNING" ? ["QUEUED"] : input.status === "QUEUED" ? ["RUNNING"] : ["QUEUED", "RUNNING"];
   const finished = input.status === "RUNNING" || input.status === "QUEUED" ? null : new Date().toISOString();
   const updated = check(await admin.from("phone_post_jobs").update({ status: input.status, note: input.note ?? null, updated_at: new Date().toISOString(), finished_at: finished })

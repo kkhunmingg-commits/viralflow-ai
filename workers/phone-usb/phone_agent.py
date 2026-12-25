@@ -1207,8 +1207,8 @@ def shopee_rows(d) -> list[dict]:
     return rows
 
 
-def shopee_pick(d, product: dict, fail) -> None:
-    """Search the clip's product in Shopee's list and add the result that is the same product (never just the first one)."""
+def shopee_find(d, product: dict) -> tuple:
+    """Search the clip's product in Shopee's list: (the row that is the same product or None, the search that found it, all seen)."""
     searches, seen = shopee_searches(product), {}
     w, h = d.window_size()
     restarted = False
@@ -1240,17 +1240,24 @@ def shopee_pick(d, product: dict, fail) -> None:
                 for r in rows:
                     seen.setdefault(r["title"][:60], r["price"])
                 if best and best[0] > 0:
-                    snap(d, "sp-prod-2-results", picture=True)
-                    human_pause(); d.click(*best[2]["tap"])
-                    log(f"Shopee: picked '{best[2]['title'][:60]}' (search '{q}', score {best[0]:.2f})"); human_pause("long")
-                    return
+                    log(f"Shopee: found '{best[2]['title'][:60]}' (search '{q}', score {best[0]:.2f})")
+                    return best[2], q, seen
                 if page == pages - 1 or len(rows) < 3:
                     break
                 d.swipe(w * 0.5, h * 0.8, w * 0.5, h * 0.35, duration=0.4); time.sleep(2.5); rows = shopee_rows(d)
             log(f"Shopee: '{q}' gave {len(rows)} result(s), none is the clip's product")
+    return None, "", seen
+
+
+def shopee_pick(d, product: dict, fail) -> None:
+    """Add the result that is the clip's product (never just the first one)."""
+    row, _, seen = shopee_find(d, product)
     snap(d, "sp-prod-2-results", picture=True)
+    if row:
+        human_pause(); d.click(*row["tap"]); human_pause("long")
+        return
     near = "; ".join(f"{t[:35]} ฿{p:g}" if p else t[:35] for t, p in list(seen.items())[:3])
-    fail("sp-prod-2-none", f"ค้น Shopee {len(searches)} แบบแล้วไม่เจอสินค้าตัวเดียวกัน" + (f" (ที่เจอ: {near})" if near else " (ไม่มีผลเลย)"))
+    fail("sp-prod-2-none", f"ค้น Shopee {len(shopee_searches(product))} แบบแล้วไม่เจอสินค้าตัวเดียวกัน" + (f" (ที่เจอ: {near})" if near else " (ไม่มีผลเลย)"))
 
 
 def shopee_add_product(d, product: dict, fail) -> None:
@@ -1268,6 +1275,14 @@ def shopee_add_product(d, product: dict, fail) -> None:
     time.sleep(random.uniform(4, 6)); snap(d, "sp-prod-1", picture=True)
     if d(resourceIdMatches=".*et_caption").exists:
         fail("prod-open", "กดเพิ่มสินค้าแล้วหน้าเลือกสินค้าไม่เปิด")
+    if product.get("testProducts"):  # 26 Dec: search check only. Nothing is added and nothing is posted.
+        out = []
+        for i, one in enumerate(product["testProducts"][:10]):
+            row, q, seen = shopee_find(d, one)
+            snap(d, f"sp-test-{i + 1}", picture=True)
+            out.append(f"{i + 1}) {(one.get('title') or '')[:40]} {one.get('price')} -> " + (f"FOUND [{q}] {row['title'][:70]} {row['price']}" if row else "NONE seen: " + "; ".join(f"{t[:40]} {c}" for t, c in list(seen.items())[:8])))
+        web_call("phone-dump", {"name": "sp-search-test", "words": "\n".join(out)[:4000], "xml": ""})
+        back_out(d); sys.exit(0)
     shopee_pick(d, product, fail)
     snap(d, "sp-prod-3")
     tap_any(d, ["ยืนยัน", "เสร็จ", "Done", "Confirm", "เพิ่มสินค้า ("], timeout=8, desc=False)
@@ -2440,7 +2455,10 @@ def cmd_shopee_delete(_: list[str]) -> None:
         snap(d, f"sd-2-video{i + 1}", picture=True)
         if video_is_the_one(page_words(), want):
             found = True; break
-        d.press("back"); time.sleep(random.uniform(3, 4))
+        for _ in range(3):
+            d.press("back"); time.sleep(random.uniform(3, 4))
+            if len(tiles()) >= len(grid):
+                break
         if len(tiles()) < len(grid):
             fail("back", "กลับหน้ารายการคลิปไม่ได้")
     if not found:
