@@ -163,10 +163,10 @@ export async function cancelPhoneJob(admin: SupabaseClient, owner: string, id: s
     .eq("owner_id", owner).eq("id", id).eq("status", "QUEUED"), "phone_job_not_saved");
 }
 
-/** The worker's progress on one job. A job only moves forward: QUEUED → RUNNING → a final state. */
-export async function updatePhoneJob(admin: SupabaseClient, owner: string, input: { jobId: string; status: "RUNNING" | "DRY_RUN_OK" | "POSTED" | "FAILED"; note?: string }) {
-  const from = input.status === "RUNNING" ? ["QUEUED"] : ["QUEUED", "RUNNING"];
-  const finished = input.status === "RUNNING" ? null : new Date().toISOString();
+/** The worker's progress on one job: QUEUED → RUNNING → a final state, or back to QUEUED when the phone dropped off USB before the post began. */
+export async function updatePhoneJob(admin: SupabaseClient, owner: string, input: { jobId: string; status: "RUNNING" | "QUEUED" | "DRY_RUN_OK" | "POSTED" | "FAILED"; note?: string }) {
+  const from = input.status === "RUNNING" ? ["QUEUED"] : input.status === "QUEUED" ? ["RUNNING"] : ["QUEUED", "RUNNING"];
+  const finished = input.status === "RUNNING" || input.status === "QUEUED" ? null : new Date().toISOString();
   const updated = check(await admin.from("phone_post_jobs").update({ status: input.status, note: input.note ?? null, updated_at: new Date().toISOString(), finished_at: finished })
     .eq("owner_id", owner).eq("id", input.jobId).in("status", from).select("id,clip_id,platform,account,caption,product"), "phone_job_not_saved") as
     { id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null }[];

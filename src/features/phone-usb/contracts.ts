@@ -41,7 +41,7 @@ export const phoneDevicesSchema = z.object({
 
 export const phoneJobUpdateSchema = z.object({
   jobId: z.uuid(),
-  status: z.enum(["RUNNING", "DRY_RUN_OK", "POSTED", "FAILED"]),
+  status: z.enum(["RUNNING", "QUEUED", "DRY_RUN_OK", "POSTED", "FAILED"]), // QUEUED: the phone dropped off USB before the post began
   note: z.string().max(300).optional(),
 });
 export const phoneJobRefSchema = z.object({ jobId: z.uuid() });

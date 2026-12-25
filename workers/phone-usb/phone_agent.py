@@ -2854,6 +2854,12 @@ def job_video(job: dict) -> Path:
     return cached
 
 
+def dropped_before_any_tap(output: str) -> bool:
+    """25 Dec: the phone fell off USB before anything was tapped in the app, so nothing can have been posted."""
+    lost = re.search(r"device '?[\w.:-]+'? (not found|not online|offline)|device offline|no devices/emulators found|ไม่พบมือถือ", output)
+    return bool(lost) and "] tap" not in output
+
+
 def cmd_web_run(_: list[str]) -> None:
     """Queued phone jobs from the web, one at a time. A job posts for real only when the web marked it live (16 Dec, Lucky's switch)."""
     state = json.loads(WEB_STATE.read_text(encoding="utf-8")) if WEB_STATE.exists() else {}
@@ -2908,6 +2914,12 @@ def cmd_web_run(_: list[str]) -> None:
         lines = [l for l in (r.stdout + "\n" + r.stderr).splitlines() if l.strip()]
         if r.returncode == 0:
             report("POSTED", "โพสต์จริงแล้ว") if live else report("DRY_RUN_OK", "ซ้อมถึงปุ่มโพสต์แล้วถอยออก (ยังไม่โพสต์จริง)")
+        elif dropped_before_any_tap(r.stdout + "\n" + r.stderr):
+            # Three posts of one round were marked failed this way while the cable link kept dropping. Put the job back
+            # and stop here, so the worker can reconnect the phone (it never does while posts are running).
+            report("QUEUED", "มือถือหลุดก่อนเริ่มโพสต์ รอมือถือกลับมาแล้วโพสต์ต่อเอง")
+            log(f"web: phone {serial} dropped before the post began, job {job['id'][:8]} goes back to the queue")
+            return
         else:
             report("FAILED", lines[-1] if lines else f"exit {r.returncode}")
         clear_gallery_now(serial)
