@@ -17,8 +17,8 @@ import { pickCustomForAccount } from "@/features/custom-presenters/service";
 import { recastWaitingClips } from "@/features/product-links/service";
 import { pickTikTokProducts, setTikTokLive } from "@/features/tiktok-shop/catalog";
 import { SOCIAL_PLATFORMS } from "@/features/social-publish/config";
-import { startRotation, stopRotation, tickRotation } from "@/features/affiliate/rotation";
-import { ROTATION_MAX_ACCOUNTS, ROTATION_MAX_GAP_HOURS, ROTATION_MAX_ROUNDS, ROTATION_MIN_GAP_HOURS } from "@/features/affiliate/rotation-plan";
+import { startRotation, startSocialPlan, stopRotation, stopSocialPlan, tickRotation } from "@/features/affiliate/rotation";
+import { ROTATION_MAX_ACCOUNTS, ROTATION_MAX_GAP_HOURS, ROTATION_MAX_ROUNDS, ROTATION_MIN_GAP_HOURS, SOCIAL_PLAN_MAX_CAP, SOCIAL_PLAN_MAX_GAP_HOURS, SOCIAL_PLAN_MIN_GAP_HOURS } from "@/features/affiliate/rotation-plan";
 
 const HOME = "/product-clips/affiliate";
 function done(message: string): never {
@@ -141,7 +141,7 @@ const rotationSchema = z.object({
 export async function startRotationAction(formData: FormData) {
   const parsed = rotationSchema.safeParse({ accounts: formData.getAll("account").map(String), rounds: formData.get("rounds"), gapHours: formData.get("gapHours"),
     lengthSeconds: formData.get("lengthSeconds") ?? 0, socials: formData.getAll("social").map(String), socialsEveryClip: formData.get("socialsEveryClip") === "on",
-    socialCaps: Object.fromEntries(["FACEBOOK", "INSTAGRAM", "YOUTUBE", "SHOPEE"].map(p => [p, Math.max(0, Math.min(1000, Math.floor(Number(formData.get(`cap:${p}`) ?? 10) || 0)))])) });
+    socialCaps: Object.fromEntries(["FACEBOOK", "INSTAGRAM", "YOUTUBE", "SHOPEE"].map(p => [p, Math.max(0, Math.min(1000, Math.floor(Number(formData.get(`cap:${p}`) ?? (p === "SHOPEE" ? 70 : 10)) || 0)))])) });
   if (!parsed.success) done(`ติ๊กบัญชี TikTok อย่างน้อย 1 บัญชี · จำนวนรอบ 1–${ROTATION_MAX_ROUNDS} · เว้นรอบละ ${ROTATION_MIN_GAP_HOURS}–${ROTATION_MAX_GAP_HOURS} ชั่วโมง`);
   const owner = await ownerFor("affiliate-rotation");
   const admin = createAdminClient();
@@ -155,13 +155,42 @@ export async function startRotationAction(formData: FormData) {
   const shotSeconds = engine === "META" ? SHOT_SECONDS.META : SHOT_SECONDS.GOOGLE;
   const lengths = lengthsFor(shotSeconds);
   const lengthSeconds = lengths.includes(parsed.data.lengthSeconds as ClipLength) ? parsed.data.lengthSeconds : lengths[0];
-  const socials = device === "PHONE" ? parsed.data.socials.filter(s => /^(facebook|instagram|youtube|shopee):/.test(s))
-    : parsed.data.socials.filter(s => (SOCIAL_PLATFORMS as string[]).includes(s));
+  // 25 Dec (Lucky): the main auto-post is TikTok + Shopee; Facebook / Instagram / YouTube have their own plan (startSocialPlanAction).
+  const socials = device === "PHONE" ? parsed.data.socials.filter(s => /^shopee:/.test(s)) : [];
   await startRotation(admin, owner, { accounts, rounds: parsed.data.rounds, gapHours: parsed.data.gapHours, lengthSeconds, shotSeconds, device: device === "PHONE" ? "PHONE" : "PC",
     socials, socialsEveryClip: parsed.data.socialsEveryClip, socialCaps: parsed.data.socialCaps });
   // The first round starts now, after the answer (making the clips takes a few seconds per product).
   after(() => tickRotation(admin, owner).catch(error => console.error("[affiliate] rotation start failed", error)));
   done(`เริ่มโพสต์ออโต้แล้ว ${accounts.length} บัญชี × ${parsed.data.rounds} รอบ = ${accounts.length * parsed.data.rounds} คลิป · ทุก ${parsed.data.gapHours} ชั่วโมง · อ่านสินค้าล่าสุดจากโชว์เคสก่อน แล้วเริ่มรอบแรก`);
+}
+
+const socialPlanSchema = z.object({
+  targets: z.array(z.string().max(120)).min(1).max(8),
+  gapHours: z.coerce.number().min(SOCIAL_PLAN_MIN_GAP_HOURS).max(SOCIAL_PLAN_MAX_GAP_HOURS),
+  dailyCap: z.coerce.number().int().min(1).max(SOCIAL_PLAN_MAX_CAP),
+});
+
+/**
+ * 25 Dec (Lucky: "fb ig reel tube ให้แยกการทำงานออกมาให้กดลงแยก ... ตั้งเวลา 3 ชั่วโมง 1 คลิป"): its own start button. Every
+ * N hours one clip of the auto-post also goes to each ticked place, at most the cap a day per place.
+ */
+export async function startSocialPlanAction(formData: FormData) {
+  const parsed = socialPlanSchema.safeParse({ targets: formData.getAll("target").map(String), gapHours: formData.get("gapHours"), dailyCap: formData.get("dailyCap") });
+  if (!parsed.success) done(`ติ๊กอย่างน้อย 1 ช่องทาง · ทุก ${SOCIAL_PLAN_MIN_GAP_HOURS}–${SOCIAL_PLAN_MAX_GAP_HOURS} ชั่วโมง · วันละ 1–${SOCIAL_PLAN_MAX_CAP} คลิป`);
+  const owner = await ownerFor("affiliate-rotation");
+  const admin = createAdminClient();
+  const { device } = await clipEngine(admin, owner).catch(() => ({ device: "PC" as const }));
+  const targets = device === "PHONE" ? parsed.data.targets.filter(s => /^(facebook|instagram|youtube):/.test(s))
+    : parsed.data.targets.filter(s => (SOCIAL_PLATFORMS as string[]).includes(s));
+  if (!targets.length) done("ติ๊กอย่างน้อย 1 ช่องทาง (Facebook / Instagram / YouTube)");
+  await startSocialPlan(admin, owner, { device: device === "PHONE" ? "PHONE" : "PC", targets, gapHours: parsed.data.gapHours, dailyCap: parsed.data.dailyCap });
+  done(`เริ่มโพสต์ FB · IG · YouTube แล้ว ${targets.length} ช่องทาง · ทุก ${parsed.data.gapHours} ชั่วโมง 1 คลิป · วันละไม่เกิน ${parsed.data.dailyCap} คลิปต่อช่องทาง`);
+}
+
+export async function stopSocialPlanAction() {
+  const owner = await ownerFor("affiliate-rotation");
+  await stopSocialPlan(createAdminClient(), owner);
+  done("หยุดโพสต์ FB · IG · YouTube แล้ว โพสต์ออโต้หลัก TikTok + Shopee ยังทำงานต่อ");
 }
 
 export async function stopRotationAction() {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clipsToPost, handle, nextRoundTime, planFinished, roundDue, roundStep, socialsFor, validPlanInput, type RotationClip, type RotationPlan } from "./rotation-plan";
+import { clipsToPost, handle, nextRoundTime, phoneJobOrder, planFinished, roundDue, roundStep, slowSocialNext, slowSocialsFor, socialPlanFromMain, socialsFor, validPlanInput, type RotationClip, type RotationPlan, type SocialPlan } from "./rotation-plan";
 
 const plan = (over: Partial<RotationPlan> = {}): RotationPlan => ({ id: "p", accounts: ["a1", "a2", "a3"], rounds: 10, gapHours: 1, lengthSeconds: 8, shotSeconds: 8,
   device: "PC", socials: ["FACEBOOK", "YOUTUBE"], socialsEveryClip: false, startedAt: "2026-12-20T00:00:00.000Z", roundsStarted: 0, nextRoundAt: "2026-12-20T00:00:00.000Z", ...over });
@@ -35,10 +35,11 @@ describe("multi-account auto-post", () => {
     expect(Date.parse(nextRoundTime(plan(), late)) - late.getTime()).toBeGreaterThanOrEqual(30 * 60_000);
   });
 
-  it("sends the socials once a round unless asked for every clip", () => {
-    expect(socialsFor(plan(), { plan: "p", round: 0, slot: 0 })).toEqual(["FACEBOOK", "YOUTUBE"]);
-    expect(socialsFor(plan(), { plan: "p", round: 0, slot: 1 })).toEqual([]);
-    expect(socialsFor(plan({ socialsEveryClip: true }), { plan: "p", round: 0, slot: 2 })).toEqual(["FACEBOOK", "YOUTUBE"]);
+  it("sends Shopee once a round unless asked for every clip; never Facebook / Instagram / YouTube", () => {
+    const p = plan({ socials: ["shopee:shop", "FACEBOOK"] });
+    expect(socialsFor(p, { plan: "p", round: 0, slot: 0 })).toEqual(["shopee:shop"]);
+    expect(socialsFor(p, { plan: "p", round: 0, slot: 1 })).toEqual([]);
+    expect(socialsFor(plan({ socials: ["shopee:shop"], socialsEveryClip: true }), { plan: "p", round: 0, slot: 2 })).toEqual(["shopee:shop"]);
   });
 
   it("finishes when every round started and nothing is left to post", () => {
@@ -69,16 +70,45 @@ describe("showcase read before each round", () => {
     expect(roundStep(p(), t("2026-12-20T01:00:30.000Z"), "2026-12-20T00:45:00.000Z")).toBe("START");
   });
 
-  it("daily caps: one clip an hour per platform across accounts, at most the cap a day", () => {
-    const capped = plan({ socials: ["FACEBOOK", "YOUTUBE"], socialCaps: { FACEBOOK: 0, YOUTUBE: 2 } });
+  it("Shopee: every clip up to its daily cap, no hourly gap", () => {
+    const capped = plan({ socials: ["shopee:shop", "YOUTUBE"], socialCaps: { SHOPEE: 2, YOUTUBE: 10 } });
     const mark = { plan: "p", round: 0, slot: 1 };
     const now = new Date("2026-12-21T05:00:00Z"); // 12:00 Bangkok
-    expect(socialsFor(capped, mark, [], now)).toEqual(["YOUTUBE"]);
-    const sent = [{ at: "2026-12-21T04:30:00Z", socials: ["YOUTUBE"] }];
-    expect(socialsFor(capped, mark, sent, now)).toEqual([]); // 30 min ago
-    expect(socialsFor(capped, mark, sent, new Date("2026-12-21T05:30:00Z"))).toEqual(["YOUTUBE"]);
-    sent.push({ at: "2026-12-21T05:30:00Z", socials: ["youtube:my channel"] });
-    expect(socialsFor(capped, mark, sent, new Date("2026-12-21T08:00:00Z"))).toEqual([]); // 2 today
-    expect(socialsFor(capped, mark, sent, new Date("2026-12-21T17:30:00Z"))).toEqual(["YOUTUBE"]); // next Bangkok day
+    expect(socialsFor(capped, mark, [], now)).toEqual(["shopee:shop"]);
+    const sent = [{ at: "2026-12-21T04:58:00Z", socials: ["shopee:shop"] }];
+    expect(socialsFor(capped, mark, sent, now)).toEqual(["shopee:shop"]); // 2 min ago is fine
+    sent.push({ at: "2026-12-21T05:00:00Z", socials: ["shopee:shop"] });
+    expect(socialsFor(capped, mark, sent, now)).toEqual([]); // 2 today
+    expect(socialsFor(capped, mark, sent, new Date("2026-12-21T17:30:00Z"))).toEqual(["shopee:shop"]); // next Bangkok day
+  });
+
+  const slow = (over: Partial<SocialPlan> = {}): SocialPlan => ({ id: "s", device: "PHONE", targets: ["facebook:page", "youtube:ch"], gapHours: 3, dailyCap: 2, startedAt: "2026-12-21T00:00:00Z", ...over });
+  it("Facebook / Instagram / YouTube: their own plan, one clip every few hours per place, under the daily cap", () => {
+    const mark = { plan: "p", round: 0, slot: 0 };
+    const now = new Date("2026-12-21T05:00:00Z");
+    expect(slowSocialsFor(slow(), "PHONE", mark, [], now)).toEqual(["facebook:page", "youtube:ch"]);
+    expect(slowSocialsFor(slow(), "PC", mark, [], now)).toEqual([]); // made for the other device
+    expect(slowSocialsFor(slow({ stoppedAt: "x" }), "PHONE", mark, [], now)).toEqual([]);
+    expect(slowSocialsFor(null, "PHONE", mark, [], now)).toEqual([]);
+    expect(slowSocialsFor(slow(), "PHONE", { ...mark, replaces: 1 }, [], now)).toEqual([]);
+    const sent = [{ at: "2026-12-21T04:00:00Z", socials: ["facebook:page", "shopee:shop"] }];
+    expect(slowSocialsFor(slow(), "PHONE", mark, sent, now)).toEqual(["youtube:ch"]); // Facebook 1 h ago
+    expect(slowSocialsFor(slow(), "PHONE", mark, sent, new Date("2026-12-21T06:55:00Z"))).toEqual(["facebook:page", "youtube:ch"]); // ~3 h
+    sent.push({ at: "2026-12-21T07:00:00Z", socials: ["facebook:page"] });
+    expect(slowSocialsFor(slow(), "PHONE", mark, sent, new Date("2026-12-21T11:00:00Z"))).toEqual(["youtube:ch"]); // Facebook 2 today
+    const next = slowSocialNext(slow(), sent, new Date("2026-12-21T08:00:00Z"));
+    expect(next.find(n => n.target === "facebook:page")).toMatchObject({ today: 2, full: true });
+    expect(next.find(n => n.target === "youtube:ch")).toMatchObject({ today: 0, full: false });
+  });
+
+  it("a run from before the split moves its Facebook / Instagram / YouTube to the separate plan", () => {
+    expect(socialPlanFromMain(plan({ device: "PHONE", socials: ["shopee:s", "facebook:p", "youtube:y"], socialCaps: { SHOPEE: 10, FACEBOOK: 5, YOUTUBE: 0 } })))
+      .toEqual({ device: "PHONE", targets: ["facebook:p"], gapHours: 3, dailyCap: 5 });
+    expect(socialPlanFromMain(plan({ socials: ["shopee:s"] }))).toBeNull();
+  });
+
+  it("the phone posts TikTok and Shopee first, then Facebook / Instagram / YouTube", () => {
+    const jobs = [{ id: 1, platform: "tiktok" }, { id: 2, platform: "facebook" }, { id: 3, platform: "shopee" }, { id: 4, platform: "youtube" }, { id: 5, platform: "tiktok" }];
+    expect(phoneJobOrder(jobs).map(j => j.id)).toEqual([1, 3, 5, 2, 4]);
   });
 });

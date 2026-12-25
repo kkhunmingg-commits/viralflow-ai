@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { SOCIAL_LABEL, SOCIAL_PLATFORMS } from "@/features/social-publish/config";
 import { postErrorLabel } from "@/features/social-publish/publishers";
 import { handle, ROTATION_MAX_GAP_HOURS, ROTATION_MAX_ROUNDS, ROTATION_MIN_GAP_HOURS, planRunning, type RotationClip, type RotationPlan } from "@/features/affiliate/rotation-plan";
 import { bangkokTime } from "../clip-cards";
@@ -9,7 +8,6 @@ import { PresenterPick } from "./presenter-pick";
 import { PRESENTER_LABELS, presenterChoiceFor } from "@/features/product-links/presenters";
 import { NO_MADE, type MadePresenters } from "@/features/custom-presenters/plan";
 
-const CAP_PLATFORMS = ["FACEBOOK", "INSTAGRAM", "YOUTUBE", "SHOPEE"] as const;
 const CAP_LABEL: Record<string, string> = { FACEBOOK: "Facebook Reels", INSTAGRAM: "Instagram Reels", YOUTUBE: "YouTube Shorts", SHOPEE: "Shopee Video" };
 const CLIP_STATE: Record<string, string> = { PRODUCING: "กำลังทำคลิป", ASSEMBLING: "กำลังตัดต่อ", REVIEW: "เสร็จ · กำลังส่งโพสต์", APPROVED: "รอโพสต์",
   PUBLISHING: "กำลังโพสต์", PUBLISHED: "โพสต์แล้ว", FAILED: "ทำคลิปไม่สำเร็จ", REJECTED: "ลบแล้ว" };
@@ -32,15 +30,16 @@ export function RotationPanel({ accounts, lengths, viaPhone, phoneSocials, phone
     if (own) return `สร้างเอง: ${own.name}`;
     const i = presenterChoiceFor(presenters, id); return i === null ? "สุ่ม" : PRESENTER_LABELS[i] ?? "สุ่ม";
   };
-  const capField = (p: string) => <label className="aff-auto-cap"><span>ต่อวันไม่เกิน</span>
-    <input name={`cap:${p}`} type="number" inputMode="numeric" min={0} max={1000} step={1} defaultValue={10} aria-label={`${CAP_LABEL[p]} ต่อวันไม่เกินกี่คลิป`} /><span>คลิป</span></label>;
-  const phoneCaps = CAP_PLATFORMS.filter(p => phoneSocials?.some(t => t.value.split(":")[0].toUpperCase() === p));
+  const capField = (p: string, value: number) => <label className="aff-auto-cap"><span>ต่อวันไม่เกิน</span>
+    <input name={`cap:${p}`} type="number" inputMode="numeric" min={0} max={1000} step={1} defaultValue={value} aria-label={`${CAP_LABEL[p]} ต่อวันไม่เกินกี่คลิป`} /><span>คลิป</span></label>;
+  // 25 Dec (Lucky): the main auto-post is TikTok + Shopee; Facebook / Instagram / YouTube are set in SocialPlanPanel.
+  const shopeeTargets = (phoneSocials ?? []).filter(t => t.value.startsWith("shopee:"));
   return <section className={running ? "aff-auto on" : "aff-auto"} aria-labelledby="aff-rotation-title">
     <header className="aff-auto-head">
       <div>
         <p className="aff-kicker">โพสต์ออโต้ · ไม่ต้องกดผ่าน</p>
-        <h2 id="aff-rotation-title">🔁 โพสต์ออโต้หลายบัญชี TikTok</h2>
-        <p className="aff-muted">ตั้งครั้งเดียว ระบบอ่านสินค้า ทำคลิป และโพสต์ให้เองทุกรอบ บัญชีละ 1 สินค้า ไม่ซ้ำกัน</p>
+        <h2 id="aff-rotation-title">🔁 โพสต์ออโต้หลัก: TikTok + Shopee</h2>
+        <p className="aff-muted">ตั้งครั้งเดียว ระบบอ่านสินค้า ทำคลิป และโพสต์ TikTok ทุกบัญชี แล้วลง Shopee ต่อให้เองทุกรอบ บัญชีละ 1 สินค้า ไม่ซ้ำกัน</p>
       </div>
       <span className={running ? "aff-auto-state on" : "aff-auto-state"}>{running ? "● กำลังทำงาน" : "○ ยังไม่เริ่ม"}</span>
     </header>
@@ -54,7 +53,7 @@ export function RotationPanel({ accounts, lengths, viaPhone, phoneSocials, phone
       </div>
       <ol className="aff-auto-order">{running.accounts.map(id => <li key={id}><b>{name(id)}</b><span>{presenterOf(id)}</span></li>)}</ol>
       <p className="aff-muted">{viaPhone ? "โพสต์ผ่านมือถือ (เสียบมือถือและเปิดคอมไว้)" : "โพสต์ผ่าน Chrome (เปิดคอมและ Chrome ไว้)"}
-        {running.socialCaps && running.socials.length > 0 ? ` · ส่งต่อ ${[...new Set(running.socials.map(x => x.split(":")[0].toUpperCase()))].map(p => `${CAP_LABEL[p] ?? p} ≤ ${running.socialCaps![p] ?? 0}/วัน`).join(" · ")} · ชั่วโมงละไม่เกิน 1 คลิป` : ""}</p>
+        {running.socialCaps && running.socials.length > 0 ? ` · ส่งต่อ ${[...new Set(running.socials.map(x => x.split(":")[0].toUpperCase()))].map(p => `${CAP_LABEL[p] ?? p} ≤ ${running.socialCaps![p] ?? 0}/วัน`).join(" · ")}` : ""}</p>
       {running.note && <p className="aff-warn">{running.note}</p>}
       <form action={stopRotationAction}><button className="aff-btn ghost danger" type="submit">■ หยุดโพสต์ออโต้</button></form>
     </div> : accounts.length ? <form action={startRotationAction} className="aff-auto-form">
@@ -72,14 +71,14 @@ export function RotationPanel({ accounts, lengths, viaPhone, phoneSocials, phone
           <label className="aff-select"><span className="aff-label">ความยาวคลิป</span><select name="lengthSeconds" defaultValue={String(lengths[0]?.value ?? 0)}>
             {lengths.map(l => <option key={l.value} value={l.value}>{l.label}</option>)}</select></label>
         </div>
-        <p className="aff-muted">รวม = จำนวนบัญชี × จำนวนรอบ เช่น 3 บัญชี × 7 รอบ = 21 คลิป</p></fieldset>
-      <fieldset className="aff-auto-box"><legend><i>3</i> โพสต์ต่อที่อื่น (บัญชีเดียวกัน)</legend>
-        <p className="aff-muted">นับรวมทุกบัญชี ไม่เกินชั่วโมงละ 1 คลิปต่อแพลตฟอร์ม คลิปที่เกินโพสต์แค่ TikTok · ใส่ 0 = ไม่ส่ง</p>
-        {viaPhone ? (phoneSocials?.length ? <>
-          <div className="aff-auto-socials">{phoneSocials.map(t => <label key={t.value} className="aff-toggle"><input type="checkbox" name="social" value={t.value} defaultChecked /><span>{t.label}</span></label>)}</div>
-          {phoneCaps.map(p => <div key={p} className="aff-auto-social"><span>{CAP_LABEL[p]}</span>{capField(p)}</div>)}
-        </> : <p className="aff-muted">ยังไม่มีบัญชีอื่นในมือถือ โพสต์แค่ TikTok</p>)
-          : SOCIAL_PLATFORMS.map(p => <div key={p} className="aff-auto-social"><label className="aff-toggle"><input type="checkbox" name="social" value={p} defaultChecked /><span>{SOCIAL_LABEL[p]}</span></label>{capField(p)}</div>)}
+        <p className="aff-muted">รวม = จำนวนบัญชี × จำนวนรอบ เช่น 3 บัญชี × 7 รอบ = 21 คลิป · TikTok แนะนำบัญชีละ 10–20 คลิปต่อวัน (เว้นรอบละ 1–2 ชั่วโมง)</p></fieldset>
+      <fieldset className="aff-auto-box"><legend><i>3</i> Shopee Video (ทุกคลิป)</legend>
+        <p className="aff-muted">ทุกคลิปที่ลง TikTok ลง Shopee ต่อด้วย จนครบจำนวนต่อวัน · ใส่ 0 = ไม่ส่ง · Facebook / Instagram / YouTube ตั้งแยกในกล่องถัดไป</p>
+        {viaPhone ? (shopeeTargets.length ? <>
+          <div className="aff-auto-socials">{shopeeTargets.map(t => <label key={t.value} className="aff-toggle"><input type="checkbox" name="social" value={t.value} defaultChecked /><span>{t.label}</span></label>)}</div>
+          <div className="aff-auto-social"><span>{CAP_LABEL.SHOPEE}</span>{capField("SHOPEE", 70)}</div>
+        </> : <p className="aff-muted">ยังไม่มีบัญชี Shopee ในมือถือ เพิ่มได้ที่ <Link href="/phones">หน้ามือถือ</Link> · ตอนนี้ลงแค่ TikTok</p>)
+          : <p className="aff-muted">Shopee Video ลงออโต้ได้ในโหมดมือถือ ตอนนี้ทำงานด้วยคอม จึงลงแค่ TikTok</p>}
       </fieldset>
       <div className="aff-auto-go">
         <button className="aff-auto-start" type="submit" disabled={!!blocker}>▶ เริ่มโพสต์ออโต้</button>

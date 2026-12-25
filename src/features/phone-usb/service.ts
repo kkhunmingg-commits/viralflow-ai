@@ -53,8 +53,10 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string) {
   // 40 it is closed as failed, with a note to check TikTok (it may have gone out, so it is not posted again by itself).
   await admin.from("phone_post_jobs").update({ status: "FAILED", note: "ค้างเพราะคอมรีสตาร์ตระหว่างโพสต์ เช็กในแอปว่าโพสต์ไปแล้วหรือยัง ถ้ายังให้สั่งใหม่", finished_at: new Date().toISOString(), updated_at: new Date().toISOString() })
     .eq("owner_id", owner).eq("status", "RUNNING").lt("updated_at", new Date(Date.now() - 40 * 60_000).toISOString());
-  const jobs = check(await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,live,product").eq("owner_id", owner).eq("status", "QUEUED")
-    .order("created_at").limit(3), "phone_jobs_unavailable") as { id: string; clip_id: string; platform: string; account: string; caption: string; live: boolean; product: PhoneJobProduct | null }[];
+  // 25 Dec (Lucky: "ถ้าโพสออโต้จะไป tiktok กับ shopee ก่อน"): TikTok and Shopee posts first, Facebook / Instagram / YouTube after.
+  const queued = check(await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,live,product").eq("owner_id", owner).eq("status", "QUEUED")
+    .order("created_at").limit(MAX_QUEUED_PHONE_JOBS), "phone_jobs_unavailable") as { id: string; clip_id: string; platform: string; account: string; caption: string; live: boolean; product: PhoneJobProduct | null }[];
+  const jobs = (await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued).slice(0, 3);
   await addLateShopee(admin, owner, jobs);
   // Product clips are already kept on the PC (D:\ViralFlowAI\clip-library): the worker uses that copy instead of downloading.
   const clipIds = [...new Set(jobs.map(job => job.clip_id))];

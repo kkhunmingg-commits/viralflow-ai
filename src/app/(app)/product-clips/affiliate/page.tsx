@@ -34,7 +34,9 @@ import { ManualPick, type PickFilter } from "./manual-pick";
 import { TIKTOK_PULL_URLS } from "@/features/tiktok-shop/categories";
 import { PhonePostPanel } from "./phone-post-panel";
 import { RotationPanel } from "./rotation-panel";
-import { rotationView } from "@/features/affiliate/rotation";
+import { rotationView, socialPlanView } from "@/features/affiliate/rotation";
+import { SocialPlanPanel } from "./social-plan-panel";
+import { planRunning } from "@/features/affiliate/rotation-plan";
 import "../../post/post.css";
 import "../../post/flow-studio.css";
 import "../product-clips.css";
@@ -61,7 +63,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
   const owner = data.user.id, { msg, ...filter } = await searchParams;
   const admin = createAdminClient();
   after(() => tickProductClips(admin, owner).catch(() => {}));
-  const [board, clips, engineState, accountsResult, lastPullResult, storage, presenters, rotation, made] = await Promise.all([
+  const [board, clips, engineState, accountsResult, lastPullResult, storage, presenters, rotation, made, socialPlan] = await Promise.all([
     affiliateBoard(admin, owner).catch(() => ({ ranking: [] as RankedProduct[], resting: [] as RestingProduct[] })),
     listProductClips(client, owner).catch(() => [] as ProductClipView[]),
     clipEngine(admin, owner).catch(() => ({ engine: DEFAULT_CLIP_ENGINE as ClipEngine, metaLogin: null, device: "PC" as const, phoneLive: false })),
@@ -74,6 +76,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
     Promise.all([confirmedPresenters(admin, owner), accountCustomPresenters(admin, owner)])
       .then(([list, saved]): MadePresenters => ({ list: list.map(p => ({ id: p.id, name: p.name })), saved: Object.fromEntries(Object.entries(saved).map(([a, c]) => [a, c.id])) }))
       .catch(() => NO_MADE),
+    socialPlanView(admin, owner).catch(() => null),
   ]);
   // 14 Dec (Lucky): the owner works either on the computer or on an Android phone plugged in over USB (picked at the top).
   const viaPhone = engineState.device === "PHONE";
@@ -147,6 +150,8 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
       blocker={phoneMissing ? "ยังไม่เห็นมือถือ: เสียบมือถือ USB ก่อน (ดูขั้นที่ 1 ด้านล่าง)" : full ? "พื้นที่คลาวด์ฟรีใกล้เต็ม ยังเริ่มไม่ได้ เปิดคอมไว้ให้ย้ายคลิปลง D: ก่อน" : null}
       lengths={lengths.map(l => ({ value: l, label: `${l} วิ · ${scenesFor(l, shotSeconds)} ซีน` }))}
       phoneTikTok={viaPhone ? phoneTargets(plugged).filter(t => t.platform === "tiktok").map(t => t.account.trim().replace(/^@+/, "").toLowerCase()) : undefined}
+      phoneSocials={viaPhone ? phoneTargets(plugged).filter(t => t.platform !== "tiktok").map(t => ({ value: t.value, label: `${phonePlatformLabels[t.platform]} · ${t.account}` })) : undefined} />
+    <SocialPlanPanel viaPhone={viaPhone} view={socialPlan} mainRunning={!!rotation && planRunning(rotation.plan)}
       phoneSocials={viaPhone ? phoneTargets(plugged).filter(t => t.platform !== "tiktok").map(t => ({ value: t.value, label: `${phonePlatformLabels[t.platform]} · ${t.account}` })) : undefined} />
     <h2 className="aff-manual-title">ตั้งค่า และทำคลิปเองทีละขั้น</h2>
     <AffStepFlow steps={steps} initial={initial}>

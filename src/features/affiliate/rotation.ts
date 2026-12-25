@@ -10,7 +10,7 @@ import { CLOUD_STOP_BYTES, storageUsedBytes } from "./library";
 import { firstFit } from "./showcase-fit";
 
 const USE_SHOWCASE_MEMORY = false;
-import { clipsToPost, handle, nextRoundTime, planRunning, PULL_WAIT_MS, roundDue, roundStep, socialsFor, type RotationClip, type RotationMark, type RotationPlan } from "./rotation-plan";
+import { clipsToPost, handle, nextRoundTime, planRunning, PULL_WAIT_MS, roundDue, roundStep, slowSocialsFor, socialPlanFromMain, socialPlanRunning, socialsFor, type RotationClip, type RotationMark, type RotationPlan, type SocialPlan } from "./rotation-plan";
 
 /** See rotation-plan.ts. The plan is one small private file per owner (no new table); its clips carry script.rotation. */
 const planPath = (owner: string) => {
@@ -23,6 +23,21 @@ export async function readRotation(admin: SupabaseClient, owner: string) {
 }
 async function savePlan(admin: SupabaseClient, owner: string, plan: RotationPlan) {
   await saveStateFile(admin, planPath(owner), plan, "rotation_not_saved");
+}
+
+/** 25 Dec: the separate Facebook / Instagram / YouTube plan (see SocialPlan in rotation-plan.ts). */
+const socialPlanPath = (owner: string) => planPath(owner).replace("affiliate-rotation.json", "affiliate-socials.json");
+export async function readSocialPlan(admin: SupabaseClient, owner: string) {
+  return readStateFile<SocialPlan>(admin, socialPlanPath(owner));
+}
+export async function startSocialPlan(admin: SupabaseClient, owner: string, input: Pick<SocialPlan, "device" | "targets" | "gapHours" | "dailyCap">, now = new Date()) {
+  const plan: SocialPlan = { ...input, id: crypto.randomUUID(), startedAt: now.toISOString() };
+  await saveStateFile(admin, socialPlanPath(owner), plan, "social_plan_not_saved");
+  return plan;
+}
+export async function stopSocialPlan(admin: SupabaseClient, owner: string, now = new Date()) {
+  const plan = await readSocialPlan(admin, owner);
+  if (socialPlanRunning(plan)) await saveStateFile(admin, socialPlanPath(owner), { ...plan, stoppedAt: now.toISOString() }, "social_plan_not_saved");
 }
 
 export async function startRotation(admin: SupabaseClient, owner: string,
@@ -72,9 +87,13 @@ export async function tickRotation(admin: SupabaseClient, owner: string, now = n
   }
   const pending = await pendingClips(admin, owner, plan.id);
   const ready = clipsToPost(plan, pending);
+  // The separate Facebook / Instagram / YouTube plan rides on the same clips (read only when a clip is handed off).
+  let slow = ready.length ? await readSocialPlan(admin, owner).catch(() => null) : null;
+  // A run started before the split keeps its Facebook / Instagram / YouTube, now on their own plan (once).
+  if (ready.length && !slow) { const moved = socialPlanFromMain(plan); if (moved) slow = await startSocialPlan(admin, owner, moved, now).catch(() => null); }
   // What the auto-post sent besides TikTok in the last day (all runs), for the per-platform daily caps.
-  const sent = ready.length && plan.socialCaps && plan.socials.length ? await recentSocials(admin, owner, now) : [];
-  for (const clip of ready) await handOff(admin, owner, plan, clip, now, sent);
+  const sent = ready.length && ((plan.socialCaps && plan.socials.length) || socialPlanRunning(slow)) ? await recentSocials(admin, owner, now) : [];
+  for (const clip of ready) await handOff(admin, owner, plan, clip, now, sent, slow);
   if (plan.roundsStarted >= plan.rounds && !roundDue(plan, now)) {
     const left = await pendingClips(admin, owner, plan.id);
     const fresh = await readRotation(admin, owner);
@@ -182,8 +201,9 @@ async function accountShowcases(admin: SupabaseClient, owner: string, accounts: 
 }
 
 /** Passes the clip without review and posts it on its own account (Chrome: TikTok Studio; phone: that TikTok account). */
-async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan, clip: RotationClip, now: Date, sent: Array<{ at: string; socials: string[] }>) {
-  const socials = socialsFor(plan, clip.rotation, sent, now);
+async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan, clip: RotationClip, now: Date, sent: Array<{ at: string; socials: string[] }>, slow: SocialPlan | null) {
+  const main = socialsFor(plan, clip.rotation, sent, now);
+  const socials = [...main, ...slowSocialsFor(slow, plan.device, clip.rotation, sent, now).filter(s => !main.includes(s))];
   if (!(await markClip(admin, owner, clip.id, { handedAt: now.toISOString(), socials }, true))) return; // another tick has it
   if (socials.length) sent.push({ at: now.toISOString(), socials });
   try {
@@ -229,6 +249,12 @@ export async function rotationWantsShowcase(admin: SupabaseClient, owner: string
 }
 
 /** For the page: the plan and every clip it made (newest round first). */
+export async function socialPlanView(admin: SupabaseClient, owner: string, now = new Date()) {
+  const plan = await readSocialPlan(admin, owner).catch(() => null);
+  if (!plan) return null;
+  return { plan, sent: socialPlanRunning(plan) ? await recentSocials(admin, owner, now).catch(() => []) : [] };
+}
+
 export async function rotationView(admin: SupabaseClient, owner: string) {
   const plan = await readRotation(admin, owner).catch(() => null);
   if (!plan) return null;

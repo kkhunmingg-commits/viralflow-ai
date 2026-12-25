@@ -113,14 +113,83 @@ export const bangkokDay = (at: Date | string) => new Date(at).toLocaleDateString
  */
 export function socialsFor(plan: RotationPlan, mark: RotationMark, sent: Array<{ at: string; socials: string[] }> = [], now = new Date()) {
   if (mark.replaces) return []; // a replacement only makes up the TikTok post; the other platforms already had this place
-  if (!plan.socialCaps) return plan.socialsEveryClip || mark.slot === 0 ? plan.socials : [];
+  // 25 Dec (Lucky): Facebook / Instagram / YouTube left the main auto-post; they follow their own plan (slowSocialsFor).
+  const mine = plan.socials.filter(social => !isSlowSocial(social));
+  if (!plan.socialCaps) return plan.socialsEveryClip || mark.slot === 0 ? mine : [];
   const today = bangkokDay(now);
-  return plan.socials.filter(social => {
+  return mine.filter(social => {
     const platform = socialPlatform(social), cap = plan.socialCaps![platform] ?? 0;
-    const mine = sent.filter(s => s.socials.some(x => socialPlatform(x) === platform));
-    if (mine.filter(s => bangkokDay(s.at) === today).length >= cap) return false;
-    return !mine.some(s => now.getTime() - Date.parse(s.at) < SOCIAL_GAP_MS);
+    const before = sent.filter(s => s.socials.some(x => socialPlatform(x) === platform));
+    if (before.filter(s => bangkokDay(s.at) === today).length >= cap) return false;
+    // 25 Dec (Lucky: "shopee ได้วันละ 70 คลิป"): Shopee goes with every clip up to its cap, with no hourly gap.
+    return platform === "SHOPEE" || !before.some(s => now.getTime() - Date.parse(s.at) < SOCIAL_GAP_MS);
   });
+}
+
+/**
+ * 25 Dec (Lucky: "fb ig reel tube ให้แยกการทำงานออกมาให้กดลงแยก ... วันละ 5-10 พอ ... ตั้งเวลา 3 ชั่วโมง 1 คลิป"): the main
+ * auto-post is TikTok + Shopee only. Facebook / Instagram / YouTube have their own start button: every `gapHours` one
+ * clip of the auto-post also goes to each ticked place, at most `dailyCap` a day per place (per account), and the phone
+ * posts them only after the TikTok and Shopee posts waiting (see phoneJobOrder). One small file per owner, like the plan.
+ */
+export interface SocialPlan {
+  id: string;
+  device: "PC" | "PHONE";
+  /** Computer: FACEBOOK / INSTAGRAM / YOUTUBE. Phone: "facebook:page"-style targets. */
+  targets: string[];
+  gapHours: number;
+  dailyCap: number;
+  startedAt: string;
+  stoppedAt?: string;
+}
+export const SOCIAL_PLAN_MIN_GAP_HOURS = 1;
+export const SOCIAL_PLAN_MAX_GAP_HOURS = 24;
+export const SOCIAL_PLAN_MAX_CAP = 24;
+/** The checks run every 5 minutes while posting: a slot due a few minutes early still counts as due. */
+const SLOT_SLACK_MS = 10 * 60_000;
+export const SLOW_PLATFORMS = ["FACEBOOK", "INSTAGRAM", "YOUTUBE"];
+export function isSlowSocial(social: string) { return SLOW_PLATFORMS.includes(socialPlatform(social)); }
+
+export const socialPlanRunning = (plan: SocialPlan | null): plan is SocialPlan => !!plan && !plan.stoppedAt;
+
+/** Which of the separate plan's places this clip also goes to now: each place once every `gapHours`, under its daily cap. */
+export function slowSocialsFor(plan: SocialPlan | null, device: "PC" | "PHONE", mark: RotationMark, sent: Array<{ at: string; socials: string[] }> = [], now = new Date()) {
+  if (!socialPlanRunning(plan) || plan.device !== device || mark.replaces) return [];
+  const today = bangkokDay(now), gap = plan.gapHours * 3_600_000 - SLOT_SLACK_MS;
+  return plan.targets.filter(target => {
+    const mine = sent.filter(s => s.socials.includes(target));
+    if (mine.filter(s => bangkokDay(s.at) === today).length >= plan.dailyCap) return false;
+    return !mine.some(s => now.getTime() - Date.parse(s.at) < gap);
+  });
+}
+
+/** When each place of the separate plan gets its next clip (the first auto-post clip handed after this time). */
+export function slowSocialNext(plan: SocialPlan, sent: Array<{ at: string; socials: string[] }>, now = new Date()) {
+  const today = bangkokDay(now);
+  return plan.targets.map(target => {
+    const mine = sent.filter(s => s.socials.includes(target)).map(s => Date.parse(s.at)).sort((a, b) => b - a);
+    const todayCount = mine.filter(at => bangkokDay(new Date(at)) === today).length;
+    const full = todayCount >= plan.dailyCap;
+    const next = mine.length ? Math.max(now.getTime(), mine[0] + plan.gapHours * 3_600_000 - SLOT_SLACK_MS) : now.getTime();
+    return { target, today: todayCount, full, next: new Date(next).toISOString() };
+  });
+}
+
+/**
+ * 25 Dec: the phone posts one job at a time. TikTok and Shopee go first; Facebook / Instagram / YouTube wait until no
+ * TikTok or Shopee post is waiting. Keeps the queue's order within each group.
+ */
+/** A main plan started before 25 Dec that still sends Facebook / Instagram / YouTube: the separate plan it becomes. */
+export function socialPlanFromMain(plan: RotationPlan): Pick<SocialPlan, "device" | "targets" | "gapHours" | "dailyCap"> | null {
+  const targets = plan.socials.filter(isSlowSocial).filter(t => !plan.socialCaps || (plan.socialCaps[socialPlatform(t)] ?? 0) > 0);
+  if (!targets.length) return null;
+  const caps = targets.map(t => plan.socialCaps?.[socialPlatform(t)] ?? 8);
+  return { device: plan.device, targets, gapHours: 3, dailyCap: Math.max(1, Math.min(8, ...caps)) };
+}
+
+export function phoneJobOrder<T extends { platform: string }>(jobs: T[]) {
+  const first = jobs.filter(j => !SLOW_PLATFORMS.includes(j.platform.toUpperCase()));
+  return [...first, ...jobs.filter(j => SLOW_PLATFORMS.includes(j.platform.toUpperCase()))];
 }
 
 /** "@Name.Shop " → "name.shop" (TikTok handles are case-insensitive). */
