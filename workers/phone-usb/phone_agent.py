@@ -2446,28 +2446,45 @@ def cmd_shopee_delete(_: list[str]) -> None:
     grid = tiles()
     if not grid:
         fail("grid", "อ่านรายการคลิปของฉันไม่ได้")
-    found = False
-    for i, box in enumerate(grid[:6]):
+    def open_and_read(i: int, box: tuple, shots: str) -> bool:
+        """Open one video, unfold its caption (Shopee shows it whole in the comment panel) and say whether it is the one."""
         d.click((box[0] + box[2]) // 2, (box[1] + box[3]) // 2); time.sleep(random.uniform(5, 7))
-        for n in _nodes(d.dump_hierarchy()):  # unfold a caption that is cut short
+        for n in _nodes(d.dump_hierarchy()):
             if "ดูเพิ่มเติม" in n["text"]:
-                d.click(n["box"][2] - 40, n["box"][3] - 20); time.sleep(2); break
-        snap(d, f"sd-2-video{i + 1}", picture=True)
-        if video_is_the_one(page_words(), want):
-            found = True; break
+                d.click(n["box"][2] - 40, n["box"][3] - 20); time.sleep(2.5); break
+        snap(d, f"{shots}{i + 1}", picture=True)
+        return video_is_the_one(page_words(), want)
+
+    def to_list() -> bool:
         for _ in range(3):
             d.press("back"); time.sleep(random.uniform(3, 4))
-            if len(tiles()) >= len(grid):
-                break
-        if len(tiles()) < len(grid):
+            if len(tiles()) >= min(3, len(grid)):
+                return True
+        return False
+
+    found = False
+    for i, box in enumerate(grid[:6]):
+        if open_and_read(i, box, "sd-2-video"):
+            found = True; break
+        if not to_list():
             fail("back", "กลับหน้ารายการคลิปไม่ได้")
     if not found:
         fail("none", "ไม่เจอคลิปที่ตรงทุกข้อ จึงไม่ลบอะไร")
+    # Leave the comment panel: the video itself must be in front, with the wrong product still on it.
+    if d(description="close the comment panels").exists:
+        d(description="close the comment panels")[0].click(); time.sleep(2.5)
+    page = _norm_title(page_words())
+    if not d(description="click video share icon").exists or any(_norm_title(x) not in page for x in want.get("onVideo") or []):
+        fail("again", "ปิดหน้าคอมเมนต์แล้วยืนยันคลิปซ้ำไม่ได้ จึงไม่ลบ")
     # The menu that holds "delete": the video's own "more" button, else the share sheet.
     if not d(text="ลบ").exists:
         for sel in (d(descriptionContains="more"), d(descriptionContains="click video share icon"), d(textContains="click video share icon"), d(text="แชร์")):
             if sel.exists:
                 sel[0].click(); time.sleep(random.uniform(3, 4)); snap(d, "sd-3-menu", picture=True)
+                row = d(textContains="คัดลอกลิงก์")
+                if not d(text="ลบ").exists and not d(text="ลบวิดีโอ").exists and row.exists:  # the icons go on to the right
+                    y = row[0].info["bounds"]["top"]
+                    d.swipe(w * 0.85, y - 60, w * 0.2, y - 60, duration=0.4); time.sleep(2); snap(d, "sd-3-menu2", picture=True)
                 if d(text="ลบ").exists or d(text="ลบวิดีโอ").exists:
                     break
     if not tap_exact_once(d, ["ลบ", "ลบวิดีโอ"]):
@@ -2476,9 +2493,16 @@ def cmd_shopee_delete(_: list[str]) -> None:
     tap_exact_once(d, ["ลบ", "ลบวิดีโอ", "ยืนยัน", "ตกลง"])
     time.sleep(random.uniform(5, 7)); snap(d, "sd-5-after", picture=True)
     my_page(); snap(d, "sd-6-me-after", picture=True)
-    left = tiles()
+    now = tiles()
+    if not now:
+        fail("check", "กดลบแล้ว แต่เปิดรายการคลิปมาเช็คไม่ได้")
+    for i, box in enumerate(now[:4]):
+        if open_and_read(i, box, "sd-7-check"):
+            fail("still", "กดลบแล้ว แต่คลิปยังอยู่")
+        if not to_list():
+            fail("check", "กดลบแล้ว แต่เช็ครายการคลิปไม่ครบ")
     d.press("home")
-    log(f"Shopee video delete pressed; tiles before {len(grid)}, after {len(left)}")
+    log("Shopee video deleted: it is no longer among the newest videos")
 
 
 def ig_home(d) -> None:
@@ -3320,7 +3344,7 @@ def cmd_web_run(_: list[str]) -> None:
             report("FAILED", "มือถือค้างเกิน 15 นาที (หน้าจอดับหรือแอปค้าง) ลองใหม่อีกครั้ง"); continue
         lines = [l for l in (r.stdout + "\n" + r.stderr).splitlines() if l.strip()]
         if r.returncode == 0 and deleting:
-            report("DRY_RUN_OK", "กดลบคลิปที่ปักผิดสินค้าแล้ว (งานนี้ไม่ได้โพสต์อะไร)")
+            report("DRY_RUN_OK", "ลบคลิปที่ปักผิดสินค้าแล้ว เช็คซ้ำไม่เจอคลิปนั้นแล้ว (งานนี้ไม่ได้โพสต์อะไร)")
         elif r.returncode == 0:
             report("POSTED", "โพสต์จริงแล้ว") if live else report("DRY_RUN_OK", "ซ้อมถึงปุ่มโพสต์แล้วถอยออก (ยังไม่โพสต์จริง)")
         elif dropped_before_any_tap(r.stdout + "\n" + r.stderr):

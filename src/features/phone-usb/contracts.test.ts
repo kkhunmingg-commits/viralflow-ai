@@ -38,8 +38,8 @@ describe("leftFromEarlierDay", () => {
 describe("phoneAgentCan", () => {
   it("holds Shopee posts for a computer that cannot turn the AI label on yet", () => {
     expect(phoneAgentCan("shopee", 0)).toBe(false);
-    expect(phoneAgentCan("shopee", 113)).toBe(false);
-    expect(phoneAgentCan("shopee", 114)).toBe(true);
+    expect(phoneAgentCan("shopee", 114)).toBe(false);
+    expect(phoneAgentCan("shopee", 115)).toBe(true);
     expect(phoneAgentCan("tiktok", 0)).toBe(true);
   });
 });
