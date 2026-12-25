@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.42";
+export const EXTENSION_VERSION = "1.11.43";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -2433,7 +2433,11 @@ function shopeeAffiliatePage() {
       const words = task.query.split(" ").filter(Boolean);
       // Model names: codes with digits ("CM1480B") and all-capital words ("BEDDY"); Shopee finds "Thames BEDDY", not the long name.
       const model = words.filter(w => (/\d/.test(w) && /[a-z]/i.test(w)) || /^[A-Z][A-Z0-9-]{2,}$/.test(w));
-      const queries = [task.query, words.slice(0, 3).join(" ").slice(0, 28).trim(), [words[0], ...model].filter((w, i, a) => w && a.indexOf(w) === i).join(" "), words.slice(0, 2).join(" ")]
+      // 26 Dec (Lucky: "ถ้าชื่อมันยาวไปก็เอาแต่ยี่ห้อรุ่น"): the brand and model code from the full name; the model may be at its end.
+      const latin = (wantedTitle.match(/[A-Za-z0-9][A-Za-z0-9.+-]{2,}/g) || []);
+      const brandWord = latin.find(w => !/\d/.test(w) && !COMMON.has(w.toLowerCase())) || "";
+      const codes = latin.filter(w => w.length >= 4 && /[A-Za-z]/.test(w) && /\d/.test(w) && !/^[\d.]+[A-Za-z]{1,4}$/.test(w));
+      const queries = [task.query, brandWord && codes[0] ? brandWord + " " + codes[0] : "", brandWord, words.slice(0, 3).join(" ").slice(0, 28).trim(), [words[0], ...model].filter((w, i, a) => w && a.indexOf(w) === i).join(" "), words.slice(0, 2).join(" ")]
         .filter((q, i, a) => q && q.length >= 4 && a.indexOf(q) === i);
       const seen = new Map();
       let ranked = [];

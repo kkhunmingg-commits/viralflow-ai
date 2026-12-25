@@ -1033,7 +1033,7 @@ def tiktok_anchor_name(title: str, limit: int = 25) -> str:
 
 def _norm_title(t: str) -> str:
     import unicodedata
-    return "".join(c for c in unicodedata.normalize("NFC", t.lower()) if c.isalnum())
+    return "".join(c for c in unicodedata.normalize("NFKC", t.lower()) if c.isalnum())
 
 
 def titles_match(expected: str, shown: str) -> bool:
