@@ -739,17 +739,33 @@ def search_and_pick(d, query: str, add_words: list[str], tag: str, fail, scopes:
             break
     got_it()
     # 22 Dec 01:31: TikTok's product search answered with an error and a "ลองอีกครั้ง" (try again) button
+    def failed_to_load() -> bool:
+        return d(text="ลองอีกครั้ง").exists or d(text="Try again").exists or d(text="Retry").exists
     for _ in range(3):
-        if not (d(text="ลองอีกครั้ง").exists or d(text="Try again").exists or d(text="Retry").exists):
+        if not failed_to_load():
             break
         time.sleep(random.uniform(4, 8)); tap_exact(d, ["ลองอีกครั้ง", "Try again", "Retry"], timeout=2); time.sleep(random.uniform(4, 6))
     snap(d, f"{tag}-results", picture=tag.startswith("sp-"))
-    for attempt in range(2):
+    # 25 Dec (@rosierachel._): the error page came up only after the check above, so it was never tapped. Look for it again
+    # each time no result is there; the shorter name is typed on the later tries.
+    for attempt in range(5):
         for t in add_words:
             for sel in (d(description=t), d(text=t)):  # TikTok's add buttons carry only a description ("button_add_product")
                 if sel.wait(timeout=3 if attempt == 0 and t == add_words[0] else 0.5):
                     human_pause(); sel[0].click(); log(f"tap first '{t}'"); human_pause("long")
                     return
+        if failed_to_load():
+            log(f"search page did not load, try again ({attempt + 1})")
+            time.sleep(random.uniform(5, 10) * (attempt + 1))
+            box = d(className="android.widget.EditText")
+            if attempt >= 1 and len(tries) > 1 and box.exists:
+                box.click(); human_pause()
+                d.send_keys(tries[min(attempt, len(tries) - 1)], clear=True); human_pause(); d.press("enter")
+            else:
+                tap_exact(d, ["ลองอีกครั้ง", "Try again", "Retry"], timeout=2)
+            time.sleep(random.uniform(5, 8)); continue
+        if attempt >= 1:
+            break
         if attempt == 0:  # 22 Dec 00:56: the results came back blind (status bar only): restart the reader, look again
             restart_reader(d); time.sleep(2)
     fail(f"{tag}-add", "หาปุ่มเพิ่มสินค้าในผลค้นหาไม่เจอ")
