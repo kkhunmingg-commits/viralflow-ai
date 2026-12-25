@@ -1118,13 +1118,16 @@ def shopee_searches(product: dict) -> list[str]:
     words = main.split()
     head = main if len(main) <= 60 else (main[:60].rsplit(" ", 1)[0] or main[:60])
     brand, models = _brand_of(full), _models_of(full)
-    out = [head] + [" ".join(words[:n]) for n in (3, 2) if len(words) > n]
+    out = [head]
     if brand and models:
         out.append(f"{brand} {models[0]}")
-    if brand:  # "RIFOAM เครื่องสั่นออกกำลังกาย": the brand with the other phrases of the name, then the brand alone
+    if brand:  # "RIFOAM เครื่องสั่น": the brand with what it is, then the brand alone
+        out.append(f"{brand} {_machine_of(full) or _kind_of(full)[:14]}".strip())
         phrases = [w for w in re.findall(r"[\u0E00-\u0E7F]{8,}", full) if w not in main]
-        out += [f"{brand} {w}" for w in phrases[:2]]
+        out += [f"{brand} {w}" for w in phrases[:1]]
         out.append(brand)
+    else:
+        out += [" ".join(words[:n]) for n in (3, 2) if len(words) > n]
     if models:
         out.append(models[0])
     return list(dict.fromkeys(q for q in out if len(q) >= 3))
@@ -1135,17 +1138,53 @@ def _grams(t: str) -> set[str]:
     return {n[i:i + 3] for i in range(len(n) - 2)}
 
 
+# Words many different products share: they never say what a product is.
+_GENERIC = re.compile("(ออกกำลังกาย|กำลังกาย|อัจฉริยะ|ไฟฟ้า|อัตโนมัติ|พกพา|ในบ้าน|ไร้สาย|ราคาถูก|พร้อมส่ง|ส่งฟรี|ของแท้|คูปอง|โปรโมชั่น|สินค้า|รุ่น|แบรนด์|ใหม่ล่าสุด|ใหม่)")
+
+
+def _thai(t: str) -> str:
+    """Lower case, one spelling of "ำ", tone marks kept, no spaces, no generic words."""
+    import unicodedata
+    t = unicodedata.normalize("NFKC", t or "").lower().replace("ํา", "ำ").replace("ำ", "ำ")
+    t = unicodedata.normalize("NFKC", t).replace("ํา", "ำ")
+    return _GENERIC.sub(" ", re.sub(r"[\u200b-\u200f\ufeff]", "", t))
+
+
+def _machine_of(title: str) -> str:
+    """ "เครื่องสั่น", "เครื่องชั่ง", "เครื่องพิมพ์": the machine a name speaks of (its first 4 letters after "เครื่อง"), else ""."""
+    m = re.search(r"เครื่อง([\u0E00-\u0E7F]{3,})", _thai(title))
+    return "เครื่อง" + m.group(1)[:4] if m else ""
+
+
 def _kind_of(title: str) -> str:
-    """The words that say what the product is: the first Thai phrase of its name ("เครื่องสั่นสลายไขมัน"), without the
-    generic "เครื่อง" / "ชุด" / "รุ่น" in front."""
-    for part in re.findall(r"[\u0E00-\u0E7F]{5,}", title or ""):
-        part = re.sub(r"^(เครื่อง|ชุด|รุ่น|อุปกรณ์|สินค้า|คูปอง|โปรโมชั่น)", "", part)
-        if len(_norm_title(part)) >= 4 and part not in ("พร้อมส่ง", "ส่งฟรี", "ของแท้", "ออกกำลังกาย", "ออกกําลังกาย"):
+    """The words that say what the product is: the first Thai phrase of its name, without generic words."""
+    for part in re.findall(r"[\u0E00-\u0E7F]{4,}", _thai(title)):
+        part = re.sub(r"^(เครื่อง|ชุด|อุปกรณ์)", "", part)
+        if len(part) >= 4:
             return part
     return ""
 
 
-def shopee_same_product(product: dict, shown: str, price: float | None) -> float:
+def same_kind(title: str, shown: str) -> bool:
+    """The Shopee name speaks of the same kind of product as the clip's name."""
+    there = re.sub(r"\s+", "", _thai(shown))
+    mine, theirs = _machine_of(title), _machine_of(shown)
+    if mine:  # "เครื่องสั่น…" must be a "เครื่องสั่น…" there too
+        return mine in there or (bool(theirs) and theirs == mine)
+    kind = _kind_of(title)
+    pieces = {kind[i:i + 3] for i in range(len(kind) - 2)}
+    return bool(pieces) and sum(x in there for x in pieces) / len(pieces) >= 0.6
+
+
+def price_ratio(want, low, high=None):
+    """How close the clip's price is to a Shopee price or price range (1 = inside it)."""
+    if not want or not low:
+        return None
+    high = high or low
+    return 1.0 if low <= want <= high else min(want, low) / max(want, low) if want < low else high / want
+
+
+def shopee_same_product(product: dict, shown: str, price: float | None, high: float | None = None) -> float:
     """How surely a Shopee result is the clip's product (0 = no). The shop words its names differently, so: the same
     name, or the same brand and model code, or the same brand, the same KIND of product and a close price.
     26 Dec 02:42: a RIFOAM vibration plate (1,192 baht) was posted with a RIFOAM stepper (603 baht): the brand plus the
@@ -1154,8 +1193,7 @@ def shopee_same_product(product: dict, shown: str, price: float | None) -> float
     if match and titles_match(match, shown):
         return 4.0
     title = product.get("title") or product.get("query") or ""
-    want = product.get("price")
-    ratio = min(want, price) / max(want, price) if want and price else None
+    ratio = price_ratio(product.get("price"), price, high)
     if ratio is not None and ratio < 0.6:
         return 0.0
     mine, theirs = {m.lower() for m in _models_of(title)}, {m.lower() for m in _models_of(shown)}
@@ -1165,18 +1203,17 @@ def shopee_same_product(product: dict, shown: str, price: float | None) -> float
     brand = _brand_of(title).lower()
     if brand and brand not in shown.lower():
         return 0.0
-    kind, there = _grams(_kind_of(title)), _grams(shown)
-    same_kind = len(kind & there) / len(kind) if kind else 0.0
-    whole = _grams(title)
+    kind = same_kind(title, shown)
+    whole, there = _grams(title), _grams(shown)
     name = len(whole & there) / max(1, min(len(whole), len(there)))
-    sure = same_kind + name + (ratio or 0)
+    sure = name + (ratio or 0)
     if same_model and (brand or name >= 0.3):
         return 3.0 + sure / 10
+    if not kind:
+        return 0.0
     if mine and not theirs:  # the shop does not say the model: only the same kind at nearly the same price
-        return 1.0 + sure / 10 if brand and same_kind >= 0.6 and ratio is not None and ratio >= 0.8 else 0.0
-    if brand and same_kind >= 0.6:
-        return 2.0 + sure / 10
-    if titles_match(title, shown) and same_kind >= 0.6:
+        return 1.0 + sure / 10 if brand and ratio is not None and ratio >= 0.8 else 0.0
+    if brand or titles_match(title, shown):
         return 2.0 + sure / 10
     return 0.0
 
@@ -1200,9 +1237,9 @@ def shopee_rows(d) -> list[dict]:
         inside = [(x, bb) for x, _, bb in items if x and bb[1] >= t - 2 and bb[3] <= btm + 2]
         add = next((bb for x, bb in inside if x in ("เพิ่ม", "Add", "เลือก")), None)
         names = [x for x, _ in inside if len(x) >= 8 and "฿" not in x and "ค่าคอม" not in x and "ขายแล้ว" not in x and "Commission" not in x]
-        cost = next((re.search(r"฿\s*([\d,]+(?:\.\d+)?)", x) for x, _ in inside if "฿" in x), None)
+        cost = [float(c.replace(",", "")) for c in re.findall(r"฿\s*([\d,]+(?:\.\d+)?)", next((x for x, _ in inside if "฿" in x), "")) if c.strip(",")]
         if add and names:
-            rows.append({"title": max(names, key=len), "price": float(cost.group(1).replace(",", "")) if cost else None,
+            rows.append({"title": max(names, key=len), "price": cost[0] if cost else None, "high": cost[-1] if cost else None,
                          "tap": ((add[0] + add[2]) // 2, (add[1] + add[3]) // 2)})
     return rows
 
@@ -1212,12 +1249,15 @@ def shopee_find(d, product: dict) -> tuple:
     searches, seen = shopee_searches(product), {}
     w, h = d.window_size()
     restarted = False
-    for scope in (None, "Affiliate", "ทั้งหมด"):
+    stop_at = time.time() + 6 * 60
+    for scope in (None, "ทั้งหมด"):  # the page opens on "Affiliate" (products that pay a commission)
         if scope is not None:
             if not _tap_exact(d, [scope], 4):
                 continue
             log(f"list tab '{scope}'"); time.sleep(2)
         for q in searches:
+            if time.time() > stop_at:
+                break
             box = d(className="android.widget.EditText")
             if not box.wait(timeout=8):
                 restart_reader(d); restarted = True
@@ -1234,9 +1274,9 @@ def shopee_find(d, product: dict) -> tuple:
                 elif not restarted:
                     restart_reader(d); restarted = True
                 time.sleep(5); rows = shopee_rows(d)
-            pages = 5 if q == _brand_of(product.get("title") or "") else 2  # a brand alone lists many products
+            pages = 4 if q == _brand_of(product.get("title") or "") else 2  # a brand alone lists many products
             for page in range(pages):
-                best = max(((shopee_same_product(product, r["title"], r["price"]), -i, r) for i, r in enumerate(rows)), default=None, key=lambda x: x[:2])
+                best = max(((shopee_same_product(product, r["title"], r["price"], r.get("high")), -i, r) for i, r in enumerate(rows)), default=None, key=lambda x: x[:2])
                 for r in rows:
                     seen.setdefault(r["title"][:60], r["price"])
                 if best and best[0] > 0:
@@ -1276,11 +1316,14 @@ def shopee_add_product(d, product: dict, fail) -> None:
     if d(resourceIdMatches=".*et_caption").exists:
         fail("prod-open", "กดเพิ่มสินค้าแล้วหน้าเลือกสินค้าไม่เปิด")
     if product.get("testProducts"):  # 26 Dec: search check only. Nothing is added and nothing is posted.
-        out = []
+        out, started = [], time.time()
         for i, one in enumerate(product["testProducts"][:10]):
+            if time.time() - started > 6 * 60:  # the job is stopped at 15 minutes: keep what was found
+                out.append(f"{i + 1}) not reached"); continue
+            _tap_exact(d, ["Affiliate"], 4)
             row, q, seen = shopee_find(d, one)
             snap(d, f"sp-test-{i + 1}", picture=True)
-            out.append(f"{i + 1}) {(one.get('title') or '')[:40]} {one.get('price')} -> " + (f"FOUND [{q}] {row['title'][:70]} {row['price']}" if row else "NONE seen: " + "; ".join(f"{t[:40]} {c}" for t, c in list(seen.items())[:8])))
+            out.append(f"{i + 1}) {(one.get('title') or '')[:40]} {one.get('price')} -> " + (f"FOUND [{q}] {row['title'][:90]} {row['price']}-{row['high']}" if row else "NONE seen: " + "; ".join(f"{t[:40]} {c}" for t, c in list(seen.items())[:8])))
         web_call("phone-dump", {"name": "sp-search-test", "words": "\n".join(out)[:4000], "xml": ""})
         back_out(d); sys.exit(0)
     shopee_pick(d, product, fail)
@@ -2482,9 +2525,11 @@ def cmd_shopee_delete(_: list[str]) -> None:
             if sel.exists:
                 sel[0].click(); time.sleep(random.uniform(3, 4)); snap(d, "sd-3-menu", picture=True)
                 row = d(textContains="คัดลอกลิงก์")
-                if not d(text="ลบ").exists and not d(text="ลบวิดีโอ").exists and row.exists:  # the icons go on to the right
-                    y = row[0].info["bounds"]["top"]
-                    d.swipe(w * 0.85, y - 60, w * 0.2, y - 60, duration=0.4); time.sleep(2); snap(d, "sd-3-menu2", picture=True)
+                y = row[0].info["bounds"]["top"] - 50 if row.exists else 0
+                for turn in range(5):  # the icons go on to the right
+                    if not y or d(text="ลบ").exists or d(text="ลบวิดีโอ").exists:
+                        break
+                    d.swipe(w * 0.85, y, w * 0.2, y, duration=0.4); time.sleep(2); snap(d, f"sd-3-menu{turn + 2}")
                 if d(text="ลบ").exists or d(text="ลบวิดีโอ").exists:
                     break
     if not tap_exact_once(d, ["ลบ", "ลบวิดีโอ"]):
