@@ -20,6 +20,8 @@ describe("multi-account auto-post", () => {
     // Account 1 already handed to the poster, or its clip failed: account 2 goes.
     expect(clipsToPost(plan(), [clip(0, 0, "APPROVED", { handedAt: "t" }), clip(0, 1, "REVIEW")]).map(c => c.id)).toEqual(["0-1"]);
     expect(clipsToPost(plan(), [clip(0, 0, "FAILED"), clip(0, 1, "REVIEW")]).map(c => c.id)).toEqual(["0-1"]);
+    // A clip made to replace a failed one does not hold round 2 while it is being made.
+    expect(clipsToPost(plan(), [clip(0, 1, "PRODUCING", { replaces: 1 }), clip(1, 0, "REVIEW"), clip(1, 1, "REVIEW")]).map(c => c.id)).toEqual(["1-0", "1-1"]);
     // Round 2 waits for round 1.
     expect(clipsToPost(plan(), [clip(1, 0, "REVIEW"), clip(0, 2, "ASSEMBLING")])).toEqual([]);
   });

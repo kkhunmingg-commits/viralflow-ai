@@ -99,6 +99,8 @@ export function clipsToPost(plan: RotationPlan, clips: RotationClip[]) {
   for (const clip of ordered) {
     if (settled(clip)) continue;
     if (clip.status === "REVIEW" || clip.status === "APPROVED") { out.push(clip); continue; }
+    // 25 Dec: a clip that makes up for a failed one does not hold the later rounds; it goes when it is ready.
+    if (clip.rotation.replaces) continue;
     break; // still making (PRODUCING / ASSEMBLING): wait for it
   }
   return out;
