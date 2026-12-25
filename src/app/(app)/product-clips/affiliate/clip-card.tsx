@@ -1,4 +1,5 @@
 import type { ProductClipView } from "@/features/product-links/service";
+import { isSlowSocial } from "@/features/affiliate/rotation-plan";
 import { ClipVideo } from "@/components/clip-video";
 import { PLATFORM_LABEL } from "@/features/product-links/link";
 import { SOCIAL_LABEL, SOCIAL_PLATFORMS } from "@/features/social-publish/config";
@@ -89,13 +90,13 @@ export function AffiliateClipCard({ job, ready, price, phone, phoneLive }: { job
           <input type="hidden" name="clipId" value={job.final_clip_id} /><input type="hidden" name="caption" value={job.script.caption ?? ""} />
           <input type="hidden" name="back" value="/product-clips/affiliate#aff-post" />
           {phone.length ? <fieldset className="aff-targets"><legend>โพสต์ผ่านมือถือไปที่</legend>{phone.map(t => <label key={t.value} className="aff-toggle">
-            <input type="checkbox" name="target" value={t.value} defaultChecked /><span>{t.label}</span></label>)}</fieldset>
+            <input type="checkbox" name="target" value={t.value} defaultChecked={!isSlowSocial(t.value)} /><span>{t.label}</span></label>)}</fieldset>
             : <p className="aff-warn">ยังไม่มีมือถือเชื่อมต่อ หรือยังไม่ได้ใส่ชื่อบัญชีในมือถือ</p>}
           <button className="aff-btn primary" type="submit" disabled={!phone.length}>📱 โพสต์ผ่านมือถือ{phoneLive ? " (โพสต์จริง)" : " (ซ้อม)"}</button>
           {!job.script.schedule && <LaterFields jobId={job.id} device="PHONE" disabled={!phone.length} />}</form>}
         {!phone && tiktok && cloud && job.external_id && <form action={postTikTokAction} className="aff-postall"><input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
           {<fieldset className="aff-targets"><legend>{job.script.shopee ? "โพสต์ต่อด้วยลิงก์ค่าคอม Shopee ไปที่" : "โพสต์ต่อไปที่ (ยังไม่มีลิงก์ Shopee: โพสต์คลิปกับแคปชัน)"}</legend>{SOCIAL_PLATFORMS.map(p => <label key={p} className="aff-toggle">
-            <input type="checkbox" name="target" value={p} defaultChecked /><span>{SOCIAL_LABEL[p]}{ready.includes(p) ? "" : " · Chrome"}</span></label>)}</fieldset>}
+            <input type="checkbox" name="target" value={p} /><span>{SOCIAL_LABEL[p]}{ready.includes(p) ? "" : " · Chrome"}</span></label>)}</fieldset>}
           <button className="aff-btn primary" type="submit">▶ โพสต์เลย: TikTok + ปักตะกร้าออโต้ · และทุกแพลตฟอร์มที่ติ๊ก</button>
           {!job.script.schedule && <LaterFields jobId={job.id} device="PC" />}</form>}
         <div className="aff-buttons">
@@ -126,6 +127,11 @@ function Delete({ job }: { job: ProductClipView }) {
     <button className="aff-btn ghost danger" type="submit">ลบ</button></form>;
 }
 
+/*
+ * 25 Dec (Lucky: "ตอนนี้ถ้าสั่งโพสจะต้องไปแค่ tiktok กับ shopee"): in every post form above and below, Facebook / Instagram /
+ * YouTube start unticked. They have their own plan (social-plan-panel.tsx); ticking one here still posts this clip there.
+ */
+
 /**
  * 16 Dec (Lucky): one clip, posted by itself in N hours (the same ticked places as "โพสต์เลย").
  * 18 Dec (Lucky: set 2 h and 3 h, pressed post, it went out at once): the box starts empty, and a number typed in it
@@ -153,9 +159,9 @@ export function BatchSchedule({ jobs, phone }: { jobs: ProductClipView[]; phone?
       <fieldset className="aff-targets"><legend>คลิปที่จะตั้งเวลา (เรียงตามนี้)</legend>{open.map(job => <label key={job.id} className="aff-toggle">
         <input type="checkbox" name="id" value={job.id} defaultChecked /><span>{job.script.shortName ?? job.title}</span></label>)}</fieldset>
       {phone ? <fieldset className="aff-targets"><legend>โพสต์ผ่านมือถือไปที่</legend>{phone.map(t => <label key={t.value} className="aff-toggle">
-          <input type="checkbox" name="phoneTarget" value={t.value} defaultChecked /><span>{t.label}</span></label>)}</fieldset>
+          <input type="checkbox" name="phoneTarget" value={t.value} defaultChecked={!isSlowSocial(t.value)} /><span>{t.label}</span></label>)}</fieldset>
         : <fieldset className="aff-targets"><legend>TikTok + ปักตะกร้า และโพสต์ต่อไปที่</legend>{SOCIAL_PLATFORMS.map(p => <label key={p} className="aff-toggle">
-          <input type="checkbox" name="target" value={p} defaultChecked /><span>{SOCIAL_LABEL[p]}</span></label>)}</fieldset>}
+          <input type="checkbox" name="target" value={p} /><span>{SOCIAL_LABEL[p]}</span></label>)}</fieldset>}
       <p className="aff-later">
         <label>คลิปแรกในอีก <input name="startHours" type="number" inputMode="decimal" min={0} max={336} step={0.5} defaultValue={1} aria-label="คลิปแรกในอีกกี่ชั่วโมง" /> ชั่วโมง</label>
         <label>แล้วเว้นคลิปละ <input name="gapHours" type="number" inputMode="decimal" min={0.25} max={72} step={0.25} defaultValue={3} aria-label="เว้นคลิปละกี่ชั่วโมง" /> ชั่วโมง</label>

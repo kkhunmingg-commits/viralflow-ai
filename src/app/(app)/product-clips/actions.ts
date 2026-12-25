@@ -230,7 +230,7 @@ export async function scheduleClipsAction(formData: FormData) {
   const ownerId = await owner();
   const device = formData.get("device") === "PHONE" ? "PHONE" as const : "PC" as const;
   const socials = formData.getAll("target").map(String).filter((t): t is SocialPlatform => (SOCIAL_PLATFORMS as string[]).includes(t));
-  const phoneTargets = [...formData.getAll("phoneTarget"), ...(device === "PHONE" ? formData.getAll("target") : [])].map(String).filter(t => /^(tiktok|facebook|shopee|youtube):.{1,80}$/.test(t));
+  const phoneTargets = [...formData.getAll("phoneTarget"), ...(device === "PHONE" ? formData.getAll("target") : [])].map(String).filter(t => /^(tiktok|facebook|instagram|shopee|youtube):.{1,80}$/.test(t));
   if (device === "PHONE" && !phoneTargets.length) done("ติ๊กบัญชีบนมือถืออย่างน้อย 1 บัญชีก่อน", back);
   try {
     const times = await scheduleProductClips(createAdminClient(), ownerId, ids, hours(formData.get("startHours"), 1), hours(formData.get("gapHours"), 1), { device, socials, phoneTargets });
