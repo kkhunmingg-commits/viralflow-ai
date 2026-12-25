@@ -1231,6 +1231,9 @@ def shopee_same_product(product: dict, shown: str, price: float | None, high: fl
         return 3.0 + sure / 10
     if not kind:
         return 0.0
+    size = _specs(title).get("inch")
+    if mine and not theirs and size and _specs(shown).get("inch") != size:
+        return 0.0  # 26 Dec: "GOOJODOQ 15.6 Ultra-thin Touch Monitor" was picked for the 14 inch one: the size must be said and be the same
     if mine and not theirs:  # the shop does not say the model: only the same kind at nearly the same price
         return 1.0 + sure / 10 if brand and ratio is not None and ratio >= 0.8 else 0.0
     if brand or titles_match(title, shown):
