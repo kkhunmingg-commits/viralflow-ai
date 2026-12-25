@@ -1121,40 +1121,63 @@ def shopee_searches(product: dict) -> list[str]:
     out = [head] + [" ".join(words[:n]) for n in (3, 2) if len(words) > n]
     if brand and models:
         out.append(f"{brand} {models[0]}")
-    if brand:
+    if brand:  # "RIFOAM เครื่องสั่นออกกำลังกาย": the brand with the other phrases of the name, then the brand alone
+        phrases = [w for w in re.findall(r"[\u0E00-\u0E7F]{8,}", full) if w not in main]
+        out += [f"{brand} {w}" for w in phrases[:2]]
         out.append(brand)
     if models:
         out.append(models[0])
     return list(dict.fromkeys(q for q in out if len(q) >= 3))
 
 
+def _grams(t: str) -> set[str]:
+    n = _norm_title(t)
+    return {n[i:i + 3] for i in range(len(n) - 2)}
+
+
+def _kind_of(title: str) -> str:
+    """The words that say what the product is: the first Thai phrase of its name ("เครื่องสั่นสลายไขมัน"), without the
+    generic "เครื่อง" / "ชุด" / "รุ่น" in front."""
+    for part in re.findall(r"[\u0E00-\u0E7F]{5,}", title or ""):
+        part = re.sub(r"^(เครื่อง|ชุด|รุ่น|อุปกรณ์|สินค้า|คูปอง|โปรโมชั่น)", "", part)
+        if len(_norm_title(part)) >= 4 and part not in ("พร้อมส่ง", "ส่งฟรี", "ของแท้", "ออกกำลังกาย", "ออกกําลังกาย"):
+            return part
+    return ""
+
+
 def shopee_same_product(product: dict, shown: str, price: float | None) -> float:
     """How surely a Shopee result is the clip's product (0 = no). The shop words its names differently, so: the same
-    name, or the same model code, or the same brand with a like name; and never a price far from the clip's product."""
+    name, or the same brand and model code, or the same brand, the same KIND of product and a close price.
+    26 Dec 02:42: a RIFOAM vibration plate (1,192 baht) was posted with a RIFOAM stepper (603 baht): the brand plus the
+    generic "exercise machine" words were enough. Brand and general words never are now."""
     match = product.get("shopeeTitle") or ""
     if match and titles_match(match, shown):
-        return 3.0
+        return 4.0
     title = product.get("title") or product.get("query") or ""
     want = product.get("price")
     ratio = min(want, price) / max(want, price) if want and price else None
-    if ratio is not None and ratio < 0.5:
+    if ratio is not None and ratio < 0.6:
         return 0.0
-    a, b = _norm_title(title), _norm_title(shown)
-    ga, gb = {a[i:i + 3] for i in range(len(a) - 2)}, {b[i:i + 3] for i in range(len(b) - 2)}
-    name = len(ga & gb) / max(1, min(len(ga), len(gb)))
     mine, theirs = {m.lower() for m in _models_of(title)}, {m.lower() for m in _models_of(shown)}
-    brand = _brand_of(title).lower()
-    same_brand = bool(brand) and brand in shown.lower()
-    if mine and theirs and not any(x.startswith(y) or y.startswith(x) for x in mine for y in theirs):
+    same_model = any(x.startswith(y) or y.startswith(x) for x in mine for y in theirs)
+    if mine and theirs and not same_model:
         return 0.0  # another model
-    if titles_match(title, shown):
-        return 2.0 + name
-    if mine and theirs and (same_brand or name >= 0.3):
-        return 1.5 + name
-    if same_brand and name >= 0.25:
-        return 1.0 + name
-    if not brand and name >= 0.45:
-        return 0.5 + name
+    brand = _brand_of(title).lower()
+    if brand and brand not in shown.lower():
+        return 0.0
+    kind, there = _grams(_kind_of(title)), _grams(shown)
+    same_kind = len(kind & there) / len(kind) if kind else 0.0
+    whole = _grams(title)
+    name = len(whole & there) / max(1, min(len(whole), len(there)))
+    sure = same_kind + name + (ratio or 0)
+    if same_model and (brand or name >= 0.3):
+        return 3.0 + sure / 10
+    if mine and not theirs:  # the shop does not say the model: only the same kind at nearly the same price
+        return 1.0 + sure / 10 if brand and same_kind >= 0.6 and ratio is not None and ratio >= 0.8 else 0.0
+    if brand and same_kind >= 0.6:
+        return 2.0 + sure / 10
+    if titles_match(title, shown) and same_kind >= 0.6:
+        return 2.0 + sure / 10
     return 0.0
 
 
@@ -1211,7 +1234,8 @@ def shopee_pick(d, product: dict, fail) -> None:
                 elif not restarted:
                     restart_reader(d); restarted = True
                 time.sleep(5); rows = shopee_rows(d)
-            for page in range(2):
+            pages = 5 if q == _brand_of(product.get("title") or "") else 2  # a brand alone lists many products
+            for page in range(pages):
                 best = max(((shopee_same_product(product, r["title"], r["price"]), -i, r) for i, r in enumerate(rows)), default=None, key=lambda x: x[:2])
                 for r in rows:
                     seen.setdefault(r["title"][:60], r["price"])
@@ -1220,7 +1244,7 @@ def shopee_pick(d, product: dict, fail) -> None:
                     human_pause(); d.click(*best[2]["tap"])
                     log(f"Shopee: picked '{best[2]['title'][:60]}' (search '{q}', score {best[0]:.2f})"); human_pause("long")
                     return
-                if page or len(rows) < 3:
+                if page == pages - 1 or len(rows) < 3:
                     break
                 d.swipe(w * 0.5, h * 0.8, w * 0.5, h * 0.35, duration=0.4); time.sleep(2.5); rows = shopee_rows(d)
             log(f"Shopee: '{q}' gave {len(rows)} result(s), none is the clip's product")
