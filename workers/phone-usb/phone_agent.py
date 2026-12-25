@@ -2831,11 +2831,13 @@ def cmd_web_run(_: list[str]) -> None:
     apply_web_accounts(state.get("devices", []))
     jobs = state.get("jobs", [])
     for i, job in enumerate(jobs):
-        def report(status: str, note: str = "") -> None:
+        def report(status: str, note: str = "") -> bool:
+            """False only when the web says the job is no longer waiting (cancelled or already done)."""
             try:
-                web_call("phone-job", {"jobId": job["id"], "status": status, **({"note": note[:300]} if note else {})})
+                return web_call("phone-job", {"jobId": job["id"], "status": status, **({"note": note[:300]} if note else {})}).get("ok") is not False
             except Exception as e:  # the next minute's check sends the job again if it is still queued
                 log(f"web: report {status} failed: {e}")
+            return True
         if get_mode() != "phone":
             report("FAILED", "คอมอยู่โหมดคอม (pc): สลับเป็นโหมดมือถือก่อน"); continue
         platform, account = job["platform"], job["account"]
@@ -2853,7 +2855,9 @@ def cmd_web_run(_: list[str]) -> None:
         if serial not in list_serials():
             log(f"web: phone {serial} is not connected, {len(jobs) - i} job(s) left queued until it is back")
             return
-        report("RUNNING")
+        # 25 Dec (Lucky): jobs cancelled on the web while this list was being worked through were still posted.
+        if not report("RUNNING"):
+            log(f"web: job {job['id'][:8]} was cancelled on the web, skipped"); continue
         try:  # a comment-only job (17 Dec) needs no video
             video = Path(__file__) if (job.get("product") or {}).get("commentOnly") else job_video(job)
         except Exception as e:

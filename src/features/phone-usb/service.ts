@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { clipSignedUrl, closeClip, readStateFile, saveStateFile } from "@/features/flow-farm/service";
 import { foundByAccount, MISSING_DAYS, missingByAccount, productMissingNote, type TikTokPhoneJob } from "@/features/affiliate/showcase-fit";
-import { addFoundAccounts, MAX_QUEUED_PHONE_JOBS, onUnpluggedPhone, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
+import { addFoundAccounts, leftFromEarlierDay, MAX_QUEUED_PHONE_JOBS, onUnpluggedPhone, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
 
 function check<T>(result: { data: T; error: { message: string } | null }, code: string): T {
   if (result.error) throw new Error(code);
@@ -54,8 +54,12 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string) {
   await admin.from("phone_post_jobs").update({ status: "FAILED", note: "ค้างเพราะคอมรีสตาร์ตระหว่างโพสต์ เช็กในแอปว่าโพสต์ไปแล้วหรือยัง ถ้ายังให้สั่งใหม่", finished_at: new Date().toISOString(), updated_at: new Date().toISOString() })
     .eq("owner_id", owner).eq("status", "RUNNING").lt("updated_at", new Date(Date.now() - 40 * 60_000).toISOString());
   // 25 Dec (Lucky: "ถ้าโพสออโต้จะไป tiktok กับ shopee ก่อน"): TikTok and Shopee posts first, Facebook / Instagram / YouTube after.
-  const queued = check(await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,live,product").eq("owner_id", owner).eq("status", "QUEUED")
-    .order("created_at").limit(MAX_QUEUED_PHONE_JOBS), "phone_jobs_unavailable") as { id: string; clip_id: string; platform: string; account: string; caption: string; live: boolean; product: PhoneJobProduct | null }[];
+  const waiting = check(await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,live,product,created_at").eq("owner_id", owner).eq("status", "QUEUED")
+    .order("created_at").limit(MAX_QUEUED_PHONE_JOBS), "phone_jobs_unavailable") as { id: string; clip_id: string; platform: string; account: string; caption: string; live: boolean; product: PhoneJobProduct | null; created_at: string }[];
+  const now = new Date(), old = waiting.filter(job => leftFromEarlierDay(job.created_at, now));
+  if (old.length) await admin.from("phone_post_jobs").update({ status: "CANCELLED", note: "งานค้างจากวันก่อน ระบบเคลียร์ทิ้งให้", finished_at: now.toISOString(), updated_at: now.toISOString() })
+    .eq("owner_id", owner).eq("status", "QUEUED").in("id", old.map(job => job.id));
+  const queued = waiting.filter(job => !old.includes(job));
   const jobs = (await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices))).slice(0, 3);
   await addLateShopee(admin, owner, jobs);
   // Product clips are already kept on the PC (D:\ViralFlowAI\clip-library): the worker uses that copy instead of downloading.

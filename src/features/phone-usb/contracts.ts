@@ -81,3 +81,11 @@ export function onUnpluggedPhone(job: { platform: string; account: string }, dev
   const holders = devices.filter(device => device.accounts?.[job.platform as PhonePlatform]?.includes(job.account));
   return holders.length > 0 && holders.every(device => !device.connected);
 }
+
+/** 25 Dec (Lucky: "งานเก่าเคลียร์ทิ้งเลยวันต่อวัน"): a post still waiting from an earlier Bangkok day is dropped, never posted
+ * late. One queued just before midnight still gets two hours. */
+export function leftFromEarlierDay(createdAt: string, now: Date) {
+  const day = (at: Date) => at.toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
+  const created = new Date(createdAt);
+  return day(created) < day(now) && now.getTime() - created.getTime() > 2 * 3600_000;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addFoundAccounts, onUnpluggedPhone, UNREAD_ACCOUNT } from "./contracts";
+import { addFoundAccounts, leftFromEarlierDay, onUnpluggedPhone, UNREAD_ACCOUNT } from "./contracts";
 
 describe("addFoundAccounts", () => {
   it("adds new accounts and keeps the saved ones", () => {
@@ -21,5 +21,16 @@ describe("onUnpluggedPhone", () => {
   });
   it("keeps everything waiting when no phone is plugged in", () => {
     expect(onUnpluggedPhone({ platform: "facebook", account: "Page" }, [old])).toBe(false);
+  });
+});
+
+describe("leftFromEarlierDay", () => {
+  it("drops yesterday's posts, by Bangkok days", () => {
+    expect(leftFromEarlierDay("2026-12-24T09:46:00Z", new Date("2026-12-25T01:00:00Z"))).toBe(true);
+    expect(leftFromEarlierDay("2026-12-24T17:30:00Z", new Date("2026-12-25T08:00:00Z"))).toBe(false); // 00:30 on the 25th
+  });
+  it("gives a post queued just before midnight two hours", () => {
+    expect(leftFromEarlierDay("2026-12-24T16:50:00Z", new Date("2026-12-24T17:10:00Z"))).toBe(false);
+    expect(leftFromEarlierDay("2026-12-24T16:50:00Z", new Date("2026-12-24T19:00:00Z"))).toBe(true);
   });
 });
