@@ -33,6 +33,8 @@ export const phoneDevicesSchema = z.object({
     brand: z.string().max(40).nullish(), model: z.string().max(60).nullish(),
     apps: z.record(z.string().max(20), z.boolean()).optional(),
     accounts: phoneAccountsSchema.optional(),
+    /** Accounts just seen on the phone itself: added to its saved list, never replacing it. */
+    foundAccounts: phoneAccountsSchema.optional(),
     connected: z.boolean(),
   })).max(50),
 });
@@ -57,4 +59,25 @@ export const queuePhoneJobSchema = z.object({
 /** "tiktok, @a, b" → ["a","b"] for the phone page's account fields. */
 export function parseAccountField(value: FormDataEntryValue | null): string[] {
   return String(value ?? "").split(/[,\n]/).map(part => part.trim().replace(/^@/, "")).filter(Boolean).slice(0, 10);
+}
+
+/** The name used when an app is logged in but its account name cannot be read. */
+export const UNREAD_ACCOUNT = "บัญชีในมือถือ";
+/** 25 Dec: adds the accounts a phone found by itself to its saved list; a real name replaces the "cannot read" one. */
+export function addFoundAccounts(saved: PhoneAccounts, found: PhoneAccounts): PhoneAccounts {
+  const next: PhoneAccounts = { ...saved };
+  for (const platform of PHONE_PLATFORMS) {
+    if (!found[platform]?.length) continue;
+    const all = [...new Set([...(saved[platform] ?? []), ...found[platform]])];
+    const named = all.filter(name => name !== UNREAD_ACCOUNT);
+    next[platform] = (named.length ? named : all).slice(0, 10);
+  }
+  return next;
+}
+
+/** Posts whose account is only on phones that are not plugged in, while another phone is: they wait without holding the rest. */
+export function onUnpluggedPhone(job: { platform: string; account: string }, devices: { accounts: PhoneAccounts; connected: boolean }[]) {
+  if (!devices.some(device => device.connected)) return false;
+  const holders = devices.filter(device => device.accounts?.[job.platform as PhonePlatform]?.includes(job.account));
+  return holders.length > 0 && holders.every(device => !device.connected);
 }

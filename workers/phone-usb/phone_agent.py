@@ -166,7 +166,38 @@ def connect():
     d = u2.connect(SERIAL)
     d.implicitly_wait(8)
     clear_phone_screen(d)
+    guard_taps(d)
     return d
+
+
+def is_home_screen(package: str) -> bool:
+    """The phone's home screen, or a camera app opened from it: no post ever taps there (every brand names its own)."""
+    p = (package or "").lower()
+    return "launcher" in p or p.endswith((".home", ".miuihome", ".camera", ".camera2", ".cameraapp")) or "gcam" in p
+
+
+def guard_taps(d) -> None:
+    """25 Dec (TECNO, first run): TikTok had left the screen, a tap meant for its Profile tab landed on the home screen
+    and opened the camera. Before every tap, on any phone: if the app being used is no longer in front, bring it back
+    and leave that tap out; the step then looks for its button again."""
+    start, click, used = d.app_start, d.click, {"pkg": ""}
+
+    def app_start(package_name, *args, **kw):
+        used["pkg"] = package_name
+        return start(package_name, *args, **kw)
+
+    def guarded(x, y):
+        if used["pkg"]:
+            try:
+                front = d.app_current().get("package", "")
+            except Exception:
+                front = ""
+            if is_home_screen(front):
+                log(f"{used['pkg']} was not on screen ({front} was): opened it again, tap left out")
+                start(used["pkg"]); time.sleep(5)
+                return None
+        return click(x, y)
+    d.app_start, d.click = app_start, guarded
 
 
 # Never switched off: the system itself, keyboards, launchers and the apps the agent posts to.
@@ -1384,7 +1415,9 @@ def ensure_tiktok_account(d, username: str) -> None:
     if not acct.exists:
         d.press("back")
         sys.exit(f"บัญชี @{username} ยังไม่ได้ล็อกอินใน TikTok ของมือถือนี้ (กด 'เพิ่มบัญชี' ในแอปครั้งแรกครั้งเดียว)")
+    snap(d, "tt-switch-list")
     acct.click(); time.sleep(random.uniform(6, 10))
+    snap(d, "tt-switch-after")
     _tiktok_clear_screen(d)
     # 21 Dec (Lucky's 3-account run): after the switch TikTok opens the Home feed, not the profile, so the @name was never
     # on screen and every switch was reported as failed. Open the profile again and look for the new account there.
@@ -2469,6 +2502,39 @@ def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
     return True
 
 
+def handles_in_list(xml: str, height: int) -> list[str]:
+    """The @names in TikTok's open account list (the lower part of the screen). Display names are left out: only a
+    name written like a TikTok handle counts, so a wrong name never becomes a posting account."""
+    import html
+    skip = {"home", "profile", "inbox", "shop", "friends", "close", "menu", "share", "edit", "done", "follow", "live", "cancel", "back"}
+    names: list[str] = []
+    for m in re.finditer(r"<node [^>]*>", xml):
+        node = m.group(0)
+        cls, box = re.search(r'class="([^"]*)"', node), re.search(r'bounds="\[\d+,(\d+)\]', node)
+        if not cls or not cls.group(1).endswith("Button") or not box or int(box.group(1)) < height * 0.3:
+            continue
+        desc = re.search(r'content-desc="([^"]*)"', node)
+        name = html.unescape(desc.group(1)).strip().lstrip("@") if desc else ""
+        if re.fullmatch(r"[a-z0-9_.]{2,24}", name) and re.search(r"[a-z]", name) and name not in skip and name not in names:
+            names.append(name)
+    return names[:10]
+
+
+def tiktok_account_names(d, first: str) -> list[str]:
+    """25 Dec (Lucky: customers cannot set up every phone by hand): every TikTok account logged in on this phone. The
+    profile is open and shows @first; open the account list, read it and close it. Nothing in the list is tapped."""
+    names = [first]
+    try:
+        b = d(text=f"@{first}").info["bounds"]
+        d.click((b["left"] + b["right"]) // 2, b["top"] - (b["bottom"] - b["top"])); time.sleep(4)
+        if any(d(textContains=t).exists or d(descriptionContains=t).exists for t in ("เพิ่มบัญชี", "Add account")):
+            names += [n for n in handles_in_list(d.dump_hierarchy(), d.window_size()[1]) if n != first]
+        dump(d, "tt-accounts"); d.press("back")
+    except Exception as e:
+        log(f"read TikTok account list failed: {e}")
+    return names[:10]
+
+
 def read_account_name(d, platform: str, pkg: str) -> str:
     """16 Dec: a new phone fills its own account names (Lucky should never type them). Best effort; "" = not readable."""
     import re
@@ -2484,7 +2550,8 @@ def read_account_name(d, platform: str, pkg: str) -> str:
                 time.sleep(4)
                 h = d(textStartsWith="@")
                 if h.wait(timeout=8):
-                    return h.get_text().lstrip("@").strip()
+                    first = h.get_text().lstrip("@").strip()
+                    return ",".join(tiktok_account_names(d, first)) if first else ""
     except Exception as e:
         log(f"read {platform} account failed: {e}")
     finally:
@@ -2493,6 +2560,48 @@ def read_account_name(d, platform: str, pkg: str) -> str:
         except Exception:
             pass
     return ""
+
+
+def read_accounts(d, platform: str, pkg: str) -> list[str]:
+    return [n for n in read_account_name(d, platform, pkg).split(",") if n]
+
+
+RESCAN_TRIES, RESCAN_EVERY_S = 4, 30 * 60
+
+
+def rescan_due(e: dict, now: float) -> bool:
+    """A phone is often plugged in before its apps are logged in: look again a few times on its first day."""
+    try:
+        age = now - datetime.fromisoformat(e.get("first_seen", "")).timestamp()
+    except ValueError:
+        return False
+    return age < 86400 and e.get("rescans", 0) < RESCAN_TRIES and now - e.get("rescan_at", 0) >= RESCAN_EVERY_S
+
+
+def rescan_phone(serial: str) -> dict:
+    """Apps and accounts that were added after the phone's first set-up. Returns only the new account names."""
+    global SERIAL
+    SERIAL = serial
+    reg = registry(); e = reg[serial]
+    e["rescans"], e["rescan_at"] = e.get("rescans", 0) + 1, time.time(); save_registry(reg)  # counted even if it fails
+    d = connect()
+    found: dict = {}
+    apps, accounts = dict(e.get("apps") or {}), dict(e.get("accounts") or {})
+    for platform, pk in (("tiktok", TIKTOK_PACKAGES), ("instagram", ["com.instagram.android"]), ("facebook", ["com.facebook.katana"]),
+                         ("youtube", ["com.google.android.youtube"]), ("shopee", ["com.shopee.th"])):
+        apps[platform] = first_installed(d, pk)
+        have = [a for a in accounts.get(platform, []) if a != PLACEHOLDER_ACCOUNT]
+        if not apps[platform] or (platform != "tiktok" and have):
+            continue
+        names = read_accounts(d, platform, apps[platform]) if platform in ("tiktok", "instagram") else []
+        new = [n for n in names if n not in have]
+        if new:
+            found[platform], accounts[platform] = new, (have + new)[:10]
+        elif not accounts.get(platform):
+            found[platform] = accounts[platform] = [PLACEHOLDER_ACCOUNT]
+    reg = registry(); reg[serial] = {**reg[serial], "apps": apps, "accounts": accounts}; save_registry(reg)
+    log(f"phone {serial}: looked for new accounts, found {found or 'none'}")
+    return found
 
 
 def cmd_devices(_: list[str]) -> None:
@@ -2512,7 +2621,7 @@ def cmd_devices(_: list[str]) -> None:
         accounts = dict(known.get(s, {}).get("accounts") or {})
         for platform in ("tiktok", "facebook", "instagram", "youtube", "shopee"):
             if apps.get(platform) and not accounts.get(platform):
-                accounts[platform] = [read_account_name(d, platform, apps[platform]) or PLACEHOLDER_ACCOUNT]
+                accounts[platform] = read_accounts(d, platform, apps[platform]) or [PLACEHOLDER_ACCOUNT]
         known[s] = {**known.get(s, {}), "accounts": accounts, "model": info.get("model"), "brand": info.get("brand"), "android": info.get("version"),
                     "screen": list(d.window_size()), "apps": apps, "last_seen": datetime.now().isoformat(timespec="seconds"),
                     "first_seen": known.get(s, {}).get("first_seen", datetime.now().isoformat(timespec="seconds"))}
@@ -2553,10 +2662,13 @@ def cmd_accounts(_: list[str]) -> None:
 
 
 def find_phone(owner: str, platform: str, account: str) -> str:
-    for serial, e in registry().items():
-        if (not owner or e.get("owner") == owner) and account.lstrip("@") in e.get("accounts", {}).get(platform, []):
-            return serial
-    return ""
+    """The phone that holds the account. 25 Dec: when several do (a new phone replaced the old one), the plugged-in one."""
+    found = [serial for serial, e in registry().items()
+             if (not owner or e.get("owner") == owner) and account.lstrip("@") in e.get("accounts", {}).get(platform, [])]
+    if len(found) > 1:
+        plugged = list_serials()
+        found.sort(key=lambda serial: serial not in plugged)
+    return found[0] if found else ""
 
 
 def cmd_post_as(args: list[str]) -> None:
@@ -2642,8 +2754,16 @@ def cmd_web_sync(_: list[str]) -> None:
         keep_awake_on_usb(s)
     if any(s not in registry() for s in serials):
         cmd_devices([])  # a new phone: one-time inventory (installs the uiautomator helper)
+    found: dict = {}
+    for s in serials:
+        if rescan_due(registry().get(s, {}), time.time()):
+            try:
+                found[s] = rescan_phone(s)
+            except (Exception, SystemExit) as e:
+                log(f"phone {s}: second look failed: {e}")
+            break  # one phone per check
     reg = registry()
-    devices = [{"serial": s, "brand": e.get("brand"), "model": e.get("model"), "connected": s in serials,
+    devices = [{**({"foundAccounts": found[s]} if found.get(s) else {}), "serial": s, "brand": e.get("brand"), "model": e.get("model"), "connected": s in serials,
                 "apps": {k: bool(v) for k, v in (e.get("apps") or {}).items()}, "accounts": e.get("accounts") or {}}
                for s, e in reg.items()]
     if not devices:
@@ -2696,6 +2816,9 @@ def cmd_web_run(_: list[str]) -> None:
             report("FAILED", f"ไม่พบมือถือที่ล็อกอิน {platform}:{account}"); continue
         # 20 Dec: a phone that dropped off USB must not fail the whole queue one job after another. Wait up to 2 minutes
         # for it to come back (the worker reconnects it); if it does not, stop here and leave the jobs queued.
+        # 25 Dec: another phone is plugged in, so do not hold its posts for the one that is not.
+        if serial not in list_serials() and list_serials():
+            log(f"web: phone {serial} is not connected, job {job['id'][:8]} stays queued"); continue
         end = time.time() + 120
         while serial not in list_serials() and time.time() < end:
             time.sleep(10)

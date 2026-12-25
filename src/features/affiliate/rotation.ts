@@ -185,8 +185,12 @@ export async function replaceFailedClip(admin: SupabaseClient, owner: string, fi
 
 /** More than two posts still waiting on the phone. */
 async function phoneBusy(admin: SupabaseClient, owner: string) {
-  const waiting = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]);
-  return !waiting.error && (waiting.count ?? 0) > 2;
+  // 25 Dec: posts for a phone that is not plugged in, while another one is, do not hold back new rounds.
+  const [waiting, phones, { onUnpluggedPhone }] = await Promise.all([
+    admin.from("phone_post_jobs").select("platform,account").eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]).limit(50),
+    admin.from("phone_devices").select("accounts,connected").eq("owner_id", owner), import("@/features/phone-usb/contracts")]);
+  const devices = (phones.data ?? []) as Parameters<typeof onUnpluggedPhone>[1];
+  return ((waiting.data ?? []) as { platform: string; account: string }[]).filter(job => !onUnpluggedPhone(job, devices)).length > 2;
 }
 
 /** tiktok_accounts.id → product ids its showcase is known to miss / known to have (from the phone's posts and stops). */

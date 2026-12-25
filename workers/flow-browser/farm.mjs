@@ -159,7 +159,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 // with a touch of farm.mjs, e.g. EXTENSION_REV below).
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
-export const PHONE_AGENT_REV = 100; // 21 Dec: phone_agent.py changes reach PCs only with a farm.mjs change: bump this on every phone_agent.py edit
+export const PHONE_AGENT_REV = 101; // 21 Dec: phone_agent.py changes reach PCs only with a farm.mjs change: bump this on every phone_agent.py edit
 export const EXTENSION_REV = 41; // 25 Dec: extension 1.11.41 (posting going on: look again in 5 min)
 export function workerVersion(files) {
   const hash = createHash("sha256");
@@ -554,7 +554,7 @@ async function phoneWatch(settings) {
   const now = lines.sort().join("|");
   // 20 Dec: a phone job stuck for good (a dropped phone can hang one) kept every later web-sync from starting, so the
   // web never heard the phone was back. A web-sync over 2 minutes, or anything over 90 minutes, is stopped.
-  if (phoneChild && nowMs - phoneChildAt > (phoneChildCmd === "web-sync" ? 120_000 : 90 * 60_000)) {
+  if (phoneChild && nowMs - phoneChildAt > (phoneChildCmd === "web-sync" ? 300_000 : 90 * 60_000)) {
     phoneUsbNote(settings, `stopped a stuck ${phoneChildCmd}`);
     try { phoneChild.kill(); } catch { /* gone already */ }
     phoneChild = null;

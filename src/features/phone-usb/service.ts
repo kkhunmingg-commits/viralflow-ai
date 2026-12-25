@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { clipSignedUrl, closeClip, readStateFile, saveStateFile } from "@/features/flow-farm/service";
 import { foundByAccount, MISSING_DAYS, missingByAccount, productMissingNote, type TikTokPhoneJob } from "@/features/affiliate/showcase-fit";
-import { MAX_QUEUED_PHONE_JOBS, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
+import { addFoundAccounts, MAX_QUEUED_PHONE_JOBS, onUnpluggedPhone, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
 
 function check<T>(result: { data: T; error: { message: string } | null }, code: string): T {
   if (result.error) throw new Error(code);
@@ -46,8 +46,8 @@ export function phoneTargets(devices: PhoneDevice[]) {
  * queued jobs. Owners without phones cost one tiny indexed read.
  */
 export async function workerPhoneState(admin: SupabaseClient, owner: string) {
-  const devices = check(await admin.from("phone_devices").select("serial,accounts,updated_at").eq("owner_id", owner), "phones_unavailable") as
-    { serial: string; accounts: PhoneAccounts; updated_at: string }[];
+  const devices = check(await admin.from("phone_devices").select("serial,accounts,connected,updated_at").eq("owner_id", owner), "phones_unavailable") as
+    { serial: string; accounts: PhoneAccounts; connected: boolean; updated_at: string }[];
   if (!devices.length) return null;
   // 22 Dec: a post the computer stopped half way (restart) stayed "RUNNING" for hours. A post takes ~10 minutes: after
   // 40 it is closed as failed, with a note to check TikTok (it may have gone out, so it is not posted again by itself).
@@ -56,7 +56,7 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string) {
   // 25 Dec (Lucky: "ถ้าโพสออโต้จะไป tiktok กับ shopee ก่อน"): TikTok and Shopee posts first, Facebook / Instagram / YouTube after.
   const queued = check(await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,live,product").eq("owner_id", owner).eq("status", "QUEUED")
     .order("created_at").limit(MAX_QUEUED_PHONE_JOBS), "phone_jobs_unavailable") as { id: string; clip_id: string; platform: string; account: string; caption: string; live: boolean; product: PhoneJobProduct | null }[];
-  const jobs = (await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued).slice(0, 3);
+  const jobs = (await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices))).slice(0, 3);
   await addLateShopee(admin, owner, jobs);
   // Product clips are already kept on the PC (D:\ViralFlowAI\clip-library): the worker uses that copy instead of downloading.
   const clipIds = [...new Set(jobs.map(job => job.clip_id))];
@@ -92,7 +92,7 @@ async function addLateShopee(admin: SupabaseClient, owner: string, jobs: { id: s
 
 /** The worker's report of the phones it sees. Accounts typed on the PC fill an empty web list; after that the web list wins. */
 export async function syncPhoneDevices(admin: SupabaseClient, owner: string, devices: {
-  serial: string; brand?: string | null; model?: string | null; apps?: Record<string, boolean>; accounts?: PhoneAccounts; connected: boolean;
+  serial: string; brand?: string | null; model?: string | null; apps?: Record<string, boolean>; accounts?: PhoneAccounts; foundAccounts?: PhoneAccounts; connected: boolean;
 }[], now = new Date()) {
   const stored = check(await admin.from("phone_devices").select("serial,accounts").eq("owner_id", owner), "phones_unavailable") as { serial: string; accounts: PhoneAccounts }[];
   const known = new Map(stored.map(row => [row.serial, row.accounts]));
@@ -103,7 +103,7 @@ export async function syncPhoneDevices(admin: SupabaseClient, owner: string, dev
     const row = {
       owner_id: owner, serial: device.serial, brand: device.brand ?? null, model: device.model ?? null, apps: device.apps ?? {},
       connected: device.connected, last_seen_at: stamp, updated_at: stamp,
-      ...(empty && device.accounts ? { accounts: device.accounts } : {}),
+      ...(empty && device.accounts ? { accounts: device.accounts } : device.foundAccounts ? { accounts: addFoundAccounts(prior ?? {}, device.foundAccounts) } : {}),
     };
     check(await admin.from("phone_devices").upsert(row, { onConflict: "owner_id,serial" }), "phone_not_saved");
   }
