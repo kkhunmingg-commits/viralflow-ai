@@ -1168,9 +1168,14 @@ def _kind_of(title: str) -> str:
 def same_kind(title: str, shown: str) -> bool:
     """The Shopee name speaks of the same kind of product as the clip's name."""
     there = re.sub(r"\s+", "", _thai(shown))
+    there_words = _thai(shown)
     mine, theirs = _machine_of(title), _machine_of(shown)
     if mine:  # "เครื่องสั่น…" must be a "เครื่องสั่น…" there too
         return mine in there or (bool(theirs) and theirs == mine)
+    # A shop that names the product in English: "Portable Monitor" is a "จอมอนิเตอร์".
+    for thai, english in (("มอนิเตอร์", "monitor"), ("กล้อง", "camera"), ("ลู่วิ่ง", "treadmill"), ("หูฟัง", "(?:ear|head)phone"), ("ลำโพง", "speaker"), ("รองเท้า", "shoes"), ("นาฬิกา", "watch"), ("กระเป๋า", "bag")):
+        if thai in _thai(title) and re.search(rf"\b\w*{english}s?\b", there_words):
+            return True
     kind = _kind_of(title)
     pieces = {kind[i:i + 3] for i in range(len(kind) - 2)}
     return bool(pieces) and sum(x in there for x in pieces) / len(pieces) >= 0.6
