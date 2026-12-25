@@ -90,14 +90,15 @@ export async function GET(request: Request, context: { params: Promise<{ action:
   if (tickDue("girl", auth.owner, TICK_MS.girl)) after(() => import("@/features/channel-girl/service").then(m => m.tickGirl(admin, auth.owner)).catch(() => {}));
   // 25 Dec (Vercel Hobby free CPU, Supabase free egress): an owner's computers check within seconds of each other; the
   // answer is kept 60 s per owner so the second one costs no database reads. The background work above still runs.
-  const cacheKey = `${auth.owner}|${request.headers.get("x-flow-cut") === "1"}|${request.headers.get("x-flow-lookups") === "1"}`;
+  const agentRev = Number(request.headers.get("x-phone-agent")) || 0;
+  const cacheKey = `${auth.owner}|${agentRev}|${request.headers.get("x-flow-cut") === "1"}|${request.headers.get("x-flow-lookups") === "1"}`;
   const cached = accountsCache.get(cacheKey);
   if (cached && cached.until > Date.now()) return reply(cached.body);
   // 9 Dec (Lucky): while Meta AI alone makes the clips (Chrome extension), the PC's Flow worker gets no Google account.
   const { clipEngine, googleMakesClips } = await import("@/features/flow-farm/meta-ai");
   // 14 Dec phone mode rides on this same check: phones, their accounts and queued phone posts (only for owners with phones).
   const [accounts, phone] = await Promise.all([workerAccounts(admin, auth.owner),
-    import("@/features/phone-usb/service").then(m => m.workerPhoneState(admin, auth.owner)).catch(() => null)]);
+    import("@/features/phone-usb/service").then(m => m.workerPhoneState(admin, auth.owner, agentRev)).catch(() => null)]);
   const flow = googleMakesClips((await clipEngine(admin, auth.owner)).engine) ? accounts : [];
   // 20 Dec (Lucky: Vercel's free CPU): a worker that can cut clips (newer copies say so) gets told when one waits for it.
   const canCut = request.headers.get("x-flow-cut") === "1";

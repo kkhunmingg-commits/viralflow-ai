@@ -2011,6 +2011,100 @@ def fb_add_link(d, fail) -> None:
     log("FB: Shopee link added to the Reel")
 
 
+def _switch_look(d, box: tuple[int, int, int, int]) -> tuple[bool, tuple[int, int] | None]:
+    """What the picture shows inside box (l, t, r, b in screen pixels): (a coloured, switched-on switch?, centre of the
+    switch or None). A switch that is off is grey on a white page; one that is on is filled with a colour."""
+    img = d.screenshot().convert("RGB")
+    W, H = d.window_size()
+    fx, fy = img.width / W, img.height / H
+    px = img.load()
+    seen, colour = [], 0
+    for y in range(int(box[1] * fy), min(int(box[3] * fy), img.height), 3):
+        for x in range(int(box[0] * fx), min(int(box[2] * fx), img.width), 3):
+            p = px[x, y]
+            if min(p) < 240:
+                seen.append((x, y))
+                if max(p) - min(p) > 60:
+                    colour += 1
+    if len(seen) < 60:
+        return False, None
+    xs, ys = sorted(x for x, _ in seen), sorted(y for _, y in seen)
+    return colour * 9 > 1200 * fx * fy, (int(xs[len(xs) // 2] / fx), int(ys[len(ys) // 2] / fy))
+
+
+def shopee_ai_label(d) -> str:
+    """26 Dec (Lucky: turn the AI label on for every Shopee post, and do not post when it cannot be turned on).
+    The post screen has "ครีเอเตอร์เพิ่มป้ายกำกับ AI ไปยังเนื้อหานี้" with a switch at its right that the screen reader does
+    not name. Only a switch SEEN going from off to on counts (or one the reader itself says is checked).
+    Returns "" when the label is on, else why it is not."""
+    w, h = d.window_size()
+
+    def find():
+        for sel in (d(resourceIdMatches=".*tv_ai_generated_title"), d(textContains="ป้ายกำกับ AI"), d(textContains="AI-generated")):
+            if sel.exists:
+                return sel[0]
+        return None
+    title = find()
+    for _ in range(3):
+        if title is not None and title.info["bounds"]["bottom"] < h * 0.85:
+            break
+        d.swipe(w * 0.5, h * 0.65, w * 0.5, h * 0.4, duration=0.3); time.sleep(1.5)
+        title = find()
+    if title is None:
+        snap(d, "sp-ai-missing", picture=True)
+        return "หาตัวเลือกป้าย AI ไม่เจอ"
+    b = title.info["bounds"]
+    desc = d(resourceIdMatches=".*tv_ai_generated_desc")
+    bottom = desc[0].info["bounds"]["bottom"] if desc.exists else b["bottom"] + int(h * 0.08)
+    box = (max(b["right"] + 5, int(w * 0.8)), b["top"] - 15, w - 5, min(bottom, int(h * 0.86)))
+
+    def checked():
+        """What the reader says of a switch in that spot: True / False, or None when it names none."""
+        for sel in (d(className="android.widget.Switch"), d(checkable=True)):
+            for i in range(sel.count if sel.exists else 0):
+                info = sel[i].info; sb = info["bounds"]
+                if sb["left"] >= box[0] - 20 and box[1] - 30 <= (sb["top"] + sb["bottom"]) / 2 <= box[3] + 30:
+                    return bool(info.get("checked"))
+        return None
+    snap(d, "sp-ai-1-before", picture=True)
+    was_off = False
+    for _ in range(3):  # on already (Shopee may remember it): off and on again, so "on" is always seen changing
+        said = checked()
+        on, spot = _switch_look(d, box)
+        if said is not None:
+            on = said
+        if on and (was_off or said is not None):
+            snap(d, "sp-ai-2-on", picture=True)
+            log("Shopee: AI label is on"); return ""
+        if not on:
+            was_off = True
+        if spot is None:
+            spot = (int(w * 0.93), (b["top"] + b["bottom"]) // 2)
+        human_pause(); d.click(*spot); log(f"Shopee: tapped the AI label switch at {spot}"); time.sleep(2.5)
+        if tap_exact_once(d, ["ตกลง", "ยืนยัน", "เข้าใจแล้ว", "OK", "Confirm"]):
+            time.sleep(2)
+        if find() is None:
+            snap(d, "sp-ai-left", picture=True)
+            return "กดป้าย AI แล้วหน้าโพสต์เปลี่ยนไป"
+    said = checked(); on, _ = _switch_look(d, box)
+    snap(d, "sp-ai-2-end", picture=True)
+    if (said is True) or (said is None and on and was_off):
+        log("Shopee: AI label is on"); return ""
+    return "เปิดป้าย AI ไม่สำเร็จ"
+
+
+def tap_exact_once(d, texts: list[str]) -> bool:
+    """Tap one of texts if it is on the screen right now (no waiting, no pop-up clearing)."""
+    for t in texts:
+        sel = d(text=t)
+        if sel.exists:
+            try:
+                sel[0].click(); log(f"tap '{t}'"); return True
+            except Exception:
+                pass
+    return False
+
+
 def cmd_shopee_post(args: list[str]) -> None:
     """Shopee Video upload (Live & Video tab). Calibrated 2026-12-14, Thai UI."""
     require_phone_mode()
@@ -2094,6 +2188,14 @@ def cmd_shopee_post(args: list[str]) -> None:
         if not post.wait(timeout=6) and reader_blind(d):
             restart_reader(d)
         post = d(text="โพสต์"); post.wait(timeout=8)
+    if post.exists:
+        try:
+            why = shopee_ai_label(d)
+        except Exception as e:
+            why = f"เปิดป้าย AI ไม่สำเร็จ ({str(e)[:60]})"
+        if why:
+            fail("ai-label", f"{why} จึงไม่โพสต์ลง Shopee")
+        post = d(text="โพสต์"); post.wait(timeout=6)
     dump(d, "shopee-before-post")
     if not post.exists:
         fail("post-btn", "หาปุ่มโพสต์ไม่เจอ")

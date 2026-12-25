@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addFoundAccounts, leftFromEarlierDay, onUnpluggedPhone, UNREAD_ACCOUNT } from "./contracts";
+import { addFoundAccounts, leftFromEarlierDay, onUnpluggedPhone, phoneAgentCan, UNREAD_ACCOUNT } from "./contracts";
 
 describe("addFoundAccounts", () => {
   it("adds new accounts and keeps the saved ones", () => {
@@ -32,5 +32,14 @@ describe("leftFromEarlierDay", () => {
   it("gives a post queued just before midnight two hours", () => {
     expect(leftFromEarlierDay("2026-12-24T16:50:00Z", new Date("2026-12-24T17:10:00Z"))).toBe(false);
     expect(leftFromEarlierDay("2026-12-24T16:50:00Z", new Date("2026-12-24T19:00:00Z"))).toBe(true);
+  });
+});
+
+describe("phoneAgentCan", () => {
+  it("holds Shopee posts for a computer that cannot turn the AI label on yet", () => {
+    expect(phoneAgentCan("shopee", 0)).toBe(false);
+    expect(phoneAgentCan("shopee", 108)).toBe(false);
+    expect(phoneAgentCan("shopee", 109)).toBe(true);
+    expect(phoneAgentCan("tiktok", 0)).toBe(true);
   });
 });

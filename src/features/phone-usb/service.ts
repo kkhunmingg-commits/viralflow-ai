@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { clipSignedUrl, closeClip, readStateFile, saveStateFile } from "@/features/flow-farm/service";
 import { foundByAccount, MISSING_DAYS, missingByAccount, productMissingNote, type TikTokPhoneJob } from "@/features/affiliate/showcase-fit";
-import { addFoundAccounts, leftFromEarlierDay, MAX_QUEUED_PHONE_JOBS, onUnpluggedPhone, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
+import { addFoundAccounts, leftFromEarlierDay, MAX_QUEUED_PHONE_JOBS, onUnpluggedPhone, phoneAgentCan, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
 
 function check<T>(result: { data: T; error: { message: string } | null }, code: string): T {
   if (result.error) throw new Error(code);
@@ -45,7 +45,7 @@ export function phoneTargets(devices: PhoneDevice[]) {
  * Rides on the worker's existing one-minute check: phones and their accounts (so web edits reach the PC) and the next
  * queued jobs. Owners without phones cost one tiny indexed read.
  */
-export async function workerPhoneState(admin: SupabaseClient, owner: string) {
+export async function workerPhoneState(admin: SupabaseClient, owner: string, agentRev = 0) {
   const devices = check(await admin.from("phone_devices").select("serial,accounts,connected,updated_at").eq("owner_id", owner), "phones_unavailable") as
     { serial: string; accounts: PhoneAccounts; connected: boolean; updated_at: string }[];
   if (!devices.length) return null;
@@ -60,7 +60,7 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string) {
   if (old.length) await admin.from("phone_post_jobs").update({ status: "CANCELLED", note: "งานค้างจากวันก่อน ระบบเคลียร์ทิ้งให้", finished_at: now.toISOString(), updated_at: now.toISOString() })
     .eq("owner_id", owner).eq("status", "QUEUED").in("id", old.map(job => job.id));
   const queued = waiting.filter(job => !old.includes(job));
-  const jobs = (await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices))).slice(0, 3);
+  const jobs = (await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev))).slice(0, 3);
   await addLateShopee(admin, owner, jobs);
   // Product clips are already kept on the PC (D:\ViralFlowAI\clip-library): the worker uses that copy instead of downloading.
   const clipIds = [...new Set(jobs.map(job => job.clip_id))];
