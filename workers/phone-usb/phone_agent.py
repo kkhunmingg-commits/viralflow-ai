@@ -2369,6 +2369,100 @@ def cmd_shopee_post(args: list[str]) -> None:
     after_post(d, "shopee")
 
 
+def _nodes(xml: str) -> list[dict]:
+    """Every element with its whole label, its place and whether it can be tapped."""
+    out = []
+    for m in re.finditer(r"<node ([^>]*)>", xml):
+        a = dict(re.findall(r'([\w-]+)="([^"]*)"', m.group(1)))
+        b = re.match(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", a.get("bounds", ""))
+        if b:
+            out.append({"text": html.unescape(a.get("text", "")), "desc": html.unescape(a.get("content-desc", "")),
+                        "tap": a.get("clickable") == "true", "box": tuple(int(x) for x in b.groups())})
+    return out
+
+
+def video_is_the_one(shown: str, want: dict) -> bool:
+    """The open video is the one to delete: every "has" phrase is on its page and no "hasNot" phrase is."""
+    page, has, no = _norm_title(shown), want.get("has") or [], want.get("hasNot") or []
+    return len(has) >= 2 and all(_norm_title(x) and _norm_title(x) in page for x in has) and not any(_norm_title(x) in page for x in no)
+
+
+def cmd_shopee_delete(_: list[str]) -> None:
+    """26 Dec (Lucky: "ลบเลยฉันหาไม่เจอ"): delete ONE own Shopee video that went out with the wrong product. The job names
+    phrases its page must show and must not show; without a certain match nothing is deleted."""
+    require_phone_mode()
+    want = job_product().get("deleteVideo") or {}
+    if len(want.get("has") or []) < 2:
+        sys.exit("งานลบไม่ได้บอกชัดว่าคลิปไหน จึงไม่ลบ")
+    d = connect(); d.screen_on(); d.unlock()
+    w, h = d.window_size()
+
+    def fail(name, msg):
+        words = screen_words(d); snap(d, f"sd-fail-{name}", picture=True); back_out(d); sys.exit(f"{msg}{words}")
+
+    def my_page() -> None:
+        d.app_start("com.shopee.th", stop=True); time.sleep(random.uniform(10, 14))
+        if not tap_any(d, ["Live & Video"], timeout=12, desc=False):
+            d.app_start("com.shopee.th", stop=True); time.sleep(random.uniform(12, 16)); restart_reader(d)
+            if not tap_any(d, ["Live & Video"], timeout=15, desc=False):
+                fail("tab", "หาแท็บ Live & Video ไม่เจอ")
+        time.sleep(random.uniform(5, 8))
+        me = d(descriptionContains="click me page icon")
+        if not me.exists:
+            me = d(textContains="click me page icon")
+        if not me.wait(timeout=8):
+            fail("me", "หาปุ่มหน้าของฉันใน Shopee Video ไม่เจอ")
+        me[0].click(); time.sleep(random.uniform(6, 8))
+        dismiss_blockers(d)
+
+    def tiles() -> list[tuple]:
+        seen = []
+        for n in _nodes(d.dump_hierarchy()):
+            x1, y1, x2, y2 = n["box"]
+            if n["tap"] and 0.27 * w < x2 - x1 < 0.37 * w and y2 - y1 > 0.25 * w and y1 > h * 0.2 and n["box"] not in seen:
+                seen.append(n["box"])
+        return sorted(seen, key=lambda b: (b[1] // 40, b[0]))
+
+    def page_words() -> str:
+        return " | ".join(t for n in _nodes(d.dump_hierarchy()) if 0 <= n["box"][1] < n["box"][3] <= h + 200 and n["box"][0] < w
+                          for t in (n["text"], n["desc"]) if t)
+
+    my_page(); snap(d, "sd-1-me", picture=True)
+    grid = tiles()
+    if not grid:
+        fail("grid", "อ่านรายการคลิปของฉันไม่ได้")
+    found = False
+    for i, box in enumerate(grid[:6]):
+        d.click((box[0] + box[2]) // 2, (box[1] + box[3]) // 2); time.sleep(random.uniform(5, 7))
+        for n in _nodes(d.dump_hierarchy()):  # unfold a caption that is cut short
+            if "ดูเพิ่มเติม" in n["text"]:
+                d.click(n["box"][2] - 40, n["box"][3] - 20); time.sleep(2); break
+        snap(d, f"sd-2-video{i + 1}", picture=True)
+        if video_is_the_one(page_words(), want):
+            found = True; break
+        d.press("back"); time.sleep(random.uniform(3, 4))
+        if len(tiles()) < len(grid):
+            fail("back", "กลับหน้ารายการคลิปไม่ได้")
+    if not found:
+        fail("none", "ไม่เจอคลิปที่ตรงทุกข้อ จึงไม่ลบอะไร")
+    # The menu that holds "delete": the video's own "more" button, else the share sheet.
+    if not d(text="ลบ").exists:
+        for sel in (d(descriptionContains="more"), d(descriptionContains="click video share icon"), d(textContains="click video share icon"), d(text="แชร์")):
+            if sel.exists:
+                sel[0].click(); time.sleep(random.uniform(3, 4)); snap(d, "sd-3-menu", picture=True)
+                if d(text="ลบ").exists or d(text="ลบวิดีโอ").exists:
+                    break
+    if not tap_exact_once(d, ["ลบ", "ลบวิดีโอ"]):
+        fail("menu", "เจอคลิปแล้ว แต่หาปุ่มลบไม่เจอ")
+    time.sleep(random.uniform(2, 3)); snap(d, "sd-4-confirm", picture=True)
+    tap_exact_once(d, ["ลบ", "ลบวิดีโอ", "ยืนยัน", "ตกลง"])
+    time.sleep(random.uniform(5, 7)); snap(d, "sd-5-after", picture=True)
+    my_page(); snap(d, "sd-6-me-after", picture=True)
+    left = tiles()
+    d.press("home")
+    log(f"Shopee video delete pressed; tiles before {len(grid)}, after {len(left)}")
+
+
 def ig_home(d) -> None:
     """17 Dec (seen): Instagram can open on the Reels feed, where the Create (+) button is hidden: go to Home first."""
     for sel in (d(resourceIdMatches=".*:id/feed_tab"), d(description="หน้าหลัก"), d(description="Home")):
@@ -3187,8 +3281,9 @@ def cmd_web_run(_: list[str]) -> None:
         # 25 Dec (Lucky): jobs cancelled on the web while this list was being worked through were still posted.
         if not report("RUNNING"):
             log(f"web: job {job['id'][:8]} was cancelled on the web, skipped"); continue
-        try:  # a comment-only job (17 Dec) needs no video
-            video = Path(__file__) if (job.get("product") or {}).get("commentOnly") else job_video(job)
+        deleting = platform == "shopee" and bool((job.get("product") or {}).get("deleteVideo"))
+        try:  # a comment-only job (17 Dec) and a delete job (26 Dec) need no video
+            video = Path(__file__) if (job.get("product") or {}).get("commentOnly") or deleting else job_video(job)
         except Exception as e:
             report("FAILED", f"โหลดคลิปไม่สำเร็จ: {e}"); continue
         caption = job.get("caption") or ""
@@ -3198,7 +3293,7 @@ def cmd_web_run(_: list[str]) -> None:
         live = bool(job.get("live"))
         log(f"web job {job['id'][:8]}: {platform}:{account} on {serial} ({'LIVE' if live else 'practice'})")
         try:
-            r = subprocess.run([sys.executable, __file__, "--device", serial, "--account", account, PLATFORM_COMMANDS[platform],
+            r = subprocess.run([sys.executable, __file__, "--device", serial, "--account", account, "shopee-delete" if deleting else PLATFORM_COMMANDS[platform],
                             str(video), caption, *(["--live"] if live else [])],
                             env={**__import__("os").environ, "VF_PRODUCT": json.dumps(job.get("product") or {}, ensure_ascii=False)}, capture_output=True, text=True, encoding="utf-8", errors="replace",
                             timeout=15 * 60)
@@ -3206,7 +3301,9 @@ def cmd_web_run(_: list[str]) -> None:
             adb("-s", serial, "shell", "input", "keyevent", "KEYCODE_HOME")
             report("FAILED", "มือถือค้างเกิน 15 นาที (หน้าจอดับหรือแอปค้าง) ลองใหม่อีกครั้ง"); continue
         lines = [l for l in (r.stdout + "\n" + r.stderr).splitlines() if l.strip()]
-        if r.returncode == 0:
+        if r.returncode == 0 and deleting:
+            report("DRY_RUN_OK", "กดลบคลิปที่ปักผิดสินค้าแล้ว (งานนี้ไม่ได้โพสต์อะไร)")
+        elif r.returncode == 0:
             report("POSTED", "โพสต์จริงแล้ว") if live else report("DRY_RUN_OK", "ซ้อมถึงปุ่มโพสต์แล้วถอยออก (ยังไม่โพสต์จริง)")
         elif dropped_before_any_tap(r.stdout + "\n" + r.stderr):
             # Three posts of one round were marked failed this way while the cable link kept dropping. Put the job back
@@ -3222,7 +3319,7 @@ def cmd_web_run(_: list[str]) -> None:
 
 
 COMMANDS = {"mode": cmd_mode, "check": cmd_check, "dump": cmd_dump, "meta-clip": cmd_meta_clip,
-            "tiktok-post": cmd_tiktok_post, "fb-post": cmd_fb_post, "shopee-post": cmd_shopee_post, "ig-post": cmd_ig_post, "yt-post": cmd_yt_post, "devices": cmd_devices, "all": cmd_all, "assign": cmd_assign, "accounts": cmd_accounts, "post-as": cmd_post_as, "status": cmd_status,
+            "tiktok-post": cmd_tiktok_post, "fb-post": cmd_fb_post, "shopee-post": cmd_shopee_post, "shopee-delete": cmd_shopee_delete, "ig-post": cmd_ig_post, "yt-post": cmd_yt_post, "devices": cmd_devices, "all": cmd_all, "assign": cmd_assign, "accounts": cmd_accounts, "post-as": cmd_post_as, "status": cmd_status,
             "web-sync": cmd_web_sync, "web-run": cmd_web_run}
 
 if __name__ == "__main__":
