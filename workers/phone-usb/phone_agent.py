@@ -176,6 +176,22 @@ def is_home_screen(package: str) -> bool:
     return "launcher" in p or p.endswith((".home", ".miuihome", ".camera", ".camera2", ".cameraapp")) or "gcam" in p
 
 
+def allow_media(d) -> tuple | None:
+    """25 Dec (TECNO, newer Android): the phone asks once per app whether it may see photos and videos. The clip can only
+    be picked when all are allowed ("limited access" shows none). Answers that question only; every other permission is
+    left to the step that needs it. Returns the bounds of the button it tapped, else None."""
+    for sel in (d(resourceIdMatches=r".*permissioncontroller:id/permission_allow_all_button"), d(text="อนุญาตทั้งหมด"), d(text="Allow all")):
+        try:
+            if sel.exists:
+                b = sel.info["bounds"]
+                adb("shell", "input", "tap", str((b["left"] + b["right"]) // 2), str((b["top"] + b["bottom"]) // 2))
+                log("allowed the app to see photos and videos"); time.sleep(2.5)
+                return b["left"], b["top"], b["right"], b["bottom"]
+        except Exception:
+            pass
+    return None
+
+
 def guard_taps(d) -> None:
     """25 Dec (TECNO, first run): TikTok had left the screen, a tap meant for its Profile tab landed on the home screen
     and opened the camera. Before every tap, on any phone: if the app being used is no longer in front, bring it back
@@ -196,6 +212,10 @@ def guard_taps(d) -> None:
                 log(f"{used['pkg']} was not on screen ({front} was): opened it again, tap left out")
                 start(used["pkg"]); time.sleep(5)
                 return None
+            if "permissioncontroller" in front:
+                box = allow_media(d)
+                if box and box[0] <= x <= box[2] and box[1] <= y <= box[3]:
+                    return None  # this tap was for the button just answered
         return click(x, y)
     d.app_start, d.click = app_start, guarded
 
@@ -450,7 +470,7 @@ def dismiss_blockers(d, back: bool = False) -> bool:
     Only acts when a known pop-up title is on screen (boost/promote, rate us, update, notifications, Premium, find
     friends...), so it never closes a composer by mistake: tap its decline or close button, else (back=True) go back.
     True when something was closed."""
-    closed = False
+    closed = allow_media(d) is not None
     for _ in range(4):
         try:
             seen = next((t for t in _BLOCKER_WORDS if d(textContains=t).exists or d(descriptionContains=t).exists), None)
@@ -1418,6 +1438,11 @@ def ensure_tiktok_account(d, username: str) -> None:
     snap(d, "tt-switch-list")
     acct.click(); time.sleep(random.uniform(6, 10))
     snap(d, "tt-switch-after")
+    # 25 Dec (TECNO): on a phone it does not know, TikTok asks the account owner to verify by e-mail or SMS. Only the
+    # owner may do that: stop here and say so.
+    if any(d(textContains=t).exists for t in ("ตรวจสอบยืนยันว่าเป็นคุณ", "วิธีการตรวจสอบยืนยัน", "Verify it", "Verify your identity")):
+        d.press("home")
+        sys.exit(f"TikTok ให้ยืนยันตัวตนของ @{username} บนมือถือเครื่องนี้ เปิดแอป TikTok สลับไป @{username} แล้วยืนยันเองครั้งเดียว จากนั้นสั่งโพสต์ใหม่")
     _tiktok_clear_screen(d)
     # 21 Dec (Lucky's 3-account run): after the switch TikTok opens the Home feed, not the profile, so the @name was never
     # on screen and every switch was reported as failed. Open the profile again and look for the new account there.
@@ -1962,6 +1987,9 @@ def cmd_shopee_post(args: list[str]) -> None:
     w, h = d.window_size()
 
     def fail(name, msg):
+        # 25 Dec (TECNO): on a phone it does not know, Shopee asks the account owner to verify. Only the owner may do that.
+        if d(text="ยืนยันตัวตน").exists or d(textContains="Verify").exists:
+            msg = "Shopee ให้ยืนยันตัวตนบนมือถือเครื่องนี้ เปิดแอป Shopee > Live & Video แล้วยืนยันเองครั้งเดียว จากนั้นสั่งโพสต์ใหม่"
         words = screen_words(d); dump(d, f"shopee-{name}"); back_out(d); sys.exit(f"{msg}{words}")
 
     if not tap_any(d, ["Live & Video"], timeout=10, desc=False):
@@ -1980,7 +2008,7 @@ def cmd_shopee_post(args: list[str]) -> None:
     if not found:
         fail("gallery-btn", "หาปุ่มคลังภาพไม่เจอ")
     human_pause("long")
-    tap_any(d, ["อนุญาต"], timeout=3, desc=False)
+    allow_media(d) or tap_exact(d, ["อนุญาต", "Allow"], timeout=3)
     tap_any(d, ["วิดีโอ"], timeout=8, desc=False); human_pause()
     tab = d(text="วิดีโอ")
     top = tab.info["bounds"]["bottom"] if tab.exists else int(h * 0.17)
