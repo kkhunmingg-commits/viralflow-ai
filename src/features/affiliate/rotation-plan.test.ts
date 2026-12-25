@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clipsToPost, handle, nextRoundTime, phoneJobOrder, planFinished, roundDue, roundStep, slowSocialNext, slowSocialsFor, socialPlanFromMain, socialsFor, validPlanInput, type RotationClip, type RotationPlan, type SocialPlan } from "./rotation-plan";
+import { clipsToPost, handle, nextRoundTime, phoneJobOrder, planFinished, roundDue, roundStep, slowSocialNext, slowSocialsFor, socialPlanFromMain, socialsFor, validPlanInput, type RotationClip, type RotationPlan, type SocialPlan, shortAccounts } from "./rotation-plan";
 
 const plan = (over: Partial<RotationPlan> = {}): RotationPlan => ({ id: "p", accounts: ["a1", "a2", "a3"], rounds: 10, gapHours: 1, lengthSeconds: 8, shotSeconds: 8,
   device: "PC", socials: ["FACEBOOK", "YOUTUBE"], socialsEveryClip: false, startedAt: "2026-12-20T00:00:00.000Z", roundsStarted: 0, nextRoundAt: "2026-12-20T00:00:00.000Z", ...over });
@@ -110,5 +110,27 @@ describe("showcase read before each round", () => {
   it("the phone posts TikTok and Shopee first, then Facebook / Instagram / YouTube", () => {
     const jobs = [{ id: 1, platform: "tiktok" }, { id: 2, platform: "facebook" }, { id: 3, platform: "shopee" }, { id: 4, platform: "youtube" }, { id: 5, platform: "tiktok" }];
     expect(phoneJobOrder(jobs).map(j => j.id)).toEqual([1, 3, 5, 2, 4]);
+  });
+});
+
+describe("shortAccounts (every account posts the same number)", () => {
+  const now = new Date("2026-12-25T12:00:00Z"), old = "2026-12-25T10:00:00Z";
+  const run = { id: "p", accounts: ["a", "b"], rounds: 2, roundsStarted: 2 } as unknown as RotationPlan;
+  const clip = (id: string, account: string, extra: object = {}, status = "APPROVED") => ({ id, status, tiktok_account_id: account, final_clip_id: `f-${id}`, rotation: { plan: "p", round: 0, slot: 0, handedAt: old, ...extra } });
+  const job = (id: string, status: string, updated_at = old) => ({ clip_id: `f-${id}`, status, updated_at });
+  const clips = [clip("1", "a"), clip("2", "a"), clip("3", "b"), clip("4", "b")];
+  it("is done when both accounts posted every clip", () => {
+    expect(shortAccounts(run, clips, ["1", "2", "3", "4"].map(id => job(id, "POSTED")), now)).toEqual({ waiting: false, short: [] });
+  });
+  it("finds the account whose post failed, but waits while a retry may still come", () => {
+    const jobs = [job("1", "POSTED"), job("2", "POSTED"), job("3", "POSTED")];
+    expect(shortAccounts(run, clips, [...jobs, job("4", "FAILED")], now).short).toEqual([{ accountId: "b", slot: 1, missing: 1, topups: 0 }]);
+    expect(shortAccounts(run, clips, [...jobs, job("4", "FAILED", "2026-12-25T11:55:00Z")], now)).toEqual({ waiting: true, short: [] });
+    expect(shortAccounts(run, clips, [...jobs, job("4", "FAILED"), job("4", "QUEUED")], now)).toEqual({ waiting: true, short: [] });
+  });
+  it("counts a clip that failed while being made as missing, and one still being made as waiting", () => {
+    const jobs = [job("1", "POSTED"), job("2", "POSTED"), job("3", "POSTED")];
+    expect(shortAccounts(run, [...clips.slice(0, 3), clip("4", "b", { handedAt: undefined }, "FAILED")], jobs, now).short).toHaveLength(1);
+    expect(shortAccounts(run, [...clips.slice(0, 3), clip("4", "b", { handedAt: undefined, topup: true }, "PRODUCING")], jobs, now)).toEqual({ waiting: true, short: [] });
   });
 });

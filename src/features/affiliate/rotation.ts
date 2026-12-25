@@ -10,7 +10,7 @@ import { CLOUD_STOP_BYTES, storageUsedBytes } from "./library";
 import { firstFit } from "./showcase-fit";
 
 const USE_SHOWCASE_MEMORY = false;
-import { clipsToPost, handle, nextRoundTime, planRunning, PULL_WAIT_MS, roundDue, roundStep, slowSocialsFor, socialPlanFromMain, socialPlanRunning, socialsFor, type RotationClip, type RotationMark, type RotationPlan, type SocialPlan } from "./rotation-plan";
+import { clipsToPost, handle, nextRoundTime, planRunning, PULL_WAIT_MS, roundDue, roundStep, slowSocialsFor, socialPlanFromMain, socialPlanRunning, socialsFor, MAX_TOPUPS, shortAccounts, TOPUP_WINDOW_MS, type TopupClip, type TopupJob, type RotationClip, type RotationMark, type RotationPlan, type SocialPlan } from "./rotation-plan";
 
 /** See rotation-plan.ts. The plan is one small private file per owner (no new table); its clips carry script.rotation. */
 const planPath = (owner: string) => {
@@ -100,10 +100,45 @@ export async function tickRotation(admin: SupabaseClient, owner: string, now = n
   const sent = ready.length && ((plan.socialCaps && plan.socials.length) || socialPlanRunning(slow)) ? await recentSocials(admin, owner, now) : [];
   for (const clip of ready) await handOff(admin, owner, plan, clip, now, sent, slow);
   if (plan.roundsStarted >= plan.rounds && !roundDue(plan, now)) {
-    const left = await pendingClips(admin, owner, plan.id);
+    // 25 Dec (Lucky: every account posts the same number): the run ends only when no account is short.
+    const open = plan.device === "PHONE" && await topUpAccounts(admin, owner, plan, now);
+    const left = open ? [] : await pendingClips(admin, owner, plan.id);
     const fresh = await readRotation(admin, owner);
-    if (!left.length && fresh?.id === plan.id && planRunning(fresh) && fresh.roundsStarted >= fresh.rounds) await savePlan(admin, owner, { ...fresh, finishedAt: now.toISOString() });
+    if (!open && !left.length && fresh?.id === plan.id && planRunning(fresh) && fresh.roundsStarted >= fresh.rounds) await savePlan(admin, owner, { ...fresh, finishedAt: now.toISOString() });
   }
+}
+
+/** Makes a clip of a new product for each account that is short (see shortAccounts). True while the run is not done yet. */
+async function topUpAccounts(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date) {
+  // nextRoundAt = when a next round would have been due; past the window the run ends as it is.
+  if (now.getTime() > Date.parse(plan.nextRoundAt) + TOPUP_WINDOW_MS) return false;
+  const made = await admin.from("product_link_clips").select("id,status,tiktok_account_id,final_clip_id,rotation:script->rotation").eq("owner_id", owner).eq("script->rotation->>plan", plan.id).limit(1000);
+  if (made.error) return true; // unknown: try again at the next tick, never make clips blindly
+  const clips = made.data as unknown as TopupClip[], ids = clips.map(c => c.final_clip_id).filter((id): id is string => !!id), jobs: TopupJob[] = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const part = await admin.from("phone_post_jobs").select("clip_id,status,updated_at").eq("owner_id", owner).eq("platform", "tiktok").in("clip_id", ids.slice(i, i + 100)).limit(1000);
+    if (part.error) return true;
+    jobs.push(...(part.data as TopupJob[]));
+  }
+  const { waiting, short } = shortAccounts(plan, clips, jobs, now), todo = short.filter(s => s.topups < MAX_TOPUPS);
+  if (!todo.length) return waiting;
+  // Without a phone plugged in every new clip would fail too.
+  const phones = await admin.from("phone_devices").select("id").eq("owner_id", owner).eq("connected", true).limit(1);
+  if (!phones.data?.length) return true;
+  const used = await storageUsedBytes(admin).catch(() => null);
+  if (used !== null && used > CLOUD_STOP_BYTES) return true;
+  let products: RankedProduct[] | null = null;
+  for (const account of todo) {
+    // One tick only, and one try per 15 minutes for the same clip.
+    if (!(await claimStateFile(admin, `owner/${owner}/rotation-locks/${plan.id}-topup-${account.slot}-${account.topups}-${Math.floor(now.getTime() / 900_000)}.json`, { at: now.toISOString() }))) continue;
+    products ??= (await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[])).filter(p => needsClip(p) && !furnitureNeedsSize(p.product.title, p.product.category));
+    for (let tries = 0; tries < 3 && products.length; tries++) {
+      // replaces: 1 = TikTok only, like any clip that makes up for a failed one.
+      try { await makeRotationClip(admin, owner, plan, account.accountId, products.shift()!.product, { plan: plan.id, round: plan.rounds + account.topups, slot: account.slot, replaces: 1, topup: true }, now); break; }
+      catch { /* next product */ }
+    }
+  }
+  return true;
 }
 
 async function startRound(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date) {

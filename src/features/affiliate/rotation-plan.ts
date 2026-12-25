@@ -47,6 +47,8 @@ export interface RotationPlan {
 export interface RotationMark { plan: string; round: number; slot: number; handedAt?: string; error?: string;
   /** 24 Dec: how many clips before this one failed for the same account and place (see replaceFailedClip). */
   replaces?: number;
+  /** 25 Dec: made after the last round to bring this account up to the same number of posts (see shortAccounts). */
+  topup?: boolean;
   /** The places besides TikTok this clip was sent to (for the daily caps). */
   socials?: string[] }
 
@@ -100,6 +102,40 @@ export function clipsToPost(plan: RotationPlan, clips: RotationClip[]) {
     break; // still making (PRODUCING / ASSEMBLING): wait for it
   }
   return out;
+}
+
+/** At most this many make-up clips per account, and only this long after the last round, so a phone that refuses everything cannot loop. */
+export const MAX_TOPUPS = 3;
+export const TOPUP_WINDOW_MS = 6 * 3_600_000;
+const JUST_NOW_MS = 10 * 60_000;
+export interface TopupClip { id: string; status: string; tiktok_account_id: string; final_clip_id: string | null; rotation: RotationMark }
+export interface TopupJob { clip_id: string; status: string; updated_at: string }
+
+/**
+ * 25 Dec (Lucky: "จำไว้ว่าบัญชีต้องลงสินค้าเท่ากัน"): phone runs only. Once every round has started, each account must reach
+ * `rounds` TikTok posts. An account whose clip failed (while making or posting) is short and gets new products.
+ * `waiting` = something is still being made or posted. A clip or a failure of the last minutes counts as waiting: its
+ * phone job, or the retry of it, may be about to be saved.
+ */
+export function shortAccounts(plan: RotationPlan, clips: TopupClip[], jobs: TopupJob[], now: Date) {
+  const recent = (at?: string) => !!at && now.getTime() - Date.parse(at) < JUST_NOW_MS;
+  let waiting = false;
+  const short: { accountId: string; slot: number; missing: number; topups: number }[] = [];
+  for (const [slot, accountId] of plan.accounts.entries()) {
+    const mine = clips.filter(c => c.rotation.plan === plan.id && c.tiktok_account_id === accountId);
+    let count = 0;
+    for (const clip of mine) {
+      const own = jobs.filter(job => job.clip_id === clip.final_clip_id);
+      if (own.some(job => job.status === "POSTED" || job.status === "DRY_RUN_OK")) { count++; continue; }
+      const open = own.some(job => job.status === "QUEUED" || job.status === "RUNNING" || (job.status === "FAILED" && recent(job.updated_at)))
+        || (!own.length && recent(clip.rotation.handedAt) && !clip.rotation.error)
+        || (!clip.rotation.handedAt && !clip.rotation.error && !DEAD.has(clip.status) && !["PUBLISHED", "CANCELLED"].includes(clip.status));
+      // Marked posted by the owner by hand.
+      if (open) { count++; waiting = true; } else if (clip.status === "PUBLISHED") count++;
+    }
+    if (count < plan.rounds) short.push({ accountId, slot, missing: plan.rounds - count, topups: mine.filter(c => c.rotation.topup).length });
+  }
+  return { waiting, short };
 }
 
 /** "facebook:my page" (phone target) or "FACEBOOK" (computer) → "FACEBOOK". */
