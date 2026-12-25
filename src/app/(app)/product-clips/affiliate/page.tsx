@@ -64,6 +64,15 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
   const owner = data.user.id, { msg, ...filter } = await searchParams;
   const admin = createAdminClient();
   after(() => tickProductClips(admin, owner).catch(() => {}));
+  // 25 Dec (Vercel Hobby free CPU): the background tab the extension opens before each auto-post round (?autopull=1)
+  // only reads the showcase and closes itself; it gets the reader's hooks alone, not the whole page (about 0.5 s of CPU
+  // per round saved).
+  if ((filter as { autopull?: string }).autopull === "1") return <StudioPage className="aff">
+    <div id="vf-tt" data-urls={JSON.stringify(TIKTOK_PULL_URLS)} hidden />
+    <button id="vf-tt-showcase" type="button" data-url={SHOWCASE_URL} disabled hidden>showcase</button>
+    <p id="vf-tt-status" className="aff-toast" role="status" hidden />
+    <RefreshButton lastPull={null} lastPullAt={null} />
+  </StudioPage>;
   const [board, clips, engineState, accountsResult, lastPullResult, storage, presenters, rotation, made, socialPlan] = await Promise.all([
     affiliateBoard(admin, owner).catch(() => ({ ranking: [] as RankedProduct[], resting: [] as RestingProduct[] })),
     listProductClips(client, owner).catch(() => [] as ProductClipView[]),

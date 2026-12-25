@@ -27,7 +27,8 @@ export function LiveRefresh() {
       if (document.visibilityState !== "visible" || !document.hasFocus() || inFlight) return;
       // 25 Dec (Vercel Hobby free CPU): windows switching back and forth (tabs the extension opens) checked every few
       // seconds; a check within a minute of the last good one is skipped.
-      if (!failures && Date.now() - checkedAt < 60_000) return;
+      // 25 Dec, later: 3 min (71 checks in 6 h during auto-post).
+      if (!failures && Date.now() - checkedAt < 180_000) return;
       inFlight = true;
       try {
         const response = await fetch("/api/live/version", { cache: "no-store" });
