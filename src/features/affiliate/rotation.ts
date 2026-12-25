@@ -35,6 +35,11 @@ export async function startSocialPlan(admin: SupabaseClient, owner: string, inpu
   await saveStateFile(admin, socialPlanPath(owner), plan, "social_plan_not_saved");
   return plan;
 }
+/** 25 Dec (Lucky: "ไม่ต้องฟิก ทำให้ตั้งค่าเองได้จำนวนชั่วโมง"): change the hours and the daily cap of a running plan. */
+export async function updateSocialPlan(admin: SupabaseClient, owner: string, input: Pick<SocialPlan, "gapHours" | "dailyCap">) {
+  const plan = await readSocialPlan(admin, owner);
+  if (socialPlanRunning(plan)) await saveStateFile(admin, socialPlanPath(owner), { ...plan, ...input }, "social_plan_not_saved");
+}
 export async function stopSocialPlan(admin: SupabaseClient, owner: string, now = new Date()) {
   const plan = await readSocialPlan(admin, owner);
   if (socialPlanRunning(plan)) await saveStateFile(admin, socialPlanPath(owner), { ...plan, stoppedAt: now.toISOString() }, "social_plan_not_saved");

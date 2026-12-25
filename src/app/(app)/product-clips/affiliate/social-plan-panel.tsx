@@ -2,7 +2,7 @@ import Link from "next/link";
 import { SOCIAL_LABEL, SOCIAL_PLATFORMS } from "@/features/social-publish/config";
 import { SOCIAL_PLAN_MAX_CAP, SOCIAL_PLAN_MAX_GAP_HOURS, SOCIAL_PLAN_MIN_GAP_HOURS, slowSocialNext, socialPlanRunning, type SocialPlan } from "@/features/affiliate/rotation-plan";
 import { bangkokTime } from "../clip-cards";
-import { startSocialPlanAction, stopSocialPlanAction } from "./actions";
+import { startSocialPlanAction, stopSocialPlanAction, updateSocialPlanAction } from "./actions";
 import type { PhoneTargetOption } from "./clip-card";
 
 const PHONE_LABEL: Record<string, string> = { facebook: "Facebook Reels", instagram: "Instagram Reels", youtube: "YouTube Shorts" };
@@ -20,6 +20,12 @@ export function SocialPlanPanel({ viaPhone, phoneSocials, view, mainRunning }: {
   view: { plan: SocialPlan; sent: Array<{ at: string; socials: string[] }> } | null;
 }) {
   const running = view && socialPlanRunning(view.plan) ? view.plan : null;
+  const fields = (gap: number, cap: number) => <div className="aff-auto-row">
+    <label className="aff-select"><span className="aff-label">ลง 1 คลิปทุก (ชั่วโมง)</span>
+      <input name="gapHours" type="number" inputMode="decimal" min={SOCIAL_PLAN_MIN_GAP_HOURS} max={SOCIAL_PLAN_MAX_GAP_HOURS} step={0.5} defaultValue={gap} required aria-label="ลง 1 คลิปทุกกี่ชั่วโมง" /></label>
+    <label className="aff-select"><span className="aff-label">ต่อวันไม่เกิน (คลิปต่อช่องทาง)</span>
+      <input name="dailyCap" type="number" inputMode="numeric" min={1} max={SOCIAL_PLAN_MAX_CAP} step={1} defaultValue={cap} required aria-label="ต่อวันไม่เกินกี่คลิป" /></label>
+  </div>;
   const options = viaPhone ? (phoneSocials ?? []).filter(t => /^(facebook|instagram|youtube):/.test(t.value)).map(t => ({ value: t.value, label: t.label }))
     : SOCIAL_PLATFORMS.map(p => ({ value: p, label: SOCIAL_LABEL[p] }));
   return <section className={running ? "aff-auto on" : "aff-auto"} aria-labelledby="aff-social-title">
@@ -38,6 +44,9 @@ export function SocialPlanPanel({ viaPhone, phoneSocials, view, mainRunning }: {
       </div>
       <ol className="aff-auto-order">{slowSocialNext(running, view!.sent).map(n => <li key={n.target}><b>{labelOf(n.target)}</b>
         <span>วันนี้ {n.today}/{running.dailyCap} · {n.full ? "ครบแล้ว ต่อพรุ่งนี้" : `คลิปถัดไปหลัง ${bangkokTime(n.next)} น.`}</span></li>)}</ol>
+      <form action={updateSocialPlanAction} className="aff-auto-box"><p className="aff-label">ปรับเวลาได้เลย ไม่ต้องหยุดก่อน</p>
+        {fields(running.gapHours, running.dailyCap)}
+        <button className="aff-btn" type="submit">บันทึก</button></form>
       {!mainRunning && <p className="aff-warn">โพสต์ออโต้หลัก (TikTok + Shopee) หยุดอยู่ ส่วนนี้จะรอคลิปใหม่จากโพสต์ออโต้หลัก กด ▶ เริ่มโพสต์ออโต้ ด้านบนก่อน</p>}
       <form action={stopSocialPlanAction}><button className="aff-btn ghost danger" type="submit">■ หยุดโพสต์ FB · IG · YouTube</button></form>
     </div> : options.length ? <form action={startSocialPlanAction} className="aff-auto-form">
@@ -45,13 +54,8 @@ export function SocialPlanPanel({ viaPhone, phoneSocials, view, mainRunning }: {
         <div className="aff-auto-socials">{options.map(t => <label key={t.value} className="aff-toggle"><input type="checkbox" name="target" value={t.value} defaultChecked /><span>{t.label}</span></label>)}</div>
       </fieldset>
       <fieldset className="aff-auto-box"><legend><i>2</i> ความถี่</legend>
-        <div className="aff-auto-row">
-          <label className="aff-select"><span className="aff-label">ลง 1 คลิปทุก (ชั่วโมง)</span>
-            <input name="gapHours" type="number" inputMode="decimal" min={SOCIAL_PLAN_MIN_GAP_HOURS} max={SOCIAL_PLAN_MAX_GAP_HOURS} step={0.5} defaultValue={3} required aria-label="ลง 1 คลิปทุกกี่ชั่วโมง" /></label>
-          <label className="aff-select"><span className="aff-label">ต่อวันไม่เกิน (คลิปต่อช่องทาง)</span>
-            <input name="dailyCap" type="number" inputMode="numeric" min={1} max={SOCIAL_PLAN_MAX_CAP} step={1} defaultValue={8} required aria-label="ต่อวันไม่เกินกี่คลิป" /></label>
-        </div>
-        <p className="aff-muted">แนะนำวันละ 5–10 คลิป · ทุก 3 ชั่วโมง = วันละ 8 คลิป</p>
+        {fields(3, 8)}
+        <p className="aff-muted">ตั้งชั่วโมงเองได้ · แนะนำวันละ 5–10 คลิป เช่น ทุก 3 ชั่วโมง = วันละ 8 คลิป</p>
       </fieldset>
       <div className="aff-auto-go">
         <button className="aff-auto-start" type="submit">▶ เริ่มโพสต์ FB · IG · YouTube</button>

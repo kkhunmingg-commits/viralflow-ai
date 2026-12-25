@@ -17,7 +17,7 @@ import { pickCustomForAccount } from "@/features/custom-presenters/service";
 import { recastWaitingClips } from "@/features/product-links/service";
 import { pickTikTokProducts, setTikTokLive } from "@/features/tiktok-shop/catalog";
 import { SOCIAL_PLATFORMS } from "@/features/social-publish/config";
-import { startRotation, startSocialPlan, stopRotation, stopSocialPlan, tickRotation } from "@/features/affiliate/rotation";
+import { startRotation, startSocialPlan, stopRotation, stopSocialPlan, tickRotation, updateSocialPlan } from "@/features/affiliate/rotation";
 import { ROTATION_MAX_ACCOUNTS, ROTATION_MAX_GAP_HOURS, ROTATION_MAX_ROUNDS, ROTATION_MIN_GAP_HOURS, SOCIAL_PLAN_MAX_CAP, SOCIAL_PLAN_MAX_GAP_HOURS, SOCIAL_PLAN_MIN_GAP_HOURS } from "@/features/affiliate/rotation-plan";
 
 const HOME = "/product-clips/affiliate";
@@ -185,6 +185,14 @@ export async function startSocialPlanAction(formData: FormData) {
   if (!targets.length) done("ติ๊กอย่างน้อย 1 ช่องทาง (Facebook / Instagram / YouTube)");
   await startSocialPlan(admin, owner, { device: device === "PHONE" ? "PHONE" : "PC", targets, gapHours: parsed.data.gapHours, dailyCap: parsed.data.dailyCap });
   done(`เริ่มโพสต์ FB · IG · YouTube แล้ว ${targets.length} ช่องทาง · ทุก ${parsed.data.gapHours} ชั่วโมง 1 คลิป · วันละไม่เกิน ${parsed.data.dailyCap} คลิปต่อช่องทาง`);
+}
+
+export async function updateSocialPlanAction(formData: FormData) {
+  const parsed = socialPlanSchema.pick({ gapHours: true, dailyCap: true }).safeParse({ gapHours: formData.get("gapHours"), dailyCap: formData.get("dailyCap") });
+  if (!parsed.success) done(`ทุก ${SOCIAL_PLAN_MIN_GAP_HOURS}–${SOCIAL_PLAN_MAX_GAP_HOURS} ชั่วโมง · วันละ 1–${SOCIAL_PLAN_MAX_CAP} คลิป`);
+  const owner = await ownerFor("affiliate-rotation");
+  await updateSocialPlan(createAdminClient(), owner, parsed.data);
+  done(`บันทึกแล้ว: FB · IG · YouTube ลง 1 คลิปทุก ${parsed.data.gapHours} ชั่วโมง · วันละไม่เกิน ${parsed.data.dailyCap} คลิปต่อช่องทาง`);
 }
 
 export async function stopSocialPlanAction() {
