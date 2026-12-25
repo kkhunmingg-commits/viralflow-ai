@@ -1093,6 +1093,142 @@ def verify_tiktok_product(d, title: str, fail) -> bool:
                        f"สินค้านี้อาจไม่มีในโชว์เคสของบัญชีนี้)")
 
 
+_COMMON_WORDS = set("sofa bed with for the and pro max mini plus new set auto smart machine coffee portable wireless bluetooth original official store shop free gift size color black white pink blue green premium style home edition series model version ip hd usb led lcd type-c hdmi ios android".split())
+
+
+def _latin_words(t: str) -> list[str]:
+    return [w for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9.+-]*", t or "") if len(w) >= 3]
+
+
+def _brand_of(title: str) -> str:
+    return next((w for w in _latin_words(title) if not any(c.isdigit() for c in w) and w.lower() not in _COMMON_WORDS), "")
+
+
+def _models_of(title: str) -> list[str]:
+    """Model codes: letters and digits together with at least 4 signs ("CS10P", "CP2200"), not sizes or watts ("120W")."""
+    return [w for w in _latin_words(title) if len(w) >= 4 and re.search(r"[A-Za-z]", w) and re.search(r"\d", w)
+            and not re.fullmatch(r"[\d.]+[A-Za-z]{1,4}(/[A-Za-z])?", w)]
+
+
+def shopee_searches(product: dict) -> list[str]:
+    """What to type, best first. 26 Dec (Lucky: "ค้นหาสินค้าไม่เจอ ... ให้แก้ไข"): "เครื่องชั่งน้ำมันในร่างกายอัจฉริยะ Arboleaf" is only
+    two words, so no shorter search was ever tried. The brand with its model code, then the brand alone, find it."""
+    main = product.get("shopeeTitle") or product.get("query") or product.get("title") or ""
+    full = product.get("title") or main
+    words = main.split()
+    head = main if len(main) <= 60 else (main[:60].rsplit(" ", 1)[0] or main[:60])
+    brand, models = _brand_of(full), _models_of(full)
+    out = [head] + [" ".join(words[:n]) for n in (3, 2) if len(words) > n]
+    if brand and models:
+        out.append(f"{brand} {models[0]}")
+    if brand:
+        out.append(brand)
+    if models:
+        out.append(models[0])
+    return list(dict.fromkeys(q for q in out if len(q) >= 3))
+
+
+def shopee_same_product(product: dict, shown: str, price: float | None) -> float:
+    """How surely a Shopee result is the clip's product (0 = no). The shop words its names differently, so: the same
+    name, or the same model code, or the same brand with a like name; and never a price far from the clip's product."""
+    match = product.get("shopeeTitle") or ""
+    if match and titles_match(match, shown):
+        return 3.0
+    title = product.get("title") or product.get("query") or ""
+    want = product.get("price")
+    ratio = min(want, price) / max(want, price) if want and price else None
+    if ratio is not None and ratio < 0.5:
+        return 0.0
+    a, b = _norm_title(title), _norm_title(shown)
+    ga, gb = {a[i:i + 3] for i in range(len(a) - 2)}, {b[i:i + 3] for i in range(len(b) - 2)}
+    name = len(ga & gb) / max(1, min(len(ga), len(gb)))
+    mine, theirs = {m.lower() for m in _models_of(title)}, {m.lower() for m in _models_of(shown)}
+    brand = _brand_of(title).lower()
+    same_brand = bool(brand) and brand in shown.lower()
+    if mine and theirs and not any(x.startswith(y) or y.startswith(x) for x in mine for y in theirs):
+        return 0.0  # another model
+    if titles_match(title, shown):
+        return 2.0 + name
+    if mine and theirs and (same_brand or name >= 0.3):
+        return 1.5 + name
+    if same_brand and name >= 0.25:
+        return 1.0 + name
+    if not brand and name >= 0.45:
+        return 0.5 + name
+    return 0.0
+
+
+def shopee_rows(d) -> list[dict]:
+    """The product rows of Shopee's list: title, lowest price, and where its "เพิ่ม" button is."""
+    try:
+        nodes = [dict(re.findall(r'([\w-]+)="([^"]*)"', m.group(1))) for m in re.finditer(r"<node ([^>]*)>", d.dump_hierarchy())]
+    except Exception:
+        return []
+    w, h = d.window_size()
+    items = []
+    for n in nodes:
+        b = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", n.get("bounds", ""))
+        if b and n.get("package") != "com.android.systemui":
+            items.append((html.unescape(n.get("text", "")).strip(), n.get("clickable") == "true", tuple(map(int, b.groups()))))
+    rows = []
+    for _, click, (l, t, r, btm) in items:
+        if not click or r - l < w * 0.9 or not h * 0.06 < btm - t < h * 0.3:
+            continue
+        inside = [(x, bb) for x, _, bb in items if x and bb[1] >= t - 2 and bb[3] <= btm + 2]
+        add = next((bb for x, bb in inside if x in ("เพิ่ม", "Add", "เลือก")), None)
+        names = [x for x, _ in inside if len(x) >= 8 and "฿" not in x and "ค่าคอม" not in x and "ขายแล้ว" not in x and "Commission" not in x]
+        cost = next((re.search(r"฿\s*([\d,]+(?:\.\d+)?)", x) for x, _ in inside if "฿" in x), None)
+        if add and names:
+            rows.append({"title": max(names, key=len), "price": float(cost.group(1).replace(",", "")) if cost else None,
+                         "tap": ((add[0] + add[2]) // 2, (add[1] + add[3]) // 2)})
+    return rows
+
+
+def shopee_pick(d, product: dict, fail) -> None:
+    """Search the clip's product in Shopee's list and add the result that is the same product (never just the first one)."""
+    searches, seen = shopee_searches(product), {}
+    w, h = d.window_size()
+    restarted = False
+    for scope in (None, "Affiliate", "ทั้งหมด"):
+        if scope is not None:
+            if not _tap_exact(d, [scope], 4):
+                continue
+            log(f"list tab '{scope}'"); time.sleep(2)
+        for q in searches:
+            box = d(className="android.widget.EditText")
+            if not box.wait(timeout=8):
+                restart_reader(d); restarted = True
+                if not box.wait(timeout=6):
+                    continue
+            box.click(); human_pause()
+            d.send_keys(q, clear=True); human_pause()
+            d.press("enter"); time.sleep(random.uniform(4, 6))
+            rows = shopee_rows(d)
+            empty = d(textContains="ไม่พบผลการค้นหา").exists or d(textContains="No results").exists
+            if not rows and not empty:  # still loading, a load error, or a blind read
+                if d(descriptionContains="ลองอีกครั้ง").exists or d(textContains="ลองอีกครั้ง").exists:
+                    tap_exact_once(d, ["ลองอีกครั้ง"])
+                elif not restarted:
+                    restart_reader(d); restarted = True
+                time.sleep(5); rows = shopee_rows(d)
+            for page in range(2):
+                best = max(((shopee_same_product(product, r["title"], r["price"]), -i, r) for i, r in enumerate(rows)), default=None, key=lambda x: x[:2])
+                for r in rows:
+                    seen.setdefault(r["title"][:60], r["price"])
+                if best and best[0] > 0:
+                    snap(d, "sp-prod-2-results", picture=True)
+                    human_pause(); d.click(*best[2]["tap"])
+                    log(f"Shopee: picked '{best[2]['title'][:60]}' (search '{q}', score {best[0]:.2f})"); human_pause("long")
+                    return
+                if page or len(rows) < 3:
+                    break
+                d.swipe(w * 0.5, h * 0.8, w * 0.5, h * 0.35, duration=0.4); time.sleep(2.5); rows = shopee_rows(d)
+            log(f"Shopee: '{q}' gave {len(rows)} result(s), none is the clip's product")
+    snap(d, "sp-prod-2-results", picture=True)
+    near = "; ".join(f"{t[:35]} ฿{p:g}" if p else t[:35] for t, p in list(seen.items())[:3])
+    fail("sp-prod-2-none", f"ค้น Shopee {len(searches)} แบบแล้วไม่เจอสินค้าตัวเดียวกัน" + (f" (ที่เจอ: {near})" if near else " (ไม่มีผลเลย)"))
+
+
 def shopee_add_product(d, product: dict, fail) -> None:
     """16 Dec (Lucky): tag the Shopee product on the Shopee Video post (search by its Shopee name, else the TikTok name)."""
     query = product.get("shopeeTitle") or product.get("query") or product.get("title")
@@ -1108,7 +1244,7 @@ def shopee_add_product(d, product: dict, fail) -> None:
     time.sleep(random.uniform(4, 6)); snap(d, "sp-prod-1", picture=True)
     if d(resourceIdMatches=".*et_caption").exists:
         fail("prod-open", "กดเพิ่มสินค้าแล้วหน้าเลือกสินค้าไม่เปิด")
-    search_and_pick(d, query, ["เพิ่ม", "Add", "เลือก"], "sp-prod-2", fail, scopes=[None, "Affiliate", "ทั้งหมด"])
+    shopee_pick(d, product, fail)
     snap(d, "sp-prod-3")
     tap_any(d, ["ยืนยัน", "เสร็จ", "Done", "Confirm", "เพิ่มสินค้า ("], timeout=8, desc=False)
     human_pause("long"); snap(d, "sp-prod-4-post")

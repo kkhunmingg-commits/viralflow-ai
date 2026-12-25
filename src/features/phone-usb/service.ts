@@ -76,6 +76,15 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
  * the phone takes a job, a match found since then is added to it (and to the Facebook / Instagram / YouTube caption).
  */
 async function addLateShopee(admin: SupabaseClient, owner: string, jobs: { id: string; clip_id: string; platform: string; caption: string; product: PhoneJobProduct | null }[]) {
+  // 26 Dec: the phone picks the Shopee result that is the same product, and a price far from the clip's product rules one out.
+  const unpriced = jobs.filter(job => job.platform === "shopee" && job.product?.tiktokId && job.product.price === undefined);
+  if (unpriced.length) {
+    const rows = (await admin.from("tiktok_shop_products").select("product_id,price").eq("owner_id", owner).in("product_id", unpriced.map(job => job.product!.tiktokId!))).data as { product_id: string; price: number | null }[] | null;
+    for (const job of unpriced) {
+      const price = Number(rows?.find(row => row.product_id === job.product!.tiktokId)?.price);
+      if (price > 0) job.product = { ...job.product, price };
+    }
+  }
   const missing = jobs.filter(job => job.platform !== "tiktok" && job.product && !job.product.shopeeLink);
   if (!missing.length) return;
   const made = (await admin.from("product_link_clips").select("final_clip_id,script").eq("owner_id", owner).in("final_clip_id", [...new Set(missing.map(job => job.clip_id))])).data as
