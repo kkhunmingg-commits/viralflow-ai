@@ -2472,7 +2472,9 @@ def cmd_shopee_delete(_: list[str]) -> None:
     """26 Dec (Lucky: "ลบเลยฉันหาไม่เจอ"): delete ONE own Shopee video that went out with the wrong product. The job names
     phrases its page must show and must not show; without a certain match nothing is deleted."""
     require_phone_mode()
-    want = job_product().get("deleteVideo") or {}
+    # "checkVideo" (its own name, so no version can take it for a deletion): open the video's basket, look, touch nothing.
+    look = job_product().get("checkVideo") or {}
+    want = look or job_product().get("deleteVideo") or {}
     if len(want.get("has") or []) < 2:
         sys.exit("งานลบไม่ได้บอกชัดว่าคลิปไหน จึงไม่ลบ")
     d = connect(); d.screen_on(); d.unlock()
@@ -2536,6 +2538,18 @@ def cmd_shopee_delete(_: list[str]) -> None:
             fail("back", "กลับหน้ารายการคลิปไม่ได้")
     if not found:
         fail("none", "ไม่เจอคลิปที่ตรงทุกข้อ จึงไม่ลบอะไร")
+    if look:
+        basket = [n for n in _nodes(d.dump_hierarchy()) if str(look.get("basket") or "?").lower() in n["text"].lower()
+                  and n["box"][1] < h * 0.45 and "สินค้า " not in n["text"][:8]]
+        if not basket:
+            fail("basket", "เจอคลิปแล้ว แต่หาแถบตะกร้าไม่เจอ (ไม่ได้ลบ)")
+        x1, y1, x2, y2 = basket[0]["box"]
+        d.click((x1 + x2) // 2, (y1 + y2) // 2); time.sleep(random.uniform(7, 9))
+        snap(d, "sc-1-product", picture=True)
+        d.swipe(w * 0.5, h * 0.75, w * 0.5, h * 0.45, duration=0.5); time.sleep(3); snap(d, "sc-2-product", picture=True)
+        back_out(d)
+        log("basket looked at: nothing was deleted, bought or changed")
+        return
     # Leave the comment panel: the video itself must be in front, with the wrong product still on it.
     if d(description="close the comment panels").exists:
         d(description="close the comment panels")[0].click(); time.sleep(2.5)
@@ -3391,7 +3405,7 @@ def cmd_web_run(_: list[str]) -> None:
         # 25 Dec (Lucky): jobs cancelled on the web while this list was being worked through were still posted.
         if not report("RUNNING"):
             log(f"web: job {job['id'][:8]} was cancelled on the web, skipped"); continue
-        deleting = platform == "shopee" and bool((job.get("product") or {}).get("deleteVideo"))
+        deleting = platform == "shopee" and bool({"deleteVideo", "checkVideo"} & set(job.get("product") or {}))
         try:  # a comment-only job (17 Dec) and a delete job (26 Dec) need no video
             video = Path(__file__) if (job.get("product") or {}).get("commentOnly") or deleting else job_video(job)
         except Exception as e:
@@ -3412,7 +3426,7 @@ def cmd_web_run(_: list[str]) -> None:
             report("FAILED", "มือถือค้างเกิน 15 นาที (หน้าจอดับหรือแอปค้าง) ลองใหม่อีกครั้ง"); continue
         lines = [l for l in (r.stdout + "\n" + r.stderr).splitlines() if l.strip()]
         if r.returncode == 0 and deleting:
-            report("DRY_RUN_OK", "ลบคลิปที่ปักผิดสินค้าแล้ว เช็คซ้ำไม่เจอคลิปนั้นแล้ว (งานนี้ไม่ได้โพสต์อะไร)")
+            report("DRY_RUN_OK", "เปิดดูตะกร้าของคลิปแล้ว (แค่ดู ไม่ได้ลบ ไม่ได้โพสต์)" if (job.get("product") or {}).get("checkVideo") else "ลบคลิปที่ปักผิดสินค้าแล้ว เช็คซ้ำไม่เจอคลิปนั้นแล้ว (งานนี้ไม่ได้โพสต์อะไร)")
         elif r.returncode == 0:
             report("POSTED", "โพสต์จริงแล้ว") if live else report("DRY_RUN_OK", "ซ้อมถึงปุ่มโพสต์แล้วถอยออก (ยังไม่โพสต์จริง)")
         elif dropped_before_any_tap(r.stdout + "\n" + r.stderr):
