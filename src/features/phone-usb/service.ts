@@ -255,6 +255,8 @@ async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: Shope
 }
 
 /** 26 Dec: a deletion cannot be undone, so a wrong pin found after posting is only flagged until Lucky allows deleting it by itself. */
+/** Lucky's answer was for posts from now on: posts made before this went live are never deleted by themselves. */
+const AUTO_DELETE_FROM = "2026-12-26T17:30:00Z";
 const AUTO_DELETE_WRONG_PIN = true; // Lucky chose "ลบเองแล้วลงคลิปอื่นแทน" (27 Dec 00:14 Bangkok)
 
 type ShopeeJob = { id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null; live: boolean };
@@ -281,15 +283,15 @@ async function checkShopeePin(admin: SupabaseClient, owner: string, job: ShopeeJ
     return;
   }
   if (!product.checkOf) return;
-  const original = check(await admin.from("phone_post_jobs").select("id,product").eq("owner_id", owner).eq("id", product.checkOf).maybeSingle(), "phone_jobs_unavailable") as
-    { id: string; product: PhoneJobProduct | null } | null;
+  const original = check(await admin.from("phone_post_jobs").select("id,product,finished_at").eq("owner_id", owner).eq("id", product.checkOf).maybeSingle(), "phone_jobs_unavailable") as
+    { id: string; product: PhoneJobProduct | null; finished_at: string | null } | null;
   if (!original) return;
   if (product.checkVideo) {
     const seen = basketFrom(note), shown = status === "DRY_RUN_OK" ? seen.item || seen.basket : "";
     const verdict = status === "FAILED" ? "unknown" : pinVerdict(title, shown);
     await save(original.id, { pinnedTitle: shown || original.product?.pinnedTitle, pinCheck: verdict, pinCheckedAt: new Date().toISOString() }, original.product ?? {});
     if (verdict !== "wrong" || !product.checkVideo.has || product.checkVideo.has.length < 2) return;
-    if (!AUTO_DELETE_WRONG_PIN) {
+    if (!AUTO_DELETE_WRONG_PIN || !original.finished_at || original.finished_at < AUTO_DELETE_FROM) {
       await admin.from("phone_post_jobs").update({ note: `⚠️ ปักผิด: ตะกร้าเป็น '${shown.slice(0, 60)}' ไม่ใช่สินค้าของคลิป (รอ Lucky ว่าจะให้ลบแล้วลงใหม่ไหม)`.slice(0, 299) })
         .eq("owner_id", owner).eq("id", original.id);
       return;
