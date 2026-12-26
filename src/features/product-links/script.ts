@@ -14,7 +14,7 @@ import { roomFor, roomPose, roomSpot, roomSpots, type Room } from "./scene-match
  * shares one set, light and pair of hands (continuity), while the framing, the hand action and the listing photo
  * used as reference change from take to take, so the product is seen from different sides.
  */
-export const PRODUCT_SCRIPT_VERSION = "product-link-script-v4";
+export const PRODUCT_SCRIPT_VERSION = "product-link-script-v5";
 /**
  * 9 Dec (Lucky): Google Flow makes 8-second takes (1–5 takes: 8–40 s); Meta AI makes 10-second takes (1–6 takes: 10–60 s).
  * A clip's length is its takes × the take length of the maker it was planned for.
@@ -240,6 +240,8 @@ const NEGATIVE = [
   "objects morphing, duplicating, or appearing and vanishing on their own",
   // 10 Nov: a take began on the shop's banner (text, swatches, white card) and faded into the set.
   "starting from, or fading in from, the reference photo, a banner, a collage, a white product card or any printed text",
+  // 26 Dec: bedding came out as a box with the shop's banner printed on it.
+  "a box, package or printed card showing the product's photo, or a second colour of the product",
   // 10 Nov (KAGE cushion "พร้อมสปาตูล่า"): Flow turned the bundled spatula into a spoon waved through every take.
   "nail polish, painted or long nails, rings, tattoos, or hands that look different from the other takes",
   "spoons, spatulas, cutlery, brushes, applicators, cables or any other accessory or tool next to the product",
@@ -494,6 +496,7 @@ export function shotPrompt(input: { title: string; style: SetStyle; role: ShotRo
   const person = PERSON_ROLES.includes(input.role) && input.presenter;
   return [
     `Use the attached reference image as the exact product (${input.title}). The reference may be a shop banner: take only the product from it and ignore its background, badges, colour swatches and any words printed around the product. Show only this product itself: leave out anything else in the reference photo (spatula, spoon, brush, puff, box, cable or other bundled extra). The video never shows the reference photo itself: the very first frame is already the real set in motion. Photoreal vertical 9:16 video, ${take} seconds, one continuous take.`,
+    productLookLine(input.title),
     sizeLine(productSize(input.title, input.category), !!person, input.title, input.exactSize),
     ...(input.details?.length ? [productDetailsLine(input.details)] : []),
     // The first second decides whether people keep watching: open on the format's scroll-stopping beat, already in motion.
@@ -521,8 +524,36 @@ export function shotPrompt(input: { title: string; style: SetStyle; role: ShotRo
 const productDetailsLine = (details: string[]) =>
   `PRODUCT DETAILS (from the real listing; show them truthfully, invent nothing else): ${details.map(d => d.replace(/\s+/g, " ").trim()).join(" · ")}.`;
 
-/** Meta AI's composer takes about 2,000 characters (the extension cuts there). */
-export const META_PROMPT_MAX = 1900;
+/**
+ * Meta AI's composer takes about 2,000 characters (the extension cuts there). 26 Dec: the extension puts up to about
+ * 280 characters in front (how to start, and in an account's own chat that only the presenter comes from earlier
+ * messages), so the prompt stays under 1,720 and its last lines are no longer cut off.
+ */
+export const META_PROMPT_MAX = 1720;
+
+/**
+ * 26 Dec (Lucky: "ยังมีสินค้าที่เจนออกมาไม่ตรงปกหลายชิ้น"): the only photo is the TikTok Shop cover, usually a banner with
+ * text, badges, a model, extras and several colours side by side. Meta AI then mixed colours (a black case for a white
+ * one), drew a generic look-alike (a classic hair dryer for a slim stick dryer) or held up a box with the banner printed
+ * on it. This line names the one product to show, in one colour (the colour in the name when it gives exactly one),
+ * and is never cut.
+ */
+const COLOURS: Array<[RegExp, string]> = [
+  [/\bwhite\b|สี\s*ขาว/i, "white"], [/\bblack\b|สี\s*ดำ/i, "black"], [/\bpink\b|สี\s*ชมพู/i, "pink"], [/\bpurple\b|\bviolet\b|สี\s*ม่วง/i, "purple"],
+  [/\bgr[ae]y\b|สี\s*เทา/i, "grey"], [/\bsilver\b|สี\s*เงิน/i, "silver"], [/\bgold(en)?\b|สี\s*ทอง/i, "gold"], [/\brose\s*gold\b|โรสโกลด์/i, "rose gold"],
+  [/\bred\b|สี\s*แดง/i, "red"], [/\bnavy\b|สี\s*กรมท่า/i, "navy blue"], [/\bblue\b|สี\s*น้ำเงิน|สี\s*ฟ้า/i, "blue"], [/\bgreen\b|สี\s*เขียว/i, "green"],
+  [/\byellow\b|สี\s*เหลือง/i, "yellow"], [/\borange\b|สี\s*ส้ม/i, "orange"], [/\bbeige\b|สี\s*เบจ/i, "beige"], [/\bbrown\b|สี\s*น้ำตาล/i, "brown"],
+];
+export function productColour(title: string) {
+  const text = mainProductTitle(title.normalize("NFC"));
+  const hits = COLOURS.filter(([re]) => re.test(text)).map(([, name]) => name);
+  const found = hits.filter(h => !(hits.includes("rose gold") && (h === "gold" || h === "pink")) && !(hits.includes("navy blue") && h === "blue"));
+  return found.length === 1 ? found[0] : null;
+}
+export function productLookLine(title: string) {
+  const colour = productColour(title);
+  return `PRODUCT: show that exact product (ตรงปก) from the attached photo${colour ? `, in its ${colour} colour` : ""}: the same shape, parts, colours, logo, buttons, printed text and proportions, never a generic look-alike. The photo may be a shop banner with text, a model, extras or several colours side by side: show only the main product in one colour, never the banner, a box or a printed card.`;
+}
 /**
  * 10 Dec (Lucky: "คลิปพูดเป็นภาษาอังกฤษ"): the Flow prompt is over 4,000 characters and the extension sends Meta AI only
  * the first 2,000, so the Thai line and the "speak Thai" rule at the end were cut off and Meta AI made the presenter
@@ -537,8 +568,14 @@ export const META_PROMPT_MAX = 1900;
 export type ProductSize = "SMALL" | "MEDIUM" | "LARGE";
 const LARGE_ITEM = /ทีวี|โทรทัศน์|\btv\b|smart\s*tv|มอนิเตอร์|monitor|ตู้เย็น|เครื่องซักผ้า|เครื่องอบผ้า|โซฟา|sofa|เตียง|ที่นอน|mattress|ฟูก|โต๊ะ|\bdesk\b|เก้าอี้|chair|ตู้|ชั้นวาง|shelf|ลู่วิ่ง|treadmill|จักรยาน|bicycle|\bbike\b|เครื่องสั่น|vibration|เครื่องออกกำลัง|แอร์|เครื่องปรับอากาศ|พัดลมตั้งพื้น|พัดลมไอเย็น|เครื่องฟอกอากาศ|air\s*purifier|หุ่นยนต์|robot|กระเป๋าเดินทาง|luggage|suitcase|carry\s*on|เครื่องชั่งน้ำหนัก|body\s*scale|รถเข็น|stroller|ราวตากผ้า|บันได|ladder|\b(3[2-9]|[4-9]\d)\s*(นิ้ว|inch|")/i;
 const SMALL_ITEM = /ลิป|lip|หวี|\bcomb\b|แปรง|brush|หูฟัง|earbud|earphone|power\s*bank|พาวเวอร์แบงค์|ครีม|cream|เซรั่ม|serum|คุชชั่น|cushion|มาสคาร่า|mascara|น้ำหอม|perfume|นาฬิกา|watch|แหวน|\bring\b|สร้อย|ต่างหู|เคสโทรศัพท์|phone\s*case|สายชาร์จ|cable|ปากกา|\bpen\b|ไฟฉาย|พวงกุญแจ|แว่น|glasses|สบู่|soap|ขวด|bottle|มือถือ|smartphone|เมาส์|mouse/i;
+/**
+ * 26 Dec (Lucky: "ไม่ตรงปก"): bed sheets, blankets and bedding sets came out as a box held up beside the face, with the
+ * listing banner printed on it. Bedding is shown the way it is sold: spread on a whole bed.
+ */
+const BEDDING = /ผ้าปู|ผ้าห่ม|ผ้านวม|ชุดเครื่องนอน|เครื่องนอน|ปลอกหมอน|ปลอกผ้านวม|ผ้าคลุมเตียง|ผ้ารองกันเปื้อน|กันไรฝุ่น|ห่มอุ่น|ผ้าแพร|tencel|เทนเซล|bed\s*sheet|bedding|duvet|comforter|blanket/i;
+export const isBedding = (title: string) => BEDDING.test(title.normalize("NFC"));
 export const productSize = (title: string, category?: string | null): ProductSize =>
-  LARGE_ITEM.test(title) ? "LARGE" : SMALL_ITEM.test(title) ? "SMALL" : isFurniture(title, category) ? "LARGE" : "MEDIUM";
+  isBedding(title) || LARGE_ITEM.test(title) ? "LARGE" : SMALL_ITEM.test(title) ? "SMALL" : isFurniture(title, category) ? "LARGE" : "MEDIUM";
 /**
  * 12 Dec (Lucky: TikTok rules, furniture and other large products say their rough size so the clip is not misleading).
  * Only a number the product name or its facts really give: W×D(×H) with a unit, inch sizes (a list of sizes is said as
@@ -637,6 +674,7 @@ const toCm = (d: Dimensions, v: string) => Number(v) * (d.unit === "ม." ? 100 
 export function sizeLine(size: ProductSize, person: boolean, title = "", exact?: Dimensions | null) {
   // 17 Dec (Lucky): furniture with its listed width × length × height keeps exactly those proportions.
   const scale = size === "LARGE" ? ` ${exact ? `Real size from the listing: ${dimensionsEnglish(exact)} (${bodyScale(Math.max(...exact.parts.map(p => toCm(exact, p.value))))}); keep exactly these proportions.` : scaleFor(title)}` : "";
+  if (size === "LARGE" && isBedding(title)) return `SIZE: LARGE. The product is shown at real-life scale${person ? " next to the presenter" : ""}, spread neatly over a whole full-size bed exactly as in the listing photo; ${person ? "the presenter does not hold or lift it, only points at it and touches it" : "nobody holds or lifts it"}.${scale} True real-world size, never folded up, never in a box, bag or package, never held up to the camera.`;
   if (size === "LARGE") return `SIZE: LARGE. The product is shown at real-life scale${person ? " next to the presenter" : ""}, standing where it belongs (on the floor or its stand); ${person ? "the presenter does not hold or lift it, only points at it and touches it" : "nobody holds or lifts it"}.${scale} True real-world size, never miniature, never shrunk to fit her hands or a tabletop; a floor item stands on the floor, never on a table.`;
   if (size === "SMALL") return `SIZE: SMALL. A small item at its true real-life size, held in ${person ? "the presenter's hand" : "one hand"}.`;
   return `SIZE: MEDIUM. Shown at its true real-life size; it rests on the table${person ? " beside the presenter, who touches it" : ", a hand touches it"} and may lift it briefly. True real-world size next to her hand, never miniature, never shrunk.`;
@@ -668,6 +706,7 @@ export function scaleFor(title: string) {
     if (n) return `A ${n}-inch suitcase is about ${Math.round(n * 2.54)} cm tall, ${n >= 26 ? "reaching her hip" : n >= 22 ? "reaching her mid-thigh" : "reaching her knee"}, standing on its wheels on the floor.`;
     return "A wheeled suitcase standing on the floor, reaching about her thigh.";
   }
+  if (isBedding(text)) return "Bedding covering a whole bed about 2 m long, longer than she is tall; she sits on the edge of the bed and smooths the fabric with her hand.";
   if (/เครื่องสั่น|vibration|แผ่นสั่น/i.test(text)) return "A floor platform about 70 cm long and only ankle-high; she can stand on it with both feet, it is never a small tray.";
   if (/โซฟา|sofa/i.test(text)) return "About 180-200 cm long, longer than she is tall, the seat at her knee height.";
   if (/เตียง|ที่นอน|mattress|ฟูก/i.test(text)) return "About 2 m long, longer than she is tall, lying flat on the floor or a bed frame.";
@@ -691,7 +730,8 @@ export function metaShotPrompt(input: { title: string; style: SetStyle; role: Sh
   const voice = /\bman\b/.test(input.presenter ?? "") ? "male" : "female";
   const size = productSize(input.title, input.category);
   const parts = [
-    `Real-looking vertical 9:16 video, 10 seconds, one continuous take, filmed on a phone like a genuine TikTok product review. The attached product photo(s) are only a reference for the product (${shorten(input.title, 80)}): show that exact product (ตรงปก) with the same shape, colours, logo, buttons, printed text and proportions, never the photo itself or its background or text.`,
+    `Real-looking vertical 9:16 video, 10 seconds, one continuous take, filmed on a phone like a genuine TikTok product review of ${shorten(input.title, 80)}.`,
+    productLookLine(input.title),
     talking
       ? `SPEECH, THAI ONLY: the presenter talks to the camera in Thai (ภาษาไทย), lip-synced, natural ${voice} voice with a native Bangkok Thai accent, lively and casual like a young Thai TikToker talking to a friend. The presenter says exactly this Thai line and nothing else: "${input.narration}". Never English or any other language. Speak at a relaxed, steady pace from the first second to about second 9.5, filling the whole clip: no long pause, no silence and no laughing at the end. No music.`
       : `VOICE-OVER, THAI ONLY: a natural ${voice} Thai voice (ภาษาไทย, native Bangkok accent) says exactly this Thai line and nothing else: "${input.narration}". Never English or any other language.${person ? " The person's mouth stays closed." : ""} The voice talks at a relaxed, steady pace from the first second to about second 9.5: no long pause, no silence and no laughing at the end. Soft room sound, no music.`,
@@ -703,7 +743,7 @@ export function metaShotPrompt(input: { title: string; style: SetStyle; role: Sh
       ? `SHOT: ${person ? "vertical medium-wide shot, the presenter and the whole product in frame at true scale; the presenter stands or sits beside it, gestures and points toward it while talking to the camera" : "the product standing in its place at full real size, nobody lifting it"}. Camera: a slow, smooth glide past the product at eye level. Moving from the first frame${first ? "; the very first second grabs attention" : ""}.`
       : `SHOT: ${shot.framing}. ${input.role === "LIFESTYLE" && input.pose ? `The presenter is ${input.pose}.` : person ? ACTIONS[shot.action].en.replace(/^a hand|^two hands|^one hand/i, "The presenter's hand") + "." : `${ACTIONS[shot.action].en}. Hands only, no face: natural hands, short clean nails.`} Camera: ${shot.camera}. Moving from the first frame${first ? "; the very first second grabs attention" : ""}.`,
     ...(input.total > 1 ? [`Part ${input.position + 1} of ${input.total} of one advert: the same person and clothes, another spot in the same place (not far away)${last ? "; end on a calm smile with the product facing the camera" : ""}.`] : []),
-    "AVOID: captions, subtitles or any on-screen text, watermarks, price tags, a second product or person, changes to the product, extra accessories, distorted hands.",
+    "AVOID: captions, subtitles or any on-screen text, watermarks, price tags, a second product or person, changes to the product, a box or package, extra accessories, distorted hands.",
   ];
   // Long product titles, set notes or size lines: the least important parts give way first, one at a time, never the
   // spoken line, the size or the shot (12 Dec: the shot line was cut off).
@@ -715,11 +755,19 @@ export function metaShotPrompt(input: { title: string; style: SetStyle; role: Sh
     p => p.startsWith("PLACE: ") ? `PLACE: ${s.set}; a real, tidy place, clean and uncluttered, background blurred, the product the clear hero.${size === "LARGE" ? " Open floor space where the product stands at its real size." : ""}` : p,
     p => p.startsWith("PERSON: ") ? p.replace(/; a real, good-looking [^.]*\./, ".") : p,
     p => p.startsWith("PLACE: ") ? `PLACE: ${s.set.split(",")[0]}; tidy, uncluttered.` : p,
-    p => p.startsWith("Real-looking") ? p.replace(shorten(input.title, 80), shorten(input.title, 36)).replace(", never the photo itself or its background or text", "") : p,
+    p => p.startsWith("Real-looking") ? p.replace(shorten(input.title, 80), shorten(input.title, 36)) : p,
     p => p.startsWith("Part ") ? p.replace(": the same person and clothes, another spot in the same place (not far away)", "") : p,
     p => p.startsWith("Part ") && !last ? "" : p,
     p => p.startsWith("PRODUCT DETAILS") ? "" : p,
     p => p.startsWith("SHOT: ") ? p.replace("; the very first second grabs attention", "") : p,
+    // 26 Dec: the product line grew (one colour, never the banner); the pacing words give way before the shot is cut.
+    p => /^(SPEECH|VOICE-OVER)/.test(p) ? p.replace(/ (Speak|The voice talks) at a relaxed, steady pace from the first second to about second 9\.5[^.]*\./, " Talk steadily to about second 9.5: no silence and no laughing at the end.") : p,
+    p => p.startsWith("PRODUCT: ") ? p.replace(", buttons, printed text and proportions", " and printed text") : p,
+    p => p.startsWith("PRODUCT: ") ? p.replace(/: the same shape[^]*$/, ", never a generic look-alike: only the main product in one colour, never the banner, a box or a printed card.") : p,
+    p => p.startsWith("Real-looking") ? "Real-looking vertical 9:16 phone video, 10 seconds, one continuous take, like a genuine TikTok product review." : p,
+    p => p.startsWith("SPEECH") ? p.replace(/ voice with a native Bangkok Thai accent, lively and casual\./, " voice, native Bangkok accent.") : p,
+    p => p.startsWith("SHOT: ") ? p.replace("Camera: a slow, smooth glide past the product at eye level.", "Camera: a slow glide at eye level.").replace(/, both sharp\./, ".") : p,
+    p => p.startsWith("PRODUCT: ") ? p.replace(/ from the attached photo[^]*$/, " from the photo: the main product only, one colour, never the banner or a box.") : p,
   ];
   let kept = parts, text = parts.join("\n");
   for (const cut of cuts) {

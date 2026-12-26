@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.44";
+export const EXTENSION_VERSION = "1.11.45";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -2280,12 +2280,18 @@ function metaPage() {
       const handsWith = size === "LARGE" ? `${it} product standing at real-life scale where it belongs, the camera gliding past it, nobody lifting it` : `hands casually using ${it} product`;
       // 12 Dec (Lucky: still smaller than the real thing): a large product does not start on the photo (it fills the
       // frame and shrinks the product); the photo is only its look. Its size against the presenter comes from the full prompt.
-      const look = photos.length ? "Both photos show this exact product (ตรงปก): same shape, colour, logo, buttons and proportions." : clip.imageUrl ? "Match the product in the photo exactly (ตรงปก): same shape, colour, logo, buttons and proportions." : "";
+      // 26 Dec (Lucky: not ตรงปก): the cover is often a banner with several colours, a model and text; only the main product, in one colour.
+      const colour = ((full.match(/^PRODUCT: [^\n]*?, in its ([a-z ]{3,12}) colour/m) || [])[1] || "");
+      const banner = ` If the photo shows several colours, extras or text, show only the main product in one colour${colour ? ` (${colour})` : ""}, never a box or the photo itself.`;
+      const look = photos.length ? "Both photos show this exact product (ตรงปก): same shape, colour, logo, buttons and proportions." + banner : clip.imageUrl ? "Match the product in the photo exactly (ตรงปก): same shape, colour, logo, buttons and proportions." + banner : "";
       const scale = ((full.match(/^SIZE: LARGE\.[^\n]*?(?:touches it|lifts it)\.\s*([^\n]*?)\s*True real-world/m) || [])[1] || "").trim();
-      const start = !clip.imageUrl ? "Create a vertical 9:16 video" : size === "LARGE" ? "Make a vertical 9:16 video (the photo only shows the product's look)" : "Animate this image into a vertical 9:16 video";
+      // 26 Dec: the old "animate the image" start made Meta AI show the banner itself (a box with the cover printed on it); the photo is only the product's look.
+      const start = !clip.imageUrl ? "Create a vertical 9:16 video" : "Make a vertical 9:16 video (the photo only shows the product's look)";
       const where = place ? ` in ${short ? place.split(",")[0] : place}` : " at home";
       const said = line ? `: "${line}"` : ".";
       // 24 Dec: in the account's own chat, the person is the presenter shown at its start.
+      // 26 Dec: in an account's own chat Meta AI carried earlier products and rooms into the new video; only the person comes from earlier.
+      const FRESH = "Only the person comes from earlier in this chat; the product is only the one in this message's photo, the place the one described here.";
       const who = thread ? `the same presenter shown at the start of this chat (${(person || thread.who || "").replace(/[.\s]+$/, "")}), exactly the same face, hair, skin tone and clothes`
         : (person || "a young Thai woman").replace(/[.\s]+$/, "");
       // The spoken line is never cut: the description before it gives way first (about 1,100 characters in all).
@@ -2296,8 +2302,8 @@ function metaPage() {
         ? `${start} of ${who}${where}, casually chatting to the camera like talking to a friend ${withIt}.${size === "LARGE" ? ` ${scale} True real-world size, never miniature, never on a table.`.replace("  ", " ") : ""} ${look}`
         : `${start} of ${handsWith}${where}, relaxed and natural, no face. ${look}`;
       const prompt = short
-        ? scene.trim().slice(0, Math.max(300, 1100 - speech.length)) + speech
-        : `${start}.${thread ? " Use exactly the same presenter shown at the start of this chat: the same face, hair, skin tone and clothes." : ""} ` + String(clip.prompt || "").replace(/\s+/g, " ").trim();
+        ? scene.trim().slice(0, Math.max(300, 1100 - speech.length)) + speech + (thread ? ` ${FRESH}` : "")
+        : `${start}.${thread ? " The same presenter as at the start of this chat (face, hair, skin tone, clothes); only the person comes from earlier: the product is only the one in this message's photo, the place the one described here." : ""} ` + String(clip.prompt || "").replace(/\s+/g, " ").trim();
       step("กำลังใส่คำสั่ง…");
       const target = composer() || box;
       await typeVerified(target, prompt.slice(0, 2000));

@@ -330,3 +330,10 @@ test("24 Dec: product takes of one account and presenter go on in one Meta AI ch
   assert.match(meta, /DOCUMENT_POSITION_FOLLOWING/);
   assert.doesNotThrow(() => new Function(meta));
 });
+test("26 Dec: Meta AI is never told to animate the banner, takes the product only from this message's photo, in one colour", () => {
+  const meta = files["meta.js"];
+  assert.doesNotMatch(meta, /Animate this image/);
+  assert.match(meta, /the photo only shows the product's look/);
+  assert.match(meta, /only the person comes from earlier: the product is only the one in this message's photo/);
+  assert.match(meta, /show only the main product in one colour/);
+});
