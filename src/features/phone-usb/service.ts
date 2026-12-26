@@ -287,6 +287,18 @@ async function checkShopeePin(admin: SupabaseClient, owner: string, job: ShopeeJ
     { id: string; product: PhoneJobProduct | null; finished_at: string | null } | null;
   if (!original) return;
   if (product.checkVideo) {
+    // A clip with no basket strip: looked at once more, then flagged (never deleted for it: Lucky allowed that for a wrong model only).
+    if (status === "FAILED" && /หาแถบตะกร้าไม่เจอ/.test(note)) {
+      const misses = (original.product?.basketMisses ?? 0) + 1;
+      await save(original.id, { basketMisses: misses, pinCheck: "unknown", pinCheckedAt: new Date().toISOString() }, original.product ?? {});
+      if (misses >= 2) {
+        await admin.from("phone_post_jobs").update({ note: "⚠️ ไม่มีตะกร้า: มือถือเปิดคลิปนี้ 2 รอบแล้วไม่เจอแถบสินค้า" }).eq("owner_id", owner).eq("id", original.id);
+      } else {
+        check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: job.clip_id, platform: "shopee", account: job.account, caption: job.caption, live: false,
+          product: { title, checkOf: original.id, checkVideo: product.checkVideo } }), "phone_job_not_saved");
+      }
+      return;
+    }
     const seen = basketFrom(note), shown = status === "DRY_RUN_OK" ? seen.item || seen.basket : "";
     const verdict = status === "FAILED" ? "unknown" : pinVerdict(title, shown);
     await save(original.id, { pinnedTitle: shown || original.product?.pinnedTitle, pinCheck: verdict, pinCheckedAt: new Date().toISOString() }, original.product ?? {});
