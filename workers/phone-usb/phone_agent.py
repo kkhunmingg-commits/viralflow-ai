@@ -2650,6 +2650,26 @@ def video_is_the_one(shown: str, want: dict) -> bool:
     return len(has) >= 2 and all(_norm_title(x) and _norm_title(x) in page for x in has) and not any(_norm_title(x) in page for x in no)
 
 
+def shown_age_matches(words: str, posted_at: str) -> bool:
+    """27 Dec: the video page says how long ago it was posted ("5 นาทีที่แล้ว", "3 ชั่วโมงที่แล้ว", "1 วันที่แล้ว"). A deletion
+    goes ahead only when that age fits the post's own time, so an older post with the same caption is never deleted.
+    No age on the page: False."""
+    from datetime import timezone
+    m = re.search(r"(\d+)\s*(วินาที|นาที|ชั่วโมง|ชม\.?|วัน|สัปดาห์)\s*ที่แล้ว", words) or re.search(r"(เมื่อสักครู่|เมื่อกี้)", words)
+    if not m:
+        return False
+    try:
+        want = (datetime.now(timezone.utc) - datetime.fromisoformat(posted_at.replace("Z", "+00:00"))).total_seconds()
+    except ValueError:
+        return False
+    if m.lastindex == 1 and not m.group(1).isdigit():
+        return want < 600
+    n, unit = int(m.group(1)), m.group(2)
+    size = {"วินาที": 1, "นาที": 60, "ชั่วโมง": 3600, "ชม": 3600, "ชม.": 3600, "วัน": 86400, "สัปดาห์": 604800}[unit]
+    # Shopee rounds down to its unit: the true age lies between n and n + 1 units (a few minutes of slack).
+    return n * size - 300 <= want < (n + 1) * size + 300
+
+
 def cmd_shopee_delete(_: list[str]) -> None:
     """26 Dec (Lucky: "ลบเลยฉันหาไม่เจอ"): delete ONE own Shopee video that went out with the wrong product. The job names
     phrases its page must show and must not show; without a certain match nothing is deleted."""
@@ -2769,6 +2789,9 @@ def cmd_shopee_delete(_: list[str]) -> None:
         back_out(d)
         log("basket looked at: nothing was deleted, bought or changed")
         return
+    # 27 Dec: a job that knows when its post went out deletes only a video of that age (read before the panel closes).
+    if want.get("postedAt") and not shown_age_matches(page_words(), want["postedAt"]):
+        fail("age", "เจอคลิปที่ข้อความตรง แต่อายุโพสต์ไม่ตรงกับโพสต์ที่ปักผิด (หรืออ่านอายุไม่ได้) จึงไม่ลบ")
     # Leave the comment panel: the video itself must be in front, with the wrong product still on it.
     if d(description="close the comment panels").exists:
         d(description="close the comment panels")[0].click(); time.sleep(2.5)

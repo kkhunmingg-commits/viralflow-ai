@@ -313,7 +313,7 @@ async function checkShopeePin(admin: SupabaseClient, owner: string, job: ShopeeJ
       return;
     }
     check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: job.clip_id, platform: "shopee", account: job.account, caption: job.caption, live: false,
-      product: { title, checkOf: original.id, deleteVideo: { has: product.checkVideo.has, hasNot: [], onVideo: [(seen.basket || shown).slice(0, 40)] } } }), "phone_job_not_saved");
+      product: { title, checkOf: original.id, deleteVideo: { has: product.checkVideo.has, hasNot: [], onVideo: [(seen.basket || shown).slice(0, 40)], postedAt: original.finished_at } } }), "phone_job_not_saved");
     return;
   }
   if (product.deleteVideo && status === "DRY_RUN_OK") {
