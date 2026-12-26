@@ -337,3 +337,8 @@ test("26 Dec: Meta AI is never told to animate the banner, takes the product onl
   assert.match(meta, /only the person comes from earlier: the product is only the one in this message's photo/);
   assert.match(meta, /show only the main product in one colour/);
 });
+test("26 Dec: the Shopee match never takes another รุ่น of the same brand", () => {
+  const page = files["shopee-affiliate.js"] || Object.values(files).find(f => /AffiliateItemCard/.test(f));
+  assert.match(page, /otherModel = !!ma && !!mb/);
+  assert.match(page, /const other = otherModel \|\|/);
+});

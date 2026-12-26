@@ -181,7 +181,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
 export const PHONE_AGENT_REV = 121; // 21 Dec: phone_agent.py changes reach PCs only with a farm.mjs change: bump this on every phone_agent.py edit
-export const EXTENSION_REV = 45; // 26 Dec: extension 1.11.45 (Meta AI: the product only from this message's photo, one colour, never a box)
+export const EXTENSION_REV = 46; // 26 Dec: extension 1.11.46 (Shopee match: another "รุ่น" of the same brand is never the same product)
 export function workerVersion(files) {
   const hash = createHash("sha256");
   for (const name of VERSION_FILES) hash.update(name).update("\0").update(files[name] ?? "").update("\0");
@@ -566,7 +566,7 @@ let phoneLastGood = 0, phoneLastKick = 0, phoneDownSince = 0;
  * counts as having a phone from the start. And a phone just coming back ("offline") was kicked again within 20 s and lost
  * (12:33, 12:39), so it now gets a minute to settle. Restarts also take turns between ADB's two ways of using USB.
  */
-let phoneWatchStarted = false, phoneOfflineSince = 0, phoneKicks = 0;
+let phoneWatchStarted = false, phoneOfflineSince = 0, phoneKicks = 0, phoneBatteryAt = 0, phoneBatteryNote = "", phoneStayOn = false;
 const phoneUsbLog = [];
 async function phoneWatch(settings) {
   const dir = phoneDir(), adbs = [join(dir, "platform-tools", "adb.exe"), join(process.env.LOCALAPPDATA ?? "", "Android", "Sdk", "platform-tools", "adb.exe")];
@@ -587,8 +587,22 @@ async function phoneWatch(settings) {
   if (states.includes("device")) {
     if (phoneKicks) phoneUsbNote(settings, `back after ${phoneKicks} tries (${process.env.ADB_LIBUSB === "1" ? "libusb" : "normal"})`);
     phoneLastGood = nowMs; phoneDownSince = 0; phoneKicks = 0;
+    // 26 Dec (Lucky: "the cable did not move, how can it drop?"): 20:39 ADB lost the phone while Windows still had it, and at
+    // 21:34 Windows lost it too, after a whole day of posting. The phone now stays awake while on USB (a sleeping OPPO can
+    // cut USB), and its battery is read every 10 minutes (local only) and noted when it changes by 10% or stops charging,
+    // so a phone that ran flat or stopped charging on the notebook's port shows in the log.
+    if (nowMs - phoneBatteryAt > 600_000) {
+      phoneBatteryAt = nowMs;
+      if (!phoneStayOn) { phoneStayOn = true; await run(["shell", "svc", "power", "stayon", "usb"]); }
+      const battery = await run(["shell", "dumpsys", "battery"]);
+      const level = Number((/\blevel:\s*(\d+)/.exec(battery ?? "") || [])[1]), charging = /(AC|USB) powered:\s*true/.test(battery ?? "");
+      const note = Number.isFinite(level) && battery ? `battery ${Math.floor(level / 10) * 10}%+ ${charging ? "charging" : "NOT charging"}` : "";
+      if (note && note !== phoneBatteryNote) { phoneBatteryNote = note; phoneUsbNote(settings, `${note} (${level}%)`); }
+    }
+  } else {
+    phoneStayOn = false;
+    if (phoneLastGood && !phoneDownSince) phoneDownSince = nowMs;
   }
-  else if (phoneLastGood && !phoneDownSince) phoneDownSince = nowMs;
   // A phone that was working is offline or gone: try to bring it back without anyone touching the cable.
   if (phoneDownSince && nowMs - phoneLastGood < 12 * 3600_000) {
     if (!states.includes("offline")) phoneOfflineSince = 0;

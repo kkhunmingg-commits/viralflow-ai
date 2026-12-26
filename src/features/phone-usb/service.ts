@@ -93,10 +93,12 @@ async function addLateShopee(admin: SupabaseClient, owner: string, jobs: { id: s
     { final_clip_id: string; script: { caption?: string; shopee?: { itemId: string; title: string; link: string } } }[] | null;
   const byClip = new Map((made ?? []).filter(row => row.script?.shopee?.link).map(row => [row.final_clip_id, row.script]));
   if (!byClip.size) return;
-  const { shopeeSocialText } = await import("@/features/product-links/shopee-match");
+  const { shopeeSocialText, modelNameClash } = await import("@/features/product-links/shopee-match");
   for (const job of missing) {
     const script = byClip.get(job.clip_id);
     if (!script?.shopee) continue;
+    // 26 Dec: a saved Shopee match of another model ("Cotton Two tone" for "ผ้าแพรsilk cotton") is not used.
+    if (modelNameClash(job.product?.title ?? "", script.shopee.title ?? "")) continue;
     const shopee = script.shopee;
     job.product = { ...job.product, shopeeItemId: shopee.itemId, shopeeTitle: (shopee.title ?? "").slice(0, 200), shopeeLink: shopee.link };
     if (["facebook", "instagram", "youtube"].includes(job.platform) && !job.caption.includes(shopee.link))
@@ -155,8 +157,9 @@ export async function queuePhoneJob(admin: SupabaseClient, owner: string, input:
     .order("created_at", { ascending: false }).limit(1).maybeSingle()).data as { platform: string; external_id: string | null; product_url: string | null; title: string; script: { caption?: string; shortName?: string; shopee?: { itemId: string; title: string; link: string } } } | null;
   let product: PhoneJobProduct | null = null;
   if (made) {
-    const { shopeeQuery, shopeeSocialText } = await import("@/features/product-links/shopee-match");
-    const shopee = made.script.shopee;
+    const { shopeeQuery, shopeeSocialText, modelNameClash } = await import("@/features/product-links/shopee-match");
+    // 26 Dec: a saved Shopee match of another model is dropped; the phone then searches by the clip's own name.
+    const shopee = made.script.shopee && !modelNameClash(made.title, made.script.shopee.title) ? made.script.shopee : undefined;
     product = { ...(made.platform === "TIKTOK" && made.external_id ? { tiktokId: made.external_id } : {}),
       ...(made.platform === "TIKTOK" && made.product_url?.startsWith("https://") ? { tiktokUrl: made.product_url.slice(0, 600) } : {}), title: made.title.slice(0, 200), query: shopeeQuery(made.title),
       ...(shopee ? { shopeeItemId: shopee.itemId, shopeeTitle: shopee.title.slice(0, 200), shopeeLink: shopee.link } : {}) };
@@ -180,8 +183,17 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
   if (input.status === "FAILED" && input.note?.startsWith("ค้น Shopee ")) {
     const at = new Date().toISOString();
     const skipped = check(await admin.from("phone_post_jobs").update({ status: "CANCELLED", note: `ข้าม Shopee: ไม่มีสินค้าตัวนี้ใน Shopee · ${input.note}`.slice(0, 299), updated_at: at, finished_at: at })
-      .eq("owner_id", owner).eq("id", input.jobId).eq("platform", "shopee").in("status", ["QUEUED", "RUNNING"]).select("clip_id"), "phone_job_not_saved") as { clip_id: string }[];
-    if (skipped[0]) { await closePostedClip(admin, owner, skipped[0].clip_id).catch(() => {}); return { ok: true }; }
+      .eq("owner_id", owner).eq("id", input.jobId).eq("platform", "shopee").in("status", ["QUEUED", "RUNNING"]).select("clip_id,account,live"), "phone_job_not_saved") as { clip_id: string; account: string; live: boolean }[];
+    if (skipped[0]) {
+      await closePostedClip(admin, owner, skipped[0].clip_id).catch(() => {});
+      // 26 Dec (Lucky: "ถ้าไม่ตรงหาชิ้นใหม่ลงเลย"): Shopee gets another clip whose product it does sell, instead of one post fewer.
+      if (skipped[0].live) {
+        const instead = await substituteShopee(admin, owner, skipped[0]).catch(() => null);
+        await admin.from("phone_post_jobs").update({ note: `${instead ? `ลง Shopee ด้วยคลิปอื่นแทน: ${instead}` : "ไม่มีคลิปอื่นที่ Shopee มีสินค้าให้ลงแทน"} · ข้าม Shopee: ไม่มีสินค้าตัวนี้ใน Shopee · ${input.note}`.slice(0, 299) })
+          .eq("owner_id", owner).eq("id", input.jobId);
+      }
+      return { ok: true };
+    }
   }
   const from = input.status === "RUNNING" ? ["QUEUED"] : input.status === "QUEUED" ? ["RUNNING"] : ["QUEUED", "RUNNING"];
   const finished = input.status === "RUNNING" || input.status === "QUEUED" ? null : new Date().toISOString();
@@ -191,6 +203,32 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
   if (input.status === "POSTED" && updated[0]) await closePostedClip(admin, owner, updated[0].clip_id).catch(() => {});
   if (input.status === "FAILED" && updated[0]?.platform === "tiktok" && productMissingNote(input.note)) await retrySameAccount(admin, owner, updated[0], input.note ?? "").catch(() => {});
   return { ok: updated.length > 0 };
+}
+
+/**
+ * 26 Dec (Lucky: "ถ้าไม่ตรงหาชิ้นใหม่ลงเลย"): Shopee skipped a clip because it does not sell that product. The same Shopee
+ * account gets, in its place, the newest clip still waiting in the library (not handed to the phone yet, file still in
+ * the cloud) whose product Shopee Affiliate already confirmed as the same model, and that has never gone to Shopee.
+ * When that clip's own turn comes, its TikTok post goes out as usual and Shopee is not posted twice. Returns its name.
+ */
+export async function substituteShopee(admin: SupabaseClient, owner: string, skipped: { clip_id: string; account: string }) {
+  const rows = check(await admin.from("product_link_clips").select("id,title,final_clip_id,script").eq("owner_id", owner).eq("platform", "TIKTOK").eq("status", "APPROVED")
+    .not("final_clip_id", "is", null).not("script->shopee", "is", null).is("script->rotation->>handedAt", null).neq("final_clip_id", skipped.clip_id)
+    .order("created_at", { ascending: false }).limit(20), "product_clips_unavailable") as
+    Array<{ id: string; title: string; final_clip_id: string; script: { caption?: string; shopee?: { title?: string } } }>;
+  const { modelNameClash } = await import("@/features/product-links/shopee-match");
+  const fits = rows.filter(row => row.script.shopee?.title && !modelNameClash(row.title, row.script.shopee.title));
+  if (!fits.length) return null;
+  const used = check(await admin.from("phone_post_jobs").select("clip_id").eq("owner_id", owner).eq("platform", "shopee").neq("status", "CANCELLED")
+    .in("clip_id", fits.map(row => row.final_clip_id)), "phone_jobs_unavailable") as { clip_id: string }[];
+  const taken = new Set(used.map(job => job.clip_id));
+  for (const row of fits.filter(r => !taken.has(r.final_clip_id))) {
+    try {
+      await queuePhoneJob(admin, owner, { clipId: row.final_clip_id, target: `shopee:${skipped.account}`, caption: row.script.caption ?? "" });
+      return row.title.slice(0, 60);
+    } catch { /* file or account gone: the next clip */ }
+  }
+  return null;
 }
 
 /** TikTok handle → product ids its phone posted with the basket checked (from 22 Dec 12:20 Bangkok, when the check began). */
@@ -248,6 +286,10 @@ export async function closePostedClip(admin: SupabaseClient, owner: string, clip
   const latest = new Map<string, string>();
   for (const job of jobs) if (!latest.has(`${job.platform}:${job.account}`)) latest.set(`${job.platform}:${job.account}`, job.status);
   if ([...latest.values()].some(status => status === "FAILED")) return false;
+  // 26 Dec: a clip that went to Shopee in another clip's place keeps its file until its own turn posts it on TikTok.
+  const made = (await admin.from("product_link_clips").select("rotation:script->rotation").eq("owner_id", owner).eq("final_clip_id", clipId).limit(1).maybeSingle()).data as
+    { rotation: { handedAt?: string } | null } | null;
+  if (made?.rotation && !made.rotation.handedAt && !jobs.some(job => job.platform === "tiktok")) return false;
   await admin.from("product_link_clips").update({ status: "PUBLISHED", published_at: now.toISOString(), updated_at: now.toISOString() })
     .eq("owner_id", owner).eq("final_clip_id", clipId).eq("status", "APPROVED");
   await closeClip(admin, owner, clipId, { posted: true, url: null }, now).catch(() => {});

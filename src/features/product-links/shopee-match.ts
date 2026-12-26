@@ -19,6 +19,27 @@ export const shopeeMatchSchema = z.object({
 });
 export type ShopeeMatch = z.infer<typeof shopeeMatchSchema> & { at: string };
 
+/**
+ * 26 Dec (Lucky: wrong Shopee tag, second day): TikTok "KULTHIRA รุ่น ผ้าแพรsilk cotton ปักลายซูพีเรีย … รุ่นขายดี!! Bestseller"
+ * was matched to Shopee "KULTHIRA รุ่น Cotton Two tone … รุ่นขายดี!! Bestseller": same brand, same shop words, another
+ * model. When both names say which model ("รุ่น X", not "รุ่นที่ 15" or "รุ่นขายดี"), the model must be the same.
+ */
+const NOT_MODEL = /^(ที่|ขายดี|ใหม่|ล่าสุด|ยอดนิยม|พิเศษ|อัพเกรด|อัปเกรด|ฮิต|hot|top|best)/i;
+export function modelName(title: string) {
+  const text = title.normalize("NFC").toLowerCase();
+  for (const m of text.matchAll(/รุ่น\s*([^\s|｜,，/()【】\[\]!]+)/g)) {
+    const word = m[1].replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
+    if (word.length >= 3 && !NOT_MODEL.test(word)) return word;
+  }
+  return null;
+}
+/** True when both names name a model and the two models differ (one may be the other with letters added: "ZN" / "ZNU"). */
+export function modelNameClash(tiktokTitle: string, shopeeTitle: string) {
+  const a = modelName(tiktokTitle), b = modelName(shopeeTitle);
+  if (!a || !b) return false;
+  return !(a.startsWith(b) || b.startsWith(a));
+}
+
 /** What to type in Shopee's search: the start of the product name without brackets, emoji or promo words. */
 export function shopeeQuery(title: string) {
   const plain = title.replace(/[\[【(（][^\]】)）]{0,40}[\]】)）]/g, " ").replace(/[^\p{L}\p{M}\p{N}.+\- ]+/gu, " ")

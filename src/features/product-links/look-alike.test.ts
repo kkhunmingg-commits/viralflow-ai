@@ -43,3 +43,18 @@ describe("product clips stay true to the listing (ตรงปก)", () => {
     }
   });
 });
+
+describe("Shopee tag is the same model (26 Dec)", () => {
+  it("never takes another รุ่น of the same brand", async () => {
+    const { modelName, modelNameClash } = await import("./shopee-match");
+    expect(modelName("KULTHIRA รุ่น ผ้าแพรsilk cotton ปักลายซูพีเรีย นุ่มลื่น เย็นสบาย รุ่นขายดี!! Bestseller")).toBe("ผ้าแพรsilk");
+    expect(modelNameClash("KULTHIRA รุ่น ผ้าแพรsilk cotton ปักลายซูพีเรีย นุ่มลื่น เย็นสบาย รุ่นขายดี!! Bestseller",
+      "KULTHIRA รุ่น Cotton Two tone ชุดเครื่องนอน คอตตอน หนานุ่มฟู ห่มอุ่น รุ่นขายดี!! Bestseller")).toBe(true);
+    expect(modelNameClash("KULTHIRA รุ่น Elegance Collection เซ็ตผ้าปู & ปลอกผ้านวม ครบเซ็ต 7 ชิ้น",
+      "KULTHIRA รุ่น Elegance Collection เซ็ตผ้าปู & ปลอกผ้านวม ครบเซ็ต 7 ชิ้น เกรดโรงแรม 5 ดาว รุ่นใหม่")).toBe(false);
+    // "รุ่นที่ 15" is a generation (checked elsewhere), "รุ่นขายดี" is a shop word, one name without a model is not a clash.
+    expect(modelNameClash("【ONKE】รองเท้าวิ่ง Century รุ่นที่ 15", "【ONKE】รองเท้าวิ่ง Century รุ่นที่ 15 ยูนิเซ็กส์")).toBe(false);
+    expect(modelNameClash("ZENTIA Marshmallow Collection เซ็ทผ้าปูที่นอน", "ZENTIA เซ็ทผ้าปูที่นอน + ผ้านวม รุ่น Marshmallow")).toBe(false);
+    expect(modelNameClash("ZENTIA รุ่น ZN เซ็ทผ้าปู", "ZENTIA รุ่น ZNU เซ็ทผ้าปู")).toBe(false);
+  });
+});

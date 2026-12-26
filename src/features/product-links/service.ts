@@ -688,6 +688,8 @@ export async function saveShopeeMatch(admin: SupabaseClient, owner: string, id: 
     const job = await loadJob(admin, owner, id);
     if (!["REVIEW", "APPROVED", "PUBLISHED"].includes(job.status)) throw new Error("NOT_APPROVED");
     if (job.platform !== "TIKTOK") throw new Error("NOT_TIKTOK_PRODUCT");
+    // 26 Dec: another model of the same brand is never kept as this clip's Shopee product.
+    if (match && (await import("./shopee-match")).modelNameClash(job.title, match.title)) throw new Error("SHOPEE_OTHER_MODEL");
     const { shopee: _old, ...rest } = job.script;
     void _old;
     if (await saveScript(admin, owner, id, job.script, { script: match ? { ...rest, shopee: { ...match, at: now.toISOString() } } : rest, updated_at: now.toISOString() })) return;
@@ -874,9 +876,13 @@ export async function claimShopeeLookup(admin: SupabaseClient, owner: string, no
 export async function reportShopeeLookup(admin: SupabaseClient, owner: string, id: string, result: { ok?: boolean; error?: string; match?: unknown; seen?: number; paying?: number }, now = new Date()) {
   const { shopeeMatchSchema } = await import("./shopee-match");
   const parsed = result.ok ? shopeeMatchSchema.safeParse(result.match) : null;
-  if (parsed?.success) { await saveShopeeMatch(admin, owner, id, parsed.data, now); return true; }
+  let error = String(result.error ?? "BAD_MATCH");
+  if (parsed?.success) {
+    try { await saveShopeeMatch(admin, owner, id, parsed.data, now); return true; }
+    catch (e) { if (!(e instanceof Error) || e.message !== "SHOPEE_OTHER_MODEL") throw e; error = "SHOPEE_OTHER_MODEL"; }
+  }
   const job = await loadJob(admin, owner, id);
-  await saveScript(admin, owner, id, job.script, { script: { ...job.script, shopeeTry: { at: now.toISOString(), error: String(result.error ?? "BAD_MATCH").slice(0, 80), seen: result.seen ?? null, paying: result.paying ?? null } } });
+  await saveScript(admin, owner, id, job.script, { script: { ...job.script, shopeeTry: { at: now.toISOString(), error: error.slice(0, 80), seen: result.seen ?? null, paying: result.paying ?? null } } });
   return false;
 }
 

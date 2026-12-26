@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.45";
+export const EXTENSION_VERSION = "1.11.46";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -2390,7 +2390,10 @@ function shopeeAffiliatePage() {
     // 26 Dec (seen: TikTok "RIFOAM เครื่องสั่นสลายไขมัน", Shopee "RIFOAM เครื่องสั่นออกกำลังกายทั้งตัว"): the same brand and the same machine.
     const machine = machineOf(title), kind = mine.length > 0 && theirs.has(mine[0]) && !!machine && String(item.title).normalize("NFKC").replace(/\s+/g, "").includes(machine.normalize("NFKC"));
     const gen = v => (/(?:รุ่นที่|\bgen(?:eration)?\.?)\s*(\d+)/i.exec(String(v || "")) || [])[1];
-    const other = (!!gen(title) && !!gen(item.title) && gen(title) !== gen(item.title)) || !!machine && !kind && !!machineOf(item.title) && !String(item.title).normalize("NFKC").includes(machine) && !brand && !(wanted.size && have.size && spec === 1); // another machine or generation
+    // 26 Dec (seen: TikTok "KULTHIRA รุ่น ผ้าแพรsilk cotton", Shopee "KULTHIRA รุ่น Cotton Two tone"): both name a model, and it differs.
+    const modelOf = v => { for (const m of String(v || "").normalize("NFC").toLowerCase().matchAll(/รุ่น\s*([^\s|｜,，/()【】\[\]!]+)/g)) { const w = m[1].replace(/[^\p{L}\p{M}\p{N}]+/gu, ""); if (w.length >= 3 && !/^(ที่|ขายดี|ใหม่|ล่าสุด|ยอดนิยม|พิเศษ|อัพเกรด|อัปเกรด|ฮิต|hot|top|best)/i.test(w)) return w; } return ""; };
+    const ma = modelOf(title), mb = modelOf(item.title), otherModel = !!ma && !!mb && !(ma.startsWith(mb) || mb.startsWith(ma));
+    const other = otherModel || (!!gen(title) && !!gen(item.title) && gen(title) !== gen(item.title)) || !!machine && !kind && !!machineOf(item.title) && !String(item.title).normalize("NFKC").includes(machine) && !brand && !(wanted.size && have.size && spec === 1); // another machine or generation
     return { name, spec, ratio, brand, kind, other, hasSpec: wanted.size > 0 && have.size > 0, total: name * 0.6 + spec * 0.1 + (ratio === null ? 0.15 : ratio * 0.3) };
   }
   /** Strict on purpose (Lucky: "check as well as possible"): same name, same specs, a price in the same range, and a commission. */
