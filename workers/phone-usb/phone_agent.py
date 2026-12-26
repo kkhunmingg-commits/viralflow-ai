@@ -1474,8 +1474,12 @@ def shopee_check_picked(d, row: dict, product: dict, fail) -> None:
         texts = _screen_texts(d)
         shown = next((t for t in texts if same_words(row["title"], t)), "")
         if shown:
-            if name_says(title, shown) == "other":
+            says = name_says(title, shown)
+            if says == "other":
                 fail("prod-wrong", f"ค้น Shopee แล้วสินค้าที่เพิ่มเป็นคนละรุ่นกับคลิป จึงไม่โพสต์ (ได้ '{shown[:40]}')")
+            # The screen cuts names at about 60 letters: a cut that hides the clip's model name is unsure, not a match.
+            if says == "silent" and _name_of(title) and len(shown) >= 55 and _name_of(title) not in _norm_title(shown):
+                fail("prod-unsure", f"ค้น Shopee แล้วชื่อสินค้าที่เพิ่มถูกตัดจนไม่เห็นรุ่น ยืนยันไม่ได้ว่าตรงคลิป จึงไม่โพสต์ (ได้ '{shown[:40]}')")
             log("Shopee: the added product is the one that was chosen")
             print(f"PINNED: {shown[:200]}", flush=True)
             return
@@ -2795,6 +2799,66 @@ def cmd_shopee_delete(_: list[str]) -> None:
     log("Shopee video deleted: it is no longer among the newest videos")
 
 
+def cmd_tiktok_check(_: list[str]) -> None:
+    """26 Dec (the 13:29 LUKA post was marked posted but is not on the profile): look only. Open the account's Profile,
+    open its newest videos one by one and say whether one shows the post's caption phrases ("checkPost.has").
+    Prints "TTCHECK: found" or "TTCHECK: missing"; nothing is tapped that changes anything."""
+    require_phone_mode()
+    want = job_product().get("checkPost") or {}
+    has = [x for x in want.get("has") or [] if _norm_title(x)]
+    if len(has) < 2:
+        sys.exit("งานเช็กโพสต์ TikTok ไม่ได้บอกข้อความของคลิป จึงไม่เช็ก")
+    d = connect(); d.screen_on(); d.unlock()
+    pkg = first_installed(d, TIKTOK_PACKAGES)
+    if not pkg:
+        sys.exit("ไม่พบแอป TikTok บนมือถือ")
+    d.app_start(pkg, stop=True); time.sleep(random.uniform(8, 11))
+    account = account_for("tiktok")
+    if account:
+        ensure_tiktok_account(d, account)
+    _tiktok_clear_screen(d); _tiktok_profile_tab(d); time.sleep(random.uniform(5, 7))
+    w, h = d.window_size()
+    snap(d, "tt-check-1-profile", picture=True)
+
+    def tiles() -> list[tuple]:
+        seen = []
+        for n in _nodes(d.dump_hierarchy()):
+            x1, y1, x2, y2 = n["box"]
+            if n["tap"] and 0.27 * w < x2 - x1 < 0.37 * w and y2 - y1 > 0.3 * w and y1 > h * 0.3 and n["box"] not in seen:
+                seen.append(n["box"])
+        return sorted(seen, key=lambda b: (b[1] // 40, b[0]))
+
+    def page_words() -> str:
+        return " | ".join(t for n in _nodes(d.dump_hierarchy()) for t in (n["text"], n["desc"]) if t)
+
+    grid = tiles()
+    if not grid:
+        for _ in range(2):  # the header can push the grid below the screen
+            d.swipe(w * 0.5, h * 0.8, w * 0.5, h * 0.45, duration=0.6); time.sleep(3)
+            grid = tiles()
+            if grid:
+                break
+    if not grid:
+        snap(d, "tt-check-nogrid", picture=True); d.press("home")
+        sys.exit("เปิดโปรไฟล์ TikTok แล้วอ่านรายการคลิปไม่ได้")
+    found = False
+    for i, box in enumerate(grid[:4]):  # a pinned video can come first: look at the newest few
+        d.click((box[0] + box[2]) // 2, (box[1] + box[3]) // 2); time.sleep(random.uniform(5, 7))
+        for n in _nodes(d.dump_hierarchy()):
+            if n["text"] in ("เพิ่มเติม", "more", "ดูเพิ่มเติม"):
+                d.click((n["box"][0] + n["box"][2]) // 2, (n["box"][1] + n["box"][3]) // 2); time.sleep(2); break
+        snap(d, f"tt-check-2-video{i + 1}", picture=True)
+        page = _norm_title(page_words())
+        if all(_norm_title(x) in page for x in has):
+            found = True
+        d.press("back"); time.sleep(random.uniform(3, 4))
+        if found:
+            break
+    d.press("home")
+    print(f"TTCHECK: {'found' if found else 'missing'}", flush=True)
+    log(f"TikTok profile check: {'the post is there' if found else 'the post was not among the newest videos'}")
+
+
 def ig_home(d) -> None:
     """17 Dec (seen): Instagram can open on the Reels feed, where the Create (+) button is hidden: go to Home first."""
     for sel in (d(resourceIdMatches=".*:id/feed_tab"), d(description="หน้าหลัก"), d(description="Home")):
@@ -3614,6 +3678,8 @@ def cmd_web_run(_: list[str]) -> None:
         if not report("RUNNING"):
             log(f"web: job {job['id'][:8]} was cancelled on the web, skipped"); continue
         deleting = platform == "shopee" and bool({"deleteVideo", "checkVideo"} & set(job.get("product") or {}))
+        tt_check = platform == "tiktok" and "checkPost" in (job.get("product") or {})  # 26 Dec: look-only profile check
+        deleting = deleting or tt_check
         try:  # a comment-only job (17 Dec) and a delete job (26 Dec) need no video
             video = Path(__file__) if (job.get("product") or {}).get("commentOnly") or deleting else job_video(job)
         except Exception as e:
@@ -3625,7 +3691,7 @@ def cmd_web_run(_: list[str]) -> None:
         live = bool(job.get("live"))
         log(f"web job {job['id'][:8]}: {platform}:{account} on {serial} ({'LIVE' if live else 'practice'})")
         try:
-            r = subprocess.run([sys.executable, __file__, "--device", serial, "--account", account, "shopee-delete" if deleting else PLATFORM_COMMANDS[platform],
+            r = subprocess.run([sys.executable, __file__, "--device", serial, "--account", account, "tiktok-check" if tt_check else "shopee-delete" if deleting else PLATFORM_COMMANDS[platform],
                             str(video), caption, *(["--live"] if live else [])],
                             env={**__import__("os").environ, "VF_PRODUCT": json.dumps(job.get("product") or {}, ensure_ascii=False)}, capture_output=True, text=True, encoding="utf-8", errors="replace",
                             timeout=15 * 60)
@@ -3634,9 +3700,11 @@ def cmd_web_run(_: list[str]) -> None:
             report("FAILED", "มือถือค้างเกิน 15 นาที (หน้าจอดับหรือแอปค้าง) ลองใหม่อีกครั้ง"); continue
         lines = [l for l in (r.stdout + "\n" + r.stderr).splitlines() if l.strip()]
         # 26 Dec: what the phone really read on the screen goes into the job's note, for the web to check.
-        said = {k: next((l.split(":", 1)[1].strip() for l in r.stdout.splitlines() if l.startswith(k + ":")), "") for k in ("PINNED", "BASKET", "ITEM")}
+        said = {k: next((l.split(":", 1)[1].strip() for l in r.stdout.splitlines() if l.startswith(k + ":")), "") for k in ("PINNED", "BASKET", "ITEM", "TTCHECK")}
         if r.returncode == 0 and deleting:
-            if (job.get("product") or {}).get("checkVideo"):
+            if tt_check:
+                report("DRY_RUN_OK", "เช็กโปรไฟล์ TikTok แล้ว (แค่ดู) · " + ("โพสต์ขึ้นโปรไฟล์แล้ว" if said["TTCHECK"] == "found" else "ยังไม่เห็นโพสต์ในโปรไฟล์"))
+            elif (job.get("product") or {}).get("checkVideo"):
                 report("DRY_RUN_OK", f"เปิดดูตะกร้าของคลิปแล้ว (แค่ดู) · ตะกร้า: {said['BASKET']} · สินค้า: {said['ITEM']}"[:300])
             else:
                 report("DRY_RUN_OK", "ลบคลิปที่ปักผิดสินค้าแล้ว เช็คซ้ำไม่เจอคลิปนั้นแล้ว (งานนี้ไม่ได้โพสต์อะไร)")
@@ -3657,7 +3725,7 @@ def cmd_web_run(_: list[str]) -> None:
 
 
 COMMANDS = {"mode": cmd_mode, "check": cmd_check, "dump": cmd_dump, "meta-clip": cmd_meta_clip,
-            "tiktok-post": cmd_tiktok_post, "fb-post": cmd_fb_post, "shopee-post": cmd_shopee_post, "shopee-delete": cmd_shopee_delete, "ig-post": cmd_ig_post, "yt-post": cmd_yt_post, "devices": cmd_devices, "all": cmd_all, "assign": cmd_assign, "accounts": cmd_accounts, "post-as": cmd_post_as, "status": cmd_status,
+            "tiktok-post": cmd_tiktok_post, "fb-post": cmd_fb_post, "shopee-post": cmd_shopee_post, "shopee-delete": cmd_shopee_delete, "tiktok-check": cmd_tiktok_check, "ig-post": cmd_ig_post, "yt-post": cmd_yt_post, "devices": cmd_devices, "all": cmd_all, "assign": cmd_assign, "accounts": cmd_accounts, "post-as": cmd_post_as, "status": cmd_status,
             "web-sync": cmd_web_sync, "web-run": cmd_web_run}
 
 if __name__ == "__main__":

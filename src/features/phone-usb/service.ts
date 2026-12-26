@@ -201,9 +201,48 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
     .eq("owner_id", owner).eq("id", input.jobId).in("status", from).select("id,clip_id,platform,account,caption,product,live"), "phone_job_not_saved") as
     { id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null; live: boolean }[];
   if (input.status === "POSTED" && updated[0]) await closePostedClip(admin, owner, updated[0].clip_id).catch(() => {});
+  if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await checkTikTokPosts(admin, owner, updated[0], input.status, input.note ?? "").catch(() => {});
   if (updated[0]?.platform === "shopee" && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await checkShopeePin(admin, owner, updated[0], input.status, input.note ?? "").catch(() => {});
   if (input.status === "FAILED" && updated[0]?.platform === "tiktok" && productMissingNote(input.note)) await retrySameAccount(admin, owner, updated[0], input.note ?? "").catch(() => {});
   return { ok: updated.length > 0 };
+}
+
+/**
+ * 26 Dec (the 13:29 LUKA post was marked posted but is not on @rosierachel._'s profile): a live TikTok post counts as
+ * up only once the phone saw it on the profile. Each finished job queues a look-only check of that account's posts
+ * that are 10 minutes to 1 day old and not yet seen; a post still missing after a later second look (TikTok may be
+ * processing or reviewing it) is flagged "⚠️ ไม่ขึ้นโปรไฟล์". Checks run between posts, so they add no phone rush.
+ */
+async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: ShopeeJob, status: string, note: string) {
+  const product = job.product ?? {};
+  if (job.platform === "tiktok" && product.checkPost?.of) {
+    const seen = status === "DRY_RUN_OK" && /ขึ้นโปรไฟล์แล้ว/.test(note), missing = status === "DRY_RUN_OK" && /ยังไม่เห็นโพสต์/.test(note);
+    const original = check(await admin.from("phone_post_jobs").select("id,product,note").eq("owner_id", owner).eq("id", product.checkPost.of).maybeSingle(), "phone_jobs_unavailable") as
+      { id: string; product: PhoneJobProduct | null; note: string | null } | null;
+    if (!original || (!seen && !missing)) return;
+    const looks = (original.product?.postLooks ?? 0) + 1;
+    const postCheck = seen ? "up" : looks >= 2 ? "missing" : "pending";
+    await admin.from("phone_post_jobs").update({ product: { ...original.product, postCheck, postLooks: looks, postCheckedAt: new Date().toISOString() },
+      ...(postCheck === "missing" ? { note: `⚠️ ไม่ขึ้นโปรไฟล์: มือถือเช็ก 2 รอบแล้วไม่เห็นโพสต์นี้ในโปรไฟล์ · ${original.note ?? ""}`.slice(0, 299) } : {}) })
+      .eq("owner_id", owner).eq("id", original.id);
+    return;
+  }
+  const account = job.platform === "tiktok" ? job.account : null;
+  if (!account) return;
+  const now = Date.now();
+  const posts = check(await admin.from("phone_post_jobs").select("id,clip_id,caption,product,finished_at").eq("owner_id", owner).eq("platform", "tiktok").eq("account", account)
+    .eq("status", "POSTED").eq("live", true).gte("finished_at", new Date(now - 86_400_000).toISOString()).lte("finished_at", new Date(now - 10 * 60_000).toISOString())
+    .order("finished_at", { ascending: true }).limit(20), "phone_jobs_unavailable") as { id: string; clip_id: string; caption: string; product: PhoneJobProduct | null; finished_at: string }[];
+  const { checkPhrases } = await import("./pin-check");
+  // A second look waits at least 30 minutes after the first; one check job at a time per account.
+  const due = posts.find(p => !["up", "missing"].includes(p.product?.postCheck ?? "") && (!p.product?.postCheckedAt || now - Date.parse(p.product.postCheckedAt) > 30 * 60_000)
+    && checkPhrases(p.caption).length >= 2);
+  if (!due) return;
+  const open = check(await admin.from("phone_post_jobs").select("id").eq("owner_id", owner).eq("platform", "tiktok").eq("account", account).in("status", ["QUEUED", "RUNNING"])
+    .not("product->checkPost", "is", null).limit(1), "phone_jobs_unavailable") as { id: string }[];
+  if (open.length) return;
+  check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: due.clip_id,
+    platform: "tiktok", account, caption: due.caption, live: false, product: { title: due.product?.title, checkPost: { of: due.id, has: checkPhrases(due.caption) } } }), "phone_job_not_saved");
 }
 
 /** 26 Dec: a deletion cannot be undone, so a wrong pin found after posting is only flagged until Lucky allows deleting it by itself. */
