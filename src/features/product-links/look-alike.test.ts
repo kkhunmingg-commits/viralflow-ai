@@ -58,3 +58,12 @@ describe("Shopee tag is the same model (26 Dec)", () => {
     expect(modelNameClash("ZENTIA รุ่น ZN เซ็ทผ้าปู", "ZENTIA รุ่น ZNU เซ็ทผ้าปู")).toBe(false);
   });
 });
+
+describe("a right clip shown with a cut strip is not another model (27 Dec)", () => {
+  it("KULTHIRA ผ้าแพรsilk ปักลายซูพีเรีย shown as \"รุ่นผ้าแพร…\" is right", async () => {
+    const { modelNameClash } = await import("./shopee-match");
+    const clip = "KULTHIRA รุ่น ผ้าแพรsilk cotton ปักลายซูพีเรีย นุ่มลื่น เย็นสบาย รุ่นขายดี!! Bestseller";
+    expect(modelNameClash(clip, "KULTHIRA ชุดเครื่องนอน รุ่นผ้าแพร")).toBe(false);
+    expect(modelNameClash(clip, "KULTHIRA ชุดเครื่องนอน รุ่นผ้าแพรsilk cotton ปักลายซูพีเรีย")).toBe(false);
+  });
+});

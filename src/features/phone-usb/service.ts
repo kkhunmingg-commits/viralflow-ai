@@ -288,7 +288,7 @@ async function checkShopeePin(admin: SupabaseClient, owner: string, job: ShopeeJ
   if (!original) return;
   if (product.checkVideo) {
     // A clip with no basket strip: looked at once more, then flagged (never deleted for it: Lucky allowed that for a wrong model only).
-    if (status === "FAILED" && /หาแถบตะกร้าไม่เจอ/.test(note)) {
+    if (status === "FAILED" && /ไม่มีแถบตะกร้า|หาแถบตะกร้าไม่เจอ/.test(note)) {
       const misses = (original.product?.basketMisses ?? 0) + 1;
       await save(original.id, { basketMisses: misses, pinCheck: "unknown", pinCheckedAt: new Date().toISOString() }, original.product ?? {});
       if (misses >= 2) {
@@ -303,7 +303,11 @@ async function checkShopeePin(admin: SupabaseClient, owner: string, job: ShopeeJ
     const verdict = status === "FAILED" ? "unknown" : pinVerdict(title, shown);
     await save(original.id, { pinnedTitle: shown || original.product?.pinnedTitle, pinCheck: verdict, pinCheckedAt: new Date().toISOString() }, original.product ?? {});
     if (verdict !== "wrong" || !product.checkVideo.has || product.checkVideo.has.length < 2) return;
-    if (!AUTO_DELETE_WRONG_PIN || !original.finished_at || original.finished_at < AUTO_DELETE_FROM) {
+    // Deleted only when the product page's own name (never the strip, cut at about 60 letters) states another model, and
+    // the strip is known: the phone deletes a video only while that wrong strip is on it, so an older post of the same
+    // product with the same caption and the right tag is never the one deleted.
+    const sure = Boolean(seen.item && seen.basket) && pinVerdict(title, seen.item) === "wrong";
+    if (!sure || !AUTO_DELETE_WRONG_PIN || !original.finished_at || original.finished_at < AUTO_DELETE_FROM) {
       await admin.from("phone_post_jobs").update({ note: `⚠️ ปักผิด: ตะกร้าเป็น '${shown.slice(0, 60)}' ไม่ใช่สินค้าของคลิป (รอ Lucky ว่าจะให้ลบแล้วลงใหม่ไหม)`.slice(0, 299) })
         .eq("owner_id", owner).eq("id", original.id);
       return;

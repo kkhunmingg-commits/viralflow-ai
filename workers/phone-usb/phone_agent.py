@@ -2742,10 +2742,21 @@ def cmd_shopee_delete(_: list[str]) -> None:
     if not found:
         fail("none", "ไม่เจอคลิปที่ตรงทุกข้อ จึงไม่ลบอะไร")
     if look:
-        basket = [n for n in _nodes(d.dump_hierarchy()) if str(look.get("basket") or "?").lower() in n["text"].lower()
-                  and n["box"][1] < h * 0.45 and "สินค้า " not in n["text"][:8]]
+        # 27 Dec (read on 20 clips by hand, OPPO 1080 wide, comment panel open): the strip is the label right above the
+        # price ("฿…"); the "0 Comment" row sits lower when there is a strip. No price and no strip is a clip shown
+        # without a basket, which is not the same as a screen that could not be read.
+        nodes = _nodes(d.dump_hierarchy())
+        price = next((n for n in nodes if n["text"].startswith("฿") and n["box"][1] < h * 0.45), None)
+        basket = [n for n in nodes if price and n["text"] and n is not price and abs(n["box"][3] - price["box"][1]) <= 16
+                  and abs(n["box"][0] - price["box"][0]) <= 40] if price else []
+        if not basket:  # the older way: a label holding the brand, high on the screen
+            basket = [n for n in nodes if str(look.get("basket") or "?").lower() in n["text"].lower()
+                      and n["box"][1] < h * 0.45 and "สินค้า " not in n["text"][:8]]
         if not basket:
-            fail("basket", "เจอคลิปแล้ว แต่หาแถบตะกร้าไม่เจอ (ไม่ได้ลบ)")
+            comments = next((n for n in nodes if "show the sum of comments" in n["desc"]), None)
+            if comments and not price:
+                fail("nobasket", "เจอคลิปแล้ว แต่คลิปนี้ไม่มีแถบตะกร้า (ไม่มีสินค้า ไม่มีราคา) (ไม่ได้ลบ)")
+            fail("basket", "เจอคลิปแล้ว แต่อ่านแถบตะกร้าไม่ได้ (ไม่ได้ลบ)")
         x1, y1, x2, y2 = basket[0]["box"]
         print(f"BASKET: {basket[0]['text'][:200]}", flush=True)
         d.click((x1 + x2) // 2, (y1 + y2) // 2); time.sleep(random.uniform(7, 9))
