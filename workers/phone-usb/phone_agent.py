@@ -1178,7 +1178,8 @@ def same_kind(title: str, shown: str) -> bool:
             return True
     kind = _kind_of(title)
     pieces = {kind[i:i + 3] for i in range(len(kind) - 2)}
-    return bool(pieces) and sum(x in there for x in pieces) / len(pieces) >= 0.6
+    # 26 Dec: "กระเป๋าเดินทางล้อลาก" and "กระเป๋าเดินทาง" are one kind (0.6 threw the right LUKA suitcase out).
+    return bool(pieces) and sum(x in there for x in pieces) / len(pieces) >= 0.5
 
 
 def _specs(t: str) -> dict:
@@ -1188,6 +1189,9 @@ def _specs(t: str) -> dict:
         m = re.search(rf"(\d+(?:\.\d+)?)\s*(?:{words})", t)
         if m:
             out[unit] = float(m.group(1))
+    # 26 Dec: "20 24 28 นิ้ว" is one suitcase sold in three sizes, not a 28 inch one: several sizes tell nothing apart.
+    if re.search(r"(?<![\w.])\d{1,2}(?:\.\d+)?\s*(?:นิ้ว|inch)?\s*(?:,|/|และ|\s)\s*(?:และ\s*)?\d+(?:\.\d+)?\s*(?:นิ้ว|inch)", t):
+        out.pop("inch", None)
     m = re.search(r"(?:รุ่นที่|\bgen(?:eration)?\.?)\s*(\d+)", raw)
     if m:
         out["gen"] = float(m.group(1))
@@ -1241,6 +1245,64 @@ def shopee_same_product(product: dict, shown: str, price: float | None, high: fl
     return 0.0
 
 
+def photo_of(product: dict):
+    """The clip's product photo (TikTok Shop's), to tell apart products whose names do not say which one they are."""
+    url = str(product.get("image") or "")
+    if not url.startswith("https://"):
+        return None
+    try:
+        import io, urllib.request
+        from PIL import Image
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=20) as r:
+            return Image.open(io.BytesIO(r.read(8_000_000))).convert("RGB")
+    except Exception as e:
+        log(f"product photo not read ({type(e).__name__})")
+        return None
+
+
+def photo_likeness(photo, shot, box: tuple) -> float:
+    """How alike the product photo and the small picture at box are (1 = the same picture). The box may be a little off."""
+    def small(im):
+        return list(im.resize((24, 24), 2).tobytes())
+
+    def corr(a, b):
+        ma, mb = sum(a) / len(a), sum(b) / len(b)
+        top = sum((p - ma) * (q - mb) for p, q in zip(a, b))
+        low = (sum((p - ma) ** 2 for p in a) * sum((q - mb) ** 2 for q in b)) ** 0.5
+        return top / low if low else 0.0
+    ref, (l, t, r, b), best = small(photo), box, 0.0
+    for k in (0.94, 1.0, 1.06):
+        half = (r - l) * k / 2
+        for dx in range(-4, 5, 2):
+            for dy in range(-12, 13, 3):
+                cx, cy = (l + r) / 2 + dx * (r - l) / 100, (t + b) / 2 + dy * (r - l) / 100
+                best = max(best, corr(ref, small(shot.crop((int(cx - half), int(cy - half), int(cx + half), int(cy + half))))))
+    return best
+
+
+def shopee_choose(product: dict, rows: list[dict], photo, shot, unsure: dict):
+    """The row that is surely the clip's product. 26 Dec 13:36: a LUKA suitcase "Denver" was tagged as the "Victor", because
+    neither name says the model and the wrong one was worded more alike. A row that only shares brand and kind now counts
+    when its picture is the product's own photo; else it is kept in "unsure"."""
+    scored = sorted(((shopee_same_product(product, r["title"], r["price"], r.get("high")), -i, r) for i, r in enumerate(rows)), key=lambda x: x[:2], reverse=True)
+    scored = [x for x in scored if x[0] > 0]
+    if scored and scored[0][0] >= 3:
+        return scored[0][2], f"score {scored[0][0]:.2f}"
+    # The same photo also finds the product under a name the words above did not recognise: same brand, a price that fits.
+    title = product.get("title") or product.get("query") or ""
+    brand = _brand_of(title).lower()
+    near = [r for r in rows if brand and brand in r["title"].lower() and (price_ratio(product.get("price"), r["price"], r.get("high")) or 1) >= 0.6
+            and not (_models_of(title) and _models_of(r["title"])) and all(_specs(r["title"]).get(u, v) == v for u, v in _specs(title).items() if u != "inch")]
+    near += [r for _, _, r in scored if r not in near]
+    if photo is not None and shot is not None and near:
+        like = max(((photo_likeness(photo, shot, r["pic"]), i, r) for i, r in enumerate(near)), key=lambda x: x[0])
+        if like[0] >= 0.85:
+            return like[2], f"photo {like[0]:.2f}"
+    for _, _, r in scored:
+        unsure.setdefault(re.sub(r"\s+", "", r["title"].lower()), r["title"])
+    return None, ""
+
+
 def shopee_rows(d) -> list[dict]:
     """The product rows of Shopee's list: title, lowest price, and where its "เพิ่ม" button is."""
     try:
@@ -1262,7 +1324,12 @@ def shopee_rows(d) -> list[dict]:
         names = [x for x, _ in inside if len(x) >= 8 and "฿" not in x and "ค่าคอม" not in x and "ขายแล้ว" not in x and "Commission" not in x]
         cost = [float(c.replace(",", "")) for c in re.findall(r"฿\s*([\d,]+(?:\.\d+)?)", next((x for x, _ in inside if "฿" in x), "")) if c.strip(",")]
         if add and names:
-            rows.append({"title": max(names, key=len), "price": cost[0] if cost else None, "high": cost[-1] if cost else None,
+            # The product picture: the square at the row's left (its own box when the screen says it, else where it always is).
+            pics = [bb for x, _, bb in items if not x and bb[1] >= t - 2 and bb[3] <= btm + 2 and bb[0] < w * 0.1
+                    and w * 0.17 < bb[2] - bb[0] < w * 0.32 and abs((bb[2] - bb[0]) - (bb[3] - bb[1])) < w * 0.02]
+            mid = (t + btm) // 2
+            pic = pics[0] if pics else (int(w * 0.032), mid - int(w * 0.119), int(w * 0.27), mid + int(w * 0.119))
+            rows.append({"pic": pic, "title": max(names, key=len), "price": cost[0] if cost else None, "high": cost[-1] if cost else None,
                          "tap": ((add[0] + add[2]) // 2, (add[1] + add[3]) // 2)})
     return rows
 
@@ -1271,6 +1338,16 @@ def shopee_find(d, product: dict) -> tuple:
     """Search the clip's product in Shopee's list: (the row that is the same product or None, the search that found it, all seen)."""
     searches, seen = shopee_searches(product), {}
     w, h = d.window_size()
+    photo, unsure, where, every = photo_of(product), {}, {}, []
+
+    def choose(rows: list[dict]):
+        shot = None
+        if photo is not None and rows:
+            try:
+                shot = d.screenshot().convert("RGB")
+            except Exception as e:
+                log(f"screen picture failed ({type(e).__name__})")
+        return shopee_choose(product, rows, photo, shot, unsure)
     restarted = False
     stop_at = time.time() + 6 * 60
     for scope in (None, "ทั้งหมด"):  # the page opens on "Affiliate" (products that pay a commission)
@@ -1299,16 +1376,37 @@ def shopee_find(d, product: dict) -> tuple:
                 time.sleep(5); rows = shopee_rows(d)
             pages = 4 if q == _brand_of(product.get("title") or "") else 2  # a brand alone lists many products
             for page in range(pages):
-                best = max(((shopee_same_product(product, r["title"], r["price"], r.get("high")), -i, r) for i, r in enumerate(rows)), default=None, key=lambda x: x[:2])
+                row, why = choose(rows); every += rows
+                for title in unsure.values():
+                    where.setdefault(title, (scope, q, page))
                 for r in rows:
                     seen.setdefault(r["title"][:60], r["price"])
-                if best and best[0] > 0:
-                    log(f"Shopee: found '{best[2]['title'][:60]}' (search '{q}', score {best[0]:.2f})")
-                    return best[2], q, seen
+                if row:
+                    log(f"Shopee: found '{row['title'][:60]}' (search '{q}', {why})")
+                    return row, q, seen
                 if page == pages - 1 or len(rows) < 3:
                     break
                 d.swipe(w * 0.5, h * 0.8, w * 0.5, h * 0.35, duration=0.4); time.sleep(2.5); rows = shopee_rows(d)
             log(f"Shopee: '{q}' gave {len(rows)} result(s), none is the clip's product")
+    # Only one product of this brand and kind in every search: that is it. Several: nobody can say which, so none is tagged.
+    only = next(iter(unsure.values())) if len(unsure) == 1 else ""
+    close = price_ratio(product.get("price"), *next(((r["price"], r.get("high")) for r in every if r["title"] == only), (None, None)))
+    if only and (close or 0) >= 0.8 and time.time() < stop_at + 60:
+        title = only; scope, q, page = where[title]
+        _tap_exact(d, [scope or "Affiliate"], 4); time.sleep(2)
+        box = d(className="android.widget.EditText")
+        if box.wait(timeout=8):
+            box.click(); human_pause(); d.send_keys(q, clear=True); human_pause()
+            d.press("enter"); time.sleep(random.uniform(4, 6))
+            for _ in range(page):
+                d.swipe(w * 0.5, h * 0.8, w * 0.5, h * 0.35, duration=0.4); time.sleep(2.5)
+            row = next((r for r in shopee_rows(d) if r["title"] == title), None)
+            if row:
+                log(f"Shopee: found '{title[:60]}' (search '{q}', the only one of its kind)")
+                return row, q, seen
+    if unsure:
+        log(f"Shopee: {len(unsure)} products of this brand look alike and none has the clip's photo: " + "; ".join(t[:40] for t in list(unsure.values())[:5]))
+        product["unsure"] = len(unsure)
     return None, "", seen
 
 
@@ -1319,6 +1417,8 @@ def shopee_pick(d, product: dict, fail) -> None:
     if row:
         human_pause(); d.click(*row["tap"]); human_pause("long")
         return
+    if product.get("unsure"):
+        fail("sp-prod-2-none", f"ค้น Shopee แล้วเจอหลายรุ่นคล้ายกัน {product['unsure']} ตัว แยกไม่ออกว่าตัวไหนตรงกับคลิป จึงไม่ปัก")
     near = "; ".join(f"{t[:35]} ฿{p:g}" if p else t[:35] for t, p in list(seen.items())[:3])
     fail("sp-prod-2-none", f"ค้น Shopee {len(shopee_searches(product))} แบบแล้วไม่เจอสินค้าตัวเดียวกัน" + (f" (ที่เจอ: {near})" if near else " (ไม่มีผลเลย)"))
 

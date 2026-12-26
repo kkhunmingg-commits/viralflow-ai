@@ -79,10 +79,12 @@ async function addLateShopee(admin: SupabaseClient, owner: string, jobs: { id: s
   // 26 Dec: the phone picks the Shopee result that is the same product, and a price far from the clip's product rules one out.
   const unpriced = jobs.filter(job => job.platform === "shopee" && job.product?.tiktokId && job.product.price === undefined);
   if (unpriced.length) {
-    const rows = (await admin.from("tiktok_shop_products").select("product_id,price").eq("owner_id", owner).in("product_id", unpriced.map(job => job.product!.tiktokId!))).data as { product_id: string; price: number | null }[] | null;
+    const rows = (await admin.from("tiktok_shop_products").select("product_id,price,image_url").eq("owner_id", owner).in("product_id", unpriced.map(job => job.product!.tiktokId!))).data as { product_id: string; price: number | null; image_url: string | null }[] | null;
     for (const job of unpriced) {
-      const price = Number(rows?.find(row => row.product_id === job.product!.tiktokId)?.price);
+      const row = rows?.find(one => one.product_id === job.product!.tiktokId), price = Number(row?.price);
       if (price > 0) job.product = { ...job.product, price };
+      // The product's photo: names often leave the model out (LUKA "Denver" was tagged as "Victor").
+      if (row?.image_url?.startsWith("https://")) job.product = { ...job.product, image: row.image_url };
     }
   }
   const missing = jobs.filter(job => job.platform !== "tiktok" && job.product && !job.product.shopeeLink);

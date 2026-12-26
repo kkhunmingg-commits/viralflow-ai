@@ -22,7 +22,7 @@ export type PhoneAccounts = z.infer<typeof phoneAccountsSchema>;
 /** 15 Dec: what the computer's phone mode is doing (sent by the worker only when it changes). */
 /** 26 Dec (Lucky): every Shopee post carries the AI label. A computer whose phone program cannot turn it on yet (before
  * rev 109, and the strict product check of rev 112) is not given Shopee posts; they wait in the queue until it has updated itself. */
-export const SHOPEE_AI_LABEL_REV = 120;
+export const SHOPEE_AI_LABEL_REV = 121;
 export const phoneAgentCan = (platform: string, agentRev: number) => platform !== "shopee" || agentRev >= SHOPEE_AI_LABEL_REV;
 
 export const phoneStatusSchema = z.object({
@@ -53,7 +53,7 @@ export const phoneJobRefSchema = z.object({ jobId: z.uuid() });
 /** 16 Dec: what the phone's screen showed at a step, so the web side can see the phone (kept: the newest 60). */
 export const phoneDumpSchema = z.object({ name: z.string().max(80), words: z.string().max(4000).default(""), xml: z.string().max(120000).default("") });
 /** The product a phone post carries: TikTok basket, Shopee Video product tag, link in Facebook / Instagram / YouTube. */
-export interface PhoneJobProduct { tiktokId?: string; tiktokUrl?: string; title?: string; query?: string; shopeeItemId?: string; shopeeTitle?: string; shopeeLink?: string; price?: number }
+export interface PhoneJobProduct { tiktokId?: string; tiktokUrl?: string; title?: string; query?: string; shopeeItemId?: string; shopeeTitle?: string; shopeeLink?: string; price?: number; image?: string }
 
 export const queuePhoneJobSchema = z.object({
   clipId: z.uuid(),
