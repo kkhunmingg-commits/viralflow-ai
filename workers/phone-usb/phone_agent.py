@@ -2650,7 +2650,7 @@ def video_is_the_one(shown: str, want: dict) -> bool:
     return len(has) >= 2 and all(_norm_title(x) and _norm_title(x) in page for x in has) and not any(_norm_title(x) in page for x in no)
 
 
-def shown_age_matches(words: str, posted_at: str) -> bool:
+def shown_age_matches(words: str, posted_at: str, allow_days: bool = False) -> bool:
     """27 Dec: the video page says how long ago it was posted ("5 นาทีที่แล้ว", "3 ชั่วโมงที่แล้ว", "1 วันที่แล้ว"). A deletion
     goes ahead only when that age fits the post's own time, so an older post with the same caption is never deleted.
     No age on the page: False."""
@@ -2667,6 +2667,8 @@ def shown_age_matches(words: str, posted_at: str) -> bool:
     n, unit = int(m.group(1)), m.group(2)
     # Seen 27 Dec: Shopee rounds to the nearest hour (17:38 read at 00:17 = "7 ชั่วโมง"), and about 24 h shows "1 วัน".
     # Days and weeks are too rough to tell one post from another: never a deletion.
+    if unit == "วัน" and allow_days:  # only a job made by hand asks for this (never the automatic check)
+        return n in (int(want // 86400), round(want / 86400))
     if unit in ("วัน", "สัปดาห์"):
         return False
     if unit == "วินาที":
@@ -2729,7 +2731,19 @@ def cmd_shopee_delete(_: list[str]) -> None:
             if "ดูเพิ่มเติม" in n["text"]:
                 d.click(n["box"][2] - 40, n["box"][3] - 20); time.sleep(2.5); break
         snap(d, f"{shots}{i + 1}", picture=True)
-        return video_is_the_one(page_words(), want)
+        words = page_words()
+        if not video_is_the_one(words, want):
+            return False
+        if look:
+            return True
+        # 27 Dec: a deletion's video also shows the wrong strip and the post's own age (read while the panel is open).
+        page = _norm_title(words)
+        if want.get("noBasket"):  # a clip shown without a basket (made by hand): no price strip may be on it
+            if any(n["text"].startswith("฿") and n["box"][1] < h * 0.45 for n in _nodes(d.dump_hierarchy())):
+                return False
+        elif not want.get("onVideo") or not all(_norm_title(x) in page for x in want["onVideo"]):
+            return False
+        return bool(want.get("postedAt")) and shown_age_matches(words, want["postedAt"], bool(want.get("allowDays")))
 
     def to_list() -> bool:
         for _ in range(3):
@@ -2767,6 +2781,21 @@ def cmd_shopee_delete(_: list[str]) -> None:
                 break
     if not found:
         fail("none", "ไม่เจอคลิปที่ตรงทุกข้อ จึงไม่ลบอะไร")
+    if not look:
+        # 27 Dec: two videos that both show the caption, the wrong strip and the age: nobody can say which one, none is deleted.
+        if not to_list():
+            fail("back", "กลับหน้ารายการคลิปไม่ได้")
+        near = tiles()
+        here = next((i for i, b in enumerate(near) if b == grid[spot]), None)
+        if here is None:
+            fail("again", "กลับมาที่รายการแล้วหาคลิปเดิมไม่เจอ จึงไม่ลบ")
+        for k, box in enumerate([b for i, b in enumerate(near) if i != here and abs(i - here) <= 2]):
+            if open_and_read(k, box, "sd-2-twin"):
+                fail("twice", "เจอคลิปที่ตรงทุกข้อมากกว่า 1 คลิป แยกไม่ออกว่าคลิปไหน จึงไม่ลบ")
+            if not to_list():
+                fail("back", "กลับหน้ารายการคลิปไม่ได้")
+        if not open_and_read(0, near[here], "sd-2-again"):
+            fail("again", "เปิดคลิปเดิมซ้ำแล้วไม่ตรงทุกข้อ จึงไม่ลบ")
     if look:
         # 27 Dec (read on 20 clips by hand, OPPO 1080 wide, comment panel open): the strip is the label right above the
         # price ("฿…"); the "0 Comment" row sits lower when there is a strip. No price and no strip is a clip shown
@@ -2797,9 +2826,9 @@ def cmd_shopee_delete(_: list[str]) -> None:
         back_out(d)
         log("basket looked at: nothing was deleted, bought or changed")
         return
-    # 27 Dec: a job that knows when its post went out deletes only a video of that age (read before the panel closes).
-    if want.get("postedAt") and not shown_age_matches(page_words(), want["postedAt"]):
-        fail("age", "เจอคลิปที่ข้อความตรง แต่อายุโพสต์ไม่ตรงกับโพสต์ที่ปักผิด (หรืออ่านอายุไม่ได้) จึงไม่ลบ")
+    # 27 Dec: a deletion needs the post's own time: without it nothing is deleted.
+    if not want.get("postedAt"):
+        fail("age", "งานลบไม่ได้บอกเวลาโพสต์ จึงไม่ลบ")
     # Leave the comment panel: the video itself must be in front, with the wrong product still on it.
     if d(description="close the comment panels").exists:
         d(description="close the comment panels")[0].click(); time.sleep(2.5)
