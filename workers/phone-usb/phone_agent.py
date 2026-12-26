@@ -2630,12 +2630,33 @@ def cmd_shopee_delete(_: list[str]) -> None:
                 return True
         return False
 
-    found = False
-    for i, box in enumerate(grid[:6]):
-        if open_and_read(i, box, "sd-2-video"):
-            found = True; break
-        if not to_list():
-            fail("back", "กลับหน้ารายการคลิปไม่ได้")
+    def further(boxes: list[tuple]) -> float:
+        """Slide the list up so that the last row takes the place of the first (none is missed). Says how far."""
+        gap = max(b[1] for b in boxes) - min(b[1] for b in boxes)
+        gap = min(gap if gap > h * 0.05 else (boxes[0][3] - boxes[0][1]) * 0.9, h * 0.6)
+        d.swipe(w * 0.5, h * 0.86, w * 0.5, h * 0.86 - gap, duration=1.5); time.sleep(random.uniform(3, 4))
+        return gap
+
+    # 26 Dec: the wrong one can be a dozen posts back, so go on down the list (at most 24 openings, 8 minutes).
+    found, page_no, spot, opened, start, slid, last = False, 0, 0, 0, time.time(), 0.0, -9e9
+    while not found and opened < 24 and time.time() - start < 8 * 60:
+        done = last
+        for spot, box in enumerate(grid):
+            if box[1] + slid <= done + 0.17 * w:  # this row was opened before the list moved
+                continue
+            last = max(last, box[1] + slid)
+            if open_and_read(opened, box, "sd-2-video"):
+                found = True; break
+            opened += 1
+            if not to_list():
+                fail("back", "กลับหน้ารายการคลิปไม่ได้")
+            if opened >= 24 or time.time() - start > 8 * 60:
+                break
+        if not found:
+            slid += further(grid); page_no += 1
+            grid = tiles()
+            if not grid:
+                break
     if not found:
         fail("none", "ไม่เจอคลิปที่ตรงทุกข้อ จึงไม่ลบอะไร")
     if look:
@@ -2676,9 +2697,13 @@ def cmd_shopee_delete(_: list[str]) -> None:
     time.sleep(random.uniform(5, 7)); snap(d, "sd-5-after", picture=True)
     my_page(); snap(d, "sd-6-me-after", picture=True)
     now = tiles()
+    for _ in range(page_no):  # back down to where it was
+        if now:
+            further(now); now = tiles()
     if not now:
         fail("check", "กดลบแล้ว แต่เปิดรายการคลิปมาเช็คไม่ได้")
-    for i, box in enumerate(now[:4]):
+    grid = now
+    for i, box in enumerate(now[max(0, spot - 2):spot + 3]):
         if open_and_read(i, box, "sd-7-check"):
             fail("still", "กดลบแล้ว แต่คลิปยังอยู่")
         if not to_list():
