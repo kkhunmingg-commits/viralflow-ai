@@ -398,6 +398,11 @@ export async function completeClip(admin: SupabaseClient, owner: string, input: 
   if (!pictureType(bytes) && input.durationSeconds <= 0) return reject("INVALID_MP4");
   if (!/^[0-9a-f]{64}$/.test(input.sha256)) return reject("CHECKSUM_MISMATCH");
   if (Math.abs(input.width / input.height - 9 / 16) > .02) return reject("NOT_PORTRAIT_9_16");
+  // 26 Dec: the LUKA suitcase take was the FNKvision camera video from 00:30, byte for byte (Meta AI's chat showed the old
+  // video again and it was taken for the new one). The unique index skips DISCARDED takes, so ask about every status.
+  const same = check(await admin.from("flow_clips").select("id").eq("owner_id", owner).eq("video_sha256", input.sha256).neq("id", input.clipId).limit(1),
+    "flow_clips_unavailable") as { id: string }[] | null;
+  if (same?.length) return reject("DUPLICATE_VIDEO");
   const update = await admin.from("flow_clips").update({ status: "READY", storage_path: path, video_sha256: input.sha256, video_bytes: size,
     width: input.width, height: input.height, duration_seconds: input.durationSeconds > 0 ? input.durationSeconds : null, ready_at: now.toISOString(), lease_until: null, error: null,
     updated_at: now.toISOString() }).eq("owner_id", owner).eq("id", input.clipId).eq("status", "GENERATING");

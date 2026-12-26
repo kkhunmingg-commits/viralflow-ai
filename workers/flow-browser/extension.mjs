@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.46";
+export const EXTENSION_VERSION = "1.11.47";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -2171,9 +2171,13 @@ function metaPage() {
     await wait(1500);
   }
   const srcOf = v => v.currentSrc || v.getAttribute("src") || (v.querySelector("source") && v.querySelector("source").getAttribute("src")) || "";
-  let lastOld = null;
+  // 26 Dec: the LUKA take was the chat's previous video (FNKvision camera): its link came back with a new signature and,
+  // being the last old video itself, it counted as new. Compare links without their query, and never take an old one.
+  const srcKey = src => String(src).split(/[?#]/)[0];
+  let lastOld = null, oldOnes = new Set();
   function newVideos(known) {
-    return all("video").filter(v => { const src = srcOf(v); return src && !known.has(src) && (!lastOld || v === lastOld || !!(lastOld.compareDocumentPosition(v) & Node.DOCUMENT_POSITION_FOLLOWING)); });
+    const keys = new Set([...known].map(srcKey));
+    return all("video").filter(v => { const src = srcOf(v); return src && !keys.has(srcKey(src)) && !oldOnes.has(v) && (!lastOld || !!(lastOld.compareDocumentPosition(v) & Node.DOCUMENT_POSITION_FOLLOWING)); });
   }
   async function metadata(video) {
     if (!(video.readyState >= 1)) {
@@ -2310,7 +2314,7 @@ function metaPage() {
       await until(() => boxText(target).length > 10, 10_000, "META_PROMPT_BOX", true);
       const known = new Set(all("video").map(srcOf).filter(Boolean)), before = pageText();
       // 24 Dec: in a chat with earlier videos only one that comes after all of them is the new one.
-      lastOld = all("video").pop() || null;
+      oldOnes = new Set(all("video")); lastOld = all("video").pop() || null;
       const counts = { no: count(NO_VIDEO, before), limit: count(LIMIT, before), refused: count(REFUSED, before), busy: count(BUSY, before) };
       await wait(800);
       // 12 Dec: the send button stays disabled while the photo is still uploading. Pressing Enter then sent the prompt

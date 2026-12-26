@@ -342,3 +342,11 @@ test("26 Dec: the Shopee match never takes another รุ่น of the same bran
   assert.match(page, /otherModel = !!ma && !!mb/);
   assert.match(page, /const other = otherModel \|\|/);
 });
+
+test("Meta AI never takes the chat's earlier video (with a new link signature) for the new take", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(new URL("./extension.mjs", import.meta.url), "utf8");
+  assert.match(src, /const srcKey = src => String\(src\)\.split\(\/\[\?#\]\/\)\[0\]/);
+  assert.match(src, /!oldOnes\.has\(v\)/);
+  assert.doesNotMatch(src, /v === lastOld \|\|/);
+});
