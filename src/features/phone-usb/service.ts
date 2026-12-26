@@ -255,7 +255,7 @@ async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: Shope
 }
 
 /** 26 Dec: a deletion cannot be undone, so a wrong pin found after posting is only flagged until Lucky allows deleting it by itself. */
-const AUTO_DELETE_WRONG_PIN = false;
+const AUTO_DELETE_WRONG_PIN = true; // Lucky chose "ลบเองแล้วลงคลิปอื่นแทน" (27 Dec 00:14 Bangkok)
 
 type ShopeeJob = { id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null; live: boolean };
 
