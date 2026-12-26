@@ -560,6 +560,13 @@ let phonesSeen = null, phoneLogged = null, phoneChildAt = 0, phoneChildCmd = "";
  * Every change is also written to the web (phone_dumps "usb-log") so a drop can be traced to its time and kind.
  */
 let phoneLastGood = 0, phoneLastKick = 0, phoneDownSince = 0;
+/**
+ * 26 Dec (Lucky: "it must reconnect by itself every time"): two faults kept a dropped phone away. After a restart of this
+ * program nothing was tried until the phone had been seen once (11:16-12:14), so a computer that has run phone jobs now
+ * counts as having a phone from the start. And a phone just coming back ("offline") was kicked again within 20 s and lost
+ * (12:33, 12:39), so it now gets a minute to settle. Restarts also take turns between ADB's two ways of using USB.
+ */
+let phoneWatchStarted = false, phoneOfflineSince = 0, phoneKicks = 0;
 const phoneUsbLog = [];
 async function phoneWatch(settings) {
   const dir = phoneDir(), adbs = [join(dir, "platform-tools", "adb.exe"), join(process.env.LOCALAPPDATA ?? "", "Android", "Sdk", "platform-tools", "adb.exe")];
@@ -573,17 +580,35 @@ async function phoneWatch(settings) {
   const lines = out.split(/\r?\n/).slice(1).map(line => line.trim()).filter(line => line && !line.startsWith("*"));
   const states = lines.map(line => line.split(/\s+/)[1] ?? "");
   const nowMs = Date.now();
-  if (states.includes("device")) { phoneLastGood = nowMs; phoneDownSince = 0; }
+  if (!phoneWatchStarted) {
+    phoneWatchStarted = true;
+    if (await access(join(dir, "out", "web-state.json")).then(() => true, () => false)) phoneLastGood = nowMs;
+  }
+  if (states.includes("device")) {
+    if (phoneKicks) phoneUsbNote(settings, `back after ${phoneKicks} tries (${process.env.ADB_LIBUSB === "1" ? "libusb" : "normal"})`);
+    phoneLastGood = nowMs; phoneDownSince = 0; phoneKicks = 0;
+  }
   else if (phoneLastGood && !phoneDownSince) phoneDownSince = nowMs;
   // A phone that was working is offline or gone: try to bring it back without anyone touching the cable.
   if (phoneDownSince && nowMs - phoneLastGood < 12 * 3600_000) {
-    if (states.includes("offline")) await run(["reconnect", "offline"]);
-    if (!phoneChild && nowMs - phoneDownSince > 30_000 && nowMs - phoneLastKick > 180_000) {
-      phoneLastKick = nowMs;
-      await run(["kill-server"]); await run(["start-server"]);
-      phoneUsbNote(settings, `restart adb (${lines.join(", ") || "no phone"}) · ${await usbDiag()}`);
+    if (!states.includes("offline")) phoneOfflineSince = 0;
+    else if (!phoneOfflineSince) phoneOfflineSince = nowMs;
+    else if (nowMs - phoneOfflineSince > 60_000) { phoneOfflineSince = nowMs; await run(["reconnect", "offline"]); }
+    if (!phoneChild && nowMs - phoneDownSince > 30_000 && nowMs - phoneLastKick > (phoneKicks < 8 ? 180_000 : 600_000)) {
+      phoneLastKick = nowMs; phoneKicks += 1;
+      const diag = await usbDiag();
+      // Windows itself sees no phone at all: that is the cable, the port or the phone, and restarting ADB cannot help.
+      if (!lines.length && diag.startsWith("usb= ")) {
+        if (phoneKicks === 1) phoneUsbNote(settings, "Windows sees no phone (cable, port or phone)");
+      } else {
+        // process.env, so that a phone job starting ADB by itself uses the same way.
+        if (phoneKicks % 2 === 0) process.env.ADB_LIBUSB = "1"; else delete process.env.ADB_LIBUSB;
+        await run(["kill-server"]); await new Promise(done => setTimeout(done, 3000)); await run(["start-server"]);
+        phoneOfflineSince = 0;
+        phoneUsbNote(settings, `restart adb ${phoneKicks} ${process.env.ADB_LIBUSB === "1" ? "libusb" : "normal"} (${lines.join(", ") || "no phone"}) · ${diag}`);
+      }
     }
-  }
+  } else phoneOfflineSince = 0;
   const now = lines.sort().join("|");
   // 20 Dec: a phone job stuck for good (a dropped phone can hang one) kept every later web-sync from starting, so the
   // web never heard the phone was back. A web-sync over 2 minutes, or anything over 90 minutes, is stopped.
@@ -613,8 +638,8 @@ async function usbPowerSaveOff() {
 async function usbDiag() {
   if (process.platform !== "win32") return "";
   const { execFile } = await import("node:child_process");
-  const ps = "$d=Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | ? { $_.FriendlyName -match 'ADB|Android|OPPO|CPH|MTP' } | % { $_.Status+':'+$_.FriendlyName };" +
-    "$a=Get-CimInstance Win32_Process -Filter \"name='adb.exe'\" | % { $_.ExecutablePath };" +
+  const ps = "$d=Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | ? { $_.FriendlyName -match 'ADB|Android|OPPO|CPH|MTP' } | % { $_.Status+':'+$_.FriendlyName+' '+$_.Problem+' '+$_.InstanceId };" +
+    "$a=Get-CimInstance Win32_Process -Filter \"name='adb.exe'\" | % { $_.ExecutablePath } | Select-Object -Unique;" +
     "'usb=' + (($d) -join ';') + ' adb=' + (($a) -join ';')";
   return new Promise(done => execFile("powershell", ["-NoProfile", "-Command", ps], { windowsHide: true, timeout: 20_000 },
     (error, stdout) => done(error ? "diag failed" : String(stdout).trim().slice(0, 300))));
