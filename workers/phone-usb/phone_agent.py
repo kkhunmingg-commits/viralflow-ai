@@ -2655,7 +2655,7 @@ def shown_age_matches(words: str, posted_at: str) -> bool:
     goes ahead only when that age fits the post's own time, so an older post with the same caption is never deleted.
     No age on the page: False."""
     from datetime import timezone
-    m = re.search(r"(\d+)\s*(วินาที|นาที|ชั่วโมง|ชม\.?|วัน|สัปดาห์)\s*ที่แล้ว", words) or re.search(r"(เมื่อสักครู่|เมื่อกี้)", words)
+    m = re.search(r"(\d+)\s*(วินาที|นาที|ชั่วโมง|วัน|สัปดาห์)\s*ที่แล้ว", words) or re.search(r"(เมื่อสักครู่|เมื่อกี้)", words)
     if not m:
         return False
     try:
@@ -2665,9 +2665,15 @@ def shown_age_matches(words: str, posted_at: str) -> bool:
     if m.lastindex == 1 and not m.group(1).isdigit():
         return want < 600
     n, unit = int(m.group(1)), m.group(2)
-    size = {"วินาที": 1, "นาที": 60, "ชั่วโมง": 3600, "ชม": 3600, "ชม.": 3600, "วัน": 86400, "สัปดาห์": 604800}[unit]
-    # Shopee rounds down to its unit: the true age lies between n and n + 1 units (a few minutes of slack).
-    return n * size - 300 <= want < (n + 1) * size + 300
+    # Seen 27 Dec: Shopee rounds to the nearest hour (17:38 read at 00:17 = "7 ชั่วโมง"), and about 24 h shows "1 วัน".
+    # Days and weeks are too rough to tell one post from another: never a deletion.
+    if unit in ("วัน", "สัปดาห์"):
+        return False
+    if unit == "วินาที":
+        return want < 600
+    if unit == "นาที":
+        return abs(want - n * 60) <= 600
+    return abs(want - n * 3600) <= 3600
 
 
 def cmd_shopee_delete(_: list[str]) -> None:
@@ -2781,11 +2787,13 @@ def cmd_shopee_delete(_: list[str]) -> None:
         print(f"BASKET: {basket[0]['text'][:200]}", flush=True)
         d.click((x1 + x2) // 2, (y1 + y2) // 2); time.sleep(random.uniform(7, 9))
         snap(d, "sc-1-product", picture=True)
-        # The product page's own name (the strip's label can be edited by the poster; this one cannot).
-        named = next((t for t in _screen_texts(d) if len(t) >= 20 and not t.startswith("฿")), "")
-        if named:
-            print(f"ITEM: {named[:200]}", flush=True)
         d.swipe(w * 0.5, h * 0.75, w * 0.5, h * 0.45, duration=0.5); time.sleep(3); snap(d, "sc-2-product", picture=True)
+        # 27 Dec: the product page's own name (the strip's label can be edited by the poster) shows only after the
+        # scroll, in "labelProductPageProductName", its text led by a "0". A coupon line is never taken for it.
+        label = d(resourceIdMatches=".*labelProductPageProductName")
+        named = re.sub(r"^0\s*", "", label[0].info.get("text") or "") if label.exists else ""
+        if len(named) >= 10:
+            print(f"ITEM: {named[:200]}", flush=True)
         back_out(d)
         log("basket looked at: nothing was deleted, bought or changed")
         return
