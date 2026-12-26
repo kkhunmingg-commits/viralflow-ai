@@ -1206,15 +1206,63 @@ def price_ratio(want, low, high=None):
     return 1.0 if low <= want <= high else min(want, low) / max(want, low) if want < low else high / want
 
 
+# Words after "รุ่น" that are shop talk or a fabric, not the name of a model.
+_NOT_NAME = re.compile(r"^(ที่|ขายดี|ใหม่|ล่าสุด|ยอดนิยม|พิเศษ|อัพเกรด|อัปเกรด|ฮิต|ให้|hot|top|best|new)", re.I)
+_FABRIC = re.compile(r"ผ้าแพร|ผ้าปูที่นอน|ผ้าปู|ผ้านวม|ผ้าฝ้าย|ผ้า|คอตตอน|ชุดเครื่องนอน|cotton|silk|satin|tencel|premium|collection|series|edition", re.I)
+
+
+def _name_of(title: str) -> str:
+    """The model's own name: "Elegance" in "KULTHIRA รุ่น Elegance Collection", "Elite13" in "Elite รุ่นที่ 13", else ""."""
+    import unicodedata
+    t = unicodedata.normalize("NFKC", title or "")
+    m = re.search(r"([A-Za-z][A-Za-z'-]*)?\s*รุ่นที่\s*(\d+)", t)
+    if m:
+        return _norm_title((m.group(1) or "") + m.group(2))
+    for m in re.finditer(r"รุ่น\s*([^\s|,，/()【】\[\]!]+)((?:\s+[A-Za-z][A-Za-z'-]*)*)", t):
+        if not _NOT_NAME.match(m.group(1)):
+            name = _norm_title(_FABRIC.sub("", m.group(1) + m.group(2)))
+            if len(name) >= 3:
+                return name
+    return ""
+
+
+def name_says(title: str, shown: str) -> str:
+    """Whether two names speak of one model: "same", "other", "silent" (only one of them says it) or "none" (neither).
+    26 Dec: ONKE "Elite 13" was tagged as "Gehoo 11", KULTHIRA "Elegance" as "Mellow Line": one shop words all its
+    products alike, so only the model's own name tells them apart."""
+    mine, theirs = _name_of(title), _name_of(shown)
+    if mine and theirs:
+        if mine == theirs:
+            return "same"
+        if mine in _norm_title(shown) or theirs in _norm_title(title) or mine.startswith(theirs) or theirs.startswith(mine):
+            return "silent"
+        return "other"
+    if mine:
+        return "same" if len(mine) >= 5 and mine in _norm_title(shown) else "silent"
+    if theirs:
+        return "same" if len(theirs) >= 5 and theirs in _norm_title(title) else "silent"
+    return "none"
+
+
+def same_words(expected: str, shown: str) -> bool:
+    """The same name letter for letter, as far as the shorter one goes (Shopee cuts long names)."""
+    a, b = _norm_title(expected), _norm_title(shown)
+    n = min(len(a), len(b))
+    return n >= 20 and a[:n] == b[:n]
+
+
 def shopee_same_product(product: dict, shown: str, price: float | None, high: float | None = None) -> float:
     """How surely a Shopee result is the clip's product (0 = no). The shop words its names differently, so: the same
     name, or the same brand and model code, or the same brand, the same KIND of product and a close price.
     26 Dec 02:42: a RIFOAM vibration plate (1,192 baht) was posted with a RIFOAM stepper (603 baht): the brand plus the
     generic "exercise machine" words were enough. Brand and general words never are now."""
     match = product.get("shopeeTitle") or ""
-    if match and titles_match(match, shown):
-        return 4.0
     title = product.get("title") or product.get("query") or ""
+    says = name_says(title, shown)
+    if says == "other" or (match and name_says(match, shown) == "other"):
+        return 0.0
+    if match and same_words(match, shown) and says in ("same", "none") and name_says(match, shown) in ("same", "none"):
+        return 4.0
     ratio = price_ratio(product.get("price"), price, high)
     if ratio is not None and ratio < 0.6:
         return 0.0
@@ -1240,6 +1288,8 @@ def shopee_same_product(product: dict, shown: str, price: float | None, high: fl
         return 0.0  # 26 Dec: "GOOJODOQ 15.6 Ultra-thin Touch Monitor" was picked for the 14 inch one: the size must be said and be the same
     if mine and not theirs:  # the shop does not say the model: only the same kind at nearly the same price
         return 1.0 + sure / 10 if brand and ratio is not None and ratio >= 0.8 else 0.0
+    if brand and says == "same":
+        return 3.0 + sure / 10
     if brand or titles_match(title, shown):
         return 2.0 + sure / 10
     return 0.0
@@ -1292,11 +1342,12 @@ def shopee_choose(product: dict, rows: list[dict], photo, shot, unsure: dict):
     title = product.get("title") or product.get("query") or ""
     brand = _brand_of(title).lower()
     near = [r for r in rows if brand and brand in r["title"].lower() and (price_ratio(product.get("price"), r["price"], r.get("high")) or 1) >= 0.6
+            and name_says(title, r["title"]) != "other"
             and not (_models_of(title) and _models_of(r["title"])) and all(_specs(r["title"]).get(u, v) == v for u, v in _specs(title).items() if u != "inch")]
     near += [r for _, _, r in scored if r not in near]
     if photo is not None and shot is not None and near:
         like = max(((photo_likeness(photo, shot, r["pic"]), i, r) for i, r in enumerate(near)), key=lambda x: x[0])
-        if like[0] >= 0.85:
+        if like[0] >= 0.92:
             return like[2], f"photo {like[0]:.2f}"
     for _, _, r in scored:
         unsure.setdefault(re.sub(r"\s+", "", r["title"].lower()), r["title"])
@@ -1391,7 +1442,9 @@ def shopee_find(d, product: dict) -> tuple:
     # Only one product of this brand and kind in every search: that is it. Several: nobody can say which, so none is tagged.
     only = next(iter(unsure.values())) if len(unsure) == 1 else ""
     close = price_ratio(product.get("price"), *next(((r["price"], r.get("high")) for r in every if r["title"] == only), (None, None)))
-    if only and (close or 0) >= 0.8 and time.time() < stop_at + 60:
+    says = name_says(product.get("title") or product.get("query") or "", only) if only else ""
+    # A clip whose name says "รุ่น ..." needs that very model (or its photo, above), never just the only one left.
+    if only and (says == "same" or says == "none" and "รุ่น" not in (product.get("title") or "")) and (close or 0) >= 0.8 and time.time() < stop_at + 60:
         title = only; scope, q, page = where[title]
         _tap_exact(d, [scope or "Affiliate"], 4); time.sleep(2)
         box = d(className="android.widget.EditText")
@@ -1410,12 +1463,25 @@ def shopee_find(d, product: dict) -> tuple:
     return None, "", seen
 
 
+def shopee_check_picked(d, row: dict, product: dict, fail) -> None:
+    """26 Dec: read the product's name on the next screen before anything is posted: another product there stops the post."""
+    title, texts = product.get("title") or product.get("query") or "", _screen_texts(d)
+    if any(same_words(row["title"], t) for t in texts):
+        log("Shopee: the added product is the one that was chosen"); return
+    brand = _brand_of(title).lower()
+    wrong = next((t for t in texts if brand and brand in t.lower() and len(t) >= 20 and name_says(title, t) == "other"), "")
+    if wrong:
+        fail("prod-wrong", f"ค้น Shopee แล้วสินค้าที่เพิ่มไม่ตรงกับคลิป จึงไม่โพสต์ (ได้ '{wrong[:40]}')")
+    log("Shopee: the added product's name is not on this screen")
+
+
 def shopee_pick(d, product: dict, fail) -> None:
     """Add the result that is the clip's product (never just the first one)."""
     row, _, seen = shopee_find(d, product)
     snap(d, "sp-prod-2-results", picture=True)
     if row:
         human_pause(); d.click(*row["tap"]); human_pause("long")
+        shopee_check_picked(d, row, product, fail)
         return
     if product.get("unsure"):
         fail("sp-prod-2-none", f"ค้น Shopee แล้วเจอหลายรุ่นคล้ายกัน {product['unsure']} ตัว แยกไม่ออกว่าตัวไหนตรงกับคลิป จึงไม่ปัก")
