@@ -2841,8 +2841,11 @@ def cmd_tiktok_check(_: list[str]) -> None:
     if not grid:
         snap(d, "tt-check-nogrid", picture=True); d.press("home")
         sys.exit("เปิดโปรไฟล์ TikTok แล้วอ่านรายการคลิปไม่ได้")
+    # The post has "newer" posts of this account after it, and up to 3 pinned videos can come first: it is among the
+    # first newer + 4 tiles. Fewer tiles on the screen than that means it was not reached, which is not "missing".
+    reach = min(int(want.get("newer") or 0) + 4, 12)
     found = False
-    for i, box in enumerate(grid[:4]):  # a pinned video can come first: look at the newest few
+    for i, box in enumerate(grid[:reach]):
         d.click((box[0] + box[2]) // 2, (box[1] + box[3]) // 2); time.sleep(random.uniform(5, 7))
         for n in _nodes(d.dump_hierarchy()):
             if n["text"] in ("เพิ่มเติม", "more", "ดูเพิ่มเติม"):
@@ -2855,7 +2858,8 @@ def cmd_tiktok_check(_: list[str]) -> None:
         if found:
             break
     d.press("home")
-    print(f"TTCHECK: {'found' if found else 'missing'}", flush=True)
+    verdict = "found" if found else "missing" if len(grid) >= reach else "notreached"
+    print(f"TTCHECK: {verdict}", flush=True)
     log(f"TikTok profile check: {'the post is there' if found else 'the post was not among the newest videos'}")
 
 
@@ -3703,7 +3707,7 @@ def cmd_web_run(_: list[str]) -> None:
         said = {k: next((l.split(":", 1)[1].strip() for l in r.stdout.splitlines() if l.startswith(k + ":")), "") for k in ("PINNED", "BASKET", "ITEM", "TTCHECK")}
         if r.returncode == 0 and deleting:
             if tt_check:
-                report("DRY_RUN_OK", "เช็กโปรไฟล์ TikTok แล้ว (แค่ดู) · " + ("โพสต์ขึ้นโปรไฟล์แล้ว" if said["TTCHECK"] == "found" else "ยังไม่เห็นโพสต์ในโปรไฟล์"))
+                report("DRY_RUN_OK", "เช็กโปรไฟล์ TikTok แล้ว (แค่ดู) · " + ("โพสต์ขึ้นโปรไฟล์แล้ว" if said["TTCHECK"] == "found" else "ยังไม่เห็นโพสต์ในโปรไฟล์" if said["TTCHECK"] == "missing" else "เลื่อนไม่ถึงโพสต์นี้ (ยังไม่สรุป)"))
             elif (job.get("product") or {}).get("checkVideo"):
                 report("DRY_RUN_OK", f"เปิดดูตะกร้าของคลิปแล้ว (แค่ดู) · ตะกร้า: {said['BASKET']} · สินค้า: {said['ITEM']}"[:300])
             else:

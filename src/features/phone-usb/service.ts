@@ -219,7 +219,13 @@ async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: Shope
     const seen = status === "DRY_RUN_OK" && /ขึ้นโปรไฟล์แล้ว/.test(note), missing = status === "DRY_RUN_OK" && /ยังไม่เห็นโพสต์/.test(note);
     const original = check(await admin.from("phone_post_jobs").select("id,product,note").eq("owner_id", owner).eq("id", product.checkPost.of).maybeSingle(), "phone_jobs_unavailable") as
       { id: string; product: PhoneJobProduct | null; note: string | null } | null;
-    if (!original || (!seen && !missing)) return;
+    if (!original || status !== "DRY_RUN_OK") return;
+    if (!seen && !missing) { // "not reached" is no answer: another look in 30 minutes, given up after the second
+      const far = (original.product?.postFar ?? 0) + 1;
+      await admin.from("phone_post_jobs").update({ product: { ...original.product, postFar: far, postCheckedAt: new Date().toISOString(), ...(far >= 2 ? { postCheck: "unknown" } : {}) } })
+        .eq("owner_id", owner).eq("id", original.id);
+      return;
+    }
     const looks = (original.product?.postLooks ?? 0) + 1;
     const postCheck = seen ? "up" : looks >= 2 ? "missing" : "pending";
     await admin.from("phone_post_jobs").update({ product: { ...original.product, postCheck, postLooks: looks, postCheckedAt: new Date().toISOString() },
@@ -235,14 +241,17 @@ async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: Shope
     .order("finished_at", { ascending: true }).limit(20), "phone_jobs_unavailable") as { id: string; clip_id: string; caption: string; product: PhoneJobProduct | null; finished_at: string }[];
   const { checkPhrases } = await import("./pin-check");
   // A second look waits at least 30 minutes after the first; one check job at a time per account.
-  const due = posts.find(p => !["up", "missing"].includes(p.product?.postCheck ?? "") && (!p.product?.postCheckedAt || now - Date.parse(p.product.postCheckedAt) > 30 * 60_000)
+  const due = posts.find(p => !["up", "missing", "unknown"].includes(p.product?.postCheck ?? "") && (!p.product?.postCheckedAt || now - Date.parse(p.product.postCheckedAt) > 30 * 60_000)
     && checkPhrases(p.caption).length >= 2);
   if (!due) return;
   const open = check(await admin.from("phone_post_jobs").select("id").eq("owner_id", owner).eq("platform", "tiktok").eq("account", account).in("status", ["QUEUED", "RUNNING"])
     .not("product->checkPost", "is", null).limit(1), "phone_jobs_unavailable") as { id: string }[];
   if (open.length) return;
-  check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: due.clip_id,
-    platform: "tiktok", account, caption: due.caption, live: false, product: { title: due.product?.title, checkPost: { of: due.id, has: checkPhrases(due.caption) } } }), "phone_job_not_saved");
+  // How many of this account's posts came after it: the phone looks that far down the profile (else "not reached").
+  const newer = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("platform", "tiktok").eq("account", account)
+    .eq("status", "POSTED").eq("live", true).gt("finished_at", due.finished_at);
+  check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: due.clip_id, platform: "tiktok", account, caption: due.caption, live: false,
+    product: { title: due.product?.title, checkPost: { of: due.id, has: checkPhrases(due.caption), newer: newer.count ?? 0 } } }), "phone_job_not_saved");
 }
 
 /** 26 Dec: a deletion cannot be undone, so a wrong pin found after posting is only flagged until Lucky allows deleting it by itself. */

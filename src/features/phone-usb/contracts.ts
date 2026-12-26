@@ -59,7 +59,7 @@ export interface PhoneJobProduct { tiktokId?: string; tiktokUrl?: string; title?
   /** A look-only check or a deletion of the post made by job checkOf. */
   checkOf?: string; checkVideo?: { has: string[]; hasNot: string[]; basket: string }; deleteVideo?: { has: string[]; hasNot: string[]; onVideo: string[] };
   /** 26 Dec: a TikTok post seen on its profile ("up"), not yet ("pending") or still missing after two looks; checkPost is the look-only job. */
-  postCheck?: "up" | "pending" | "missing"; postLooks?: number; postCheckedAt?: string; checkPost?: { of: string; has: string[] } }
+  postCheck?: "up" | "pending" | "missing" | "unknown"; postLooks?: number; postFar?: number; postCheckedAt?: string; checkPost?: { of: string; has: string[]; newer?: number } }
 
 export const queuePhoneJobSchema = z.object({
   clipId: z.uuid(),
