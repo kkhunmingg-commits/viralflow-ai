@@ -53,7 +53,11 @@ export const phoneJobRefSchema = z.object({ jobId: z.uuid() });
 /** 16 Dec: what the phone's screen showed at a step, so the web side can see the phone (kept: the newest 60). */
 export const phoneDumpSchema = z.object({ name: z.string().max(80), words: z.string().max(4000).default(""), xml: z.string().max(120000).default("") });
 /** The product a phone post carries: TikTok basket, Shopee Video product tag, link in Facebook / Instagram / YouTube. */
-export interface PhoneJobProduct { tiktokId?: string; tiktokUrl?: string; title?: string; query?: string; shopeeItemId?: string; shopeeTitle?: string; shopeeLink?: string; price?: number; image?: string }
+export interface PhoneJobProduct { tiktokId?: string; tiktokUrl?: string; title?: string; query?: string; shopeeItemId?: string; shopeeTitle?: string; shopeeLink?: string; price?: number; image?: string;
+  /** 26 Dec: the name the phone read on its screen (never the web's match), and whether it is the clip's product. */
+  pinnedTitle?: string; pinCheck?: "right" | "wrong" | "unknown" | "deleted"; pinCheckedAt?: string;
+  /** A look-only check or a deletion of the post made by job checkOf. */
+  checkOf?: string; checkVideo?: { has: string[]; hasNot: string[]; basket: string }; deleteVideo?: { has: string[]; hasNot: string[]; onVideo: string[] } }
 
 export const queuePhoneJobSchema = z.object({
   clipId: z.uuid(),

@@ -1464,15 +1464,27 @@ def shopee_find(d, product: dict) -> tuple:
 
 
 def shopee_check_picked(d, row: dict, product: dict, fail) -> None:
-    """26 Dec: read the product's name on the next screen before anything is posted: another product there stops the post."""
-    title, texts = product.get("title") or product.get("query") or "", _screen_texts(d)
-    if any(same_words(row["title"], t) for t in texts):
-        log("Shopee: the added product is the one that was chosen"); return
+    """26 Dec: read the product's name on the next screen ("แก้ไขข้อมูลสินค้า", seen 23:19 with the full name) before
+    anything is posted. Lucky ("ต้องทำระบบตรวจสอบใหม่"): the post goes out only when that name is read and is the
+    chosen one of the clip's model; an unread name stops it too (the web then posts another clip). The name read is
+    printed as "PINNED:" so the job's record says what was really tagged, not what the web had matched."""
+    title = product.get("title") or product.get("query") or ""
     brand = _brand_of(title).lower()
-    wrong = next((t for t in texts if brand and brand in t.lower() and len(t) >= 20 and name_says(title, t) == "other"), "")
-    if wrong:
-        fail("prod-wrong", f"ค้น Shopee แล้วสินค้าที่เพิ่มไม่ตรงกับคลิป จึงไม่โพสต์ (ได้ '{wrong[:40]}')")
-    log("Shopee: the added product's name is not on this screen")
+    for attempt in range(4):
+        texts = _screen_texts(d)
+        shown = next((t for t in texts if same_words(row["title"], t)), "")
+        if shown:
+            if name_says(title, shown) == "other":
+                fail("prod-wrong", f"ค้น Shopee แล้วสินค้าที่เพิ่มเป็นคนละรุ่นกับคลิป จึงไม่โพสต์ (ได้ '{shown[:40]}')")
+            log("Shopee: the added product is the one that was chosen")
+            print(f"PINNED: {shown[:200]}", flush=True)
+            return
+        wrong = next((t for t in texts if brand and brand in t.lower() and len(t) >= 20 and name_says(title, t) == "other"), "")
+        if wrong:
+            fail("prod-wrong", f"ค้น Shopee แล้วสินค้าที่เพิ่มไม่ตรงกับคลิป จึงไม่โพสต์ (ได้ '{wrong[:40]}')")
+        time.sleep(2)
+    snap(d, "sp-prod-unread", picture=True)
+    fail("prod-unread", "ค้น Shopee แล้วอ่านชื่อสินค้าที่เพิ่มบนจอไม่ได้ ยืนยันไม่ได้ว่าตรงคลิป จึงไม่โพสต์")
 
 
 def shopee_pick(d, product: dict, fail) -> None:
@@ -2731,8 +2743,13 @@ def cmd_shopee_delete(_: list[str]) -> None:
         if not basket:
             fail("basket", "เจอคลิปแล้ว แต่หาแถบตะกร้าไม่เจอ (ไม่ได้ลบ)")
         x1, y1, x2, y2 = basket[0]["box"]
+        print(f"BASKET: {basket[0]['text'][:200]}", flush=True)
         d.click((x1 + x2) // 2, (y1 + y2) // 2); time.sleep(random.uniform(7, 9))
         snap(d, "sc-1-product", picture=True)
+        # The product page's own name (the strip's label can be edited by the poster; this one cannot).
+        named = next((t for t in _screen_texts(d) if len(t) >= 20 and not t.startswith("฿")), "")
+        if named:
+            print(f"ITEM: {named[:200]}", flush=True)
         d.swipe(w * 0.5, h * 0.75, w * 0.5, h * 0.45, duration=0.5); time.sleep(3); snap(d, "sc-2-product", picture=True)
         back_out(d)
         log("basket looked at: nothing was deleted, bought or changed")
@@ -3616,10 +3633,16 @@ def cmd_web_run(_: list[str]) -> None:
             adb("-s", serial, "shell", "input", "keyevent", "KEYCODE_HOME")
             report("FAILED", "มือถือค้างเกิน 15 นาที (หน้าจอดับหรือแอปค้าง) ลองใหม่อีกครั้ง"); continue
         lines = [l for l in (r.stdout + "\n" + r.stderr).splitlines() if l.strip()]
+        # 26 Dec: what the phone really read on the screen goes into the job's note, for the web to check.
+        said = {k: next((l.split(":", 1)[1].strip() for l in r.stdout.splitlines() if l.startswith(k + ":")), "") for k in ("PINNED", "BASKET", "ITEM")}
         if r.returncode == 0 and deleting:
-            report("DRY_RUN_OK", "เปิดดูตะกร้าของคลิปแล้ว (แค่ดู ไม่ได้ลบ ไม่ได้โพสต์)" if (job.get("product") or {}).get("checkVideo") else "ลบคลิปที่ปักผิดสินค้าแล้ว เช็คซ้ำไม่เจอคลิปนั้นแล้ว (งานนี้ไม่ได้โพสต์อะไร)")
+            if (job.get("product") or {}).get("checkVideo"):
+                report("DRY_RUN_OK", f"เปิดดูตะกร้าของคลิปแล้ว (แค่ดู) · ตะกร้า: {said['BASKET']} · สินค้า: {said['ITEM']}"[:300])
+            else:
+                report("DRY_RUN_OK", "ลบคลิปที่ปักผิดสินค้าแล้ว เช็คซ้ำไม่เจอคลิปนั้นแล้ว (งานนี้ไม่ได้โพสต์อะไร)")
         elif r.returncode == 0:
-            report("POSTED", "โพสต์จริงแล้ว") if live else report("DRY_RUN_OK", "ซ้อมถึงปุ่มโพสต์แล้วถอยออก (ยังไม่โพสต์จริง)")
+            pinned = f" · ปักจริง: {said['PINNED']}" if said["PINNED"] else ""
+            report("POSTED", f"โพสต์จริงแล้ว{pinned}"[:300]) if live else report("DRY_RUN_OK", f"ซ้อมถึงปุ่มโพสต์แล้วถอยออก (ยังไม่โพสต์จริง){pinned}"[:300])
         elif dropped_before_any_tap(r.stdout + "\n" + r.stderr):
             # Three posts of one round were marked failed this way while the cable link kept dropping. Put the job back
             # and stop here, so the worker can reconnect the phone (it never does while posts are running).

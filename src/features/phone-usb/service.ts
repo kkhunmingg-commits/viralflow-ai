@@ -198,11 +198,64 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
   const from = input.status === "RUNNING" ? ["QUEUED"] : input.status === "QUEUED" ? ["RUNNING"] : ["QUEUED", "RUNNING"];
   const finished = input.status === "RUNNING" || input.status === "QUEUED" ? null : new Date().toISOString();
   const updated = check(await admin.from("phone_post_jobs").update({ status: input.status, note: input.note ?? null, updated_at: new Date().toISOString(), finished_at: finished })
-    .eq("owner_id", owner).eq("id", input.jobId).in("status", from).select("id,clip_id,platform,account,caption,product"), "phone_job_not_saved") as
-    { id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null }[];
+    .eq("owner_id", owner).eq("id", input.jobId).in("status", from).select("id,clip_id,platform,account,caption,product,live"), "phone_job_not_saved") as
+    { id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null; live: boolean }[];
   if (input.status === "POSTED" && updated[0]) await closePostedClip(admin, owner, updated[0].clip_id).catch(() => {});
+  if (updated[0]?.platform === "shopee" && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await checkShopeePin(admin, owner, updated[0], input.status, input.note ?? "").catch(() => {});
   if (input.status === "FAILED" && updated[0]?.platform === "tiktok" && productMissingNote(input.note)) await retrySameAccount(admin, owner, updated[0], input.note ?? "").catch(() => {});
   return { ok: updated.length > 0 };
+}
+
+/** 26 Dec: a deletion cannot be undone, so a wrong pin found after posting is only flagged until Lucky allows deleting it by itself. */
+const AUTO_DELETE_WRONG_PIN = false;
+
+type ShopeeJob = { id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null; live: boolean };
+
+/**
+ * 26 Dec (Lucky: "ต้องทำระบบตรวจสอบใหม่ให้ดีกว่านี้ไม่ใช่มานั่งตรวจเองทุกวัน"): every live Shopee post is checked by what the
+ * phone read, never by the web's match. The phone (rev 124) posts only after it read the added product's name and it is
+ * the clip's model, and reports it ("ปักจริง:"). A post without that name gets one look-only check of its basket; a
+ * basket of another model is flagged on the post's job; deleting it and posting another clip goes only with AUTO_DELETE_WRONG_PIN.
+ */
+async function checkShopeePin(admin: SupabaseClient, owner: string, job: ShopeeJob, status: string, note: string) {
+  const { basketFrom, brandOf, checkPhrases, pinnedFrom, pinVerdict } = await import("./pin-check");
+  const product = job.product ?? {};
+  const title = product.title ?? product.query ?? "";
+  const save = (id: string, fields: Partial<PhoneJobProduct>, base: PhoneJobProduct) =>
+    admin.from("phone_post_jobs").update({ product: { ...base, ...fields } }).eq("owner_id", owner).eq("id", id);
+  if (status === "POSTED" && job.live && !product.checkOf) {
+    const pinned = pinnedFrom(note), verdict = pinVerdict(title, pinned);
+    await save(job.id, { pinnedTitle: pinned || undefined, pinCheck: verdict }, product);
+    const has = checkPhrases(job.caption);
+    if (verdict === "right" || has.length < 2) return;
+    check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: job.clip_id, platform: "shopee", account: job.account, caption: job.caption, live: false,
+      product: { title, checkOf: job.id, checkVideo: { has, hasNot: [], basket: brandOf(title) } } }), "phone_job_not_saved");
+    return;
+  }
+  if (!product.checkOf) return;
+  const original = check(await admin.from("phone_post_jobs").select("id,product").eq("owner_id", owner).eq("id", product.checkOf).maybeSingle(), "phone_jobs_unavailable") as
+    { id: string; product: PhoneJobProduct | null } | null;
+  if (!original) return;
+  if (product.checkVideo) {
+    const seen = basketFrom(note), shown = status === "DRY_RUN_OK" ? seen.item || seen.basket : "";
+    const verdict = status === "FAILED" ? "unknown" : pinVerdict(title, shown);
+    await save(original.id, { pinnedTitle: shown || original.product?.pinnedTitle, pinCheck: verdict, pinCheckedAt: new Date().toISOString() }, original.product ?? {});
+    if (verdict !== "wrong" || !product.checkVideo.has || product.checkVideo.has.length < 2) return;
+    if (!AUTO_DELETE_WRONG_PIN) {
+      await admin.from("phone_post_jobs").update({ note: `⚠️ ปักผิด: ตะกร้าเป็น '${shown.slice(0, 60)}' ไม่ใช่สินค้าของคลิป (รอ Lucky ว่าจะให้ลบแล้วลงใหม่ไหม)`.slice(0, 299) })
+        .eq("owner_id", owner).eq("id", original.id);
+      return;
+    }
+    check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: job.clip_id, platform: "shopee", account: job.account, caption: job.caption, live: false,
+      product: { title, checkOf: original.id, deleteVideo: { has: product.checkVideo.has, hasNot: [], onVideo: [(seen.basket || shown).slice(0, 40)] } } }), "phone_job_not_saved");
+    return;
+  }
+  if (product.deleteVideo && status === "DRY_RUN_OK") {
+    const instead = await substituteShopee(admin, owner, { clip_id: job.clip_id, account: job.account }).catch(() => null);
+    await save(original.id, { pinCheck: "deleted" }, original.product ?? {});
+    await admin.from("phone_post_jobs").update({ note: `ลบคลิปที่ปักผิดแล้ว · ${instead ? `ลง Shopee ด้วยคลิปอื่นแทน: ${instead}` : "ไม่มีคลิปอื่นให้ลงแทน"}`.slice(0, 299) })
+      .eq("owner_id", owner).eq("id", job.id);
+  }
 }
 
 /**
