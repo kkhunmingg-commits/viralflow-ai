@@ -257,7 +257,7 @@ async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: Shope
 /** 26 Dec: a deletion cannot be undone, so a wrong pin found after posting is only flagged until Lucky allows deleting it by itself. */
 /** Lucky's answer was for posts from now on: posts made before this went live are never deleted by themselves. */
 const AUTO_DELETE_FROM = "2026-12-26T17:30:00Z";
-const AUTO_DELETE_WRONG_PIN = true; // Lucky chose "ลบเองแล้วลงคลิปอื่นแทน" (27 Dec 00:14 Bangkok)
+const AUTO_DELETE_WRONG_PIN = false; // Lucky allowed it (27 Dec 00:14 Bangkok), off until the deletion cautions are met: a cut strip name, a caption that matches an older post
 
 type ShopeeJob = { id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null; live: boolean };
 
