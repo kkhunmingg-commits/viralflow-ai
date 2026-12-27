@@ -236,6 +236,7 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
  * word): any live Shopee post since CHECK_FROM whose pin is not known to be right gets one look-only check, oldest first,
  * with at most one open at a time.
  */
+const LOOK_AGAIN = ["ed431b63"];
 async function lookAtUnsurePins(admin: SupabaseClient, owner: string) {
   const open = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("platform", "shopee")
     .in("status", ["QUEUED", "RUNNING"]).not("product->>checkOf", "is", null);
@@ -246,8 +247,9 @@ async function lookAtUnsurePins(admin: SupabaseClient, owner: string) {
   if (!rows.length) return;
   const looked = check(await admin.from("phone_post_jobs").select("product->>checkOf").eq("owner_id", owner).eq("platform", "shopee")
     .in("product->>checkOf", rows.map(r => r.id)).limit(100), "phone_jobs_unavailable") as Array<{ checkOf: string | null }>;
-  const done = new Set(looked.map(r => r.checkOf));
-  const next = rows.find(r => !done.has(r.id) && !r.product?.pinCheckedAt);
+  const looks = (id: string) => looked.filter(r => r.checkOf === id).length;
+  // 27 Dec: the straightener's first look could not open its options sheet: it is looked at once more.
+  const next = rows.find(r => looks(r.id) === 0 && !r.product?.pinCheckedAt) ?? rows.find(r => LOOK_AGAIN.some(p => r.id.startsWith(p)) && looks(r.id) < 2);
   if (!next) return;
   const { brandOf, checkPhrases } = await import("./pin-check");
   const title = next.product?.title ?? next.product?.query ?? "", has = checkPhrases(next.caption);

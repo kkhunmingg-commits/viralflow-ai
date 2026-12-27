@@ -305,12 +305,14 @@ async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan,
       if (!final?.final_clip_id) throw new Error("ไม่พบไฟล์คลิป");
       // 27 Dec (a bedding set captioned as a pet product, a bike as a blender): a caption that sells another kind of
       // product than the clip's name is written again from the name before it is posted (the guard still holds a clash).
+      // 27 Dec (round 5's clips were written before the caption fix): a run's clip is always posted with the caption the
+      // current rules write from its name (the run's clips are never edited by hand).
       let caption = final.script.caption ?? "";
       const { captionKindClash } = await import("@/features/phone-usb/caption-check");
-      if (captionKindClash(final.title, caption)) {
+      {
         const { productCaption } = await import("@/features/product-links/script");
         const again = productCaption({ title: final.title, facts: final.script.facts ?? [], family: (final.script.family ?? "GENERAL") as Parameters<typeof productCaption>[0]["family"], platform: "TIKTOK" });
-        if (!captionKindClash(final.title, again.caption)) {
+        if (again.caption !== caption && !captionKindClash(final.title, again.caption)) {
           caption = again.caption;
           await admin.from("product_link_clips").update({ script: { ...final.script, caption, hashtags: again.hashtags } }).eq("owner_id", owner).eq("id", clip.id);
         }

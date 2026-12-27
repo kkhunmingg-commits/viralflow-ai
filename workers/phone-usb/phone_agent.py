@@ -2906,16 +2906,31 @@ def cmd_shopee_delete(_: list[str]) -> None:
         # 27 Dec (straightener: is 9920 one of this listing's options?): open the product page's options row and picture
         # the sheet. Only a row that names options is tapped, never "ซื้อ", "รถเข็น" or any button that buys or adds.
         try:
-            opts = next((n for n in _nodes(d.dump_hierarchy()) if n["tap"] and re.search(r"ตัวเลือก|options?|variation", (n["text"] or "") + " " + (n["desc"] or ""), re.I)
-                         and not re.search(r"ซื้อ|รถเข็น|ตะกร้า|cart|buy|ชำระ|สั่ง", (n["text"] or "") + " " + (n["desc"] or ""), re.I) and n["box"][1] < h * 0.85), None)
-            if opts:
-                x1, y1, x2, y2 = opts["box"]
+            # 27 Dec 16:36: "15 ตัวเลือกสินค้า" is a plain text, not clickable: found by its words, and the first option
+            # picture right under it is tapped (left of x 780, where a floating "ดู Live" box can sit).
+            bad = re.compile(r"ซื้อ|รถเข็น|ตะกร้า|cart|buy|ชำระ|สั่ง|live", re.I)
+            nodes = _nodes(d.dump_hierarchy())
+            head = next((n for n in nodes if re.search(r"\d+\s*ตัวเลือก", n["text"] or "") and n["box"][1] < h * 0.9), None)
+            pic = None
+            if head:
+                below = [n for n in nodes if head["box"][3] - 5 <= n["box"][1] <= head["box"][3] + 0.25 * h and n["box"][2] <= 780
+                         and 40 <= n["box"][2] - n["box"][0] <= 0.4 * w and 40 <= n["box"][3] - n["box"][1] <= 0.3 * h
+                         and not bad.search((n["text"] or "") + " " + (n["desc"] or ""))]
+                pic = min(below, key=lambda n: (n["box"][1] // 30, n["box"][0]), default=None)
+            target = pic or head
+            if target:
+                x1, y1, x2, y2 = target["box"]
                 d.click((x1 + x2) // 2, (y1 + y2) // 2); time.sleep(random.uniform(3, 4))
-                snap(d, "sc-3-options", picture=True)
-                words = [t for n in _nodes(d.dump_hierarchy()) for t in (n["text"],) if t and len(t) <= 80]
-                listed = " | ".join(t for t in words if not re.search(r"ซื้อ|รถเข็น|ชำระ", t))[:600]
-                if listed:  # kept with the job's screen dumps (the note has no room for it)
-                    web_call("phone-dump", {"name": "sc-options", "words": f"{named[:120]}\n{listed}"[:4000], "xml": ""})
+                seen_words: list[str] = []
+                for i in range(4):  # the sheet scrolls: read every option name
+                    snap(d, f"sc-3-options-{i + 1}", picture=True)
+                    for n in _nodes(d.dump_hierarchy()):
+                        t = n["text"] or ""
+                        if t and len(t) <= 80 and t not in seen_words and not bad.search(t):
+                            seen_words.append(t)
+                    d.swipe(w * 0.5, h * 0.8, w * 0.5, h * 0.55, duration=0.5); time.sleep(1.5)
+                if seen_words:  # kept with the job's screen dumps (the note has no room for it)
+                    web_call("phone-dump", {"name": "sc-options", "words": f"{named[:120]}\n" + " | ".join(seen_words)[:3800], "xml": ""})
                 d.press("back"); time.sleep(2)
         except Exception as e:  # the look goes on without the options
             log(f"options not read: {e}")

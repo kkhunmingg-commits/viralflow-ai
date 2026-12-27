@@ -797,13 +797,13 @@ const KINDS: ProductKind[] = [
   { re: /กระเป๋าเดินทาง|luggage|suitcase|carry\s*on/i, type: "กระเป๋าเดินทาง", who: "สายเที่ยวต้องมีติดบ้าน", benefit: "จัดของง่าย พร้อมออกเดินทาง", tags: ["#กระเป๋าเดินทาง", "#ของใช้เดินทาง", "#เที่ยว", "#เดินทาง"] },
   { re: /โซฟาเบด|sofa\s*bed/i, type: "โซฟาเบด", who: "คนห้องไม่ใหญ่ที่อยากได้ทั้งที่นั่งและที่นอน", benefit: "ใช้ได้ทั้งนั่งเล่นและนอนพัก", tags: ["#โซฟาเบด", "#เฟอร์นิเจอร์", "#แต่งบ้าน", "#ของแต่งห้อง"] },
   { re: /โซฟา|sofa/i, type: "โซฟา", who: "คนที่อยากได้มุมนั่งเล่นสบาย ๆ", benefit: "เข้ากับห้องนั่งเล่นได้ง่าย", tags: ["#โซฟา", "#เฟอร์นิเจอร์", "#แต่งบ้าน", "#ห้องนั่งเล่น"] },
-  { re: /เครื่องสั่น|vibration\s*plate/i, type: "เครื่องออกกำลังกายแบบยืน", who: "สายออกกำลังกายที่บ้าน", benefit: "ยืนใช้งานได้ในบ้าน ไม่ต้องออกไปฟิตเนส", tags: ["#เครื่องสั่น", "#ออกกำลังกายที่บ้าน", "#อุปกรณ์ออกกำลังกาย", "#ฟิตเนส"] },
+  { re: /เครื่องสั่น|เครื่องเขย่า|vibration\s*plate/i, type: "เครื่องออกกำลังกายแบบยืน", who: "สายออกกำลังกายที่บ้าน", benefit: "ยืนใช้งานได้ในบ้าน ไม่ต้องออกไปฟิตเนส", tags: ["#เครื่องสั่น", "#ออกกำลังกายที่บ้าน", "#อุปกรณ์ออกกำลังกาย", "#ฟิตเนส"] },
   { re: /เครื่องฟอกอากาศ|air\s*purifier/i, type: "เครื่องฟอกอากาศ", who: "คนที่อยากได้อากาศสะอาดในห้อง", benefit: "เปิดใช้ได้ทุกวันในบ้าน", tags: ["#เครื่องฟอกอากาศ", "#PM25", "#เครื่องใช้ไฟฟ้า", "#ของใช้ในบ้าน"] },
   { re: /พัดลม|\bfan\b/i, type: "พัดลม", who: "คนขี้ร้อนต้องมีไว้ในห้อง", benefit: "เปิดใช้ได้ทุกวัน", tags: ["#พัดลม", "#เครื่องใช้ไฟฟ้า", "#ของใช้ในบ้าน", "#คลายร้อน"] },
   { re: /เครื่องดูดฝุ่น|vacuum/i, type: "เครื่องดูดฝุ่น", who: "สายรักบ้านสะอาด", benefit: "ทำความสะอาดบ้านได้สะดวก", tags: ["#เครื่องดูดฝุ่น", "#ทำความสะอาดบ้าน", "#ของใช้ในบ้าน", "#เครื่องใช้ไฟฟ้า"] },
   { re: /หม้อหุงข้าว|rice\s*cooker/i, type: "หม้อหุงข้าว", who: "ครัวไหนก็ต้องมี", benefit: "หุงข้าวได้สะดวกทุกวัน", tags: ["#หม้อหุงข้าว", "#เครื่องครัว", "#เครื่องใช้ไฟฟ้า", "#ของใช้ในบ้าน"] },
   // 27 Dec: "เครื่องปั่นจักรยาน" (RIFOAM exercise bike) got a blender's caption: a bike is an exercise machine, never a blender.
-  { re: /จักรยาน|spinning\s*bike|exercise\s*bike|\bbike\b/i, type: "จักรยานออกกำลังกาย", who: "สายออกกำลังกายที่บ้าน", benefit: "ปั่นได้ทุกวันในบ้าน ไม่ต้องออกไปฟิตเนส", tags: ["#จักรยานออกกำลังกาย", "#ออกกำลังกายที่บ้าน", "#อุปกรณ์ออกกำลังกาย", "#ฟิตเนส"] },
+  { re: /จักรยานออกกำลังกาย|จักรยานฟิตเนส|จักรยานปั่นในบ้าน|เครื่องปั่นจักรยาน|spinning\s*bike|exercise\s*bike|spin\s*bike/i, type: "จักรยานออกกำลังกาย", who: "สายออกกำลังกายที่บ้าน", benefit: "ปั่นได้ทุกวันในบ้าน ไม่ต้องออกไปฟิตเนส", tags: ["#จักรยานออกกำลังกาย", "#ออกกำลังกายที่บ้าน", "#อุปกรณ์ออกกำลังกาย", "#ฟิตเนส"] },
   { re: /เครื่องปั่น(?!จักรยาน)|blender/i, type: "เครื่องปั่น", who: "สายทำน้ำผลไม้และสมูทตี้", benefit: "ปั่นได้หลายเมนูในเครื่องเดียว", tags: ["#เครื่องปั่น", "#เครื่องครัว", "#สมูทตี้", "#ทำอาหารที่บ้าน"] },
   { re: /กระทะ|หม้อ(?!ทอด|หุง)|pan\b|pot\b/i, type: "เครื่องครัว", who: "สายทำอาหารเองที่บ้าน", benefit: "ใช้ทำอาหารได้ทุกวัน", tags: ["#เครื่องครัว", "#ทำอาหารที่บ้าน", "#ของใช้ในครัว", "#ครัวบ้านๆ"] },
   { re: /smart\s*tv|ทีวี|โทรทัศน์|\btv\b/i, type: "สมาร์ททีวี", who: "สายดูหนังดูซีรีส์ที่บ้าน", benefit: "ดูได้ทั้งหนังและซีรีส์บนจอใหญ่", tags: ["#สมาร์ททีวี", "#ทีวี", "#เครื่องใช้ไฟฟ้า", "#ดูหนังที่บ้าน"] },
@@ -823,18 +823,6 @@ const KINDS: ProductKind[] = [
   { re: /ของเล่น|toy/i, type: "ของเล่น", who: "บ้านที่มีเด็ก ๆ", benefit: "เล่นได้ทั้งในบ้าน", tags: ["#ของเล่น", "#ของเล่นเด็ก", "#แม่และเด็ก", "#ของขวัญ"] },
   { re: /แมว|สุนัข|น้องหมา|ทาสหมา|อาหารหมา|สัตว์เลี้ยง|\bcat\b|\bdog\b|\bpets?\b/i, type: "ของใช้สัตว์เลี้ยง", who: "ทาสหมาทาสแมวต้องมี", benefit: "ใช้กับน้อง ๆ ได้ทุกวัน", tags: ["#สัตว์เลี้ยง", "#ทาสแมว", "#ทาสหมา", "#ของใช้สัตว์เลี้ยง"] },
 ];
-const FAMILY_KIND: Record<CategoryFamily, Omit<ProductKind, "re">> = {
-  WATCH_ACCESSORY: { type: "นาฬิกา", who: "คนที่อยากได้นาฬิกาใส่ทุกวัน", benefit: "ใส่ได้หลายลุค", tags: ["#นาฬิกา", "#แฟชั่น", "#เครื่องประดับ"] },
-  BEAUTY: { type: "บิวตี้", who: "สายดูแลตัวเอง", benefit: "ใช้ได้ทุกวัน", tags: ["#บิวตี้", "#ดูแลตัวเอง", "#ของใช้ผู้หญิง"] },
-  HOME_KITCHEN: { type: "ของใช้ในบ้าน", who: "บ้านไหนก็ใช้ได้", benefit: "ใช้งานง่ายในชีวิตประจำวัน", tags: ["#ของใช้ในบ้าน", "#แต่งบ้าน", "#ของมันต้องมี"] },
-  GADGET: { type: "แกดเจ็ต", who: "สายไอทีต้องมี", benefit: "ใช้งานง่ายในชีวิตประจำวัน", tags: ["#แกดเจ็ต", "#ของใช้ไอที", "#อุปกรณ์ไอที"] },
-  FASHION: { type: "แฟชั่น", who: "คนที่อยากได้ของใช้ทุกวัน", benefit: "ใช้ได้หลายโอกาส", tags: ["#แฟชั่น", "#แต่งตัว", "#ของใช้"] },
-  FOOD_SNACK: { type: "ของกิน", who: "สายกินต้องลอง", benefit: "มีติดบ้านไว้ทานได้", tags: ["#ของกิน", "#ขนม", "#ของอร่อย"] },
-  HEALTH_SUPPLEMENT: { type: "ผลิตภัณฑ์", who: "สายดูแลตัวเอง", benefit: "อ่านวิธีใช้บนฉลากก่อนใช้", tags: ["#ดูแลตัวเอง", "#สุขภาพ", "#ของใช้"] },
-  BABY_TOY: { type: "ของใช้เด็ก", who: "บ้านที่มีเด็ก ๆ", benefit: "ใช้ได้ทุกวัน", tags: ["#แม่และเด็ก", "#ของใช้เด็ก", "#ของเล่นเด็ก"] },
-  PET: { type: "ของใช้สัตว์เลี้ยง", who: "ทาสหมาทาสแมวต้องมี", benefit: "ใช้กับน้อง ๆ ได้ทุกวัน", tags: ["#สัตว์เลี้ยง", "#ทาสแมว", "#ทาสหมา"] },
-  GENERAL: { type: "สินค้า", who: "ของดีน่ามีติดบ้าน", benefit: "ใช้งานง่ายในชีวิตประจำวัน", tags: ["#ของใช้", "#ของมันต้องมี", "#ของน่าใช้"] },
-};
 /** English words in titles that are never a brand (they describe the product). */
 const NOT_BRAND = /^(new|package|official|store|shop|mall|sale|hot|free|promotion|promo|set|pro|plus|max|mini|series|smart|tv|air|styler|high-speed|high|speed|vibration|plate|front|open|carry|on|in|laptop|tsa|lock|the|and|with|for|ml|cm|mm|kg|w|l|ultra|premium|original|edition|version|type|model|size|color|colour|black|white|pink|blue)$/i;
 const SIZE = /\d+(?:[.,/]\d+)*\s*(?:ลิตร|มล\.?|ml\.?|L\b|นิ้ว|ซม\.?|cm\b|มม\.?|กก\.?|kg\b|กรัม|g\b|วัตต์|W\b|ขวด|ชิ้น|ที่นั่ง)/i;
@@ -844,40 +832,62 @@ const KIND_EMOJI: Record<string, string> = {
   "เครื่องออกกำลังกายแบบยืน": "💪", "พัดลม": "🌬️", "เครื่องดูดฝุ่น": "🧹", "หม้อหุงข้าว": "🍚", "เครื่องปั่น": "🥤", "จักรยานออกกำลังกาย": "🚴", "เครื่องครัว": "🍳",
   "สมาร์ททีวี": "📺", "หูฟัง": "🎧", "ลำโพง": "🔊", "แบตสำรอง": "🔋", "นาฬิกา": "⌚", "ที่นอน": "🛏️", "หมอน": "🛏️", "รองเท้า": "👟",
   "กระเป๋า": "👜", "เสื้อผ้า": "👗", "ลิปสติก": "💄", "สกินแคร์": "🧴", "ของเล่น": "🧸", "ของใช้สัตว์เลี้ยง": "🐾", "ของกิน": "😋",
+  "ชุดเครื่องนอน": "🛏️", "เครื่องฟอกอากาศ": "🌬️", "แอร์": "❄️", "กาแฟ": "☕", "เครื่องหนีบผม": "💇‍♀️",
   "ของใช้เด็ก": "🧸", "บิวตี้": "💄", "แกดเจ็ต": "📱", "แฟชั่น": "👗", "ของใช้ในบ้าน": "🏠",
 };
-/**
- * 27 Dec (a bike captioned as a blender, a bedding set "ทนต่อ…ขนสัตว์เลี้ยง" as a pet product): the kind is the one named
- * first in the product's own name, after the brackets and the words that only say what it resists ("ขนสัตว์เลี้ยง").
- * Two kinds at the same place keep the list's order ("โซฟาเบด" before "โซฟา").
- */
-export function kindOf(title: string): ProductKind | undefined {
-  const text = mainProductTitle(title).normalize("NFKC").replace(/(?:กัน|ทนต่อ|ทน|ป้องกัน|ไม่ติด|ไม่เกาะ|ลด)?\s*(?:ไรฝุ่น(?:และ|\s)*)?ขน\s*(?:สัตว์เลี้ยง|แมว|หมา|สุนัข)|pet\s*hair/gi, " ");
-  let best: { kind: ProductKind; at: number } | undefined;
-  for (const kind of KINDS) {
-    const at = text.search(kind.re);
-    if (at >= 0 && (!best || at < best.at)) best = { kind, at };
+const RESISTS = /(?:กัน|ทนต่อ|ทน|ป้องกัน|ไม่ติด|ไม่เกาะ|ลด)?\s*(?:ไรฝุ่น(?:และ|\s)*)?ขน\s*(?:สัตว์เลี้ยง|แมว|หมา|สุนัข)|pet\s*hair/gi;
+/** Leading words of a token that are shop talk or a pack, never the product ("โปรโมชั่นน้ำหอม" → "น้ำหอม"). */
+const LEAD_TALK = /^(?:โปรโมชั่น|โปรโมชัน|ใหม่ล่าสุด|ขายดี|ของแท้|ส่งฟรี|พร้อมส่ง|ราคาพิเศษ|ลดราคา|เซ็ท|เซ็ต|เซต|แพ็ค|แพ็ก)+(?=[\u0E00-\u0E7F]{3})/;
+/** Thai words that never are the product noun: whole words (adjectives, shop talk, units, packaging) ... */
+const NOT_NOUN = /^(?:รุ่น|สี|ขนาด|ไซส์|แบบ|ชุด|เซ็ท|เซต|คู่|ชิ้น|ซอง|กล่อง|ถุง|กระปุก|ขวด|แพ็ค|ฟุต|นิ้ว|ซม|มม|ลิตร|กรัม|และ|สำหรับ|พร้อม|ต่อ|ซื้อ|แถม|ฟรี|ลด|ใหม่|ล่าสุด|ขายดี|หิ้ว|ขาว|ดำ|นุ่ม|แท้|ของแท้|พรีเมียม|คุณภาพ|ทนทาน|กันน้ำ|พกพา|ไร้สาย|ไฟฟ้า|อัตโนมัติ|ผู้ชาย|ผู้หญิง|เด็ก)$/;
+/** ... and words that start shop talk ("คูปองลด", "รองรับการชาร์จ", "ตะกร้าขายดี"). */
+const NOT_NOUN_START = /^(?:คูปอง|โค้ด|รับประกัน|ประกัน|อัปเกรด|อัพเกรด|ตะกร้า|หนานุ่ม|เนื้อผ้า|ปักลาย|จัมโบ้|รสชาติ|รองรับ|ลิขสิทธิ์|ส่งไว|ส่งด่วน|ราคา|โปรโมชั่น|ลดราคา|แถม|รวม)/;
+
+/** The Thai noun that says what the product is: the first Thai word of its own name that is not shop talk, or "". */
+export function productNoun(title: string) {
+  const words = cleanTitle(mainProductTitle(title)).normalize("NFC").replace(/[()[\]【】|/,+*!]/g, " ").split(/\s+/).filter(Boolean);
+  for (const word of words.slice(0, 8)) {
+    const thai = (/^[\u0E00-\u0E7F]+/.exec(word)?.[0] ?? "").replace(LEAD_TALK, "");
+    if (!thai || /^[A-Za-z0-9]/.test(word) && !/^[\u0E00-\u0E7F]/.test(word)) continue;
+    if (NOT_NOUN.test(thai) || NOT_NOUN_START.test(thai) || [...thai].length < 3) continue;
+    return [...thai].length <= 40 ? thai : [...thai].slice(0, 40).join("");
   }
-  return best?.kind ?? (text === title ? undefined : KINDS.find(k => k.re.test(title.replace(/ขน\s*(?:สัตว์เลี้ยง|แมว|หมา|สุนัข)|pet\s*hair/gi, " "))));
+  return "";
 }
 
-/** The Thai words that say what a product is, from its own title ("VIVA LIFE กาแฟปรุงสำเร็จ 3in1 …" → "กาแฟปรุงสำเร็จ"). */
-export function titleType(title: string) {
-  const words = title.replace(/[()[\]【】|/,+*]/g, " ").split(/\s+/).filter(Boolean);
-  const thai = (w: string) => /^[\u0E00-\u0E7F]+$/.test(w) && !/^(ของแท้|แท้|ส่งฟรี|ใหม่|พร้อมส่ง|ล่าสุด|ขายดี|ถูกที่สุด|รับประกัน\S*|ประกัน|แถม\S*|ฟรี|โปร\S*|ลด\S*|รุ่น\S*|สี\S*|ขนาด|ชุด|แพ็ค|และ|สำหรับ|ฟุต|นิ้ว|ซม|ลิตร|ชิ้น|ซอง|กล่อง)$/.test(w);
-  const at = words.findIndex(thai);
-  if (at < 0) return "";
-  const type = words[at];
-  return type.length >= 3 && type.length <= 28 ? type : "";
+/**
+ * 27 Dec (stray words gave a keyboard "Lipstick Series" a lipstick caption, a bicycle an exercise bike's, a bedding set
+ * "…ขนสัตว์เลี้ยง" a pet product's): a kind is taken only when the product's own noun is it: the noun starts with the
+ * kind's word. A name with no Thai noun takes a kind only from a Latin word after its brand ("Xiaomi Smart TV").
+ * No certain kind: undefined, and the caption stays neutral (never the category family's guess).
+ */
+export function kindOf(title: string): ProductKind | undefined {
+  const noun = productNoun(title);
+  const starts = (text: string, re: RegExp) => { const m = new RegExp(re.source, re.flags.replace("g", "")).exec(text); return !!m && m.index === 0; };
+  if (noun) return KINDS.find(k => starts(noun, k.re));
+  const text = cleanTitle(mainProductTitle(title)).normalize("NFKC").replace(RESISTS, " ");
+  const latin = text.split(/\s+/).slice(1, 8).join(" ");
+  if (/[\u0E00-\u0E7F]/.test(latin.replace(/นิ้ว|ลิตร|ซม\.?/g, ""))) return undefined;
+  let best: { kind: ProductKind; at: number } | undefined;
+  for (const kind of KINDS) {
+    const m = new RegExp(kind.re.source, kind.re.flags.replace("g", "")).exec(latin);
+    if (m && (m.index === 0 || /\s/.test(latin[m.index - 1])) && (!best || m.index < best.at)) best = { kind, at: m.index };
+  }
+  return best?.kind;
 }
+
+/** Kept for callers: the product's own noun. */
+export const titleType = (title: string) => productNoun(title);
+
+/** A caption for a product of no certain kind: its own name, and nothing that says what kind it is. */
+const NEUTRAL: Omit<ProductKind, "re"> = { type: "", who: "ของดีน่าใช้ บอกต่อ", benefit: "ดูรายละเอียดและราคาได้เลย", tags: ["#ของดีบอกต่อ", "#ของมันต้องมี", "#ของน่าใช้"] };
 
 export function productCaption(input: { title: string; facts: string[]; family: CategoryFamily; platform: ProductPlatform; link?: string }) {
   const main = cleanTitle(mainProductTitle(input.title)).replace(/\*+/g, " ").replace(/\s+/g, " ").trim();
   const known = kindOf(input.title);
-  const family = FAMILY_KIND[input.family] ?? FAMILY_KIND.GENERAL;
-  // 27 Dec: when no kind is known, the caption says what the product is in its own title's words, never just "สินค้า".
-  const own = known ? "" : titleType(main);
-  const kind: Omit<ProductKind, "re"> = known ?? (own ? { ...family, type: own, tags: [`#${own}`, ...family.tags], who: family.who === FAMILY_KIND.GENERAL.who ? "คนที่มองหาของดีใช้ทุกวัน" : family.who } : family);
+  // 27 Dec: no certain kind: the post opens with the product's own noun (or its own name), with neutral lines and tags.
+  const own = known ? "" : productNoun(input.title);
+  const kind: Omit<ProductKind, "re"> = known ?? { ...NEUTRAL, type: own, tags: own ? [`#${own}`, ...NEUTRAL.tags] : NEUTRAL.tags };
   const words = main.split(/[\s—–]+/).filter(Boolean);
   const latin = (w: string) => /^[A-Za-z][A-Za-z0-9'&.-]*$/.test(w);
   let at = words.findIndex(w => latin(w) && w.length >= 3 && !NOT_BRAND.test(w));
@@ -905,7 +915,7 @@ export function productCaption(input: { title: string; facts: string[]; family: 
     .find(m => !/laptop|โน้ตบุ๊ก|notebook/i.test(input.title.slice(Math.max(0, (m.index ?? 0) - 12), m.index)))?.[0].replace(/\s+/g, " ").trim() ?? "";
   // "Seagull 60 ลิตร": the number after the brand is the size, said once.
   if (model && size.startsWith(model)) model = "";
-  const head = [kind.type, brand, model, size && !`${model} ${brand}`.includes(size) ? size : ""].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  const head = (kind.type ? [kind.type, brand, model, size && !`${model} ${brand}`.includes(size) ? size : ""].filter(Boolean).join(" ") : shorten(main, 60)).replace(/\s+/g, " ").trim();
   // Facts that only repeat the name, the brand or a warranty fragment say nothing new.
   // 17 Dec (Lucky): furniture shows its width × length × height on its own line, right under the name.
   const dims = isFurniture(input.title) || input.facts.some(f => /^ขนาด .*×/.test(f)) ? furnitureDimensions([input.title, ...input.facts].join("\n")) : null;
