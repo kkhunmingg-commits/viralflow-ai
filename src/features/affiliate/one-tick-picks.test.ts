@@ -4,7 +4,7 @@ vi.mock("server-only", () => ({}));
 const { notePicked, takenProducts } = await import("./rotation");
 
 // A read that finds no clip yet: the clips made moments ago are not seen (the showcase and the rows lag behind).
-const empty = () => { const q: Record<string, unknown> = {}; for (const k of ["select", "eq", "in", "is", "limit"]) q[k] = () => q; (q as { then: unknown }).then = (ok: (v: unknown) => void) => ok({ data: [] }); return q; };
+const empty = () => { const q: Record<string, unknown> = {}; for (const k of ["select", "eq", "in", "is", "like", "limit"]) q[k] = () => q; (q as { then: unknown }).then = (ok: (v: unknown) => void) => ok({ data: [] }); return q; };
 const admin = { from: () => empty() } as unknown as SupabaseClient;
 
 describe("28 Dec: three holds handled in one tick get three different products", () => {

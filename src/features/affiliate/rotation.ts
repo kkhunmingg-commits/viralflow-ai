@@ -9,6 +9,7 @@ import { affiliateRanking, needsClip, type RankedProduct } from "./auto";
 import { CLOUD_STOP_BYTES, storageUsedBytes } from "./library";
 import { firstFit } from "./showcase-fit";
 import { confirmedMatch, preferOnShopee, type Precheck } from "./shopee-precheck-plan";
+import { preferSafeShapes } from "./shape-risk";
 
 const USE_SHOWCASE_MEMORY = false;
 import { clipsToPost, handle, handOutWaiting, nextRoundTime, planRunning, PULL_WAIT_MS, roundDue, roundStep, slowSocialsFor, socialPlanFromMain, socialPlanRunning, socialsFor, MAX_TOPUPS, shortAccounts, TOPUP_WINDOW_MS, type TopupClip, type TopupJob, type RotationClip, type RotationMark, type RotationPlan, type SocialPlan } from "./rotation-plan";
@@ -135,7 +136,8 @@ async function topUpAccounts(admin: SupabaseClient, owner: string, plan: Rotatio
   for (const account of todo) {
     // One tick only, and one try per 15 minutes for the same clip.
     if (!(await claimStateFile(admin, `owner/${owner}/rotation-locks/${plan.id}-topup-${account.slot}-${account.topups}-${Math.floor(now.getTime() / 900_000)}.json`, { at: now.toISOString() }))) continue;
-    products ??= (await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[])).filter(p => needsClip(p) && !furnitureNeedsSize(p.product.title, p.product.category));
+    const held: Set<string> | null = products ? null : await heldProducts(admin, owner, plan.id);
+    products ??= preferSafeShapes((await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[])).filter(p => needsClip(p) && !held!.has(p.product.product_id) && !furnitureNeedsSize(p.product.title, p.product.category)));
     for (let tries = 0; tries < 3 && products.length; tries++) {
       // replaces: 1 = TikTok only, like any clip that makes up for a failed one.
       try { await makeRotationClip(admin, owner, plan, account.accountId, products.shift()!.product, { plan: plan.id, round: plan.rounds + account.topups, slot: account.slot, replaces: 1, topup: true }, now); break; }
@@ -156,7 +158,8 @@ async function startRound(admin: SupabaseClient, owner: string, plan: RotationPl
     // The best products without a clip, from rank 1 down; each account gets the next one, so no two are the same.
     const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
     const precheck = await readPrecheckFor(admin, owner, plan);
-    const todo = preferOnShopee(ranking.filter(p => needsClip(p) && !furnitureNeedsSize(p.product.title, p.product.category)), precheck, now.getTime());
+    const held = await heldProducts(admin, owner, plan.id);
+    const todo = preferOnShopee(preferSafeShapes(ranking.filter(p => needsClip(p) && !held.has(p.product.product_id) && !furnitureNeedsSize(p.product.title, p.product.category))), precheck, now.getTime());
     // 22 Dec (Lucky: "เลือกสินค้าตามโชว์เคสแต่ละบัญชี"): an account only gets products not known to be missing from its
     // own showcase (see showcase-fit.ts); the others stay for the next accounts. Each product still goes to one account.
     const empty = { missing: new Map<string, Set<string>>(), found: new Map<string, Set<string>>() };
@@ -199,10 +202,19 @@ const justPicked = new Map<string, number>();
 export const notePicked = (productId: string, now: Date) => { justPicked.set(productId, now.getTime()); };
 /** The products that already have a live clip in this run (made, being made or waiting), plus those picked moments ago. */
 export async function takenProducts(admin: SupabaseClient, owner: string, planId: string, now: Date) {
+  const held = await heldProducts(admin, owner, planId);
   const rows = (await admin.from("product_link_clips").select("external_id").eq("owner_id", owner).eq("script->rotation->>plan", planId)
     .in("status", ["PRODUCING", "ASSEMBLING", "REVIEW", "APPROVED"]).is("script->rotation->>error", null).limit(300)).data as { external_id: string | null }[] | null;
   for (const [id, at] of justPicked) if (now.getTime() - at > 15 * 60_000) justPicked.delete(id);
-  return new Set([...(rows ?? []).map(r => r.external_id).filter((v): v is string => !!v), ...justPicked.keys()]);
+  return new Set([...(rows ?? []).map(r => r.external_id).filter((v): v is string => !!v), ...justPicked.keys(), ...held]);
+}
+
+/** 28 Dec (coordinator: DELTON, MAIGA, the CAMEL blender, LUKA held for shape): a product whose clip in this run was held
+ * (any reason but our own duplicate pick) is not picked again in the same run. */
+export async function heldProducts(admin: SupabaseClient, owner: string, planId: string) {
+  const rows = (await admin.from("product_link_clips").select("external_id,error:script->rotation->>error").eq("owner_id", owner).eq("script->rotation->>plan", planId)
+    .like("script->rotation->>error", "ระงับไว้%").limit(300)).data as { external_id: string | null; error: string | null }[] | null;
+  return new Set((rows ?? []).filter(r => r.external_id && !r.error?.startsWith(DUPLICATE_HOLD)).map(r => r.external_id!));
 }
 
 async function makeRotationClip(admin: SupabaseClient, owner: string, plan: RotationPlan, accountId: string, p: RankedProduct["product"], rotation: RotationMark, now: Date, precheck: Precheck | null = null) {
@@ -242,7 +254,7 @@ export async function replaceFailedClip(admin: SupabaseClient, owner: string, fi
   const shopeeToo = (mark.replaces ? !!mark.shopeeToo : true) && !shopeePosted.error && (shopeePosted.count ?? 0) === 0;
   const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
   const taken = await takenProducts(admin, owner, plan.id, now);
-  const todo = ranking.filter(p => needsClip(p) && !taken.has(p.product.product_id) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category));
+  const todo = preferSafeShapes(ranking.filter(p => needsClip(p) && !taken.has(p.product.product_id) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category)));
   for (const pick of todo.slice(0, 3)) {
     try {
       await makeRotationClip(admin, owner, plan, row.tiktok_account_id, pick.product, { plan: plan.id, round: mark.round, slot: mark.slot, replaces, ...(shopeeToo ? { shopeeToo } : {}) }, now);
@@ -277,7 +289,7 @@ export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, ski
   const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
   const precheck = await readPrecheckFor(admin, owner, plan);
   const taken = await takenProducts(admin, owner, plan.id, now);
-  const todo = preferOnShopee(ranking.filter(p => needsClip(p) && !taken.has(p.product.product_id) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category)), precheck, now.getTime());
+  const todo = preferOnShopee(preferSafeShapes(ranking.filter(p => needsClip(p) && !taken.has(p.product.product_id) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category))), precheck, now.getTime());
   for (const pick of todo.slice(0, 3)) {
     try {
       await makeRotationClip(admin, owner, plan, row.tiktok_account_id, pick.product, { plan: plan.id, round: mark.round, slot: mark.slot, shopeeOnly: { forJob: skipped.jobId, account: skipped.account } }, now, precheck);
@@ -368,10 +380,11 @@ async function accountShowcases(admin: SupabaseClient, owner: string, accounts: 
 }
 
 /** Passes the clip without review and posts it on its own account (Chrome: TikTok Studio; phone: that TikTok account). */
-/** 27 Dec: clips held by hand before they post (Tpartner Maxxie: its script names it "อันดับ 1"). */
-const HOLD_CLIPS = ["15a1e3ef", "31151ba0", "a91a929f", "9240458a", "d7e59e48", "87a20709", "49d9994f", "ec475c94", "477b04f0", "399e8e90", "a0a1a847"];
+/** 27 Dec: clips held by hand before they post (Tpartner Maxxie: its script names it "อันดับ 1"). 28 Dec: a19de512 and
+ * 2aa5737a are the CAMEL blender again, after its clip da88d112 was held for shape. */
+const HOLD_CLIPS = ["a19de512", "2aa5737a", "15a1e3ef", "31151ba0", "a91a929f", "9240458a", "d7e59e48", "87a20709", "49d9994f", "ec475c94", "477b04f0", "399e8e90", "a0a1a847"];
 /** 27 Dec: MAONO DM40's clip shows another microphone than its photo. */
-const HOLD_LOOK_CLIPS = ["31151ba0", "a91a929f", "9240458a", "d7e59e48", "87a20709", "49d9994f", "ec475c94", "477b04f0", "399e8e90", "a0a1a847"];
+const HOLD_LOOK_CLIPS = ["a19de512", "2aa5737a", "31151ba0", "a91a929f", "9240458a", "d7e59e48", "87a20709", "49d9994f", "ec475c94", "477b04f0", "399e8e90", "a0a1a847"];
 
 async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan, clip: RotationClip, now: Date, sent: Array<{ at: string; socials: string[] }>, slow: SocialPlan | null) {
   // 27 Dec (coordinator, after two wrong clips went out within a minute of being ready): a ready clip waits
@@ -393,6 +406,11 @@ async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan,
       const earlier = (twins ?? []).filter(t => !t.error && twinKeepRank(t) < me);
       if (earlier.length) {
         clip = { ...clip, rotation: { ...clip.rotation, hold: true, holdWhy: `${DUPLICATE_HOLD.slice("ระงับไว้: ".length)} (${earlier[0].id.slice(0, 8)})` } };
+      }
+      // 28 Dec (coordinator: the CAMEL blender could come back): the same product's clip was held earlier in this run.
+      const heldTwin = (twins ?? []).find(t => t.error?.startsWith("ระงับไว้") && !t.error.startsWith(DUPLICATE_HOLD));
+      if (!earlier.length && heldTwin) {
+        clip = { ...clip, rotation: { ...clip.rotation, hold: true, holdWhy: `สินค้านี้มีคลิปที่ถูกระงับไปแล้วในรอบนี้ (${heldTwin.id.slice(0, 8)}) ทำสินค้าอื่นแทน` } };
       }
     }
   }
