@@ -413,7 +413,7 @@ async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: Shope
  * delete, one deletion at a time. The phone deletes only when exactly one video shows the caption's phrases, the extra
  * words and the basket words (or no basket at all), and the post's age. TikTok runs look-only first (look: true).
  */
-const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; reach?: number; newer?: number }> = [
+const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; reach?: number; newer?: number; gone?: boolean }> = [
   { job: "aa8f41f0", onVideo: ["Acer OSK221"] },
   { job: "ed431b63", onVideo: ["เครื่องหนีบผมช่าง", "9928"], has: ["เครื่องหนีบร้อยล้าน"] },
   { job: "991fc6f6", onVideo: ["KULTHIRA ชุดเครื่องนอน", "รุ่น cotton เกรดพรีเมี่ยม"], hasNot: ["ปักลายซูพีเรีย"] },
@@ -422,8 +422,10 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   { job: "35ff0b7c", onVideo: ["Gehoo รุ่นที่ 11"] },
   { job: "fe36365d", onVideo: ["RIFOAM จักรยานออกกำลังกาย"], reach: 45 },
   { job: "80dab13b", noBasket: true, has: ["Century", "แบรนด์เยอรมัน"] },
-  { job: "ac443851", onVideo: ["REAIM โต๊ะสแตนเลส"], look: true, newer: 6 },
-  { job: "5a4c9bc5", onVideo: ["Tpartner กระเป๋าเดินทาง"], has: ["20/24/29 นิ้ว"], look: true, newer: 6 },
+  // 22:44: the table is no longer on the profile (deleted by hand, or held back by TikTok): its place counts as empty.
+  { job: "ac443851", gone: true },
+  // Found by the look-only run (first video, basket "Tpartner กระเป๋าเดินทาง"): deleted with exactly these words.
+  { job: "5a4c9bc5", onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
   { job: "c703134d", onVideo: ["Acer OSK221"], look: true, newer: 6 },
 ];
 const LISTED_UNTIL = Date.parse("2026-12-29T17:00:00Z");
@@ -442,11 +444,12 @@ async function queueListedDeletions(admin: SupabaseClient, owner: string) {
   for (const entry of LISTED_DELETIONS) {
     const original = (originals ?? []).find(o => o.id.startsWith(entry.job));
     if (!original || original.product?.deleted) continue;
+    if (entry.gone) { await markDeleted(admin, owner, original.id, "โพสต์นี้ไม่อยู่ในโปรไฟล์แล้ว (เห็นตอน 22:44) นับเป็นที่ว่าง ทำคลิปใหม่ลงแทน"); continue; }
     const mine = tried.filter(t => t.checkOf === original.id);
     // Two goes each (a look-only TikTok run counts separately from its deletion); then a failure is left for a person to read.
     const goes = mine.filter(t => entry.look ? t.look === "true" : t.look !== "true");
     if (goes.length >= 2 || goes.some(t => t.status !== "FAILED")) continue;
-    const has = [...checkPhrases(original.caption), ...(entry.has ?? [])];
+    const has = entry.only ?? [...checkPhrases(original.caption), ...(entry.has ?? [])];
     if (has.length < 2) continue;
     const product: PhoneJobProduct = original.platform === "tiktok"
       ? { title: original.product?.title, checkOf: original.id, deleteTikTok: { has, basket: entry.onVideo ?? [], look: entry.look, newer: entry.newer ?? 6 } }
@@ -457,10 +460,10 @@ async function queueListedDeletions(admin: SupabaseClient, owner: string) {
 }
 
 /** A TikTok post the phone deleted: its place is counted as empty again, so the run gives the account another clip. */
-async function markDeleted(admin: SupabaseClient, owner: string, jobId: string) {
+async function markDeleted(admin: SupabaseClient, owner: string, jobId: string, why = "ลบโพสต์นี้แล้ว (ปักผิด/สคริปต์ผิด) ทำคลิปใหม่ลงแทน") {
   const row = (await admin.from("phone_post_jobs").select("product").eq("owner_id", owner).eq("id", jobId).maybeSingle()).data as { product: PhoneJobProduct | null } | null;
   if (!row) return;
-  await admin.from("phone_post_jobs").update({ product: { ...(row.product ?? {}), deleted: true, pinCheck: "deleted" }, note: "ลบโพสต์นี้แล้ว (ปักผิด/สคริปต์ผิด) ทำคลิปใหม่ลงแทน" }).eq("owner_id", owner).eq("id", jobId);
+  await admin.from("phone_post_jobs").update({ product: { ...(row.product ?? {}), deleted: true, pinCheck: "deleted" }, note: why }).eq("owner_id", owner).eq("id", jobId);
 }
 
 /** 26 Dec: a deletion cannot be undone, so a wrong pin found after posting is only flagged until Lucky allows deleting it by itself. */
