@@ -110,7 +110,10 @@ function restartLive() {
   const script = `$p = Get-CimInstance Win32_Process; $p | Where-Object { $_.Name -eq 'cmd.exe' -and $_.CommandLine -like '*D:\\vf-host\\start-post.cmd*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force };`
     + ` $p | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -like '*--env-file=D:\\vf-host\\post.env*server.js*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`;
   run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
-  run("schtasks.exe", ["/run", "/tn", TASK]);
+  try { run("schtasks.exe", ["/run", "/tn", TASK]); } catch (error) {
+    log(`the runner's task did not start, starting it directly: ${error.message}`);
+    spawn("wscript.exe", [join(HOST, "run-post-hidden.vbs")], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+  }
 }
 
 function cleanUp() {
@@ -142,9 +145,8 @@ async function main() {
       log("built and tested, waiting for phone jobs");
       for (const end = Date.now() + JOB_WAIT_MS; Date.now() < end && await phoneBusy(secrets);) await sleep(20_000);
       if (existsSync(join(HOST, "OFF"))) { log("switched off before the swap"); return; }
-      setLive(dir);
-      restartLive();
-      const wrong = await healthy(LIVE, token, 60_000);
+      let wrong = "";
+      try { setLive(dir); restartLive(); wrong = await healthy(LIVE, token, 60_000); } catch (error) { wrong = error.message; }
       if (wrong) {
         setLive(before);
         restartLive();
