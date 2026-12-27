@@ -1251,6 +1251,19 @@ def same_words(expected: str, shown: str) -> bool:
     return n >= 20 and a[:n] == b[:n]
 
 
+_BAG_KINDS = (("backpack", r"เป้|backpack|laptop|แล็ปท็อป|โน้ตบุ๊ก|โน๊ตบุ๊ค|notebook"), ("organiser", r"จัดระเบียบ|เครื่องสำอาง|cosmetic|toiletry|makeup|ห้องน้ำ"),
+              ("luggage", r"ล้อลาก|luggage|suitcase|กระเป๋าเดินทาง"), ("wallet", r"สตางค์|wallet|ใส่บัตร"))
+
+
+def bag_kinds(title: str) -> set:
+    """27 Dec: the kind of bag a name says (one brand sells backpacks, organisers, luggage...)."""
+    import unicodedata
+    t = unicodedata.normalize("NFKC", title or "")
+    if not re.search(r"กระเป๋า|bag|backpack|wallet|luggage|suitcase", t, re.I):
+        return set()
+    return {k for k, rx in _BAG_KINDS if re.search(rx, t, re.I)}
+
+
 def shopee_same_product(product: dict, shown: str, price: float | None, high: float | None = None) -> float:
     """How surely a Shopee result is the clip's product (0 = no). The shop words its names differently, so: the same
     name, or the same brand and model code, or the same brand, the same KIND of product and a close price.
@@ -1258,6 +1271,9 @@ def shopee_same_product(product: dict, shown: str, price: float | None, high: fl
     generic "exercise machine" words were enough. Brand and general words never are now."""
     match = product.get("shopeeTitle") or ""
     title = product.get("title") or product.get("query") or ""
+    mine_bag, their_bag = bag_kinds(title), bag_kinds(shown)
+    if mine_bag and their_bag and not (mine_bag & their_bag):
+        return 0.0  # 27 Dec: a BAGSMART backpack is not a BAGSMART cosmetics organiser
     says = name_says(title, shown)
     if says == "other" or (match and name_says(match, shown) == "other"):
         return 0.0
@@ -1475,6 +1491,8 @@ def shopee_check_picked(d, row: dict, product: dict, fail) -> None:
         shown = next((t for t in texts if same_words(row["title"], t)), "")
         if shown:
             says = name_says(title, shown)
+            if bag_kinds(title) and bag_kinds(shown) and not (bag_kinds(title) & bag_kinds(shown)):
+                says = "other"
             if says == "other":
                 fail("prod-wrong", f"ค้น Shopee แล้วสินค้าที่เพิ่มเป็นคนละรุ่นกับคลิป จึงไม่โพสต์ (ได้ '{shown[:40]}')")
             # The screen cuts names at about 60 letters: a cut that hides the clip's model name is unsure, not a match.

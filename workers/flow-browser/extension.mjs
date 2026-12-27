@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.48";
+export const EXTENSION_VERSION = "1.11.49";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -2397,7 +2397,10 @@ function shopeeAffiliatePage() {
     // 26 Dec (seen: TikTok "KULTHIRA รุ่น ผ้าแพรsilk cotton", Shopee "KULTHIRA รุ่น Cotton Two tone"): both name a model, and it differs.
     const modelOf = v => { for (const m of String(v || "").normalize("NFC").toLowerCase().matchAll(/รุ่น\s*([^\s|｜,，/()【】\[\]!]+)/g)) { const w = m[1].replace(/[^\p{L}\p{M}\p{N}]+/gu, ""); if (w.length >= 3 && !/^(ที่|ขายดี|ใหม่|ล่าสุด|ยอดนิยม|พิเศษ|อัพเกรด|อัปเกรด|ฮิต|hot|top|best)/i.test(w)) return w; } return ""; };
     const ma = modelOf(title), mb = modelOf(item.title), otherModel = !!ma && !!mb && !(ma.startsWith(mb) || mb.startsWith(ma));
-    const other = otherModel || (!!gen(title) && !!gen(item.title) && gen(title) !== gen(item.title)) || !!machine && !kind && !!machineOf(item.title) && !String(item.title).normalize("NFKC").includes(machine) && !brand && !(wanted.size && have.size && spec === 1); // another machine or generation
+    // 27 Dec (BAGSMART laptop backpack matched to a BAGSMART cosmetics organiser): one brand, another kind of bag.
+    const bags = v => { const t = String(v || "").normalize("NFKC"); if (!/กระเป๋า|bag|backpack|wallet|luggage|suitcase/i.test(t)) return []; return [["backpack", /เป้|backpack|laptop|แล็ปท็อป|โน้ตบุ๊ก|โน๊ตบุ๊ค|notebook/i], ["organiser", /จัดระเบียบ|เครื่องสำอาง|cosmetic|toiletry|makeup|ห้องน้ำ/i], ["luggage", /ล้อลาก|luggage|suitcase|กระเป๋าเดินทาง/i], ["wallet", /สตางค์|wallet|ใส่บัตร/i]].filter(([, re]) => re.test(t)).map(([k]) => k); };
+    const ba = bags(title), bb = bags(item.title), otherBag = ba.length > 0 && bb.length > 0 && !ba.some(k => bb.includes(k));
+    const other = otherModel || otherBag || (!!gen(title) && !!gen(item.title) && gen(title) !== gen(item.title)) || !!machine && !kind && !!machineOf(item.title) && !String(item.title).normalize("NFKC").includes(machine) && !brand && !(wanted.size && have.size && spec === 1); // another machine or generation
     return { name, spec, ratio, brand, kind, other, hasSpec: wanted.size > 0 && have.size > 0, total: name * 0.6 + spec * 0.1 + (ratio === null ? 0.15 : ratio * 0.3) };
   }
   /** Strict on purpose (Lucky: "check as well as possible"): same name, same specs, a price in the same range, and a commission. */
@@ -2420,7 +2423,7 @@ function shopeeAffiliatePage() {
    * page): close every pop-up that is not the link window, only by its X or a "later / skip / close" button. Nothing is
    * ever confirmed, filled in or submitted. Returns the text of what was closed (for the job's record).
    */
-  const LATER = /^(ภายหลัง|ไว้ทีหลัง|ไว้ภายหลัง|ไว้คราวหน้า|ไม่ใช่ตอนนี้|ข้าม|ปิด|ยกเลิก|ไม่ ขอบคุณ|ไม่เป็นไร|เข้าใจแล้ว|รับทราบ|Later|Remind me later|Not now|Skip|Close|Cancel|No thanks|Got it|OK)$/i;
+  const LATER = /^(เตือนฉันในภายหลัง|เตือนฉันภายหลัง|ภายหลัง|ไว้ทีหลัง|ไว้ภายหลัง|ไว้คราวหน้า|ไม่ใช่ตอนนี้|ข้าม|ปิด|ยกเลิก|ไม่ ขอบคุณ|ไม่เป็นไร|เข้าใจแล้ว|รับทราบ|Later|Remind me later|Not now|Skip|Close|Cancel|No thanks|Got it|OK)$/i;
   function closePopups() {
     const closed = [];
     const shown = el => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden";

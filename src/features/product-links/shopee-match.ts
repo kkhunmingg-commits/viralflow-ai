@@ -33,8 +33,25 @@ export function modelName(title: string) {
   }
   return null;
 }
-/** True when both names name a model and the two models differ (one may be the other with letters added: "ZN" / "ZNU"). */
+/**
+ * 27 Dec (BAGSMART laptop backpack with a bow, Shopee offer of a BAGSMART cosmetics organiser bag): one brand sells
+ * many kinds of bag. Each name's kind of bag; two names that each say one, and none in common, are different products.
+ */
+const BAG_KINDS: Array<[string, RegExp]> = [
+  ["backpack", /เป้|backpack|laptop|แล็ปท็อป|โน้ตบุ๊ก|โน๊ตบุ๊ค|notebook/i],
+  ["organiser", /จัดระเบียบ|เครื่องสำอาง|ใส่เครื่องสำอาง|cosmetic|toiletry|makeup|ห้องน้ำ/i],
+  ["luggage", /เดินทางล้อลาก|ล้อลาก|luggage|suitcase|กระเป๋าเดินทาง(?!ใบเล็ก)/i],
+  ["wallet", /สตางค์|wallet|ใส่บัตร/i],
+];
+export function bagKinds(title: string) {
+  const t = title.normalize("NFKC");
+  return /กระเป๋า|bag|backpack|wallet|luggage|suitcase/i.test(t) ? BAG_KINDS.filter(([, re]) => re.test(t)).map(([kind]) => kind) : [];
+}
+/** True when both names name a model and the two models differ (one may be the other with letters added: "ZN" / "ZNU"),
+ * or both say a kind of bag and the kinds differ. */
 export function modelNameClash(tiktokTitle: string, shopeeTitle: string) {
+  const ka = bagKinds(tiktokTitle), kb = bagKinds(shopeeTitle);
+  if (ka.length && kb.length && !ka.some(k => kb.includes(k))) return true;
   const a = modelName(tiktokTitle), b = modelName(shopeeTitle);
   if (!a || !b) return false;
   return !(a.startsWith(b) || b.startsWith(a));

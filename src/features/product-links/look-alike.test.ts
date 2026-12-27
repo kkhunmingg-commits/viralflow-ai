@@ -67,3 +67,12 @@ describe("a right clip shown with a cut strip is not another model (27 Dec)", ()
     expect(modelNameClash(clip, "KULTHIRA ชุดเครื่องนอน รุ่นผ้าแพรsilk cotton ปักลายซูพีเรีย")).toBe(false);
   });
 });
+
+describe("one brand, another kind of bag (27 Dec)", () => {
+  it("a BAGSMART backpack is never matched to a BAGSMART cosmetics organiser", async () => {
+    const { modelNameClash } = await import("./shopee-match");
+    expect(modelNameClash("BAGSMART กระเป๋าเป้สะพายหลัง ใส่แล็ปท็อป 15.6 นิ้ว รุ่นใหม่พร้อมโบว์", "BAGSMART กระเป๋าจัดระเบียบเครื่องสำอางและเครื่องใช้ในห้องน้ำแบบอเนกประสงค์ความจุขนาดใหญ่สำหรับการเดินทาง")).toBe(true);
+    expect(modelNameClash("BAGSMART กระเป๋าเป้สะพายหลังสไตล์สตรี 15.6 นิ้ว", "BAGSMART กระเป๋าเป้สะพายหลังสไตล์สตรี 15.6 นิ้ว - ความจุใหญ่")).toBe(false);
+    expect(modelNameClash("Tpartner กระเป๋าเดินทาง รุ่น Duraguard 24 นิ้ว", "Tpartner กระเป๋าเดินทางล้อลาก รุ่น Duraguard")).toBe(false);
+  });
+});
