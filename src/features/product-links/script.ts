@@ -250,7 +250,7 @@ const NEGATIVE = [
 const ACCESSORY = /(^|\s)(มา)?(พร้อม|แถม|ฟรี|free\b|with\b)|สปาตูล่า|spatula|ช้อน|spoon|พัฟ|puff|แปรง|brush|applicator/i;
 /** The product itself, without the shop's second half of the title or the bundled extras. */
 /** 27 Dec (a suitcase's script called it "อันดับ 1"): sales words a listing puts before the product's name. */
-const SALES_LEAD = /^(?:[\s\-–:!,.]*(?:ขายดี(?:ที่สุด)?|อันดับ\s*(?:1|หนึ่ง)|no\.?\s*1|#1|best\s*seller|top\s*\d*|hot(?:\s*sale)?|new(?:\s*arrival)?|ของแท้(?:\s*100\s*%?)?|แท้\s*100\s*%?|พร้อมส่ง|ส่งฟรี|ส่งไว|ลดราคา|ราคาถูก|ราคาส่ง|โปร(?:โมชั่น|\s*พิเศษ)?|flash\s*sale|sale|มาใหม่|(?:รุ่น)?ใหม่ล่าสุด|ล่าสุด|รุ่นใหม่|ยอดฮิต|ฮิต|สินค้าขายดี|แนะนำ|\d+\s*%))+[\s\-–:!,.]*/i;
+const SALES_LEAD = /^(?:[\s\-–:!,.]*(?:ขายดี(?:ที่สุด)?|อันดับ\s*(?:1|หนึ่ง)|no\.?\s*1|#1|best\s*seller|top\s*\d*|hot(?:\s*sale)?|new(?:\s*arrival)?|ของแท้(?:\s*100\s*%?)?|แท้\s*100\s*%?|พร้อมส่ง(?:ในไทย|จากไทย|ทันที)?|มีของพร้อมส่ง|ของอยู่ไทย|สต็อกไทย|ส่งจากไทย|ในไทย|ส่งฟรี|ส่งไว|ส่งด่วน|ส่งเร็ว|ลดราคา|ราคาถูก|ราคาส่ง|โปร(?:โมชั่น|\s*พิเศษ)?|flash\s*sale|sale|มาใหม่|(?:รุ่น)?ใหม่ล่าสุด|ล่าสุด|รุ่นใหม่|ยอดฮิต|ฮิต|สินค้าขายดี|แนะนำ|\d+\s*%))+[\s\-–:!,.]*/i;
 const stripSalesLead = (text: string) => text.replace(SALES_LEAD, " ").trim();
 /** A part of the title that holds nothing but sales words. */
 export const salesOnly = (text: string) => !stripSalesLead(cleanTitle(text)).replace(/[^\p{L}\p{N}]+/gu, "");
@@ -283,6 +283,7 @@ export function shorten(text: string, max: number) {
 /** A speakable product name from a keyword-stuffed marketplace title: no brackets, emoji, shipping words or SKU noise. */
 export function cleanTitle(title: string) {
   return title.normalize("NFC")
+    .replace(/\bcode\s*\d+\b|มอก\.?\s*[\d-]*|รับประกัน\s*\d*\s*(?:ปี|เดือน)?/gi, " ") // 27 Dec: "CODE 1" left a stray "E" once "cod" was cut
     .replace(/[【\[(（{《][^】\])）}》]*[】\])）}》]/g, " ")
     .replace(/\p{Extended_Pictographic}|[\u{FE0F}\u{200D}]/gu, " ")
     .replace(/พร้อมส่ง|ส่งไว|ส่งฟรี|ของแท้|แท้\s*100%?|ราคาถูก|ถูกที่สุด|ขายดี|มีประกัน|ประกันศูนย์|ใหม่ล่าสุด|hot\s*sale|best\s*seller|flash\s*sale|cod/gi, " ")
@@ -295,7 +296,7 @@ export function shortProductName(title: string) {
   // 27 Dec (Cupicute JMF-ET 9932 was said without its model): a cut that drops the model keeps the brand and model instead.
   const words = text.split(" "), code = words.findIndex(w => /\d/.test(w) && /[A-Za-z]/.test(w) && w.length <= 10 || /^\d{3,5}$/.test(w));
   if (code > 0 && !short.split(" ").includes(words[code])) {
-    const latin = words.map((w, i) => ({ w, i })).filter(({ w, i }) => i <= code + 1 && /^[A-Za-z0-9][A-Za-z0-9.+-]*$/.test(w) && w.length <= 12).map(x => x.w);
+    const latin = words.map((w, i) => ({ w, i })).filter(({ w, i }) => i <= code + 1 && /^[A-Za-z0-9][A-Za-z0-9.+-]*$/.test(w) && w.length <= 12 && !NOT_BRAND.test(w)).map(x => x.w);
     for (const kept of [shorten([words[0], ...latin.filter(w => w !== words[0])].join(" "), 34), shorten(latin.join(" "), 34)])
       if (kept.split(" ").includes(words[code])) return kept;
   }
@@ -848,7 +849,7 @@ const KINDS: ProductKind[] = [
   { re: /แมว|สุนัข|น้องหมา|ทาสหมา|อาหารหมา|สัตว์เลี้ยง|\bcat\b|\bdog\b|\bpets?\b/i, type: "ของใช้สัตว์เลี้ยง", who: "ทาสหมาทาสแมวต้องมี", benefit: "ใช้กับน้อง ๆ ได้ทุกวัน", tags: ["#สัตว์เลี้ยง", "#ทาสแมว", "#ทาสหมา", "#ของใช้สัตว์เลี้ยง"] },
 ];
 /** English words in titles that are never a brand (they describe the product). */
-const NOT_BRAND = /^(new|package|official|store|shop|mall|sale|hot|free|promotion|promo|set|pro|plus|max|mini|series|smart|tv|air|styler|high-speed|high|speed|vibration|plate|front|open|carry|on|in|laptop|tsa|lock|the|and|with|for|ml|cm|mm|kg|w|l|ultra|premium|original|edition|version|type|model|size|color|colour|black|white|pink|blue)$/i;
+const NOT_BRAND = /^(super|professional|profesional|usb|usb-c|type-c|led|wifi|wi-fi|bluetooth|wireless|portable|digital|electric|auto|automatic|magnetic|universal|multi|hd|uv|ac|dc|gps|code|new|package|official|store|shop|mall|sale|hot|free|promotion|promo|set|pro|plus|max|mini|series|smart|tv|air|styler|high-speed|high|speed|vibration|plate|front|open|carry|on|in|laptop|tsa|lock|the|and|with|for|ml|cm|mm|kg|w|l|ultra|premium|original|edition|version|type|model|size|color|colour|black|white|pink|blue)$/i;
 /** Materials a title names its product by ("โต๊ะสแตนเลส"). */
 const MATERIAL = /สแตนเลส|สเตนเลส|อลูมิเนียม|อะลูมิเนียม|ไม้สัก|ไม้ยางพารา|ไม้|เหล็ก|พลาสติก|ไม้ไผ่|หนังแท้|เซรามิก|แก้ว|กระจก/;
 const SIZE = /\d+(?:[.,/]\d+)*\s*(?:ลิตร|มล\.?|ml\.?|L\b|นิ้ว|ซม\.?|cm\b|มม\.?|กก\.?|kg\b|กรัม|g\b|วัตต์|W\b|ขวด|ชิ้น|ที่นั่ง)/i;

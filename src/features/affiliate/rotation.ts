@@ -273,23 +273,26 @@ async function retryFailedMakeups(admin: SupabaseClient, owner: string, planId: 
   const due = [...new Set((rows ?? []).map(r => r.forJob).filter((j): j is string => !!j))]
     .filter(job => { const mine = rows!.filter(r => r.forJob === job); return mine.length < 2 && mine.every(dead); });
   for (const forJob of due.slice(0, 2)) {
-    const job = (await admin.from("phone_post_jobs").select("clip_id,account").eq("owner_id", owner).eq("id", forJob).maybeSingle()).data as { clip_id: string; account: string } | null;
-    if (job) await makeShopeeMakeup(admin, owner, { jobId: forJob, clipId: job.clip_id, account: job.account }, now);
+    const job = (await admin.from("phone_post_jobs").select("clip_id,account,finished_at").eq("owner_id", owner).eq("id", forJob).maybeSingle()).data as { clip_id: string; account: string; finished_at: string | null } | null;
+    // 27 Dec: only a recent skip (2 h) gets the retry, so an old round's skip never spends another Meta generation.
+    if (job && job.finished_at && now.getTime() - Date.parse(job.finished_at) < 2 * 3_600_000) await makeShopeeMakeup(admin, owner, { jobId: forJob, clipId: job.clip_id, account: job.account }, now);
   }
 }
 
 /** 27 Dec: clips stopped while still being made (YOOLE: the same product posted on this account the day before under
  * another listing number); their unmade takes are dropped and the account gets another product. */
-const STOP_MAKING = ["deb6e4d4"];
+const STOP_MAKING = ["deb6e4d4", "157f7b37"];
+/** 27 Dec: suitcase 157f7b37, a second make-up for round 5's old skip, its script saying "ในไทย" as the product: stopped, not replaced. */
+const SHOPEE_ONLY_STOP = ["157f7b37"];
 async function stopMaking(admin: SupabaseClient, owner: string, planId: string, now: Date) {
   if (now.getTime() > Date.parse("2026-12-28T05:00:00Z")) return;
   const rows = (await admin.from("product_link_clips").select("id,shot_clip_ids").eq("owner_id", owner).eq("script->rotation->>plan", planId)
     .in("status", ["PRODUCING", "ASSEMBLING", "REVIEW"]).is("script->rotation->>error", null).limit(300)).data as { id: string; shot_clip_ids: string[] | null }[] | null;
   for (const row of (rows ?? []).filter(r => STOP_MAKING.some(p => r.id.startsWith(p)))) {
-    if (!(await markClip(admin, owner, row.id, { handedAt: now.toISOString(), socials: [], error: "ระงับไว้: สินค้านี้เพิ่งลงในบัญชีนี้ภายใน 3 วัน (ชื่อเดียวกัน คนละรหัสสินค้า) ทำคลิปสินค้าอื่นแทน" }, true))) continue;
+    if (!(await markClip(admin, owner, row.id, { handedAt: now.toISOString(), socials: [], error: SHOPEE_ONLY_STOP.some(p => row.id.startsWith(p)) ? "ระงับไว้: คลิปชดเชยของรอบเก่า สคริปต์เรียกสินค้าด้วยคำส่งของ (ในไทย) ไม่ทำต่อ" : "ระงับไว้: สินค้านี้เพิ่งลงในบัญชีนี้ภายใน 3 วัน (ชื่อเดียวกัน คนละรหัสสินค้า) ทำคลิปสินค้าอื่นแทน" }, true))) continue;
     if (row.shot_clip_ids?.length) await admin.from("flow_clips").update({ status: "DISCARDED", lease_until: null, updated_at: now.toISOString() })
       .eq("owner_id", owner).in("id", row.shot_clip_ids).in("status", ["QUEUED", "GENERATING"]);
-    await replaceFailedClip(admin, owner, row.id, now, true).catch(() => null);
+    if (!SHOPEE_ONLY_STOP.some(p => row.id.startsWith(p))) await replaceFailedClip(admin, owner, row.id, now, true).catch(() => null);
   }
 }
 
@@ -324,9 +327,9 @@ async function accountShowcases(admin: SupabaseClient, owner: string, accounts: 
 
 /** Passes the clip without review and posts it on its own account (Chrome: TikTok Studio; phone: that TikTok account). */
 /** 27 Dec: clips held by hand before they post (Tpartner Maxxie: its script names it "อันดับ 1"). */
-const HOLD_CLIPS = ["15a1e3ef", "31151ba0", "a91a929f", "9240458a"];
+const HOLD_CLIPS = ["15a1e3ef", "31151ba0", "a91a929f", "9240458a", "d7e59e48"];
 /** 27 Dec: MAONO DM40's clip shows another microphone than its photo. */
-const HOLD_LOOK_CLIPS = ["31151ba0", "a91a929f", "9240458a"];
+const HOLD_LOOK_CLIPS = ["31151ba0", "a91a929f", "9240458a", "d7e59e48"];
 
 async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan, clip: RotationClip, now: Date, sent: Array<{ at: string; socials: string[] }>, slow: SocialPlan | null) {
   // 27 Dec (coordinator, after two wrong clips went out within a minute of being ready): a ready clip waits
