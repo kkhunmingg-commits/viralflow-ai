@@ -34,4 +34,13 @@ describe("13 Dec: post text = product, details, ad line and its own tags only (L
     expect(first("ABC ผ้าห่มนาโน นุ่มพิเศษ")).toMatch(/^ผ้าห่มนาโน ABC/);
     expect(titleType("ส่งฟรี ของแท้ ผ้าห่มนาโน")).toBe("ผ้าห่มนาโน");
   });
+
+  it("takes the kind its name says first (27 Dec: a bedding set \"ทนต่อ…ขนสัตว์เลี้ยง\" was captioned as a pet product)", () => {
+    const first = (title: string, family = "GENERAL") => productCaption({ title, facts: [], family: family as "GENERAL", platform: "TIKTOK" }).caption.split("\n")[0];
+    expect(first("ชุดเครื่องนอน ขนาด 5/6 ฟุต รวมผ้านวมขนเป็ด ทนต่อไรฝุ่นและขนสัตว์เลี้ยง ซักเครื่องได้", "PET")).toMatch(/^ชุดเครื่องนอน/);
+    expect(first("RIFOAM เครื่องปั่นจักรยาน Spinning Bike จักรยานออกกำลังกาย")).toMatch(/^จักรยานออกกำลังกาย/);
+    expect(first("เครื่องฟอกอากาศ PM2.5 เหมาะสำหรับพื้นที่ไม่เกิน 67 ตร.ม.")).toMatch(/^เครื่องฟอกอากาศ/);
+    expect(first("ตู้เสื้อผ้า 2 บาน")).not.toMatch(/^เสื้อผ้า/);
+    expect(first("ที่นอนแมว นุ่มสบาย สำหรับสัตว์เลี้ยง")).toMatch(/^ที่นอน|^ของใช้สัตว์เลี้ยง/);
+  });
 });

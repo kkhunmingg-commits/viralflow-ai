@@ -300,14 +300,27 @@ async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan,
       const names = [handle((account.data as { username: string | null } | null)?.username), handle((account.data as { display_name: string | null } | null)?.display_name)].filter(Boolean);
       const target = clip.rotation.shopeeOnly ? null : phone.phoneTargets(devices).find(t => t.platform === "tiktok" && names.includes(handle(t.account)));
       if (!target && !clip.rotation.shopeeOnly) throw new Error(`ในมือถือยังไม่มีบัญชี TikTok @${names[0] ?? "?"}`);
-      const final = (await admin.from("product_link_clips").select("final_clip_id,script->>caption").eq("owner_id", owner).eq("id", clip.id).maybeSingle()).data as { final_clip_id: string | null; caption: string | null } | null;
+      const final = (await admin.from("product_link_clips").select("final_clip_id,title,script").eq("owner_id", owner).eq("id", clip.id).maybeSingle()).data as
+        { final_clip_id: string | null; title: string; script: Record<string, unknown> & { caption?: string; facts?: string[]; family?: string } } | null;
       if (!final?.final_clip_id) throw new Error("ไม่พบไฟล์คลิป");
+      // 27 Dec (a bedding set captioned as a pet product, a bike as a blender): a caption that sells another kind of
+      // product than the clip's name is written again from the name before it is posted (the guard still holds a clash).
+      let caption = final.script.caption ?? "";
+      const { captionKindClash } = await import("@/features/phone-usb/caption-check");
+      if (captionKindClash(final.title, caption)) {
+        const { productCaption } = await import("@/features/product-links/script");
+        const again = productCaption({ title: final.title, facts: final.script.facts ?? [], family: (final.script.family ?? "GENERAL") as Parameters<typeof productCaption>[0]["family"], platform: "TIKTOK" });
+        if (!captionKindClash(final.title, again.caption)) {
+          caption = again.caption;
+          await admin.from("product_link_clips").update({ script: { ...final.script, caption, hashtags: again.hashtags } }).eq("owner_id", owner).eq("id", clip.id);
+        }
+      }
       // 25 Dec: a clip was handed off twice five minutes apart (its "handed" mark had been overwritten) and queued again for
       // the same account. A place that already has a post of this clip is never queued a second time here.
       const before = await admin.from("phone_post_jobs").select("platform,account").eq("owner_id", owner).eq("clip_id", final.final_clip_id).neq("status", "CANCELLED").limit(50);
       if (before.error) throw new Error("phone_jobs_unavailable");
       const has = new Set(((before.data ?? []) as { platform: string; account: string }[]).map(j => `${j.platform}:${j.account}`));
-      for (const value of [...(target ? [target.value] : []), ...socials].filter(v => !has.has(v))) await phone.queuePhoneJob(admin, owner, { clipId: final.final_clip_id, target: value, caption: final.caption ?? "" });
+      for (const value of [...(target ? [target.value] : []), ...socials].filter(v => !has.has(v))) await phone.queuePhoneJob(admin, owner, { clipId: final.final_clip_id, target: value, caption });
     } else {
       await postProductClipToTikTok(admin, owner, clip.id, socials.filter((s): s is SocialPlatform => (SOCIAL_PLATFORMS as string[]).includes(s)), now);
     }

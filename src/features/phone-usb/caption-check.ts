@@ -10,10 +10,16 @@ const KINDS: Array<[string, RegExp]> = [
   ["shoes", /รองเท้า|sneaker|shoe/i],
   ["watch", /นาฬิกา|watch/i],
   ["bag", /กระเป๋า|backpack|luggage|suitcase/i],
-  ["hair", /ไดร์|เป่าผม|ที่หนีบผม|hair dryer|straightener/i],
+  ["hair", /ไดร์|เป่าผม|ที่หนีบผม|หนีบผม|hair dryer|straightener/i],
+  // 27 Dec: a bedding set "ทนต่อไรฝุ่นและขนสัตว์เลี้ยง" was captioned as a pet product.
+  ["pet", /สัตว์เลี้ยง|ทาสแมว|ทาสหมา|อาหารแมว|อาหารหมา|อาหารสุนัข|ทรายแมว|ปลอกคอ|\bpet\b|\bcat\b|\bdog\b/i],
+  ["coffee", /กาแฟ|coffee/i],
+  ["aircon", /แอร์(?!ไลน์)|เครื่องปรับอากาศ|air\s*condition/i],
 ];
+/** Words that only say what a product resists or holds back ("ขนสัตว์เลี้ยง" on bedding), never its kind. */
+export const NOT_KIND = /(?:กัน|ทนต่อ|ทน|ป้องกัน|ไม่ติด|ไม่เกาะ|ลด)?\s*(?:ไรฝุ่น(?:และ|\s)*)?ขน\s*(?:สัตว์เลี้ยง|แมว|หมา|สุนัข)|pet\s*hair|ไรฝุ่น/gi;
 export function productKinds(text: string) {
-  const t = text.normalize("NFKC");
+  const t = text.normalize("NFKC").replace(NOT_KIND, " ");
   return KINDS.filter(([, re]) => re.test(t)).map(([k]) => k);
 }
 /** True when the caption names kinds of product and none of them is the clip's own (the clip's name says its kind). */
