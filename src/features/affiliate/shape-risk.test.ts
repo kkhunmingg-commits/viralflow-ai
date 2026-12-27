@@ -12,6 +12,7 @@ describe("shapeRisk", () => {
     expect(shapeRisk("MAIGA K61-PRO คีย์บอร์ดเกมมิ่ง 60%")).toBe(2);
     expect(shapeRisk("DELTON ปั๊มลมไฟฟ้า")).toBe(2);
     expect(shapeRisk("LUKA กระเป๋าเดินทาง 2 ชิ้น")).toBe(2);
+    expect(shapeRisk("LUKA กระเป๋าเดินทาง 24 นิ้ว ล้อหมุน 360")).toBe(2);
     expect(shapeRisk("OA รถเข็นพับได้ ตะกร้า")).toBe(2);
   });
   it("moves risky kinds back without leaving them out", () => {

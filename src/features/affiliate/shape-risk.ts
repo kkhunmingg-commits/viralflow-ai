@@ -2,10 +2,10 @@
  * 28 Dec (33 clips compared with their product photo by eye, evening of 27 Dec): Meta draws the ordinary version of a
  * product, so plain, common shapes come out right (earphones 2 of 2, bedding, an air fryer, a washing machine) and what
  * makes a model unusual gets lost (exercise gear 0 of 2, mic and webcam 0 of 2, a pump, a scale, a keyboard, a trolley,
- * a two-piece set). The sample is small: this only orders the picks, never leaves a kind out.
+ * a two-piece set; 28 Dec: two LUKA suitcases, another front pattern each). The sample is small: this only orders the picks, never leaves a kind out.
  */
 const SAFE = /หูฟัง|earbud|earphone|headphone|ผ้าปู|ปลอกผ้านวม|ผ้านวม|ชุดเครื่องนอน|เครื่องนอน|ปลอกหมอน|พาวเวอร์แบงค์|พาวเวอร์แบงก์|power\s?bank|แบตสำรอง|หม้อทอด|air\s?fryer|เครื่องซักผ้า/i;
-const RISKY = /ออกกำลังกาย|ฟิตเนส|fitness|ดัมเบล|dumbbell|twist|ทวิสต์|จักรยาน|ลู่วิ่ง|ไมค์|ไมโครโฟน|microphone|\bmic\b|webcam|เว็บแคม|กล้องเว็บ|ปั๊ม|pump|เครื่องชั่ง|ตาชั่ง|\bscale\b|คีย์บอร์ด|keyboard|รถเข็น|trolley|\d\s*ชิ้น|\d\s*pcs|\bset\b|เซ็ต|เซท/i;
+const RISKY = /ออกกำลังกาย|ฟิตเนส|fitness|ดัมเบล|dumbbell|twist|ทวิสต์|จักรยาน|ลู่วิ่ง|ไมค์|ไมโครโฟน|microphone|\bmic\b|webcam|เว็บแคม|กล้องเว็บ|ปั๊ม|pump|เครื่องชั่ง|ตาชั่ง|\bscale\b|คีย์บอร์ด|keyboard|รถเข็น|trolley|กระเป๋าเดินทาง|suitcase|luggage|\d\s*ชิ้น|\d\s*pcs|\bset\b|เซ็ต|เซท/i;
 
 /** 0: a common shape, 1: bags, shoes, speakers and the rest, 2: a kind that came out another shape. */
 export function shapeRisk(title: string, category?: string | null): 0 | 1 | 2 {
