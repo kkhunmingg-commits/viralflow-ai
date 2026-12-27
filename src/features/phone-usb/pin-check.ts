@@ -54,10 +54,30 @@ function phrasesMatch(mine: Phrase, shown: Phrase, title: string, shownText: str
   return mine.words.slice(1).every(w => inShown.includes(w)) && shown.words.slice(1).every(w => inTitle.includes(w));
 }
 
+/**
+ * 27 Dec (PLAYBOY watch "… 3026" on both sides): a model number of 3+ digits, or a code such as "CM1480B", that is not a
+ * size, a percentage, watts, a price, an amount or a year.
+ */
+export function modelCodes(title: string) {
+  const text = title.normalize("NFKC").toLowerCase();
+  const out = new Set<string>();
+  for (const m of text.matchAll(/(?<![\p{L}\p{N}.,])([a-z]{0,4}\d{3,6}[a-z]{0,3})(?![\p{N}.,])\s*(%|w\b|mah|นิ้ว|inch|mm|cm|ml|g\b|kg|บาท|฿|ปี|ชิ้น|เส้น|วัตต์|ลิตร|l\b|gb|tb|mbps|rpm|hz|v\b)?/gu)) {
+    const code = m[1];
+    if (m[2] || /^(19|20)\d{2}$/.test(code) || /^\d+(w|v|l|g|mm|cm)$/.test(code)) continue;
+    out.add(code);
+  }
+  for (const p of text.matchAll(/฿\s*([\d,]+)/g)) out.delete(p[1].replace(/,/g, ""));
+  return [...out];
+}
+
 /** "same" model, "other" model, or the names cannot be compared ("unknown"): one or both state no model. */
 export function modelsSay(title: string, shown: string): "same" | "other" | "unknown" {
   const mine = modelsOf(title), theirs = modelsOf(shown);
-  if (!mine.length || !theirs.length) return "unknown";
+  if (!mine.length || !theirs.length) {
+    // No "รุ่น" to compare: the same model number on both sides is a match (another number decides nothing).
+    const codes = modelCodes(title), seen = new Set(modelCodes(shown));
+    return codes.some(c => seen.has(c)) ? "same" : "unknown";
+  }
   return mine.some(a => theirs.some(b => phrasesMatch(a, b, title, shown))) ? "same" : "other";
 }
 
