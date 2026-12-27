@@ -1390,9 +1390,14 @@ def pin_confirmed(title: str, shown: str) -> str:
     # listing of several where the right option cannot be told.
     if tier_off(title, shown):
         return "unsure"
+    brand = _brand_of(title).lower()
+    if not brand:
+        # 27 Dec (an unbranded stainless table): with no brand or model, only the same wording AND the same size prove it;
+        # any shop sells "โต๊ะสแตนเลส โต๊ะครัว".
+        size = lambda t: sorted(re.sub(r"\s+", "", x).lower() for x in re.findall(r"\d+(?:[.,x×/]\d+)*\s*(?:ซม\.?|cm|มม\.?|mm|นิ้ว|inch|ลิตร|l\b|ml|มล\.?|กก\.?|kg|กรัม|g\b|w\b|วัตต์)", t or "", re.I))
+        return "right" if same_words(title, shown) and size(title) and set(size(title)) <= set(size(shown)) else "unsure"
     if same_words(title, shown):
         return "right"
-    brand = _brand_of(title).lower()
     words = lambda t: {w for w in re.findall(r"[a-z]{3,}|[\u0e00-\u0e7f]{3,}", _BOILER.sub(" ", t.lower()))}
     mine, theirs = words(title), words(shown)
     overlap = len(mine & theirs) / max(1, min(len(mine), len(theirs)))

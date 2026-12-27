@@ -849,6 +849,8 @@ const KINDS: ProductKind[] = [
 ];
 /** English words in titles that are never a brand (they describe the product). */
 const NOT_BRAND = /^(new|package|official|store|shop|mall|sale|hot|free|promotion|promo|set|pro|plus|max|mini|series|smart|tv|air|styler|high-speed|high|speed|vibration|plate|front|open|carry|on|in|laptop|tsa|lock|the|and|with|for|ml|cm|mm|kg|w|l|ultra|premium|original|edition|version|type|model|size|color|colour|black|white|pink|blue)$/i;
+/** Materials a title names its product by ("โต๊ะสแตนเลส"). */
+const MATERIAL = /สแตนเลส|สเตนเลส|อลูมิเนียม|อะลูมิเนียม|ไม้สัก|ไม้ยางพารา|ไม้|เหล็ก|พลาสติก|ไม้ไผ่|หนังแท้|เซรามิก|แก้ว|กระจก/;
 const SIZE = /\d+(?:[.,/]\d+)*\s*(?:ลิตร|มล\.?|ml\.?|L\b|นิ้ว|ซม\.?|cm\b|มม\.?|กก\.?|kg\b|กรัม|g\b|วัตต์|W\b|ขวด|ชิ้น|ที่นั่ง)/i;
 /** 13 Dec (Lucky: emoji are fine): one that fits the product on the name line, one sparkle on the ad line. */
 const KIND_EMOJI: Record<string, string> = {
@@ -975,10 +977,17 @@ export function productCaption(input: { title: string; facts: string[]; family: 
     .find(m => !/laptop|โน้ตบุ๊ก|notebook/i.test(input.title.slice(Math.max(0, (m.index ?? 0) - 12), m.index)))?.[0].replace(/\s+/g, " ").trim() ?? "";
   // "Seagull 60 ลิตร": the number after the brand is the size, said once.
   if (model && size.startsWith(model)) model = "";
-  const sized = size && !`${model} ${brand}`.includes(size) ? size : "";
+  let sized = size && !`${model} ${brand}`.includes(size) ? size : "";
   // 27 Dec: no known noun: the brand and model, without a noun (never a guessed word); else the start of its own name.
   // The product's own noun when it is the kind's word made precise ("รองเท้าส้นสูง" for "รองเท้า").
-  const noun = productNoun(input.title), type = kind.type && noun.startsWith(kind.type) ? noun : kind.type;
+  const noun = productNoun(input.title);
+  let type = kind.type && noun.startsWith(kind.type) ? noun : kind.type;
+  // 27 Dec ("โต๊ะ 75 ซม." for a stainless kitchen table): a title's material names the product better than one size.
+  const material = (input.title.normalize("NFC").match(MATERIAL) ?? [])[0] ?? "";
+  if (type && material && !type.includes(material) && [...type].length <= 8) {
+    type = `${type}${material}`;
+    if (!brand) sized = "";
+  }
   // Never only a size or a fragment ("29L", "150 กรัม"): with no noun, a brand is needed, else the start of the name.
   const head = (type || brand ? [type, brand, model, sized].filter(Boolean).join(" ") : shorten(main, 40)).replace(/\s+/g, " ").trim()
     .replace(/\s*(?:สำหรับ|สําหรับ|และ|กับ|ที่|เพื่อ)$/, "");
