@@ -244,7 +244,7 @@ async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: Shope
   if (!account) return;
   const now = Date.now();
   const posts = check(await admin.from("phone_post_jobs").select("id,clip_id,caption,product,finished_at").eq("owner_id", owner).eq("platform", "tiktok").eq("account", account)
-    .eq("status", "POSTED").eq("live", true).gte("finished_at", new Date(now - 86_400_000).toISOString()).lte("finished_at", new Date(now - 10 * 60_000).toISOString())
+    .eq("status", "POSTED").eq("live", true).gte("finished_at", new Date(Math.max(now - 86_400_000, Date.parse(CHECK_FROM))).toISOString()).lte("finished_at", new Date(now - 10 * 60_000).toISOString())
     .order("finished_at", { ascending: true }).limit(20), "phone_jobs_unavailable") as { id: string; clip_id: string; caption: string; product: PhoneJobProduct | null; finished_at: string }[];
   const { checkPhrases } = await import("./pin-check");
   // A second look waits at least 30 minutes after the first; one check job at a time per account.
@@ -262,8 +262,10 @@ async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: Shope
 }
 
 /** 26 Dec: a deletion cannot be undone, so a wrong pin found after posting is only flagged until Lucky allows deleting it by itself. */
+/** 27 Dec 12:16 (Lucky: "จะเริ่มรอบใหม่ของวันนี้แล้วของเก่าไม่ต้องทำอะไรแล้ว"): posts before today's new run are never checked or touched. */
+const CHECK_FROM = "2026-12-27T05:15:00Z";
 /** Lucky's answer was for posts from now on: posts made before this went live are never deleted by themselves. */
-const AUTO_DELETE_FROM = "2026-12-26T17:30:00Z";
+const AUTO_DELETE_FROM = CHECK_FROM;
 const AUTO_DELETE_WRONG_PIN = false; // Lucky allowed it (27 Dec 00:14 Bangkok), off until the deletion cautions are met: a cut strip name, a caption that matches an older post
 
 type ShopeeJob = { id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null; live: boolean };
@@ -280,7 +282,7 @@ async function checkShopeePin(admin: SupabaseClient, owner: string, job: ShopeeJ
   const title = product.title ?? product.query ?? "";
   const save = (id: string, fields: Partial<PhoneJobProduct>, base: PhoneJobProduct) =>
     admin.from("phone_post_jobs").update({ product: { ...base, ...fields } }).eq("owner_id", owner).eq("id", id);
-  if (status === "POSTED" && job.live && !product.checkOf) {
+  if (status === "POSTED" && job.live && !product.checkOf && Date.now() >= Date.parse(CHECK_FROM)) {
     const pinned = pinnedFrom(note), verdict = pinVerdict(title, pinned);
     await save(job.id, { pinnedTitle: pinned || undefined, pinCheck: verdict }, product);
     const has = checkPhrases(job.caption);
