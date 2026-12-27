@@ -129,6 +129,7 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   const devices = check(await admin.from("phone_devices").select("serial,accounts,connected,updated_at").eq("owner_id", owner), "phones_unavailable") as
     { serial: string; accounts: PhoneAccounts; connected: boolean; updated_at: string }[];
   if (!devices.length) return null;
+  await sweepFollowUps(admin, owner).catch(() => {});
   if (!twoToneCleared) { twoToneCleared = true; await clearShortLook(admin, owner).catch(() => { twoToneCleared = false; }); }
   // 28 Dec 04:30 (coordinator): no automatic retry; a level-up clip already fills such a place. The finished clip is a
   // spare instead (rotation.ts useSpareClip), used before a new product is made for that account.
@@ -332,11 +333,12 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
   if (input.status === "FAILED" && input.note?.startsWith("ค้น Shopee ")) {
     const at = new Date().toISOString();
     const skipped = check(await admin.from("phone_post_jobs").update({ status: "CANCELLED", note: `ข้าม Shopee: ไม่มีสินค้าตัวนี้ใน Shopee · ${input.note}`.slice(0, 299), updated_at: at, finished_at: at })
-      .eq("owner_id", owner).eq("id", input.jobId).eq("platform", "shopee").in("status", ["QUEUED", "RUNNING"]).select("clip_id,account,live"), "phone_job_not_saved") as { clip_id: string; account: string; live: boolean }[];
+      .eq("owner_id", owner).eq("id", input.jobId).eq("platform", "shopee").in("status", ["QUEUED", "RUNNING"]).select("clip_id,account,live,product"), "phone_job_not_saved") as { clip_id: string; account: string; live: boolean; product: PhoneJobProduct | null }[];
     if (skipped[0]) {
       await closePostedClip(admin, owner, skipped[0].clip_id).catch(() => {});
       // 26 Dec (Lucky: "ถ้าไม่ตรงหาชิ้นใหม่ลงเลย"): Shopee gets another clip whose product it does sell, instead of one post fewer.
       if (skipped[0].live) {
+        await admin.from("phone_post_jobs").update({ product: { ...(skipped[0].product ?? {}), followUp: at } }).eq("owner_id", owner).eq("id", input.jobId);
         const instead = await substituteShopee(admin, owner, skipped[0]).catch(() => null);
         // 27 Dec: no ready clip to take its place: one new clip is made for Shopee only (never for a make-up itself).
         const makeup = instead ? null : await import("@/features/affiliate/rotation")
@@ -365,12 +367,13 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
     }
   }
   if (input.status === "POSTED" && updated[0]) await closePostedClip(admin, owner, updated[0].clip_id).catch(() => {});
+  // 28 Dec: the Shopee pin check and a deletion's replacement first, before the other follow-ups (a restart cut it off once).
+  if (updated[0]?.platform === "shopee" && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await checkShopeePin(admin, owner, updated[0], input.status, input.note ?? "").catch(() => {});
   if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await checkTikTokPosts(admin, owner, updated[0], input.status, input.note ?? "").catch(() => {});
   if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await lookAtUnsurePins(admin, owner).catch(() => {});
   if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await queueListedDeletions(admin, owner, input.status === "POSTED" && !updated[0].product?.checkOf).catch(() => {});
   if (updated[0]?.platform === "tiktok" && input.status === "DRY_RUN_OK" && updated[0].product?.deleteTikTok && !updated[0].product.deleteTikTok.look && updated[0].product.checkOf
     && input.note?.startsWith("ลบโพสต์ TikTok ที่ผิดแล้ว")) await markDeleted(admin, owner, updated[0].product.checkOf).catch(() => {});
-  if (updated[0]?.platform === "shopee" && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await checkShopeePin(admin, owner, updated[0], input.status, input.note ?? "").catch(() => {});
   // 27 Dec: a job the phone found held just before posting: its place is filled like a hold's (TikTok: a new clip;
   // Shopee: a Shopee-only clip).
   if (input.status === "FAILED" && updated[0] && input.note?.includes("ระงับก่อนกดโพสต์")) {
@@ -644,12 +647,68 @@ async function checkShopeePin(admin: SupabaseClient, owner: string, job: ShopeeJ
       product: { title, checkOf: original.id, deleteVideo: { has: product.checkVideo.has, hasNot: [], onVideo: [(seen.basket || shown).slice(0, 40)], postedAt: original.finished_at } } }), "phone_job_not_saved");
     return;
   }
-  if (product.deleteVideo && status === "DRY_RUN_OK") {
-    const instead = await substituteShopee(admin, owner, { clip_id: job.clip_id, account: job.account }).catch(() => null)
-      ?? await import("@/features/affiliate/rotation").then(m => m.makeShopeeMakeup(admin, owner, { jobId: original.id, clipId: job.clip_id, account: job.account }, new Date(), true)).catch(() => null);
-    await save(original.id, { pinCheck: "deleted", deleted: true }, original.product ?? {});
-    await admin.from("phone_post_jobs").update({ note: `ลบคลิปที่ปักผิดแล้ว · ${instead ? `ลง Shopee ด้วยคลิปอื่นแทน: ${instead}` : "ไม่มีคลิปอื่นให้ลงแทน"}`.slice(0, 299) })
-      .eq("owner_id", owner).eq("id", job.id);
+  if (product.deleteVideo && status === "DRY_RUN_OK") await followUpShopeeDeletion(admin, owner, job, original);
+}
+
+/**
+ * 28 Dec 05:42 (usmile ef3d1c62 was deleted, but its row stayed POSTED and no clip took its place: the follow-up was cut
+ * off): the original is marked deleted first, then the place is filled; claimed on the deletion job (product.followUp),
+ * so the report and the regular sweep (sweepFollowUps) never both do it. Another product only.
+ */
+async function followUpShopeeDeletion(admin: SupabaseClient, owner: string, job: { id: string; clip_id: string; account: string; product: PhoneJobProduct | null },
+  original: { id: string; product: PhoneJobProduct | null }) {
+  const claimed = (await admin.from("phone_post_jobs").update({ product: { ...(job.product ?? {}), followUp: new Date().toISOString() } }).eq("owner_id", owner).eq("id", job.id)
+    .is("product->followUp", null).select("id")).data;
+  if (!claimed?.length) return;
+  await admin.from("phone_post_jobs").update({ product: { ...(original.product ?? {}), pinCheck: "deleted", deleted: true } }).eq("owner_id", owner).eq("id", original.id);
+  const made = (await admin.from("product_link_clips").select("external_id").eq("owner_id", owner).eq("final_clip_id", job.clip_id).limit(1).maybeSingle()).data as { external_id: string | null } | null;
+  const instead = await substituteShopee(admin, owner, { clip_id: job.clip_id, account: job.account }, made?.external_id ?? null).catch(() => null)
+    ?? await import("@/features/affiliate/rotation").then(m => m.makeShopeeMakeup(admin, owner, { jobId: original.id, clipId: job.clip_id, account: job.account }, new Date(), true)).catch(() => null);
+  await admin.from("phone_post_jobs").update({ note: `ลบคลิปที่ปักผิดแล้ว · ${instead ? `ลง Shopee ด้วยคลิปอื่นแทน: ${instead}` : "ไม่มีคลิปอื่นให้ลงแทน"}`.slice(0, 299) })
+    .eq("owner_id", owner).eq("id", job.id);
+}
+
+/**
+ * 28 Dec: follow-ups a restart can cut off between the phone's report and their end are picked up here, each once:
+ * a finished Shopee deletion with no replacement (not claimed, its note never written), a finished TikTok deletion whose
+ * post is not marked deleted, and a skipped Shopee post (no product) whose place was never filled.
+ */
+let sweptAt = 0;
+async function sweepFollowUps(admin: SupabaseClient, owner: string) {
+  if (Date.now() - sweptAt < 5 * 60_000) return;
+  sweptAt = Date.now();
+  const settled = new Date(Date.now() - 3 * 60_000).toISOString();
+  const done = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,product,note,status,updated_at").eq("owner_id", owner).in("status", ["DRY_RUN_OK", "CANCELLED"])
+    .gte("created_at", "2026-12-27T15:00:00Z").lt("updated_at", settled).is("product->followUp", null).limit(200)).data as
+    { id: string; clip_id: string; platform: string; account: string; product: PhoneJobProduct | null; note: string | null; status: string; updated_at: string }[] | null;
+  for (const job of done ?? []) {
+    if (job.status === "DRY_RUN_OK" && job.platform === "shopee" && job.product?.deleteVideo && job.product.checkOf && !job.note?.startsWith("ลบคลิปที่ปักผิดแล้ว")) {
+      const original = (await admin.from("phone_post_jobs").select("id,product").eq("owner_id", owner).eq("id", job.product.checkOf).maybeSingle()).data as { id: string; product: PhoneJobProduct | null } | null;
+      if (original) await followUpShopeeDeletion(admin, owner, job, original).catch(() => {});
+    } else if (job.status === "DRY_RUN_OK" && job.platform === "tiktok" && job.product?.deleteTikTok && !job.product.deleteTikTok.look && job.product.checkOf
+      && job.note?.startsWith("ลบโพสต์ TikTok ที่ผิดแล้ว")) {
+      const original = (await admin.from("phone_post_jobs").select("product").eq("owner_id", owner).eq("id", job.product.checkOf).maybeSingle()).data as { product: PhoneJobProduct | null } | null;
+      if (original && !original.product?.deleted) await markDeleted(admin, owner, job.product.checkOf).catch(() => {});
+    } else if (job.status === "CANCELLED" && job.platform === "shopee" && job.note?.startsWith("ข้าม Shopee: ไม่มีสินค้าตัวนี้") && job.updated_at >= "2026-12-27T18:00:00Z") {
+      // 28 Dec: the swaps from 01:57 on may have cut these too; only a place still really empty: no ready clip queued for
+      // it within minutes of the skip, and no make-up clip made for it (makeShopeeMakeup keeps its own limit too).
+      const soon = new Date(Date.parse(job.updated_at) + 3 * 60_000).toISOString();
+      const filled = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("platform", "shopee").eq("account", job.account)
+        .neq("id", job.id).gte("created_at", job.updated_at).lte("created_at", soon);
+      const madeUp = await admin.from("product_link_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("script->rotation->shopeeOnly->>forJob", job.id);
+      if (filled.error || madeUp.error) continue;
+      if ((filled.count ?? 0) + (madeUp.count ?? 0) > 0) {
+        await admin.from("phone_post_jobs").update({ product: { ...(job.product ?? {}), followUp: "filled" } }).eq("owner_id", owner).eq("id", job.id);
+        continue;
+      }
+      const claimed = (await admin.from("phone_post_jobs").update({ product: { ...(job.product ?? {}), followUp: new Date().toISOString() } }).eq("owner_id", owner).eq("id", job.id)
+        .is("product->followUp", null).select("id")).data;
+      if (!claimed?.length) continue;
+      const instead = await substituteShopee(admin, owner, job).catch(() => null);
+      const makeup = instead ? null : await import("@/features/affiliate/rotation").then(m => m.makeShopeeMakeup(admin, owner, { jobId: job.id, clipId: job.clip_id, account: job.account })).catch(() => null);
+      await admin.from("phone_post_jobs").update({ note: `${instead ? `ลง Shopee ด้วยคลิปอื่นแทน: ${instead}` : makeup ? `ทำคลิปใหม่ลง Shopee แทน: ${makeup}` : "ไม่มีคลิปอื่นให้ลงแทน"} · ${job.note}`.slice(0, 299) })
+        .eq("owner_id", owner).eq("id", job.id);
+    }
   }
 }
 
@@ -659,13 +718,14 @@ async function checkShopeePin(admin: SupabaseClient, owner: string, job: ShopeeJ
  * the cloud) whose product Shopee Affiliate already confirmed as the same model, and that has never gone to Shopee.
  * When that clip's own turn comes, its TikTok post goes out as usual and Shopee is not posted twice. Returns its name.
  */
-export async function substituteShopee(admin: SupabaseClient, owner: string, skipped: { clip_id: string; account: string }) {
-  const rows = check(await admin.from("product_link_clips").select("id,title,final_clip_id,script").eq("owner_id", owner).eq("platform", "TIKTOK").eq("status", "APPROVED")
+export async function substituteShopee(admin: SupabaseClient, owner: string, skipped: { clip_id: string; account: string }, notProduct: string | null = null) {
+  const rows = check(await admin.from("product_link_clips").select("id,title,final_clip_id,script,external_id").eq("owner_id", owner).eq("platform", "TIKTOK").eq("status", "APPROVED")
     .not("final_clip_id", "is", null).not("script->shopee", "is", null).is("script->rotation->>handedAt", null).neq("final_clip_id", skipped.clip_id)
     .order("created_at", { ascending: false }).limit(20), "product_clips_unavailable") as
-    Array<{ id: string; title: string; final_clip_id: string; script: { caption?: string; shopee?: { title?: string } } }>;
+    Array<{ id: string; title: string; final_clip_id: string; external_id: string | null; script: { caption?: string; shopee?: { title?: string } } }>;
   const { modelNameClash } = await import("@/features/product-links/shopee-match");
-  const fits = rows.filter(row => row.script.shopee?.title && !modelNameClash(row.title, row.script.shopee.title));
+  // 28 Dec: never the product whose post was just deleted as wrong.
+  const fits = rows.filter(row => row.script.shopee?.title && !modelNameClash(row.title, row.script.shopee.title) && (!notProduct || row.external_id !== notProduct));
   if (!fits.length) return null;
   const used = check(await admin.from("phone_post_jobs").select("clip_id").eq("owner_id", owner).eq("platform", "shopee").neq("status", "CANCELLED")
     .in("clip_id", fits.map(row => row.final_clip_id)), "phone_jobs_unavailable") as { clip_id: string }[];
