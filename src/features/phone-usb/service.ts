@@ -53,6 +53,29 @@ export function phoneTargets(devices: PhoneDevice[]) {
  * queued jobs. Owners without phones cost one tiny indexed read.
  */
 const HOLD_LOOK = ["aebbe18b", "8aab8bef"];
+
+/**
+ * 27 Dec (KULTHIRA's queued posts kept the old caption): a run clip's TikTok or Shopee post queued before a caption fix
+ * goes out with the caption the current rules write from its name, when that caption passes the kind guard.
+ */
+async function freshCaptions(admin: SupabaseClient, owner: string, jobs: Array<{ id: string; clip_id: string; platform: string; caption: string; product: PhoneJobProduct | null }>) {
+  // Look-only checks and deletions keep theirs (their phrases were taken from the posted caption).
+  const mine = jobs.filter(job => (job.platform === "tiktok" || job.platform === "shopee") && !job.product?.checkOf && !job.product?.checkPost && !job.product?.deleteVideo);
+  if (!mine.length) return;
+  const rows = check(await admin.from("product_link_clips").select("final_clip_id,title,script").eq("owner_id", owner).in("final_clip_id", [...new Set(mine.map(j => j.clip_id))])
+    .not("script->rotation", "is", null), "product_clips_unavailable") as Array<{ final_clip_id: string; title: string; script: { facts?: string[]; family?: string } }>;
+  const { productCaption } = await import("@/features/product-links/script");
+  const { captionKindClash } = await import("./caption-check");
+  for (const job of mine) {
+    const row = rows.find(r => r.final_clip_id === job.clip_id);
+    if (!row) continue;
+    let caption = productCaption({ title: row.title, facts: row.script.facts ?? [], family: (row.script.family ?? "GENERAL") as Parameters<typeof productCaption>[0]["family"], platform: "TIKTOK" }).caption;
+    if (job.platform === "shopee") caption = caption.replace(/[ \t]*#tiktokshop\b/gi, "").replace(/[ \t]+$/gm, "").trim();
+    if (caption === job.caption || captionKindClash(row.title, caption)) continue;
+    await admin.from("phone_post_jobs").update({ caption }).eq("owner_id", owner).eq("id", job.id).eq("status", "QUEUED");
+    job.caption = caption;
+  }
+}
 export async function workerPhoneState(admin: SupabaseClient, owner: string, agentRev = 0) {
   const devices = check(await admin.from("phone_devices").select("serial,accounts,connected,updated_at").eq("owner_id", owner), "phones_unavailable") as
     { serial: string; accounts: PhoneAccounts; connected: boolean; updated_at: string }[];
@@ -91,6 +114,7 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job));
   const jobs = (await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev))).slice(0, 3);
   await addLateShopee(admin, owner, jobs);
+  await freshCaptions(admin, owner, jobs).catch(() => {});
   // Product clips are already kept on the PC (D:\ViralFlowAI\clip-library): the worker uses that copy instead of downloading.
   const clipIds = [...new Set(jobs.map(job => job.clip_id))];
   const local = clipIds.length ? check(await admin.from("flow_clips").select("id,local_path").eq("owner_id", owner).in("id", clipIds), "flow_clips_unavailable") as
@@ -234,6 +258,18 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
   const updated = check(await admin.from("phone_post_jobs").update({ status: input.status, note: input.note ?? null, updated_at: new Date().toISOString(), finished_at: finished })
     .eq("owner_id", owner).eq("id", input.jobId).in("status", from).select("id,clip_id,platform,account,caption,product,live"), "phone_job_not_saved") as
     { id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null; live: boolean }[];
+  // 27 Dec: a job put back because another app was in front: after 3 times it stops and is flagged, never looping.
+  if (input.status === "QUEUED" && updated[0] && /มีคนใช้มือถืออยู่/.test(input.note ?? "")) {
+    const times = (updated[0].product?.inUse ?? 0) + 1;
+    const app = /แอป ([\w.]+)/.exec(input.note ?? "")?.[1] ?? "?";
+    if (times >= 3) {
+      const at = new Date().toISOString();
+      await admin.from("phone_post_jobs").update({ status: "FAILED", finished_at: at, updated_at: at, product: { ...updated[0].product, inUse: times },
+        note: `⚠️ หยุดไว้: เจอแอปอื่นอยู่หน้าจอ 3 ครั้ง (${app}) ไม่ได้โพสต์ เช็กว่ามีคนใช้มือถือหรือระบบเข้าใจผิด`.slice(0, 299) }).eq("owner_id", owner).eq("id", updated[0].id);
+    } else {
+      await admin.from("phone_post_jobs").update({ product: { ...updated[0].product, inUse: times } }).eq("owner_id", owner).eq("id", updated[0].id);
+    }
+  }
   if (input.status === "POSTED" && updated[0]) await closePostedClip(admin, owner, updated[0].clip_id).catch(() => {});
   if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await checkTikTokPosts(admin, owner, updated[0], input.status, input.note ?? "").catch(() => {});
   if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await lookAtUnsurePins(admin, owner).catch(() => {});

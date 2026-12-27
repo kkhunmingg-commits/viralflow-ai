@@ -58,7 +58,7 @@ export const phoneDumpSchema = z.object({ name: z.string().max(80), words: z.str
 /** The product a phone post carries: TikTok basket, Shopee Video product tag, link in Facebook / Instagram / YouTube. */
 export interface PhoneJobProduct { tiktokId?: string; tiktokUrl?: string; title?: string; query?: string; shopeeItemId?: string; shopeeTitle?: string; shopeeLink?: string; price?: number; image?: string;
   /** 26 Dec: the name the phone read on its screen (never the web's match), and whether it is the clip's product. */
-  pinnedTitle?: string; pinCheck?: "right" | "wrong" | "unknown" | "deleted"; pinCheckedAt?: string; basketMisses?: number;
+  pinnedTitle?: string; pinCheck?: "right" | "wrong" | "unknown" | "deleted"; pinCheckedAt?: string; basketMisses?: number; inUse?: number;
   /** A look-only check or a deletion of the post made by job checkOf. */
   checkOf?: string; checkVideo?: { has: string[]; hasNot: string[]; basket: string }; deleteVideo?: { has: string[]; hasNot: string[]; onVideo: string[]; postedAt?: string };
   /** 26 Dec: a TikTok post seen on its profile ("up"), not yet ("pending") or still missing after two looks; checkPost is the look-only job. */

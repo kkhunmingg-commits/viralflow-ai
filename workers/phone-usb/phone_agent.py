@@ -240,7 +240,7 @@ def guard_taps(d) -> None:
                 return
             time.sleep(3)
         log(f"{front} is in front, not {used['pkg']}: someone is using the phone, nothing more is sent")
-        print("PHONE_IN_USE", flush=True)
+        print(f"PHONE_IN_USE {front}", flush=True)
         raise SystemExit("มีคนใช้มือถืออยู่ (แอปอื่นอยู่หน้าจอ) ไม่ได้พิมพ์หรือแตะอะไรต่อ งานกลับเข้าคิว")
 
     def wrap(name):
@@ -4032,7 +4032,8 @@ def cmd_web_run(_: list[str]) -> None:
             pinned = f" · ปักจริง: {said['PINNED']}" if said["PINNED"] else ""
             report("POSTED", f"โพสต์จริงแล้ว{pinned}"[:300]) if live else report("DRY_RUN_OK", f"ซ้อมถึงปุ่มโพสต์แล้วถอยออก (ยังไม่โพสต์จริง){pinned}"[:300])
         elif "PHONE_IN_USE" in r.stdout:
-            report("QUEUED", "มีคนใช้มือถืออยู่ (แอปอื่นอยู่หน้าจอ) ไม่ได้แตะหรือพิมพ์อะไรต่อ รอแล้วทำต่อเอง")
+            app = (re.search(r"PHONE_IN_USE ([\w.]+)", r.stdout) or [None, "?"])[1]  # the package name only, never the screen
+            report("QUEUED", f"มีคนใช้มือถืออยู่ (แอป {app} อยู่หน้าจอ) ไม่ได้แตะหรือพิมพ์อะไรต่อ รอแล้วทำต่อเอง")
             log(f"web: someone is using {serial}, job {job['id'][:8]} goes back to the queue")
             return
         elif dropped_before_any_tap(r.stdout + "\n" + r.stderr):
