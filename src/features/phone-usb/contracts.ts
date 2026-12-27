@@ -26,7 +26,10 @@ export const SHOPEE_AI_LABEL_REV = 123;
 /** 27 Dec (18:00: the Shopee search text went into a private Instagram chat Lucky had open): no phone job at all goes to a
  * computer before rev 137, which stops when another app is in front. Posting resumes by itself once it has updated. */
 export const PHONE_FRONT_REV = 137;
-export const phoneAgentCan = (platform: string, agentRev: number) => agentRev >= PHONE_FRONT_REV && (platform !== "shopee" || agentRev >= SHOPEE_AI_LABEL_REV);
+/** 27 Dec: TikTok posts wait for the agent that refuses a look-alike basket and a product TikTok will not sell (rev 144). */
+export const TIKTOK_PIN_REV = 144;
+export const phoneAgentCan = (platform: string, agentRev: number) => agentRev >= PHONE_FRONT_REV && (platform !== "shopee" || agentRev >= SHOPEE_AI_LABEL_REV)
+  && (platform !== "tiktok" || agentRev >= TIKTOK_PIN_REV);
 
 export const phoneStatusSchema = z.object({
   setup: z.enum(["none", "installing", "ready", "failed"]),

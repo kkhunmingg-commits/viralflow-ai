@@ -40,7 +40,8 @@ describe("phoneAgentCan", () => {
     expect(phoneAgentCan("shopee", 0)).toBe(false);
     expect(phoneAgentCan("shopee", 122)).toBe(false);
     expect(phoneAgentCan("shopee", 137)).toBe(true);
-    expect(phoneAgentCan("tiktok", 137)).toBe(true);
+    expect(phoneAgentCan("tiktok", 137)).toBe(false); // 27 Dec: TikTok waits for rev 144 (look-alike basket refused)
+    expect(phoneAgentCan("tiktok", 144)).toBe(true);
     // 27 Dec: nothing at all before rev 137 (stops when another app is in front)
     expect(phoneAgentCan("tiktok", 136)).toBe(false);
   });
