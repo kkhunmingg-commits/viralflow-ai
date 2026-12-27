@@ -68,7 +68,7 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
     .eq("owner_id", owner).eq("status", "QUEUED").in("id", old.map(job => job.id));
   // 27 Dec: a caption that sells another kind of product than the clip's name is held (cancelled with a note), never posted.
   const { captionKindClash } = await import("./caption-check");
-  const wrong = waiting.filter(job => !old.includes(job) && (job.id.startsWith("480294b8") || captionKindClash(job.product?.title ?? "", job.caption ?? "")));
+  const wrong = waiting.filter(job => !old.includes(job) && captionKindClash(job.product?.title ?? "", job.caption ?? ""));
   if (wrong.length) await admin.from("phone_post_jobs").update({ status: "CANCELLED", note: "ระงับไว้: แคปชันพูดถึงสินค้าคนละประเภทกับคลิป (ไม่ได้โพสต์)", finished_at: now.toISOString(), updated_at: now.toISOString() })
     .eq("owner_id", owner).eq("status", "QUEUED").in("id", wrong.map(job => job.id));
   const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job));
