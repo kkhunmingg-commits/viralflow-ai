@@ -3311,8 +3311,13 @@ def cmd_tiktok_delete(_: list[str]) -> None:
                 d.click((n["box"][0] + n["box"][2]) // 2, (n["box"][1] + n["box"][3]) // 2); time.sleep(2); break
         snap(d, f"tt-del-{tag}", picture=True)
         page = _norm_title(" | ".join(t for n in _nodes(d.dump_hierarchy()) for t in (n["text"], n["desc"]) if t))
+        # 28 Dec (checkFirst): what each opened video showed, so "gone" is said only when every one was read.
+        reads.append({"caption": all(_norm_title(x) in page for x in has), "basket": bool(basket) and all(_norm_title(x) in page for x in basket),
+                      "read": len(page) >= 60})
         # 27 Dec: whole phrases and whole basket words ("กระเป๋าเดินทาง Tpartner" alone fits every suitcase there).
         return all(_norm_title(x) in page for x in has) and (look or all(_norm_title(x) in page for x in basket))
+
+    reads: list[dict] = []
 
     open_profile()
     grid = tiles()
@@ -3332,10 +3337,16 @@ def cmd_tiktok_delete(_: list[str]) -> None:
     # 28 Dec (19d97f6e: ลบ was tapped, the post still showed 2 minutes later): a try after that opens TikTok afresh
     # (open_profile stops the app first) and looks first: the post no longer among a full set of newest videos is
     # taken as deleted, and nothing is tapped.
-    if want.get("checkFirst") and not hits and not want.get("menuOnly") and len(grid) >= reach:
-        d.press("home")
-        print("TTDELETE: done", flush=True)
-        log("TikTok delete: after a fresh start the post is no longer on the profile; nothing tapped"); return
+    # 28 Dec (coordinator): "gone" only when every one of the newest videos was opened and read and none shows the
+    # post's caption phrases; one whose caption fits but whose strip was not read, or one not read at all: "unsure".
+    if want.get("checkFirst") and not hits and not want.get("menuOnly"):
+        seen = reads[:reach]
+        if len(grid) >= reach and len(seen) >= reach and all(r["read"] for r in seen) and not any(r["caption"] for r in seen):
+            d.press("home")
+            print("TTDELETE: done", flush=True)
+            log("TikTok delete: after a fresh start every newest video was read and none is the post; nothing tapped"); return
+        print("TTDELETE: unsure", flush=True)
+        fail("unsure", "เปิดแอปใหม่แล้วอ่านคลิปล่าสุดได้ไม่ครบ หรือเจอแคปชันตรงแต่อ่านแถบสินค้าไม่ได้ จึงไม่แน่ใจและไม่กดอะไร")
     if len(hits) != 1:
         fail("count", f"เจอโพสต์ที่ตรงทุกข้อ {len(hits)} โพสต์ (ต้องเป็น 1 พอดี) จึงไม่ลบ")
     grid = tiles()
