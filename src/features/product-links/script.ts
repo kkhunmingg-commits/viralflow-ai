@@ -778,11 +778,11 @@ export function metaShotPrompt(input: { title: string; style: SetStyle; role: Sh
     // 26 Dec: the product line grew (one colour, never the banner); the pacing words give way before the shot is cut.
     p => /^(SPEECH|VOICE-OVER)/.test(p) ? p.replace(/ (Speak|The voice talks) at a relaxed, steady pace from the first second to about second 9\.5[^.]*\./, " Talk steadily to about second 9.5: no silence and no laughing at the end.") : p,
     p => p.startsWith("PRODUCT: ") ? p.replace(", buttons, printed text and proportions", " and printed text") : p,
-    p => p.startsWith("PRODUCT: ") ? p.replace(/: the same shape[^]*$/, ", never a generic look-alike: the photo's exact colours and logo, unchanged all clip; only the main product in one colour, never the banner, a box or a printed card.") : p,
+    p => p.startsWith("PRODUCT: ") ? p.replace(/: the same shape[^]*$/, ", never a generic look-alike: the photo's exact shape, proportions, colours and logo, unchanged all clip; only the main product in one colour, never the banner, a box or a printed card.") : p,
     p => p.startsWith("Real-looking") ? "Real-looking vertical 9:16 phone video, 10 seconds, one continuous take, like a genuine TikTok product review." : p,
     p => p.startsWith("SPEECH") ? p.replace(/ voice with a native Bangkok Thai accent, lively and casual\./, " voice, native Bangkok accent.") : p,
     p => p.startsWith("SHOT: ") ? p.replace("Camera: a slow, smooth glide past the product at eye level.", "Camera: a slow glide at eye level.").replace(/, both sharp\./, ".") : p,
-    p => p.startsWith("PRODUCT: ") ? p.replace(/ from the attached photo[^]*$/, " from the photo: the main product only, its exact colours and logo all clip, never the banner or a box.") : p,
+    p => p.startsWith("PRODUCT: ") ? p.replace(/ from the attached photo[^]*$/, " from the photo: the main product only, its exact shape, colours and logo all clip, never the banner or a box.") : p,
   ];
   let kept = parts, text = parts.join("\n");
   for (const cut of cuts) {

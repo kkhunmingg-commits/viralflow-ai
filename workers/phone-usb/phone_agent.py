@@ -1373,14 +1373,24 @@ def pin_confirmed(title: str, shown: str) -> str:
         return "wrong"
     nums_a, nums_b = model_codes(title), model_codes(shown)
     al_a, al_b = _alnum_codes(title), _alnum_codes(shown)
-    shared = bool(nums_a & nums_b) or any(_code_like(x, y) for x in al_a for y in al_b)
-    if shared or name_says(title, shown) == "same":
+    pairs = [(n, n) for n in nums_a & nums_b] + [(x, y) for x in al_a for y in al_b if _code_like(x, y)]
+    # 27 Dec (the coordinator: "Orsen E29" vs a listing of "E29 / E29 Ultra / E73"): the same code with another tier word after
+    # it ("E29 Ultra" for "E29") is another model; a listing that also names the plain code still has it.
+    tiered = [p for p in pairs if _tiers(title, p[0]) & _tiers(shown, p[1])]
+    if pairs and not tiered:
+        return "unsure"
+    if tiered or name_says(title, shown) == "same":
         return "right"
     has_a, has_b = bool(nums_a or al_a), bool(nums_b or al_b)
     if nums_a and nums_b:
         return "wrong"  # each names a model number, and they differ
     if has_a or has_b or name_says(title, shown) != "none" or "รุ่น" in shown:
         return "unsure"  # a number on one side only, codes that cannot be compared, or a model cut short ("รุ่น D")
+    # 27 Dec: "Space 2" vs "Space 2 Pro", "E29" vs "E29 Ultra": a tier word on one side only is another model, or a
+    # listing of several where the right option cannot be told.
+    tier_words = lambda t: set(w.lower() for w in re.findall(r"(?<![A-Za-z])(" + _TIER + r")(?![A-Za-z])", _BOILER.sub(" ", t or ""), re.I))
+    if tier_words(title) != tier_words(shown):
+        return "unsure"
     if same_words(title, shown):
         return "right"
     brand = _brand_of(title).lower()
@@ -1389,6 +1399,19 @@ def pin_confirmed(title: str, shown: str) -> str:
     overlap = len(mine & theirs) / max(1, min(len(mine), len(theirs)))
     # A name the screen cut (about 55+ letters) never proves a match by its words: what was cut may be the model.
     return "right" if brand and brand in shown.lower() and overlap >= 0.6 and not (re.search(r"(…|\.\.\.)\s*$", shown) or 55 <= len(shown.strip()) <= 62) else "unsure"
+
+
+_TIER = r"ultra|pro|max|plus|mini|lite|air|neo|prime|se"
+
+
+def _tiers(text: str, code: str) -> set:
+    """The tier word right after each place `code` is named ("" for none): {"", "ultra"} for "E29 / E29 Ultra"."""
+    body = r"[\s-]?".join(re.escape(ch) for ch in re.sub(r"[\s-]+", "", str(code)))
+    if not body:
+        return {""}
+    found = [(m.group(1) or "").lower() + ("+" if m.group(2) else "")
+             for m in re.finditer(r"(?<![A-Za-z0-9])" + body + r"(?![0-9])(?:[\s-]*(" + _TIER + r")(?![A-Za-z]))?(\+)?", text or "", re.I)]
+    return set(found) or {""}
 
 
 def same_words(expected: str, shown: str) -> bool:

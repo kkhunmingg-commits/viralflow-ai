@@ -52,7 +52,7 @@ export function phoneTargets(devices: PhoneDevice[]) {
  * Rides on the worker's existing one-minute check: phones and their accounts (so web edits reach the PC) and the next
  * queued jobs. Owners without phones cost one tiny indexed read.
  */
-const HOLD_LOOK = ["aebbe18b", "8aab8bef", "5a4c9bc5", "abc612aa"];
+const HOLD_LOOK = ["aebbe18b", "8aab8bef", "5a4c9bc5", "abc612aa", "0a55baaa", "a6d46583"];
 /** 27 Dec: Tpartner Maxxie's jobs: its script calls the product "อันดับ 1". */
 const HOLD_NAME = ["5a4c9bc5", "abc612aa"];
 
