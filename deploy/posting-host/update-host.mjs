@@ -1,7 +1,7 @@
 // Keeps the posting copy on the owner's PC on the same version as Vercel (28 Dec 2026). A Windows scheduled task runs it
 // every 5 minutes from D:\vf-host. It asks GitHub for the branch's newest commit; when that moved, it builds the commit in
-// its own permanent folder, tests it on another port, waits for phone jobs to finish, and only then swaps. When anything
-// fails, the running copy stays or comes back. It never calls Vercel. See README.md ("On the owner's PC").
+// its own permanent folder, tests it on another port, waits for phone jobs and the server's own work to finish, and only
+// then swaps. When anything fails, the running copy stays or comes back. It never calls Vercel. See README.md ("On the owner's PC").
 //
 // Off switch: a file named OFF in D:\vf-host.
 import { spawn, spawnSync } from "node:child_process";
@@ -15,7 +15,7 @@ const BRANCH = "claude/project-thread-s1uqs1-web";
 const HOST = "D:\\vf-host", BUILDS = "D:\\vf-builds", CACHE = "D:\\vf-post-cache";
 const LIVE = "http://127.0.0.1:3999", TEST = "http://127.0.0.1:4000";
 const PNPM = "pnpm@11.19.0", TASK = "ViralFlow Post Host";
-const MAX_TRIES = 3, JOB_WAIT_MS = 45 * 60_000, LOCK_STALE_MS = 2 * 3600_000;
+const MAX_TRIES = 3, JOB_WAIT_MS = 45 * 60_000, DRAIN_MS = 40 * 60_000, LOCK_STALE_MS = 3 * 3600_000;
 
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 
@@ -79,6 +79,21 @@ export async function problem(base, token, fetchImpl = fetch) {
     if (got !== wanted) return `${path.split("?")[0]} ${headers.authorization ? "with" : "without"} token: ${got}, wanted ${wanted}`;
   }
   return "";
+}
+const running = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/**
+ * Lets the live server finish and stop by itself (drain.mjs): work after a reply, such as a round's replacement clip, was
+ * cut off by a swap on 28 Dec 05:42. False when it did not get there in time; then it is asked no more and keeps serving.
+ */
+async function drainLive() {
+  let pid = 0;
+  try { pid = Number(readFileSync(join(HOST, "drain.ready"), "utf8")); } catch { /* started without drain.mjs */ }
+  if (!pid || !running(pid)) { log("the live copy cannot drain, waiting 5 minutes instead"); await sleep(5 * 60_000); return true; }
+  const file = join(HOST, "drain");
+  writeFileSync(file, String(pid));
+  for (const end = Date.now() + DRAIN_MS; Date.now() < end; await sleep(200)) if (!running(pid)) { rmSync(file, { force: true }); return true; }
+  rmSync(file, { force: true });
+  return false;
 }
 async function healthy(base, token, ms) {
   let last = "";
@@ -146,6 +161,7 @@ async function main() {
       for (const end = Date.now() + JOB_WAIT_MS; Date.now() < end && await phoneBusy(secrets);) await sleep(20_000);
       if (existsSync(join(HOST, "OFF"))) { log("switched off before the swap"); return; }
       let wrong = "";
+      if (!await drainLive()) { log("the live copy was never quiet, trying again at the next check"); return; }
       try { setLive(dir); restartLive(); wrong = await healthy(LIVE, token, 60_000); } catch (error) { wrong = error.message; }
       if (wrong) {
         setLive(before);
