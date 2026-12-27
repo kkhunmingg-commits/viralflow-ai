@@ -15,3 +15,15 @@ describe("28 Dec: a hold with its reason works at any stage", () => {
     expect(out.map(c => c.id)).toEqual(["a", "b"]);
   });
 });
+
+describe("28 Dec: one product twice in a run", async () => {
+  const { twinKeepRank } = await import("./rotation-plan");
+  it("keeps the TikTok clip and holds the Shopee-only twin made in the same second", () => {
+    const at = "2026-12-27T18:26:00Z";
+    const tiktok = { id: "da88d112", created_at: at, handed: null, only: null };
+    const shopee = { id: "2aa5737a", created_at: at, handed: null, only: { forJob: "x" } };
+    expect(twinKeepRank(tiktok) < twinKeepRank(shopee)).toBe(true);
+    // one already handed out stays, whatever its kind
+    expect(twinKeepRank({ ...shopee, handed: at }) < twinKeepRank(tiktok)).toBe(true);
+  });
+});

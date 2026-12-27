@@ -93,6 +93,7 @@ export async function tickRotation(admin: SupabaseClient, owner: string, now = n
   }
   if (plan.device === "PHONE") await retryFailedMakeups(admin, owner, plan.id, now).catch(() => {});
   await stopMaking(admin, owner, plan.id, now).catch(() => {});
+  await replaceLate(admin, owner, plan.id, now).catch(() => {});
   const pending = await pendingClips(admin, owner, plan.id);
   const ready = clipsToPost(plan, pending);
   // The separate Facebook / Instagram / YouTube plan rides on the same clips (read only when a clip is handed off).
@@ -218,7 +219,9 @@ async function makeRotationClip(admin: SupabaseClient, owner: string, plan: Rota
 }
 
 /** At most this many new products for one account's place in a round, so a showcase that refuses everything cannot loop all day. */
-export const MAX_REPLACEMENTS = 2; // 27 Dec (coordinator): a second failed replacement for the same place stops there
+export const MAX_REPLACEMENTS = 2;
+/** The note of a clip held because our own pick doubled a product already in the run. */
+export const DUPLICATE_HOLD = "ระงับไว้: สินค้าซ้ำกับคลิปอื่นในรอบนี้"; // 27 Dec (coordinator): a second failed replacement for the same place stops there
 
 /**
  * 24 Dec (Lucky: "ถ้าอันนั้นไม่ขึ้นให้หาชิ้นใหม่ทำซ่อมเลยจนกว่าจะได้"): a TikTok clip that could not be posted on its
@@ -268,7 +271,9 @@ export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, ski
   // One make-up per skipped post; 27 Dec (ANKER Space 2's make-up timed out at Meta, Merach's was held): one that failed
   // or was held is made once more, and a second failure stops there.
   // A make-up that ended unposted (held, or Shopee had no such product) counts as failed too (27 Dec: Merach).
-  if (!made || made.some(m => !["FAILED", "REJECTED"].includes(m.status) && !m.held) || made.length >= 2) return null;
+  // 28 Dec: a make-up skipped only because our own pick doubled a product ("สินค้าซ้ำ") is not a used try; 4 in all at most.
+  const ours = (m: { held: string | null }) => !!m.held?.startsWith(DUPLICATE_HOLD);
+  if (!made || made.some(m => !["FAILED", "REJECTED"].includes(m.status) && !m.held) || made.filter(m => !ours(m)).length >= 2 || made.length >= 4) return null;
   const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
   const precheck = await readPrecheckFor(admin, owner, plan);
   const taken = await takenProducts(admin, owner, plan.id, now);
@@ -294,6 +299,24 @@ async function retryFailedMakeups(admin: SupabaseClient, owner: string, planId: 
     const job = (await admin.from("phone_post_jobs").select("clip_id,account,finished_at").eq("owner_id", owner).eq("id", forJob).maybeSingle()).data as { clip_id: string; account: string; finished_at: string | null } | null;
     // 27 Dec: only a recent skip (2 h) gets the retry, so an old round's skip never spends another Meta generation.
     if (job && job.finished_at && now.getTime() - Date.parse(job.finished_at) < 2 * 3_600_000) await makeShopeeMakeup(admin, owner, { jobId: forJob, clipId: job.clip_id, account: job.account }, now);
+  }
+}
+
+/** 28 Dec: 5f7db70b (rosierachel._, round 13) was held while still being made, before such a clip was replaced: it is
+ * replaced once now, unless a clip for the same account and place was made after it was held. */
+const REPLACE_LATE = ["5f7db70b"];
+const lateDone = new Set<string>();
+async function replaceLate(admin: SupabaseClient, owner: string, planId: string, now: Date) {
+  if (now.getTime() > Date.parse("2026-12-28T06:00:00Z")) return;
+  for (const prefix of REPLACE_LATE.filter(p => !lateDone.has(p))) {
+    const rows = (await admin.from("product_link_clips").select("id,tiktok_account_id,rotation:script->rotation").eq("owner_id", owner).eq("script->rotation->>plan", planId)
+      .gte("created_at", "2026-12-27T17:00:00Z").limit(300)).data as { id: string; tiktok_account_id: string; rotation: RotationMark | null }[] | null;
+    const held = (rows ?? []).find(r => r.id.startsWith(prefix));
+    if (!held?.rotation?.handedAt || !held.rotation.error) continue;
+    const after = (rows ?? []).some(r => r.id !== held.id && r.tiktok_account_id === held.tiktok_account_id && r.rotation?.round === held.rotation!.round
+      && r.rotation?.slot === held.rotation!.slot && !r.rotation?.shopeeOnly && (r.rotation?.replaces ?? 0) > (held.rotation!.replaces ?? 0));
+    if (!after) await replaceFailedClip(admin, owner, held.id, now, true);
+    lateDone.add(prefix);
   }
 }
 
@@ -357,6 +380,22 @@ async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan,
     if (!clip.rotation.readyAt) await markClip(admin, owner, clip.id, { readyAt: now.toISOString() }, true).catch(() => {});
     return;
   }
+  // 28 Dec (one product picked three times in one tick): a clip whose product already has an earlier live clip in this
+  // run is held as a duplicate and replaced (a make-up's duplicate does not use up its tries).
+  if (!clip.rotation.hold) {
+    const mine = (await admin.from("product_link_clips").select("external_id,created_at").eq("owner_id", owner).eq("id", clip.id).maybeSingle()).data as { external_id: string | null; created_at: string } | null;
+    if (mine?.external_id) {
+      const twins = (await admin.from("product_link_clips").select("id,created_at,error:script->rotation->>error,handed:script->rotation->>handedAt,only:script->rotation->shopeeOnly").eq("owner_id", owner).eq("script->rotation->>plan", plan.id)
+        .eq("external_id", mine.external_id).neq("id", clip.id).not("status", "in", "(FAILED,REJECTED)").limit(10)).data as { id: string; created_at: string; error: string | null; handed: string | null; only: unknown }[] | null;
+      // The one that stays: already handed out, else the older, else (made in the same second) the one that also posts on TikTok.
+      const { twinKeepRank } = await import("./rotation-plan");
+      const me = twinKeepRank({ ...mine, handed: null, only: clip.rotation.shopeeOnly ?? null, id: clip.id });
+      const earlier = (twins ?? []).filter(t => !t.error && twinKeepRank(t) < me);
+      if (earlier.length) {
+        clip = { ...clip, rotation: { ...clip.rotation, hold: true, holdWhy: `${DUPLICATE_HOLD.slice("ระงับไว้: ".length)} (${earlier[0].id.slice(0, 8)})` } };
+      }
+    }
+  }
   // 27 Dec (a suitcase's script said "อันดับ 1" as the product's name): such a clip is never posted; the account gets a
   // new clip in its place.
   {
@@ -369,7 +408,8 @@ async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan,
       const error = byData ? `ระงับไว้: ${clip.rotation.holdWhy}`.slice(0, 200) : looks ? "ระงับไว้: สินค้าในคลิปรูปทรงไม่ตรงรูปสินค้า ทำคลิปใหม่แทน" : "ระงับไว้: สคริปต์เรียกสินค้าด้วยคำขาย (เช่น อันดับ 1) ไม่ใช่ชื่อสินค้า ทำคลิปใหม่แทน";
       if (!(await markClip(admin, owner, clip.id, { handedAt: now.toISOString(), socials: [], error }, true))) return;
       if (byData && clip.rotation.holdReplace === false) return;
-      if (made?.final_clip_id && !clip.rotation.shopeeOnly) await replaceFailedClip(admin, owner, made.final_clip_id, now).catch(() => null);
+      // 28 Dec (5f7db70b, held while still being made, got no replacement): a clip with no finished video is replaced by its id.
+      if (!clip.rotation.shopeeOnly) await (made?.final_clip_id ? replaceFailedClip(admin, owner, made.final_clip_id, now) : replaceFailedClip(admin, owner, clip.id, now, true)).catch(() => null);
       // 27 Dec (Merach's Shopee-only clip showed another shape): a held make-up gets one more make-up, never a third.
       if (clip.rotation.shopeeOnly) {
         const job = (await admin.from("phone_post_jobs").select("clip_id").eq("owner_id", owner).eq("id", clip.rotation.shopeeOnly.forJob).maybeSingle()).data as { clip_id: string } | null;

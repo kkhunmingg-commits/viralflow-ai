@@ -282,3 +282,7 @@ export function roundStep(plan: RotationPlan, now: Date, lastRead: string | null
   if (asked === null && t - read >= PULL_FRESH_MS) return "ASK_PULL";
   return "WAIT";
 }
+
+/** 28 Dec: of two live clips of one product in a run, the one that stays sorts first: already handed out, else the older,
+ * else (made in the same second) the one that also posts on TikTok rather than a Shopee-only make-up. */
+export const twinKeepRank = (t: { created_at: string; handed: string | null; only: unknown; id: string }) => [t.handed ? 0 : 1, t.created_at, t.only ? 1 : 0, t.id].join("|");
