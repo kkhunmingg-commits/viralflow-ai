@@ -274,6 +274,17 @@ async function accountShowcases(admin: SupabaseClient, owner: string, accounts: 
 
 /** Passes the clip without review and posts it on its own account (Chrome: TikTok Studio; phone: that TikTok account). */
 async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan, clip: RotationClip, now: Date, sent: Array<{ at: string; socials: string[] }>, slow: SocialPlan | null) {
+  // 27 Dec: a Shopee-only make-up is posted only once Shopee Affiliate has found its product (the regular lookup takes
+  // made clips first); Shopee not having it ends the make-up, unposted, so it is never one more skipped post.
+  if (clip.rotation.shopeeOnly) {
+    const row = (await admin.from("product_link_clips").select("shopee:script->shopee,tried:script->shopeeTry").eq("owner_id", owner).eq("id", clip.id).maybeSingle()).data as
+      { shopee: { link?: string } | null; tried: { at?: string; error?: string } | null } | null;
+    if (!row?.shopee?.link) {
+      const gaveUp = !!row?.tried?.error || (!!row?.tried?.at && now.getTime() - Date.parse(row.tried.at) > 2 * 3_600_000);
+      if (gaveUp) await markClip(admin, owner, clip.id, { handedAt: now.toISOString(), socials: [], error: "Shopee Affiliate ไม่มีสินค้านี้ คลิปชดเชยไม่ได้โพสต์" }, true).catch(() => {});
+      return;
+    }
+  }
   const main = clip.rotation.shopeeOnly ? [] : socialsFor(plan, clip.rotation, sent, now);
   const socials = clip.rotation.shopeeOnly ? [`shopee:${clip.rotation.shopeeOnly.account}`]
     : [...main, ...slowSocialsFor(slow, plan.device, clip.rotation, sent, now).filter(s => !main.includes(s))];

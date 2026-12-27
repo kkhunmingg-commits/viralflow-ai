@@ -2926,9 +2926,14 @@ def cmd_tiktok_check(_: list[str]) -> None:
 
     def tiles() -> list[tuple]:
         seen = []
-        for n in _nodes(d.dump_hierarchy()):
+        nodes = _nodes(d.dump_hierarchy())
+        # 27 Dec: the first tile can be the Drafts folder ("แบบร่าง: 1"): a look-only check never opens drafts.
+        drafts = [n["box"] for n in nodes if "แบบร่าง" in (n["text"] or "") or "แบบร่าง" in (n["desc"] or "") or "draft" in (n["desc"] or "").lower()]
+        def has_draft(b):
+            return any(b[0] <= (x[0] + x[2]) // 2 <= b[2] and b[1] <= (x[1] + x[3]) // 2 <= b[3] for x in drafts)
+        for n in nodes:
             x1, y1, x2, y2 = n["box"]
-            if n["tap"] and 0.27 * w < x2 - x1 < 0.37 * w and y2 - y1 > 0.3 * w and y1 > h * 0.3 and n["box"] not in seen:
+            if n["tap"] and 0.27 * w < x2 - x1 < 0.37 * w and y2 - y1 > 0.3 * w and y1 > h * 0.3 and n["box"] not in seen and not has_draft(n["box"]):
                 seen.append(n["box"])
         return sorted(seen, key=lambda b: (b[1] // 40, b[0]))
 

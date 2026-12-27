@@ -177,6 +177,8 @@ export async function queuePhoneJob(admin: SupabaseClient, owner: string, input:
       ...(shopee ? { shopeeItemId: shopee.itemId, shopeeTitle: shopee.title.slice(0, 200), shopeeLink: shopee.link } : {}) };
     if (shopee && ["facebook", "instagram", "youtube"].includes(platform)) caption = shopeeSocialText(made.script.caption ?? caption, shopee).caption.slice(0, 2200);
   }
+  // 27 Dec: a Shopee post never carries TikTok's own tag.
+  if (platform === "shopee") caption = caption.replace(/[ \t]*#tiktokshop\b/gi, "").replace(/[ \t]+$/gm, "").trim();
   const waiting = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]);
   if (waiting.error) throw new Error("phone_jobs_unavailable");
   if ((waiting.count ?? 0) >= MAX_QUEUED_PHONE_JOBS) throw new Error("PHONE_QUEUE_FULL");

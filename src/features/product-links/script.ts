@@ -788,6 +788,10 @@ interface ProductKind { re: RegExp; type: string; who: string; benefit: string; 
 const KINDS: ProductKind[] = [
   { re: /เตาอบ|oven/i, type: "เตาอบไฟฟ้า", who: "สายอบขนมหรือทำอาหารต้องจัด", benefit: "ใช้งานง่าย ตอบโจทย์เมนูอบย่าง", tags: ["#เตาอบไฟฟ้า", "#เตาอบขนม", "#เครื่องครัว", "#เบเกอรี่โฮมเมด"] },
   { re: /หม้อทอด|air\s*fryer/i, type: "หม้อทอดไร้น้ำมัน", who: "สายทำอาหารง่าย ๆ ที่บ้านต้องมี", benefit: "ทำเมนูทอดได้สะดวกในครัว", tags: ["#หม้อทอดไร้น้ำมัน", "#เครื่องครัว", "#เมนูง่ายๆ", "#ทำอาหารที่บ้าน"] },
+  // 27 Dec: a straightener, coffee and an air conditioner were captioned "สินค้า" / "ของกิน" without saying what they are.
+  { re: /หนีบผม|ที่หนีบ|straighten/i, type: "เครื่องหนีบผม", who: "สาว ๆ ที่อยากทำผมตรงเองที่บ้าน", benefit: "จัดทรงผมได้เองทุกวัน", tags: ["#เครื่องหนีบผม", "#ที่หนีบผม", "#ทำผมเอง", "#จัดแต่งทรงผม"] },
+  { re: /กาแฟ|coffee/i, type: "กาแฟ", who: "สายกาแฟต้องลอง", benefit: "ชงดื่มได้ทุกวัน", tags: ["#กาแฟ", "#คอกาแฟ", "#กาแฟสำเร็จรูป", "#ของกิน"] },
+  { re: /^(?!.*พัดลม).*(?:แอร์|เครื่องปรับอากาศ|air\s*condition)/i, type: "แอร์", who: "คนขี้ร้อนต้องมีไว้ในห้อง", benefit: "เย็นสบายได้ทุกวัน", tags: ["#แอร์", "#เครื่องปรับอากาศ", "#เครื่องใช้ไฟฟ้า", "#คลายร้อน"] },
   { re: /ไดร์|ไดร์เป่าผม|หวีไดร์|air\s*styler|hair\s*dryer|ม้วนผม|ยืดผม/i, type: "ไดร์เป่าผม", who: "สาว ๆ ที่อยากทำผมเองที่บ้าน", benefit: "จัดทรงผมได้หลายแบบในเครื่องเดียว", tags: ["#ไดร์เป่าผม", "#หวีไดร์", "#ทำผมเอง", "#จัดแต่งทรงผม"] },
   { re: /น้ำหอม|perfume|parfum|cologne/i, type: "น้ำหอม", who: "คนรักกลิ่นหอมต้องมีติดตัว", benefit: "พกง่าย ฉีดได้ทุกวัน", tags: ["#น้ำหอม", "#กลิ่นหอม", "#น้ำหอมพกพา", "#ของใช้ผู้หญิง"] },
   { re: /กระเป๋าเดินทาง|luggage|suitcase|carry\s*on/i, type: "กระเป๋าเดินทาง", who: "สายเที่ยวต้องมีติดบ้าน", benefit: "จัดของง่าย พร้อมออกเดินทาง", tags: ["#กระเป๋าเดินทาง", "#ของใช้เดินทาง", "#เที่ยว", "#เดินทาง"] },
@@ -839,9 +843,23 @@ const KIND_EMOJI: Record<string, string> = {
   "กระเป๋า": "👜", "เสื้อผ้า": "👗", "ลิปสติก": "💄", "สกินแคร์": "🧴", "ของเล่น": "🧸", "ของใช้สัตว์เลี้ยง": "🐾", "ของกิน": "😋",
   "ของใช้เด็ก": "🧸", "บิวตี้": "💄", "แกดเจ็ต": "📱", "แฟชั่น": "👗", "ของใช้ในบ้าน": "🏠",
 };
+/** The Thai words that say what a product is, from its own title ("VIVA LIFE กาแฟปรุงสำเร็จ 3in1 …" → "กาแฟปรุงสำเร็จ"). */
+export function titleType(title: string) {
+  const words = title.replace(/[()[\]【】|/,+*]/g, " ").split(/\s+/).filter(Boolean);
+  const thai = (w: string) => /^[\u0E00-\u0E7F]+$/.test(w) && !/^(ของแท้|แท้|ส่งฟรี|ใหม่|พร้อมส่ง|ล่าสุด|ขายดี|ถูกที่สุด|รับประกัน|ประกัน|แถม|ฟรี|โปร|ลด|รุ่น|สี|ขนาด|ชุด|แพ็ค|และ|สำหรับ)/.test(w);
+  const at = words.findIndex(thai);
+  if (at < 0) return "";
+  const type = words[at];
+  return type.length >= 3 && type.length <= 28 ? type : "";
+}
+
 export function productCaption(input: { title: string; facts: string[]; family: CategoryFamily; platform: ProductPlatform; link?: string }) {
   const main = cleanTitle(mainProductTitle(input.title)).replace(/\*+/g, " ").replace(/\s+/g, " ").trim();
-  const kind: Omit<ProductKind, "re"> = KINDS.find(k => k.re.test(input.title)) ?? FAMILY_KIND[input.family] ?? FAMILY_KIND.GENERAL;
+  const known = KINDS.find(k => k.re.test(input.title));
+  const family = FAMILY_KIND[input.family] ?? FAMILY_KIND.GENERAL;
+  // 27 Dec: when no kind is known, the caption says what the product is in its own title's words, never just "สินค้า".
+  const own = known ? "" : titleType(main);
+  const kind: Omit<ProductKind, "re"> = known ?? (own ? { ...family, type: own, tags: [`#${own}`, ...family.tags], who: family.who === FAMILY_KIND.GENERAL.who ? "คนที่มองหาของดีใช้ทุกวัน" : family.who } : family);
   const words = main.split(/[\s—–]+/).filter(Boolean);
   const latin = (w: string) => /^[A-Za-z][A-Za-z0-9'&.-]*$/.test(w);
   let at = words.findIndex(w => latin(w) && w.length >= 3 && !NOT_BRAND.test(w));

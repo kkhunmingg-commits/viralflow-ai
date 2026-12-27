@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { productCaption } from "./script";
+import { productCaption, titleType } from "./script";
 const items = [
   ["**NEW Package** Madame Fin โปรโมชั่นน้ำหอมGlam ขนาด 15 ml. 3 ขวด", "GENERAL", ["ขนาด 15 ml. 3 ขวด"]],
   ["YOOLE 5 in 1 High-Speed Air Styler ไดร์เป่าผม แปรงหวีไฟฟ้า ม้วนผมยืดผม เพิ่มวอลลุ่ม เป่าผมแห้งพร้อมไอออนลบ", "GENERAL", ["ม้วนผมยืดผม", "เพิ่มวอลลุ่ม", "เป่าผมแห้งพร้อมไอออนลบ"]],
@@ -24,5 +24,14 @@ describe("13 Dec: post text = product, details, ad line and its own tags only (L
     expect(one("Solomon โซฟาเบด ปรับนอนได้ รุ่น Lume", []).caption.split("\n")[0]).toBe("โซฟาเบด Solomon รุ่น Lume 🛋️");
     expect(one("**NEW Package** Madame Fin โปรโมชั่นน้ำหอมGlam ขนาด 15 ml. 3 ขวด", []).hashtags[0]).toBe("#MadameFin");
     expect(productCaption({ title: "YOOLE ไดร์เป่าผม", facts: [], family: "GENERAL", platform: "SHOPEE" as never, link: "https://s.shopee.co.th/x" }).caption).toMatch(/\nดูสินค้า: https:\/\/s\.shopee\.co\.th\/x$/);
+  });
+
+  it("says what an unknown product is from its own title (27 Dec: \"สินค้า\" / \"ของกิน\" said nothing)", () => {
+    const first = (title: string) => productCaption({ title, facts: [], family: "GENERAL", platform: "TIKTOK" }).caption.split("\n")[0];
+    expect(first("VIVA LIFE NEXT LEVEL กาแฟปรุงสำเร็จชนิดผง 3in1 ขนาด 20 ซอง")).toMatch(/^กาแฟ VIVA LIFE/);
+    expect(first("Zinney ZNPAC-12A แอร์เคลื่อนที่ 12000 BTU")).toMatch(/^แอร์ Zinney/);
+    expect(first("เครื่องหนีบผม LESASHA รุ่น LS1234")).toMatch(/^เครื่องหนีบผม LESASHA/);
+    expect(first("ABC ผ้าห่มนาโน นุ่มพิเศษ")).toMatch(/^ผ้าห่มนาโน ABC/);
+    expect(titleType("ส่งฟรี ของแท้ ผ้าห่มนาโน")).toBe("ผ้าห่มนาโน");
   });
 });
