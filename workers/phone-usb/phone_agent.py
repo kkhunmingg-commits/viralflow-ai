@@ -1173,7 +1173,10 @@ def verify_tiktok_product(d, title: str, fail) -> bool:
                 restart_reader(d)
         texts = _screen_texts(d)
         # 27 Dec (another shop's table was accepted by its words): the same proof as Shopee's pin check, never words alone.
-        if any(titles_match(title, t) and pin_confirmed(title, t) == "right" for t in texts):
+        # 27 Dec (PLAYBOY 3076: TikTok's name box holds only the first 30 letters, before "รุ่น 3076"): the box's text being
+        # the clip's own title cut short is the clip's product too; another shop's look-alike never starts the same way.
+        own_cut = lambda t: len(_norm_title(t)) >= 18 and _norm_title(title).startswith(_norm_title(t).rstrip("…."))
+        if any(titles_match(title, t) and (pin_confirmed(title, t) == "right" or own_cut(t)) for t in texts):
             log("TikTok: the picked product is the clip's product"); return True
         # 22 Dec 22:00: the name screen fills in a moment after it opens (first read: only the keyboard's clipboard
         # line): a mismatch is read again too, and only a mismatch on every read stops the post.
@@ -3199,6 +3202,132 @@ def cmd_shopee_delete(_: list[str]) -> None:
     log("Shopee video deleted: it is no longer among the newest videos")
 
 
+def cmd_tiktok_delete(_: list[str]) -> None:
+    """27 Dec (Lucky: "ให้ระบบลบออโต้เลยแล้วหาคลิปใหม่มาลง"): delete ONE own TikTok post that went out wrong. The job names
+    the post's caption phrases ("has") and words its basket shows ("basket"). Among the newest videos exactly one must show
+    all of them, twice (opened again before deleting); anything less certain deletes nothing. Prints "TTDELETE: done"."""
+    require_phone_mode()
+    want = job_product().get("deleteTikTok") or {}
+    has = [x for x in want.get("has") or [] if _norm_title(x)]
+    basket = [x for x in want.get("basket") or [] if _norm_title(x)]
+    if len(has) < 2 or not basket:
+        sys.exit("งานลบ TikTok ไม่ได้บอกชัดว่าโพสต์ไหน จึงไม่ลบ")
+    d = connect(); d.screen_on(); d.unlock()
+    pkg = first_installed(d, TIKTOK_PACKAGES)
+    if not pkg:
+        sys.exit("ไม่พบแอป TikTok บนมือถือ")
+    w, h = d.window_size()
+
+    def fail(name, msg):
+        snap(d, f"tt-del-fail-{name}", picture=True); d.press("back"); time.sleep(1); d.press("home"); sys.exit(msg)
+
+    def open_profile():
+        d.app_start(pkg, stop=True); time.sleep(random.uniform(8, 11))
+        account = account_for("tiktok")
+        if account:
+            ensure_tiktok_account(d, account)
+        _tiktok_clear_screen(d); _tiktok_profile_tab(d); time.sleep(random.uniform(5, 7))
+        tab = d(description="วิดีโอ")
+        if not tab.exists:
+            tab = d(text="วิดีโอ")
+        if tab.exists:
+            tab[0].click(); time.sleep(random.uniform(3, 4))
+
+    def tiles() -> list[tuple]:
+        seen = []
+        nodes = _nodes(d.dump_hierarchy())
+        drafts = [n["box"] for n in nodes if "แบบร่าง" in (n["text"] or "") or "แบบร่าง" in (n["desc"] or "") or "draft" in (n["desc"] or "").lower()]
+        def has_draft(b):
+            return any(b[0] <= (x[0] + x[2]) // 2 <= b[2] and b[1] <= (x[1] + x[3]) // 2 <= b[3] for x in drafts)
+        for n in nodes:
+            x1, y1, x2, y2 = n["box"]
+            if n["tap"] and 0.27 * w < x2 - x1 < 0.37 * w and y2 - y1 > 0.3 * w and y1 > h * 0.3 and n["box"] not in seen and not has_draft(n["box"]):
+                seen.append(n["box"])
+        return sorted(seen, key=lambda b: (b[1] // 40, b[0]))
+
+    def this_one(tag: str) -> bool:
+        for n in _nodes(d.dump_hierarchy()):
+            if n["text"] in ("เพิ่มเติม", "more", "ดูเพิ่มเติม"):
+                d.click((n["box"][0] + n["box"][2]) // 2, (n["box"][1] + n["box"][3]) // 2); time.sleep(2); break
+        snap(d, f"tt-del-{tag}", picture=True)
+        page = _norm_title(" | ".join(t for n in _nodes(d.dump_hierarchy()) for t in (n["text"], n["desc"]) if t))
+        return all(_norm_title(x)[:8] in page for x in has) and all(_norm_title(x)[:10] in page for x in basket)
+
+    open_profile()
+    grid = tiles()
+    if not grid:
+        fail("nogrid", "เปิดโปรไฟล์ TikTok แล้วอ่านรายการคลิปไม่ได้ จึงไม่ลบ")
+    reach = min(int(want.get("newer") or 0) + 4, 12)
+    hits = []
+    for i, box in enumerate(grid[:reach]):
+        d.click((box[0] + box[2]) // 2, (box[1] + box[3]) // 2); time.sleep(random.uniform(5, 7))
+        if this_one(f"look{i + 1}"):
+            hits.append(i)
+        d.press("back"); time.sleep(random.uniform(3, 4))
+    if len(hits) != 1:
+        fail("count", f"เจอโพสต์ที่ตรงทุกข้อ {len(hits)} โพสต์ (ต้องเป็น 1 พอดี) จึงไม่ลบ")
+    grid = tiles()
+    if len(grid) <= hits[0]:
+        fail("again", "กลับมาที่รายการแล้วหาโพสต์เดิมไม่เจอ จึงไม่ลบ")
+    box = grid[hits[0]]
+    d.click((box[0] + box[2]) // 2, (box[1] + box[3]) // 2); time.sleep(random.uniform(5, 7))
+    if not this_one("again"):
+        fail("again2", "เปิดโพสต์เดิมซ้ำแล้วไม่ตรงทุกข้อ จึงไม่ลบ")
+    held_before_post(d)  # a hold set meanwhile stops the deletion too
+    # The own video's menu: "…" / share on the right rail, then "ลบ" in the sheet, then confirm.
+    menu = None
+    for t in ("ตัวเลือกเพิ่มเติม", "More options", "เพิ่มเติม", "แชร์", "Share"):
+        for sel in (d(description=t), d(text=t)):
+            if sel.exists and sel[0].info["bounds"]["left"] > w * 0.75:
+                menu = sel[0]; break
+        if menu is not None:
+            break
+    if menu is None:
+        fail("menu", "หาปุ่มเมนูของโพสต์ไม่เจอ จึงไม่ลบ")
+    menu.click(); time.sleep(random.uniform(2.5, 4))
+    snap(d, "tt-del-sheet", picture=True)
+    delete = None
+    for _ in range(2):
+        for t in ("ลบ", "Delete"):
+            for sel in (d(text=t), d(description=t)):
+                if sel.exists:
+                    delete = sel[0]; break
+            if delete is not None:
+                break
+        if delete is not None:
+            break
+        d.swipe(w * 0.8, h * 0.85, w * 0.2, h * 0.85, duration=0.3); time.sleep(1.5)  # the sheet's row scrolls sideways
+    if delete is None:
+        fail("delete", "หาปุ่มลบในเมนูไม่เจอ จึงไม่ลบ")
+    delete.click(); time.sleep(random.uniform(2, 3))
+    snap(d, "tt-del-confirm", picture=True)
+    ok = None
+    for t in ("ลบ", "Delete", "ยืนยัน", "Confirm"):
+        sel = d(text=t, className="android.widget.Button")
+        if not sel.exists:
+            sel = d(text=t)
+        if sel.exists:
+            ok = sel[-1]; break
+    if ok is None:
+        fail("confirm", "หาปุ่มยืนยันการลบไม่เจอ จึงไม่ลบ")
+    ok.click(); time.sleep(random.uniform(5, 7))
+    # Check: the post is no longer among the newest videos.
+    open_profile()
+    gone = True
+    for i, box in enumerate(tiles()[:reach]):
+        d.click((box[0] + box[2]) // 2, (box[1] + box[3]) // 2); time.sleep(random.uniform(5, 7))
+        if this_one(f"after{i + 1}"):
+            gone = False
+        d.press("back"); time.sleep(random.uniform(3, 4))
+        if not gone:
+            break
+    d.press("home")
+    print(f"TTDELETE: {'done' if gone else 'still'}", flush=True)
+    if not gone:
+        sys.exit("กดลบแล้วแต่ยังเห็นโพสต์อยู่ในโปรไฟล์")
+    log("TikTok: the wrong post was deleted")
+
+
 def cmd_tiktok_check(_: list[str]) -> None:
     """26 Dec (the 13:29 LUKA post was marked posted but is not on the profile): look only. Open the account's Profile,
     open its newest videos one by one and say whether one shows the post's caption phrases ("checkPost.has").
@@ -4150,6 +4279,8 @@ def cmd_web_run(_: list[str]) -> None:
             log(f"web: job {job['id'][:8]} was cancelled on the web, skipped"); continue
         deleting = platform == "shopee" and bool({"deleteVideo", "checkVideo"} & set(job.get("product") or {}))
         tt_check = platform == "tiktok" and "checkPost" in (job.get("product") or {})  # 26 Dec: look-only profile check
+        tt_delete = platform == "tiktok" and "deleteTikTok" in (job.get("product") or {})  # 27 Dec: delete one wrong post
+        tt_check = tt_check or tt_delete  # neither posts anything: reported as DRY_RUN_OK
         deleting = deleting or tt_check
         try:  # a comment-only job (17 Dec) and a delete job (26 Dec) need no video
             video = Path(__file__) if (job.get("product") or {}).get("commentOnly") or deleting else job_video(job)
@@ -4162,7 +4293,7 @@ def cmd_web_run(_: list[str]) -> None:
         live = bool(job.get("live"))
         log(f"web job {job['id'][:8]}: {platform}:{account} on {serial} ({'LIVE' if live else 'practice'})")
         try:
-            r = subprocess.run([sys.executable, __file__, "--device", serial, "--account", account, "tiktok-check" if tt_check else "shopee-delete" if deleting else PLATFORM_COMMANDS[platform],
+            r = subprocess.run([sys.executable, __file__, "--device", serial, "--account", account, "tiktok-delete" if tt_delete else "tiktok-check" if tt_check else "shopee-delete" if deleting else PLATFORM_COMMANDS[platform],
                             str(video), caption, *(["--live"] if live else [])],
                             env={**__import__("os").environ, "VF_PRODUCT": json.dumps(job.get("product") or {}, ensure_ascii=False), "VF_JOB_ID": str(job.get("id") or "")}, capture_output=True, text=True, encoding="utf-8", errors="replace",
                             timeout=15 * 60)
@@ -4171,9 +4302,11 @@ def cmd_web_run(_: list[str]) -> None:
             report("FAILED", "มือถือค้างเกิน 15 นาที (หน้าจอดับหรือแอปค้าง) ลองใหม่อีกครั้ง"); continue
         lines = [l for l in (r.stdout + "\n" + r.stderr).splitlines() if l.strip()]
         # 26 Dec: what the phone really read on the screen goes into the job's note, for the web to check.
-        said = {k: next((l.split(":", 1)[1].strip() for l in r.stdout.splitlines() if l.startswith(k + ":")), "") for k in ("PINNED", "BASKET", "ITEM", "TTCHECK", "AILABEL")}
+        said = {k: next((l.split(":", 1)[1].strip() for l in r.stdout.splitlines() if l.startswith(k + ":")), "") for k in ("PINNED", "BASKET", "ITEM", "TTCHECK", "AILABEL", "TTDELETE")}
         if r.returncode == 0 and deleting:
-            if tt_check:
+            if tt_delete:
+                report("DRY_RUN_OK", "ลบโพสต์ TikTok ที่ผิดแล้ว เช็กซ้ำไม่เจอโพสต์นั้นแล้ว (งานนี้ไม่ได้โพสต์อะไร)" if said["TTDELETE"] == "done" else "กดลบแล้วแต่ยังเห็นโพสต์อยู่")
+            elif tt_check:
                 report("DRY_RUN_OK", "เช็กโปรไฟล์ TikTok แล้ว (แค่ดู) · " + ("โพสต์ขึ้นโปรไฟล์แล้ว" if said["TTCHECK"] == "found" else "ยังไม่เห็นโพสต์ในโปรไฟล์" if said["TTCHECK"] == "missing" else "เลื่อนไม่ถึงโพสต์นี้ (ยังไม่สรุป)"))
             elif (job.get("product") or {}).get("checkVideo"):
                 report("DRY_RUN_OK", f"เปิดดูตะกร้าของคลิปแล้ว (แค่ดู) · ตะกร้า: {said['BASKET']} · สินค้า: {said['ITEM']}"[:300])
@@ -4203,7 +4336,7 @@ def cmd_web_run(_: list[str]) -> None:
 
 
 COMMANDS = {"mode": cmd_mode, "check": cmd_check, "dump": cmd_dump, "meta-clip": cmd_meta_clip,
-            "tiktok-post": cmd_tiktok_post, "fb-post": cmd_fb_post, "shopee-post": cmd_shopee_post, "shopee-delete": cmd_shopee_delete, "tiktok-check": cmd_tiktok_check, "ig-post": cmd_ig_post, "yt-post": cmd_yt_post, "devices": cmd_devices, "all": cmd_all, "assign": cmd_assign, "accounts": cmd_accounts, "post-as": cmd_post_as, "status": cmd_status,
+            "tiktok-post": cmd_tiktok_post, "fb-post": cmd_fb_post, "shopee-post": cmd_shopee_post, "shopee-delete": cmd_shopee_delete, "tiktok-check": cmd_tiktok_check, "tiktok-delete": cmd_tiktok_delete, "ig-post": cmd_ig_post, "yt-post": cmd_yt_post, "devices": cmd_devices, "all": cmd_all, "assign": cmd_assign, "accounts": cmd_accounts, "post-as": cmd_post_as, "status": cmd_status,
             "web-sync": cmd_web_sync, "web-run": cmd_web_run}
 
 if __name__ == "__main__":
