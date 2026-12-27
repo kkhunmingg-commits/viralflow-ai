@@ -141,7 +141,7 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   }
   const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job));
   const deletingFirst = <T extends { product: PhoneJobProduct | null }>(list: T[]) => [...list.filter(j => j.product?.deleteVideo || j.product?.deleteTikTok), ...list.filter(j => !(j.product?.deleteVideo || j.product?.deleteTikTok))];
-  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (!job.product?.deleteTikTok || agentRev >= (job.product.deleteTikTok.rowTap ? 157 : 152)) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= 156)))).slice(0, 3);
+  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (agentRev >= 158 || !["tiktok", "shopee"].includes(job.platform)) && (!job.product?.deleteTikTok || agentRev >= (job.product.deleteTikTok.rowTap ? 157 : 152)) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= 156)))).slice(0, 3);
   await addLateShopee(admin, owner, jobs);
   await freshCaptions(admin, owner, jobs).catch(() => {});
   // Product clips are already kept on the PC (D:\ViralFlowAI\clip-library): the worker uses that copy instead of downloading.
@@ -658,7 +658,8 @@ async function retrySameAccount(admin: SupabaseClient, owner: string, job: { id:
     return;
   }
   await queuePhoneJob(admin, owner, { clipId: job.clip_id, target: `tiktok:${job.account}`, caption: job.caption });
-  await admin.from("phone_post_jobs").update({ note: `ลองใหม่ที่บัญชีเดิมหลังเพิ่มสินค้าลงโชว์เคส · ${note}`.slice(0, 300) }).eq("owner_id", owner).eq("id", job.id);
+  // 28 Dec (a7db7028: the product was in the showcase all along): the note says what failed, not a showcase add.
+  await admin.from("phone_post_jobs").update({ note: `ลองใหม่ที่บัญชีเดิม (ครั้งนี้ไม่สำเร็จเพราะ: ${note.slice(0, 200)})`.slice(0, 300) }).eq("owner_id", owner).eq("id", job.id);
 }
 
 /**

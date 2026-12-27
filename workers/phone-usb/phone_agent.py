@@ -197,6 +197,30 @@ def allow_media(d) -> tuple | None:
     return None
 
 
+# 28 Dec 03:40 (a7db7028, dump 10122): a TikTok message banner ("… ส่งข้อความใหม่ถึงคุณแล้ว", "ตอบกลับ") lay over the
+# product search box; a tap there can open a chat, where the product name would be typed and sent to a real person.
+BANNER_WORDS = ("ส่งข้อความใหม่ถึงคุณ", "ส่งข้อความถึงคุณ", "sent you a new message", "sent you a message")
+CHAT_HINTS = ("ส่งข้อความ", "send a message", "message...", "พิมพ์ข้อความ", "type a message", "ข้อความ...", "แชท")
+TYPING_APPS = ("com.zhiliaoapp.musically", "com.ss.android.ugc.trill", "com.shopee.th")
+
+
+def _banner(d, h: int):
+    """The box of a message banner at the top of the screen (its text, widened to the "ตอบกลับ" under it), or None."""
+    try:
+        for sel in (d(textMatches="(?s).*(" + "|".join(BANNER_WORDS) + ").*"),):
+            if sel.exists:
+                b = sel.info["bounds"]
+                if b["top"] < h * 0.35:
+                    bottom = b["bottom"] + int(0.12 * h)
+                    reply = d(text="ตอบกลับ")
+                    if reply.exists and reply.info["bounds"]["top"] < h * 0.4:
+                        bottom = max(bottom, reply.info["bounds"]["bottom"])
+                    return 0, 0, 10_000, bottom
+    except Exception:
+        return None
+    return None
+
+
 def guard_taps(d) -> None:
     """25 Dec (TECNO, first run): TikTok had left the screen, a tap meant for its Profile tab landed on the home screen
     and opened the camera. Before every tap, on any phone: if the app being used is no longer in front, bring it back
@@ -207,7 +231,73 @@ def guard_taps(d) -> None:
         used["pkg"] = package_name
         return start(package_name, *args, **kw)
 
+    w_h = {}
+
+    def clear_banner() -> bool:
+        """A message banner is never tapped: swiped up (a heads-up notification goes away so), then waited out (~20 s).
+        True when the top of the screen is clear."""
+        h = w_h.get("h") or w_h.setdefault("h", d.window_size()[1])
+        for k in range(8):
+            box = _banner(d, h)
+            if box is None:
+                return True
+            if k < 2:
+                log("a message banner is over the top of the screen: swiped up, not tapped")
+                swipe_real(d.window_size()[0] * 0.5, max(20, box[3] - int(0.1 * h)), d.window_size()[0] * 0.5, 5, 0.15)
+            time.sleep(2.5)
+        return _banner(d, h) is None
+
+    def in_chat() -> bool:
+        try:
+            act = (d.app_current().get("activity") or "").lower()
+        except Exception:
+            act = ""
+        if re.search(r"chat|\.im\.|conversation", act):
+            return True
+        try:
+            f = d(focused=True)
+            text = ((f.info.get("text") or "") + " " + (f.info.get("contentDescription") or "")).lower() if f.exists else ""
+        except Exception:
+            text = ""
+        # An empty box shows its hint as its text ("ส่งข้อความ..."); a long text is what was typed (a caption may say "แชท").
+        return len(text.strip()) <= 25 and any(c in text for c in CHAT_HINTS)
+
+    def leave_chat():
+        snap(d, "chat-opened", picture=True)
+        log("a chat page is open: nothing typed, left it")
+        for _ in range(2):
+            press_real("back"); time.sleep(1.5)
+        print("CHAT_OPENED", flush=True)
+        raise SystemExit("มีหน้าแชทเปิดขึ้นมาโดยไม่ได้ตั้งใจ ไม่ได้พิมพ์หรือส่งอะไร ออกจากหน้าแชทแล้ว (อาจเพราะแถบข้อความเด้งทับ)")
+
+    typed_ok = {"at": 0.0}
+
+    def type_ok(focus: bool):
+        """28 Dec: right before text is typed or Enter pressed: no banner, no chat page, and (TikTok, Shopee) an edit box has
+        the focus. Otherwise nothing is typed and the job stops. Checked again at most every 4 s while typing goes on."""
+        if time.time() - typed_ok["at"] < 4:
+            return
+        if not clear_banner():
+            raise SystemExit("แถบข้อความเด้งทับหน้าจอไม่หายไป ไม่ได้พิมพ์อะไร")
+        if in_chat():
+            leave_chat()
+        if focus and used["pkg"] in TYPING_APPS:
+            try:
+                f = d(focused=True)
+                cls = f.info.get("className") or "" if f.exists else ""
+            except Exception:
+                cls = ""
+            if not re.search(r"Edit|AutoComplete|TextField", cls):
+                snap(d, "type-nofocus", picture=True)
+                raise SystemExit(f"ช่องที่จะพิมพ์ไม่ได้อยู่ในโฟกัส ({cls or 'ไม่มี'}) ไม่ได้พิมพ์หรือกด Enter")
+        typed_ok["at"] = time.time()
+
     def guarded(x, y):
+        typed_ok["at"] = 0.0  # any tap can change the page: the next typing is checked afresh
+        h = w_h.get("h") or w_h.setdefault("h", d.window_size()[1])
+        if y < h * 0.45 and _banner(d, h) is not None and not clear_banner():
+            log("a message banner stays over the top of the screen: tap left out")
+            return None
         if used["pkg"]:
             try:
                 front = d.app_current().get("package", "")
@@ -243,12 +333,24 @@ def guard_taps(d) -> None:
         print(f"PHONE_IN_USE {front}", flush=True)
         raise SystemExit("มีคนใช้มือถืออยู่ (แอปอื่นอยู่หน้าจอ) ไม่ได้พิมพ์หรือแตะอะไรต่อ งานกลับเข้าคิว")
 
+    real_swipe, real_press = d.swipe, d.press
+
+    def swipe_real(x1, y1, x2, y2, duration):
+        return real_swipe(x1, y1, x2, y2, duration=duration)
+
+    def press_real(key):
+        return real_press(key)
+
     def wrap(name):
         real = getattr(d, name, None)
         if real is None:
             return
         def inner(*a, **kw):
             front_ok()
+            if name == "send_keys":
+                type_ok(True)
+            elif name == "press" and a and a[0] in ("enter", 66, 279):
+                type_ok(True)
             return real(*a, **kw)
         setattr(d, name, inner)
     for name in ("swipe", "swipe_ext", "press", "send_keys", "long_click", "double_click", "drag"):
@@ -258,9 +360,17 @@ def guard_taps(d) -> None:
         for name in ("set_text", "clear_text", "send_keys", "long_click"):
             real = getattr(UiObject, name, None)
             if real and not getattr(real, "_front", False):
-                def make(real):
+                def make(real, name=name):
                     def inner(self, *a, **kw):
                         front_ok()
+                        if name in ("set_text", "send_keys"):
+                            type_ok(False)
+                            try:
+                                own = ((self.info.get("text") or "") + " " + (self.info.get("contentDescription") or "")).lower()
+                            except Exception:
+                                own = ""
+                            if len(own.strip()) <= 25 and any(c in own for c in CHAT_HINTS):
+                                leave_chat()
                         return real(self, *a, **kw)
                     inner._front = True
                     return inner
