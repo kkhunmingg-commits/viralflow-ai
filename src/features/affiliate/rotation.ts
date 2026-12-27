@@ -125,7 +125,12 @@ async function topUpAccounts(admin: SupabaseClient, owner: string, plan: Rotatio
     if (part.error) return true;
     jobs.push(...(part.data as TopupJob[]));
   }
-  const { waiting, short } = shortAccounts(plan, clips, jobs, now), todo = short.filter(s => s.topups < MAX_TOPUPS);
+  const { waiting, short } = shortAccounts(plan, clips, jobs, now);
+  // 28 Dec: a short account's finished spare goes first, also once its top-ups are used up (it costs no new clip).
+  let spared = false;
+  for (const account of short) if (await useSpareClip(admin, owner, account.accountId).catch(() => false)) spared = true;
+  if (spared) return true;
+  const todo = short.filter(s => s.topups < MAX_TOPUPS);
   if (!todo.length) return waiting;
   // Without a phone plugged in every new clip would fail too.
   const phones = await admin.from("phone_devices").select("id").eq("owner_id", owner).eq("connected", true).limit(1);
@@ -136,7 +141,6 @@ async function topUpAccounts(admin: SupabaseClient, owner: string, plan: Rotatio
   for (const account of todo) {
     // One tick only, and one try per 15 minutes for the same clip.
     if (!(await claimStateFile(admin, `owner/${owner}/rotation-locks/${plan.id}-topup-${account.slot}-${account.topups}-${Math.floor(now.getTime() / 900_000)}.json`, { at: now.toISOString() }))) continue;
-    if (await useSpareClip(admin, owner, account.accountId).catch(() => false)) continue; // 28 Dec: a finished spare first
     const held: Set<string> | null = products ? null : await heldProducts(admin, owner, plan.id);
     products ??= preferSafeShapes((await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[])).filter(p => needsClip(p) && !held!.has(p.product.product_id) && !furnitureNeedsSize(p.product.title, p.product.category)));
     for (let tries = 0; tries < 3 && products.length; tries++) {
@@ -454,7 +458,11 @@ async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan,
       const looks = HOLD_LOOK_CLIPS.some(p => clip.id.startsWith(p) || made?.final_clip_id?.startsWith(p));
       const error = byData ? `ระงับไว้: ${clip.rotation.holdWhy}`.slice(0, 200) : looks ? "ระงับไว้: สินค้าในคลิปรูปทรงไม่ตรงรูปสินค้า ทำคลิปใหม่แทน" : "ระงับไว้: สคริปต์เรียกสินค้าด้วยคำขาย (เช่น อันดับ 1) ไม่ใช่ชื่อสินค้า ทำคลิปใหม่แทน";
       if (!(await markClip(admin, owner, clip.id, { handedAt: now.toISOString(), socials: [], error }, true))) return;
-      if (byData && clip.rotation.holdReplace === false) return;
+      // 28 Dec (Caseharden 594b43d8 held with holdReplace false): no new product, but a finished spare of the account goes.
+      if (byData && clip.rotation.holdReplace === false) {
+        if (!clip.rotation.shopeeOnly) await useSpareClip(admin, owner, clip.tiktok_account_id).catch(() => false);
+        return;
+      }
       // 28 Dec (5f7db70b, held while still being made, got no replacement): a clip with no finished video is replaced by its id.
       if (!clip.rotation.shopeeOnly) await (made?.final_clip_id ? replaceFailedClip(admin, owner, made.final_clip_id, now) : replaceFailedClip(admin, owner, clip.id, now, true)).catch(() => null);
       // 27 Dec (Merach's Shopee-only clip showed another shape): a held make-up gets one more make-up, never a third.
