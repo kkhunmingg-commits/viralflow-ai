@@ -49,7 +49,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push
         run: |
-          image=ghcr.io/${GITHUB_REPOSITORY,,}-posting
+          image=ghcr.io/${GITHUB_REPOSITORY,,}
           # Only the built app goes into the build context (not the whole checkout with node_modules).
           mkdir -p ctx/.next && cp -r .next/standalone ctx/standalone && cp -r .next/static ctx/.next/static && cp -r public ctx/public
           docker build -f deploy/posting-host/Dockerfile -t "$image:latest" -t "$image:${GITHUB_SHA::12}" ctx
@@ -57,7 +57,7 @@ jobs:
       - name: Keep the newest 3 versions
         uses: actions/delete-package-versions@v5
         with:
-          package-name: viralflow-ai-posting
+          package-name: viralflow-ai
           package-type: container
           min-versions-to-keep: 3
         continue-on-error: true

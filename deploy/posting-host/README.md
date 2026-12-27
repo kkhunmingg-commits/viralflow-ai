@@ -19,14 +19,14 @@ clips) then run there too.
 
 ## Image
 
-`.github/workflows/posting-host-image.yml` builds `ghcr.io/kkhunmingg-commits/viralflow-ai-posting:latest` (public repo:
+`.github/workflows/posting-host-image.yml` builds `ghcr.io/kkhunmingg-commits/viralflow-ai:latest` (public repo:
 free minutes, free public package, newest 3 versions kept). It runs only when the repository variable
 `POSTING_HOST_IMAGE` is `1`, or by hand. With the Render deploy hook saved as secret `RENDER_DEPLOY_HOOK`, each new image
 is deployed there.
 
 ## Render service (Free)
 
-New > Web Service > Existing image `ghcr.io/kkhunmingg-commits/viralflow-ai-posting:latest`, instance type Free, region
+New > Web Service > Existing image `ghcr.io/kkhunmingg-commits/viralflow-ai:latest`, instance type Free, region
 Singapore, health check path `/login`. No payment method: going over a limit suspends the service, it never bills.
 
 Environment (the same values as on Vercel; nothing else is needed for the posting calls):
