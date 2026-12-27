@@ -1290,13 +1290,15 @@ def pin_confirmed(title: str, shown: str) -> str:
     nums_a, nums_b = model_codes(title), model_codes(shown)
     al_a, al_b = _alnum_codes(title), _alnum_codes(shown)
     shared = bool(nums_a & nums_b) or any(_code_like(x, y) for x in al_a for y in al_b)
-    if shared or name_says(title, shown) == "same" or same_words(title, shown):
+    if shared or name_says(title, shown) == "same":
         return "right"
     has_a, has_b = bool(nums_a or al_a), bool(nums_b or al_b)
     if nums_a and nums_b:
         return "wrong"  # each names a model number, and they differ
-    if has_a or has_b:
-        return "unsure"  # a number on one side only, or codes that cannot be compared, prove nothing
+    if has_a or has_b or name_says(title, shown) != "none" or "รุ่น" in shown:
+        return "unsure"  # a number on one side only, codes that cannot be compared, or a model cut short ("รุ่น D")
+    if same_words(title, shown):
+        return "right"
     brand = _brand_of(title).lower()
     words = lambda t: {w for w in re.findall(r"[a-z]{3,}|[\u0e00-\u0e7f]{3,}", _BOILER.sub(" ", t.lower()))}
     mine, theirs = words(title), words(shown)

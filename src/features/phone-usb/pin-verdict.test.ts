@@ -18,7 +18,7 @@ describe("pin verdict on the names the phone read (27 Dec review)", () => {
     ["Cheetoo 2, strip without a model", ONKE("Cheetoo รุ่นที่ 2"), "【ONKE】รองเท้าวิ่งกีฬาเอาท์ดอร์อเนกประสงค์ แบรนด์เยอรมัน", "unknown"],
     ["a coupon line read as the product name", KUL("Cotton หนานุ่ม ฟู"), "โค้ดลด 27% ประหยัด ฿351", "unknown"],
     ["PLAYBOY 3026 with กันน้ำ 100% on both", "PLAYBOY นาฬิกาผู้ชาย กันน้ำ 100% ของแท้ 3026", "PLAYBOY นาฬิกาผู้ชาย กันน้ำ 100% ของแท้ พร้อมกล่อง นาฬิกาข้อมือผู้ชาย 3026", "right"],
-    ["sizes, watts, years and prices are not models", "ANKER ที่ชาร์จ 100W 2024 ฿1,290 15.6 นิ้ว", "ANKER ที่ชาร์จ 100W 2024 ฿1,290 15.6 นิ้ว ของแท้", "unknown"],
+    ["sizes, watts, years and prices are not models", "ANKER ที่ชาร์จ 100W 2024 ฿1,290 15.6 นิ้ว", "ANKER พาวเวอร์แบงค์ 20000mAh 2024 ฿1,290", "unknown"],
     ["another model number decides nothing", "PLAYBOY นาฬิกา 3026", "PLAYBOY นาฬิกา 3027", "unknown"],
     ["Century 15 is Century 15", ONKE("Century รุ่นที่ 15"), ONKE("Century รุ่นที่ 15 ยูนิเซ็กส์"), "right"],
   ])("%s", (_, title, shown, want) => expect(pinVerdict(title, shown)).toBe(want));

@@ -62,22 +62,45 @@ export function modelCodes(title: string) {
   // 27 Dec: shop boilerplate ("มอก. 1985-2549", "CODE 1") is never a model.
   const text = title.normalize("NFKC").toLowerCase().replace(/มอก\.?\s*[\d-]+|\bcode\s*\d+\b/g, " ");
   const out = new Set<string>();
-  for (const m of text.matchAll(/(?<![\p{L}\p{N}.,])([a-z]{0,4}\d{3,6}[a-z]{0,3})(?![\p{N}.,])\s*(%|w\b|mah|นิ้ว|inch|mm|cm|ml|g\b|kg|บาท|฿|ปี|ชิ้น|เส้น|วัตต์|ลิตร|l\b|gb|tb|mbps|rpm|hz|v\b)?/gu)) {
+  for (const m of text.matchAll(/(?<![\p{L}\p{N}.,])([a-z]{0,4}\d{3,6}[a-z]{0,3})(?![\p{N}.,])\s*(%|w\b|mah|นิ้ว|inch|mm|cm|ml|g\b|kg|บาท|฿|ปี|ชิ้น|เส้น|วัตต์|ลิตร|l\b|gb|tb|mbps|rpm|hz|v\b|btu|ซอง|แผ่น|เม็ด)?/gu)) {
     const code = m[1];
-    if (m[2] || /^(19|20)\d{2}$/.test(code) || /^\d+(w|v|l|g|mm|cm)$/.test(code)) continue;
+    if (m[2] || /^(19|20)\d{2}$/.test(code) || /^\d+(w|v|l|g|mm|cm|ml|kg|btu|mah|gb|tb|hz)$/.test(code)) continue;
     out.add(code);
   }
   for (const p of text.matchAll(/฿\s*([\d,]+)/g)) out.delete(p[1].replace(/,/g, ""));
   return [...out];
 }
 
-/** "same" model, "other" model, or the names cannot be compared ("unknown"): one or both state no model. */
+const BOILER = /มอก\.?\s*[\d-]+|รับประกัน\S*|สำหรับมืออาชีพ|มืออาชีพ|\bcode\s*\d+\b|ของแท้|ส่งฟรี|พร้อมส่ง|ขายดี/gi;
+/** Letter-and-digit model codes, hyphens dropped ("ZNPAC-12A" → "znpac12a"), as the phone's gate reads them. */
+export function alnumCodes(title: string) {
+  const t = title.normalize("NFKC").replace(BOILER, " ");
+  return [...new Set([...t.matchAll(/[A-Za-z][A-Za-z0-9-]*\d[A-Za-z0-9-]*/g)].map(m => m[0].toLowerCase().replace(/[^a-z0-9]/g, "")).filter(c => c.length >= 5))];
+}
+const codeLike = (x: string, y: string) => x === y || (Math.min(x.length, y.length) >= 5 && (x.startsWith(y) || y.startsWith(x)) && Math.abs(x.length - y.length) <= 2);
+/** The same name letter for letter as far as the shorter goes (Shopee cuts long names), at least 20 letters. */
+const sameWords = (a: string, b: string) => { const x = norm(a), y = norm(b), n = Math.min(x.length, y.length); return n >= 20 && x.slice(0, n) === y.slice(0, n); };
+
+/**
+ * "same" model, "other" model, or the names cannot be compared ("unknown"). 27 Dec: the same proof as the phone's
+ * gate (pin_confirmed): a shared model number or code, the clip's own name, or, when neither name states any model,
+ * the same brand worded almost the same. Two different numbers stay "unknown" here (a number alone never deletes).
+ */
 export function modelsSay(title: string, shown: string): "same" | "other" | "unknown" {
   const mine = modelsOf(title), theirs = modelsOf(shown);
   if (!mine.length || !theirs.length) {
-    // No "รุ่น" to compare: the same model number on both sides is a match (another number decides nothing).
     const codes = modelCodes(title), seen = new Set(modelCodes(shown));
-    return codes.some(c => seen.has(c)) ? "same" : "unknown";
+    const al = alnumCodes(title), seenAl = alnumCodes(shown);
+    if (codes.some(c => seen.has(c)) || al.some(x => seenAl.some(y => codeLike(x, y)))) return "same";
+    // A name cut before its model ("รุ่น D" for "รุ่น Duraguard") reads like the start of the clip's: only names that
+    // state no model at all are matched by their words.
+    if (codes.length || seen.size || al.length || seenAl.length || mine.length || theirs.length || /รุ่น/.test(shown)) return "unknown";
+    if (sameWords(title, shown)) return "same";
+    const brand = brandOf(title).toLowerCase();
+    const words = (t: string) => new Set(t.toLowerCase().replace(BOILER, " ").match(/[a-z]{3,}|[\u0E00-\u0E7F]{3,}/g) ?? []);
+    const a = words(title), b = words(shown);
+    const overlap = [...a].filter(w => b.has(w)).length / Math.max(1, Math.min(a.size, b.size));
+    return brand.length >= 2 && shown.toLowerCase().includes(brand) && overlap >= 0.6 ? "same" : "unknown";
   }
   return mine.some(a => theirs.some(b => phrasesMatch(a, b, title, shown))) ? "same" : "other";
 }
