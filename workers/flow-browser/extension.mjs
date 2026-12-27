@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.49";
+export const EXTENSION_VERSION = "1.11.50";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -2377,8 +2377,22 @@ function shopeeAffiliatePage() {
   const COMMON = new Set("sofa bed with for the and pro max mini plus new set auto smart machine coffee portable wireless bluetooth original official store shop free gift size color black white pink blue green premium style home edition series model version".split(" "));
   /** "เครื่องสั่น", "เครื่องชั่ง": the first machine a name speaks of, never the general "exercise machine". */
   const machineOf = value => { const m = /เครื่อง(?!ออกก|ใช้|มือ|สำอาง)([\u0E00-\u0E7F]{3,4})/.exec(String(value || "").normalize("NFKC")); return m ? "เครื่อง" + m[1] : ""; };
+  // 27 Dec (straightener JMF-ET9920 pinned as "… สำหรับมืออาชีพ 9928 … CODE 1"): words every listing of a shop carries say
+  // nothing about which product it is, and a model number is the one thing that does.
+  const BOILER = /มอก\.?\s*[\d-]+(?:\s*-\s*\d+)?|รับประกัน\S*|สำหรับมืออาชีพ|มืออาชีพ|\bcode\s*\d+\b|ของแท้|ส่งฟรี|พร้อมส่ง|ขายดี/gi;
+  const plain = value => String(value || "").normalize("NFKC").replace(BOILER, " ");
+  /** Model numbers: 3-6 digits (with up to 4 letters before / 3 after) that are not a size, unit, amount, price or year. */
+  const codesOf = value => {
+    const t = plain(value).toLowerCase(), out = new Set();
+    for (const m of t.matchAll(/(?<![\p{L}\p{N}.,])([a-z]{0,4}\d{3,6}[a-z]{0,3})(?![\p{N}.,])\s*(%|w\b|mah|นิ้ว|inch|mm|cm|ml|g\b|kg|บาท|฿|ปี|ชิ้น|เส้น|วัตต์|ลิตร|l\b|gb|tb|mbps|rpm|hz|v\b|btu|ซอง|แผ่น|เม็ด|ม\.)?/gu)) {
+      const code = m[1];
+      if (m[2] || /^(19|20|25)\d{2}$/.test(code) || /^\d+(w|v|l|g|mm|cm|ml|kg|btu|mah|gb|tb|hz)$/.test(code)) continue;
+      out.add(code.replace(/^[a-z]+/, "") || code);
+    }
+    return out;
+  };
   function score(title, price, item) {
-    const a = grams(title), b = grams(item.title);
+    const a = grams(plain(title)), b = grams(plain(item.title));
     let shared = 0; a.forEach(g => { if (b.has(g)) shared++; });
     const name = Math.min(a.size, b.size) ? shared / Math.min(a.size, b.size) : 0;
     const wanted = specs(title), have = specs(item.title);
@@ -2400,7 +2414,9 @@ function shopeeAffiliatePage() {
     // 27 Dec (BAGSMART laptop backpack matched to a BAGSMART cosmetics organiser): one brand, another kind of bag.
     const bags = v => { const t = String(v || "").normalize("NFKC"); if (!/กระเป๋า|bag|backpack|wallet|luggage|suitcase/i.test(t)) return []; return [["backpack", /เป้|backpack|laptop|แล็ปท็อป|โน้ตบุ๊ก|โน๊ตบุ๊ค|notebook/i], ["organiser", /จัดระเบียบ|เครื่องสำอาง|cosmetic|toiletry|makeup|ห้องน้ำ/i], ["luggage", /ล้อลาก|luggage|suitcase|กระเป๋าเดินทาง/i], ["wallet", /สตางค์|wallet|ใส่บัตร/i]].filter(([, re]) => re.test(t)).map(([k]) => k); };
     const ba = bags(title), bb = bags(item.title), otherBag = ba.length > 0 && bb.length > 0 && !ba.some(k => bb.includes(k));
-    const other = otherModel || otherBag || (!!gen(title) && !!gen(item.title) && gen(title) !== gen(item.title)) || !!machine && !kind && !!machineOf(item.title) && !String(item.title).normalize("NFKC").includes(machine) && !brand && !(wanted.size && have.size && spec === 1); // another machine or generation
+    // 27 Dec: a model number on one side only, or a different one on each side, is never a confirmed match.
+    const na = codesOf(title), nb = codesOf(item.title), numberOff = (na.size > 0) !== (nb.size > 0) || (na.size > 0 && ![...na].some(c => nb.has(c)));
+    const other = numberOff || otherModel || otherBag || (!!gen(title) && !!gen(item.title) && gen(title) !== gen(item.title)) || !!machine && !kind && !!machineOf(item.title) && !String(item.title).normalize("NFKC").includes(machine) && !brand && !(wanted.size && have.size && spec === 1); // another machine or generation
     return { name, spec, ratio, brand, kind, other, hasSpec: wanted.size > 0 && have.size > 0, total: name * 0.6 + spec * 0.1 + (ratio === null ? 0.15 : ratio * 0.3) };
   }
   /** Strict on purpose (Lucky: "check as well as possible"): same name, same specs, a price in the same range, and a commission. */

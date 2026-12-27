@@ -219,6 +219,7 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
     { id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null; live: boolean }[];
   if (input.status === "POSTED" && updated[0]) await closePostedClip(admin, owner, updated[0].clip_id).catch(() => {});
   if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await checkTikTokPosts(admin, owner, updated[0], input.status, input.note ?? "").catch(() => {});
+  if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await lookAtUnsurePins(admin, owner).catch(() => {});
   if (updated[0]?.platform === "shopee" && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await checkShopeePin(admin, owner, updated[0], input.status, input.note ?? "").catch(() => {});
   if (input.status === "FAILED" && updated[0]?.platform === "tiktok" && productMissingNote(input.note)) await retrySameAccount(admin, owner, updated[0], input.note ?? "").catch(() => {});
   return { ok: updated.length > 0 };
@@ -230,6 +231,31 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
  * that are 10 minutes to 1 day old and not yet seen; a post still missing after a later second look (TikTok may be
  * processing or reviewing it) is flagged "⚠️ ไม่ขึ้นโปรไฟล์". Checks run between posts, so they add no phone rush.
  */
+/**
+ * 27 Dec (straightener job ed431b63: its pin was "unknown" and no look was queued, its caption's first line had one
+ * word): any live Shopee post since CHECK_FROM whose pin is not known to be right gets one look-only check, oldest first,
+ * with at most one open at a time.
+ */
+async function lookAtUnsurePins(admin: SupabaseClient, owner: string) {
+  const open = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("platform", "shopee")
+    .in("status", ["QUEUED", "RUNNING"]).not("product->>checkOf", "is", null);
+  if (open.error || (open.count ?? 0) > 0) return;
+  const rows = check(await admin.from("phone_post_jobs").select("id,clip_id,account,caption,product").eq("owner_id", owner).eq("platform", "shopee").eq("live", true)
+    .eq("status", "POSTED").gte("finished_at", CHECK_FROM).in("product->>pinCheck", ["unknown", "wrong"]).order("finished_at", { ascending: true }).limit(20), "phone_jobs_unavailable") as
+    Array<{ id: string; clip_id: string; account: string; caption: string; product: PhoneJobProduct | null }>;
+  if (!rows.length) return;
+  const looked = check(await admin.from("phone_post_jobs").select("product->>checkOf").eq("owner_id", owner).eq("platform", "shopee")
+    .in("product->>checkOf", rows.map(r => r.id)).limit(100), "phone_jobs_unavailable") as Array<{ checkOf: string | null }>;
+  const done = new Set(looked.map(r => r.checkOf));
+  const next = rows.find(r => !done.has(r.id) && !r.product?.pinCheckedAt);
+  if (!next) return;
+  const { brandOf, checkPhrases } = await import("./pin-check");
+  const title = next.product?.title ?? next.product?.query ?? "", has = checkPhrases(next.caption);
+  if (has.length < 2) return;
+  check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: next.clip_id, platform: "shopee", account: next.account, caption: next.caption, live: false,
+    product: { title, checkOf: next.id, checkVideo: { has, hasNot: [], basket: brandOf(title) } } }), "phone_job_not_saved");
+}
+
 async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: ShopeeJob, status: string, note: string) {
   const product = job.product ?? {};
   if (job.platform === "tiktok" && product.checkPost?.of) {

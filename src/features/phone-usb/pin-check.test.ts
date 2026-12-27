@@ -20,3 +20,12 @@ describe("Shopee pin check (26 Dec)", () => {
     expect(has.every(p => [...p].length >= 4 && !p.startsWith("#"))).toBe(true);
   });
 });
+
+describe("27 Dec straightener", () => {
+  it("takes a look phrase from the next line when the first has one word", async () => {
+    const { checkPhrases, modelCodes, pinVerdict } = await import("./pin-check");
+    expect(checkPhrases("สินค้า 🔥\nของดีน่ามีติดบ้าน ✨\nใช้งานง่ายในชีวิตประจำวัน\n#ของใช้").length).toBe(2);
+    expect(modelCodes("เครื่องหนีบผม มอก. 1985-2549 CODE 1")).toEqual([]);
+    expect(pinVerdict("เครื่องหนีบผมเงา เครื่องหนีบร้อยล้าน CODE 1", "เครื่องหนีบผมช่าง สำหรับมืออาชีพ 9928 CODE 1")).toBe("unknown");
+  });
+});

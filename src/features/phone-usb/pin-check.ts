@@ -59,7 +59,8 @@ function phrasesMatch(mine: Phrase, shown: Phrase, title: string, shownText: str
  * size, a percentage, watts, a price, an amount or a year.
  */
 export function modelCodes(title: string) {
-  const text = title.normalize("NFKC").toLowerCase();
+  // 27 Dec: shop boilerplate ("มอก. 1985-2549", "CODE 1") is never a model.
+  const text = title.normalize("NFKC").toLowerCase().replace(/มอก\.?\s*[\d-]+|\bcode\s*\d+\b/g, " ");
   const out = new Set<string>();
   for (const m of text.matchAll(/(?<![\p{L}\p{N}.,])([a-z]{0,4}\d{3,6}[a-z]{0,3})(?![\p{N}.,])\s*(%|w\b|mah|นิ้ว|inch|mm|cm|ml|g\b|kg|บาท|฿|ปี|ชิ้น|เส้น|วัตต์|ลิตร|l\b|gb|tb|mbps|rpm|hz|v\b)?/gu)) {
     const code = m[1];
@@ -98,8 +99,14 @@ export function brandOf(title: string) {
  * comment panel): the phone opens videos until one shows both, so it looks at that clip and no other.
  */
 export function checkPhrases(caption: string) {
-  const line = (caption.split("\n").find(l => l.trim() && !l.trim().startsWith("#")) ?? "")
-    .replace(/#\S+/g, " ").replace(/[^\p{L}\p{M}\p{N}\s'.]/gu, " ");
-  const words = [...new Set(line.split(/\s+/).filter(w => [...w].length >= 4))];
-  return words.sort((a, b) => [...b].length - [...a].length).slice(0, 2);
+  const lines = caption.split("\n").filter(l => l.trim() && !l.trim().startsWith("#"))
+    .map(l => l.replace(/#\S+/g, " ").replace(/[^\p{L}\p{M}\p{N}\s'.]/gu, " "));
+  // 27 Dec: a first line of one word ("สินค้า 🔥") takes its other phrase from the next lines.
+  const out: string[] = [];
+  for (const line of lines) {
+    const words = [...new Set(line.split(/\s+/).filter(w => [...w].length >= 4 && !out.includes(w)))].sort((a, b) => [...b].length - [...a].length);
+    out.push(...words.slice(0, 2 - out.length));
+    if (out.length >= 2) break;
+  }
+  return out;
 }

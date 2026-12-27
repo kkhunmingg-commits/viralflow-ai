@@ -180,8 +180,8 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 // with a touch of farm.mjs, e.g. EXTENSION_REV below).
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
-export const PHONE_AGENT_REV = 132; // 21 Dec: phone_agent.py changes reach PCs only with a farm.mjs change: bump this on every phone_agent.py edit
-export const EXTENSION_REV = 49; // 27 Dec: extension 1.11.49 (Shopee: another kind of bag of the same brand is never the product; "เตือนฉันในภายหลัง" closes the pop-up)
+export const PHONE_AGENT_REV = 133; // 21 Dec: phone_agent.py changes reach PCs only with a farm.mjs change: bump this on every phone_agent.py edit
+export const EXTENSION_REV = 50; // 27 Dec: extension 1.11.50 (Shopee: a model number on one side only, or another number, is never the product; shop boilerplate is not counted)
 export function workerVersion(files) {
   const hash = createHash("sha256");
   for (const name of VERSION_FILES) hash.update(name).update("\0").update(files[name] ?? "").update("\0");

@@ -1252,6 +1252,58 @@ def name_says(title: str, shown: str) -> str:
     return "none"
 
 
+_BOILER = re.compile(r"มอก\.?\s*[\d-]+|รับประกัน\S*|สำหรับมืออาชีพ|มืออาชีพ|\bcode\s*\d+\b|ของแท้|ส่งฟรี|พร้อมส่ง|ขายดี", re.I)
+_CODE = re.compile(r"(?<![^\W_])([a-z]{0,4}\d{3,6}[a-z]{0,3})(?![\d.,])\s*(%|w\b|mah|นิ้ว|inch|mm|cm|ml|g\b|kg|บาท|฿|ปี|ชิ้น|เส้น|วัตต์|ลิตร|l\b|gb|tb|mbps|rpm|hz|v\b|btu|ซอง|แผ่น|เม็ด|ม\.)?", re.I)
+
+
+def model_codes(title: str) -> set:
+    """27 Dec (straightener 9920 pinned as 9928): a name's model numbers, never a size, unit, amount, price or year, and
+    never shop boilerplate ("มอก. 1985-2549", "CODE 1")."""
+    import unicodedata
+    t = _BOILER.sub(" ", unicodedata.normalize("NFKC", title or "")).lower()
+    t = re.sub(r"฿\s*[\d,]+", " ", t)
+    out = set()
+    for m in _CODE.finditer(t):
+        code = m.group(1)
+        if m.group(2) or re.fullmatch(r"(19|20|25)\d{2}", code) or re.fullmatch(r"\d+(w|v|l|g|mm|cm|ml|kg|btu|mah|gb|tb|hz)", code):
+            continue
+        out.add(re.sub(r"^[a-z]+", "", code) or code)
+    return out
+
+
+def _alnum_codes(title: str) -> set:
+    """Letter-and-digit model codes, hyphens dropped ("ZNPAC-12A" -> "znpac12a", "WF-253RNACL01")."""
+    t = _BOILER.sub(" ", title or "")
+    return {re.sub(r"[^a-z0-9]", "", m.lower()) for m in re.findall(r"[A-Za-z][A-Za-z0-9-]*\d[A-Za-z0-9-]*", t) if len(re.sub(r"[^A-Za-z0-9]", "", m)) >= 5}
+
+
+def _code_like(x: str, y: str) -> bool:
+    return x == y or (min(len(x), len(y)) >= 5 and (x.startswith(y) or y.startswith(x)) and abs(len(x) - len(y)) <= 2)
+
+
+def pin_confirmed(title: str, shown: str) -> str:
+    """27 Dec (the coordinator: an "unknown" pin went out and was another model): "right" only on positive proof, "wrong"
+    for another model, else "unsure". Proof: the same model name or number, the clip's own name, or (when neither name
+    states any model) the same brand worded almost the same."""
+    if name_says(title, shown) == "other":
+        return "wrong"
+    nums_a, nums_b = model_codes(title), model_codes(shown)
+    al_a, al_b = _alnum_codes(title), _alnum_codes(shown)
+    shared = bool(nums_a & nums_b) or any(_code_like(x, y) for x in al_a for y in al_b)
+    if shared or name_says(title, shown) == "same" or same_words(title, shown):
+        return "right"
+    has_a, has_b = bool(nums_a or al_a), bool(nums_b or al_b)
+    if nums_a and nums_b:
+        return "wrong"  # each names a model number, and they differ
+    if has_a or has_b:
+        return "unsure"  # a number on one side only, or codes that cannot be compared, prove nothing
+    brand = _brand_of(title).lower()
+    words = lambda t: {w for w in re.findall(r"[a-z]{3,}|[\u0e00-\u0e7f]{3,}", _BOILER.sub(" ", t.lower()))}
+    mine, theirs = words(title), words(shown)
+    overlap = len(mine & theirs) / max(1, min(len(mine), len(theirs)))
+    return "right" if brand and brand in shown.lower() and overlap >= 0.6 else "unsure"
+
+
 def same_words(expected: str, shown: str) -> bool:
     """The same name letter for letter, as far as the shorter one goes (Shopee cuts long names)."""
     a, b = _norm_title(expected), _norm_title(shown)
@@ -1498,16 +1550,16 @@ def shopee_check_picked(d, row: dict, product: dict, fail) -> None:
         texts = _screen_texts(d)
         shown = next((t for t in texts if same_words(row["title"], t)), "")
         if shown:
-            says = name_says(title, shown)
+            says = pin_confirmed(title, shown)
             if bag_kinds(title) and bag_kinds(shown) and not (bag_kinds(title) & bag_kinds(shown)):
-                says = "other"
-            if says == "other":
-                fail("prod-wrong", f"ค้น Shopee แล้วสินค้าที่เพิ่มเป็นคนละรุ่นกับคลิป จึงไม่โพสต์ (ได้ '{shown[:40]}')")
-            # The screen cuts names at about 60 letters: a cut that hides the clip's model name is unsure, not a match.
-            if says == "silent" and _name_of(title) and len(shown) >= 55 and _name_of(title) not in _norm_title(shown):
-                fail("prod-unsure", f"ค้น Shopee แล้วชื่อสินค้าที่เพิ่มถูกตัดจนไม่เห็นรุ่น ยืนยันไม่ได้ว่าตรงคลิป จึงไม่โพสต์ (ได้ '{shown[:40]}')")
-            log("Shopee: the added product is the one that was chosen")
+                says = "wrong"
             print(f"PINNED: {shown[:200]}", flush=True)
+            if says == "wrong":
+                fail("prod-wrong", f"ค้น Shopee แล้วสินค้าที่เพิ่มเป็นคนละรุ่นกับคลิป จึงไม่โพสต์ (ได้ '{shown[:40]}')")
+            # 27 Dec: only a pin proven to be the clip's model is posted; "can't tell" is not posted (another clip goes).
+            if says != "right":
+                fail("prod-unsure", f"ค้น Shopee แล้วยืนยันไม่ได้ว่าสินค้าที่เพิ่มเป็นรุ่นเดียวกับคลิป จึงไม่โพสต์ (ได้ '{shown[:40]}')")
+            log("Shopee: the added product is the one that was chosen")
             return
         wrong = next((t for t in texts if brand and brand in t.lower() and len(t) >= 20 and name_says(title, t) == "other"), "")
         if wrong:
@@ -2849,6 +2901,22 @@ def cmd_shopee_delete(_: list[str]) -> None:
         named = re.sub(r"^0\s*", "", label[0].info.get("text") or "") if label.exists else ""
         if len(named) >= 10:
             print(f"ITEM: {named[:200]}", flush=True)
+        # 27 Dec (straightener: is 9920 one of this listing's options?): open the product page's options row and picture
+        # the sheet. Only a row that names options is tapped, never "ซื้อ", "รถเข็น" or any button that buys or adds.
+        try:
+            opts = next((n for n in _nodes(d.dump_hierarchy()) if n["tap"] and re.search(r"ตัวเลือก|options?|variation", (n["text"] or "") + " " + (n["desc"] or ""), re.I)
+                         and not re.search(r"ซื้อ|รถเข็น|ตะกร้า|cart|buy|ชำระ|สั่ง", (n["text"] or "") + " " + (n["desc"] or ""), re.I) and n["box"][1] < h * 0.85), None)
+            if opts:
+                x1, y1, x2, y2 = opts["box"]
+                d.click((x1 + x2) // 2, (y1 + y2) // 2); time.sleep(random.uniform(3, 4))
+                snap(d, "sc-3-options", picture=True)
+                words = [t for n in _nodes(d.dump_hierarchy()) for t in (n["text"],) if t and len(t) <= 80]
+                listed = " | ".join(t for t in words if not re.search(r"ซื้อ|รถเข็น|ชำระ", t))[:600]
+                if listed:  # kept with the job's screen dumps (the note has no room for it)
+                    web_call("phone-dump", {"name": "sc-options", "words": f"{named[:120]}\n{listed}"[:4000], "xml": ""})
+                d.press("back"); time.sleep(2)
+        except Exception as e:  # the look goes on without the options
+            log(f"options not read: {e}")
         back_out(d)
         log("basket looked at: nothing was deleted, bought or changed")
         return
