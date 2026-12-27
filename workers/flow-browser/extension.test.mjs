@@ -340,7 +340,7 @@ test("26 Dec: Meta AI is never told to animate the banner, takes the product onl
 test("26 Dec: the Shopee match never takes another รุ่น of the same brand", () => {
   const page = files["shopee-affiliate.js"] || Object.values(files).find(f => /AffiliateItemCard/.test(f));
   assert.match(page, /otherModel = !!ma && !!mb/);
-  assert.match(page, /const other = numberOff \|\| otherModel \|\|/);
+  assert.match(page, /const other = tierOff \|\| numberOff \|\| otherModel \|\|/);
 });
 test("27 Dec: a model number on one side only, or another one, is never the Shopee product", () => {
   const page = files["shopee-affiliate.js"] || Object.values(files).find(f => /AffiliateItemCard/.test(f));

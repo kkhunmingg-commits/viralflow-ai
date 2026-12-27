@@ -746,7 +746,7 @@ def snap(d, name: str, picture: bool = False) -> None:
 
 
 def job_product() -> dict:
-    """The clip's product, from the web job (VF_PRODUCT): tiktokId, title, query, shopeeItemId, shopeeTitle, shopeeLink."""
+    """The clip's product, from the web job (VF_PRODUCT): tiktokId, title, query, shopeeItemId, shopeeTitle, shopeeLink, shopeePrice."""
     import os
     try:
         return json.loads(os.environ.get("VF_PRODUCT") or "{}") or {}
@@ -1388,8 +1388,7 @@ def pin_confirmed(title: str, shown: str) -> str:
         return "unsure"  # a number on one side only, codes that cannot be compared, or a model cut short ("รุ่น D")
     # 27 Dec: "Space 2" vs "Space 2 Pro", "E29" vs "E29 Ultra": a tier word on one side only is another model, or a
     # listing of several where the right option cannot be told.
-    tier_words = lambda t: set(w.lower() for w in re.findall(r"(?<![A-Za-z])(" + _TIER + r")(?![A-Za-z])", _BOILER.sub(" ", t or ""), re.I))
-    if tier_words(title) != tier_words(shown):
+    if tier_off(title, shown):
         return "unsure"
     if same_words(title, shown):
         return "right"
@@ -1402,6 +1401,17 @@ def pin_confirmed(title: str, shown: str) -> str:
 
 
 _TIER = r"ultra|pro|max|plus|mini|lite|air|neo|prime|se"
+
+
+def tier_off(title: str, shown: str) -> bool:
+    """27 Dec: "Space 2" vs "Space 2 Pro", "E29" vs "E29 Ultra": a tier word on one side only is another model. A listing of
+    several ("E29 / E29 Ultra / E73") still has the clip's model when it names the clip's code with the clip's own tier
+    (plain "E29" there). The web's check-ahead (extension.mjs tierOff) uses the same rule."""
+    words = lambda t: set(w.lower() for w in re.findall(r"(?<![A-Za-z])(" + _TIER + r")(?![A-Za-z])", _BOILER.sub(" ", t or ""), re.I))
+    if words(title) == words(shown):
+        return False
+    codes = set(re.findall(r"(?<![A-Za-z0-9])([A-Za-z]{1,4}-?\d{1,5}[A-Za-z]?)(?![A-Za-z0-9])", title or ""))
+    return not any(_tiers(title, c) & _tiers(shown, c) for c in codes if re.search(r"(?<![A-Za-z0-9])" + re.escape(c) + r"(?![0-9])", shown or "", re.I))
 
 
 def _tiers(text: str, code: str) -> set:
@@ -1447,6 +1457,8 @@ def shopee_same_product(product: dict, shown: str, price: float | None, high: fl
     says = name_says(title, shown)
     if says == "other" or (match and name_says(match, shown) == "other"):
         return 0.0
+    if tier_off(title, shown):
+        return 0.0  # 27 Dec: "E29 Ultra" for "E29"; the gate after adding would refuse it
     if match and same_words(match, shown) and says in ("same", "none") and name_says(match, shown) in ("same", "none"):
         return 4.0
     ratio = price_ratio(product.get("price"), price, high)
@@ -1523,6 +1535,15 @@ def shopee_choose(product: dict, rows: list[dict], photo, shot, unsure: dict):
     scored = sorted(((shopee_same_product(product, r["title"], r["price"], r.get("high")), -i, r) for i, r in enumerate(rows)), key=lambda x: x[:2], reverse=True)
     scored = [x for x in scored if x[0] > 0]
     if scored and scored[0][0] >= 3:
+        # 27 Dec (Orsen E29: five shops list "E29 / E29 Ultra / E73"; the web confirmed the one at ฿1,109, the phone added
+        # another): among the sure rows, the one whose price range holds the confirmed item's price is that item.
+        want = product.get("shopeePrice")
+        if want:
+            sure = [r for v, _, r in scored if v >= 3]
+            fits = [r for r in sure if r["price"] is not None and r["price"] - 0.5 <= float(want) <= (r.get("high") or r["price"]) + 0.5]
+            if fits:
+                best = min(fits, key=lambda r: abs(r["price"] - float(want)))
+                return best, f"score {scored[0][0]:.2f}, price {want} of the confirmed item"
         return scored[0][2], f"score {scored[0][0]:.2f}"
     # The same photo also finds the product under a name the words above did not recognise: same brand, a price that fits.
     title = product.get("title") or product.get("query") or ""

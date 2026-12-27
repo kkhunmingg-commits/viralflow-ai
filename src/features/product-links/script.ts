@@ -571,7 +571,7 @@ export function productColour(title: string) {
 }
 export function productLookLine(title: string) {
   const colour = productColour(title);
-  return `PRODUCT: show that exact product (ตรงปก) from the attached photo${colour ? `, in its ${colour} colour` : ""}: the same shape, parts, colours, logo, buttons, printed text and proportions, never a generic look-alike, and exactly that look in every second of the clip: its colour, grille or surface and logo never change. The photo may be a shop banner with text, a model, extras or several colours side by side: show only the main product in one colour, never the banner, a box or a printed card.`;
+  return `PRODUCT: show that exact product (ตรงปก) from the attached photo${colour ? `, in its ${colour} colour` : ""}: the same shape, parts, colours, logo, buttons, printed text and proportions, never a generic look-alike, and exactly that look in every second of the clip: its colour, grille or surface and logo never change. The photo may be a shop banner with text, a model, extras, a grid of small pictures or several colours side by side: show only the main product in one colour, copying its largest, clearest picture, never the banner, a box or a printed card.`;
 }
 /**
  * 10 Dec (Lucky: "คลิปพูดเป็นภาษาอังกฤษ"): the Flow prompt is over 4,000 characters and the extension sends Meta AI only

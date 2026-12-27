@@ -204,7 +204,7 @@ async function makeRotationClip(admin: SupabaseClient, owner: string, plan: Rota
 }
 
 /** At most this many new products for one account's place in a round, so a showcase that refuses everything cannot loop all day. */
-export const MAX_REPLACEMENTS = 5;
+export const MAX_REPLACEMENTS = 2; // 27 Dec (coordinator): a second failed replacement for the same place stops there
 
 /**
  * 24 Dec (Lucky: "ถ้าอันนั้นไม่ขึ้นให้หาชิ้นใหม่ทำซ่อมเลยจนกว่าจะได้"): a TikTok clip that could not be posted on its
@@ -246,9 +246,10 @@ export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, ski
   if (!row || !mark || mark.shopeeOnly) return null; // not a run's clip, or itself a make-up: no make-up of a make-up
   const plan = await readRotation(admin, owner).catch(() => null);
   if (!plan || plan.id !== mark.plan || !planRunning(plan) || plan.device !== "PHONE") return null;
-  const made = (await admin.from("product_link_clips").select("status").eq("owner_id", owner).eq("script->rotation->shopeeOnly->>forJob", skipped.jobId).limit(5)).data as { status: string }[] | null;
-  // One make-up per skipped post; 27 Dec (ANKER Space 2's make-up timed out at Meta): one that failed is made once more.
-  if (!made || made.some(m => !["FAILED", "REJECTED"].includes(m.status)) || made.length >= 2) return null;
+  const made = (await admin.from("product_link_clips").select("status,held:script->rotation->>error").eq("owner_id", owner).eq("script->rotation->shopeeOnly->>forJob", skipped.jobId).limit(5)).data as { status: string; held: string | null }[] | null;
+  // One make-up per skipped post; 27 Dec (ANKER Space 2's make-up timed out at Meta, Merach's was held): one that failed
+  // or was held is made once more, and a second failure stops there.
+  if (!made || made.some(m => !["FAILED", "REJECTED"].includes(m.status) && !m.held?.startsWith("ระงับไว้")) || made.length >= 2) return null;
   const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
   const precheck = await readPrecheckFor(admin, owner, plan);
   const todo = preferOnShopee(ranking.filter(p => needsClip(p) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category)), precheck, now.getTime());
@@ -306,9 +307,9 @@ async function accountShowcases(admin: SupabaseClient, owner: string, accounts: 
 
 /** Passes the clip without review and posts it on its own account (Chrome: TikTok Studio; phone: that TikTok account). */
 /** 27 Dec: clips held by hand before they post (Tpartner Maxxie: its script names it "อันดับ 1"). */
-const HOLD_CLIPS = ["15a1e3ef", "31151ba0", "a91a929f"];
+const HOLD_CLIPS = ["15a1e3ef", "31151ba0", "a91a929f", "9240458a"];
 /** 27 Dec: MAONO DM40's clip shows another microphone than its photo. */
-const HOLD_LOOK_CLIPS = ["31151ba0", "a91a929f"];
+const HOLD_LOOK_CLIPS = ["31151ba0", "a91a929f", "9240458a"];
 
 async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan, clip: RotationClip, now: Date, sent: Array<{ at: string; socials: string[] }>, slow: SocialPlan | null) {
   // 27 Dec (coordinator, after two wrong clips went out within a minute of being ready): a ready clip waits
@@ -339,6 +340,11 @@ async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan,
       const error = looks ? "ระงับไว้: สินค้าในคลิปรูปทรงไม่ตรงรูปสินค้า ทำคลิปใหม่แทน" : "ระงับไว้: สคริปต์เรียกสินค้าด้วยคำขาย (เช่น อันดับ 1) ไม่ใช่ชื่อสินค้า ทำคลิปใหม่แทน";
       if (!(await markClip(admin, owner, clip.id, { handedAt: now.toISOString(), socials: [], error }, true))) return;
       if (made?.final_clip_id && !clip.rotation.shopeeOnly) await replaceFailedClip(admin, owner, made.final_clip_id, now).catch(() => null);
+      // 27 Dec (Merach's Shopee-only clip showed another shape): a held make-up gets one more make-up, never a third.
+      if (clip.rotation.shopeeOnly) {
+        const job = (await admin.from("phone_post_jobs").select("clip_id").eq("owner_id", owner).eq("id", clip.rotation.shopeeOnly.forJob).maybeSingle()).data as { clip_id: string } | null;
+        if (job) await makeShopeeMakeup(admin, owner, { jobId: clip.rotation.shopeeOnly.forJob, clipId: job.clip_id, account: clip.rotation.shopeeOnly.account }, now).catch(() => null);
+      }
       return;
     }
   }

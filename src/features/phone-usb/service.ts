@@ -160,7 +160,7 @@ async function addLateShopee(admin: SupabaseClient, owner: string, jobs: { id: s
   const missing = jobs.filter(job => job.platform !== "tiktok" && job.product && !job.product.shopeeLink);
   if (!missing.length) return;
   const made = (await admin.from("product_link_clips").select("final_clip_id,script").eq("owner_id", owner).in("final_clip_id", [...new Set(missing.map(job => job.clip_id))])).data as
-    { final_clip_id: string; script: { caption?: string; shopee?: { itemId: string; title: string; link: string } } }[] | null;
+    { final_clip_id: string; script: { caption?: string; shopee?: { itemId: string; title: string; link: string; price?: number } } }[] | null;
   const byClip = new Map((made ?? []).filter(row => row.script?.shopee?.link).map(row => [row.final_clip_id, row.script]));
   if (!byClip.size) return;
   const { shopeeSocialText, modelNameClash } = await import("@/features/product-links/shopee-match");
@@ -170,7 +170,7 @@ async function addLateShopee(admin: SupabaseClient, owner: string, jobs: { id: s
     // 26 Dec: a saved Shopee match of another model ("Cotton Two tone" for "ผ้าแพรsilk cotton") is not used.
     if (modelNameClash(job.product?.title ?? "", script.shopee.title ?? "")) continue;
     const shopee = script.shopee;
-    job.product = { ...job.product, shopeeItemId: shopee.itemId, shopeeTitle: (shopee.title ?? "").slice(0, 200), shopeeLink: shopee.link };
+    job.product = { ...job.product, shopeeItemId: shopee.itemId, shopeeTitle: (shopee.title ?? "").slice(0, 200), shopeeLink: shopee.link, ...(Number(shopee.price) > 0 ? { shopeePrice: Number(shopee.price) } : {}) };
     if (["facebook", "instagram", "youtube"].includes(job.platform) && !job.caption.includes(shopee.link))
       job.caption = shopeeSocialText(script.caption ?? job.caption, shopee).caption.slice(0, 2200);
     await admin.from("phone_post_jobs").update({ product: job.product, caption: job.caption }).eq("owner_id", owner).eq("id", job.id).eq("status", "QUEUED");
@@ -224,7 +224,7 @@ export async function queuePhoneJob(admin: SupabaseClient, owner: string, input:
   let caption = input.caption.trim() || [base, tags].filter(Boolean).join("\n").slice(0, 2200);
   // 16 Dec (Lucky): the clip's product goes with the post: TikTok basket, Shopee product tag, Shopee link elsewhere.
   const made = (await admin.from("product_link_clips").select("platform,external_id,product_url,title,script").eq("owner_id", owner).eq("final_clip_id", input.clipId)
-    .order("created_at", { ascending: false }).limit(1).maybeSingle()).data as { platform: string; external_id: string | null; product_url: string | null; title: string; script: { caption?: string; shortName?: string; shopee?: { itemId: string; title: string; link: string } } } | null;
+    .order("created_at", { ascending: false }).limit(1).maybeSingle()).data as { platform: string; external_id: string | null; product_url: string | null; title: string; script: { caption?: string; shortName?: string; shopee?: { itemId: string; title: string; link: string; price?: number } } } | null;
   let product: PhoneJobProduct | null = null;
   if (made) {
     const { shopeeQuery, shopeeSocialText, modelNameClash } = await import("@/features/product-links/shopee-match");
@@ -232,7 +232,7 @@ export async function queuePhoneJob(admin: SupabaseClient, owner: string, input:
     const shopee = made.script.shopee && !modelNameClash(made.title, made.script.shopee.title) ? made.script.shopee : undefined;
     product = { ...(made.platform === "TIKTOK" && made.external_id ? { tiktokId: made.external_id } : {}),
       ...(made.platform === "TIKTOK" && made.product_url?.startsWith("https://") ? { tiktokUrl: made.product_url.slice(0, 600) } : {}), title: made.title.slice(0, 200), query: shopeeQuery(made.title),
-      ...(shopee ? { shopeeItemId: shopee.itemId, shopeeTitle: shopee.title.slice(0, 200), shopeeLink: shopee.link } : {}) };
+      ...(shopee ? { shopeeItemId: shopee.itemId, shopeeTitle: shopee.title.slice(0, 200), shopeeLink: shopee.link, ...(Number(shopee.price) > 0 ? { shopeePrice: Number(shopee.price) } : {}) } : {}) };
     if (shopee && ["facebook", "instagram", "youtube"].includes(platform)) caption = shopeeSocialText(made.script.caption ?? caption, shopee).caption.slice(0, 2200);
   }
   // 27 Dec: a Shopee post never carries TikTok's own tag.

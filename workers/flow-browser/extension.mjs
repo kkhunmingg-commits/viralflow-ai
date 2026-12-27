@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.52";
+export const EXTENSION_VERSION = "1.11.53";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -2418,7 +2418,17 @@ function shopeeAffiliatePage() {
     const thread = v => (/(\d{3,4})\s*เส้นด้าย/.exec(String(v || "").normalize("NFKC")) || [])[1] || "";
     const threadOff = !!thread(title) && !!thread(item.title) && thread(title) !== thread(item.title); // 27 Dec: 600 vs 500 เส้นด้าย
     const na = codesOf(title), nb = codesOf(item.title), numberOff = threadOff || (na.size > 0) !== (nb.size > 0) || (na.size > 0 && ![...na].some(c => nb.has(c)));
-    const other = numberOff || otherModel || otherBag || (!!gen(title) && !!gen(item.title) && gen(title) !== gen(item.title)) || !!machine && !kind && !!machineOf(item.title) && !String(item.title).normalize("NFKC").includes(machine) && !brand && !(wanted.size && have.size && spec === 1); // another machine or generation
+    // 27 Dec (Orsen E29: confirmed here, refused by the phone): the phone's rule (phone_agent.py tier_off). A tier word on one
+    // side only ("E29 Ultra", "Space 2 Pro") is another model, unless the listing also names the clip's code with its own tier.
+    const TIER = "ultra|pro|max|plus|mini|lite|air|neo|prime|se";
+    const tierWords = v => new Set([...String(v || "").matchAll(new RegExp(`(?<![A-Za-z])(${TIER})(?![A-Za-z])`, "gi"))].map(m => m[1].toLowerCase()));
+    const tiersAt = (v, code) => { const body = code.replace(/[\s-]+/g, "").split("").map(ch => ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[\\s-]?");
+      const got = [...String(v || "").matchAll(new RegExp(`(?<![A-Za-z0-9])${body}(?![0-9])(?:[\\s-]*(${TIER})(?![A-Za-z]))?`, "gi"))].map(m => (m[1] || "").toLowerCase());
+      return new Set(got.length ? got : [""]); };
+    const ta = tierWords(title), tb = tierWords(item.title);
+    const tierOff = (ta.size !== tb.size || [...ta].some(w => !tb.has(w))) && ![...String(title).matchAll(/(?<![A-Za-z0-9])([A-Za-z]{1,4}-?\d{1,5}[A-Za-z]?)(?![A-Za-z0-9])/g)].map(m => m[1])
+      .some(c => new RegExp(`(?<![A-Za-z0-9])${c.replace(/[-]/g, "\\-")}(?![0-9])`, "i").test(String(item.title)) && [...tiersAt(title, c)].some(t => tiersAt(item.title, c).has(t)));
+    const other = tierOff || numberOff || otherModel || otherBag || (!!gen(title) && !!gen(item.title) && gen(title) !== gen(item.title)) || !!machine && !kind && !!machineOf(item.title) && !String(item.title).normalize("NFKC").includes(machine) && !brand && !(wanted.size && have.size && spec === 1); // another machine or generation
     return { name, spec, ratio, brand, kind, other, hasSpec: wanted.size > 0 && have.size > 0, total: name * 0.6 + spec * 0.1 + (ratio === null ? 0.15 : ratio * 0.3) };
   }
   /** Strict on purpose (Lucky: "check as well as possible"): same name, same specs, a price in the same range, and a commission. */
