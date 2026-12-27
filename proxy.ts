@@ -2,6 +2,9 @@ import type { NextRequest } from "next/server";
 import { updateSession } from "@/lib/supabase/proxy";
 
 export async function proxy(request: NextRequest) {
+  // 27 Dec (Vercel Hobby free CPU): the copy that runs on the owner's PC as the posting host (VF_POSTING_ONLY=1) serves
+  // no pages and no sign-in, only the worker routes this matcher skips (flow-worker, social-post/browser).
+  if (process.env.VF_POSTING_ONLY === "1") return new Response("Not found", { status: 404 });
   return updateSession(request);
 }
 

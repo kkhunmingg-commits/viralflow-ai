@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.53";
+export const EXTENSION_VERSION = "1.11.54";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -43,7 +43,7 @@ const META_CDN = ["https://*.fbcdn.net/*"];
 /** 14 Dec (Lucky): clips stay on the computer; the PC worker serves them here (see farm.mjs startLocalClipServer). */
 const LOCAL_CLIPS = ["http://127.0.0.1:47391/*"];
 /** 25 Dec (Vercel Hobby free CPU): the second, free host that can take the posting checks (see farm.mjs setPostHost). */
-const POST_HOSTS = ["https://*.onrender.com/*"];
+const POST_HOSTS = ["https://*.onrender.com/*", "https://*.ts.net/*"];
 
 /* global chrome */
 /**
@@ -67,7 +67,7 @@ function background({ portal, sites = [portal], start }) {
     try {
       const response = await fetch("http://127.0.0.1:47391/post-host", { headers: { "x-vf-extension": "1" }, cache: "no-store", signal: AbortSignal.timeout(3000) });
       const body = response.ok ? await response.json() : null;
-      if (body && /^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(String(body.api || "")) && String(body.token || "").length >= 32) next = { at: Date.now(), api: body.api, token: body.token };
+      if (body && /^https:\/\/([a-z0-9-]+\.onrender\.com|[a-z0-9-]+\.[a-z0-9-]+\.ts\.net)$/.test(String(body.api || "")) && String(body.token || "").length >= 32) next = { at: Date.now(), api: body.api, token: body.token };
     } catch { /* no clip maker running here */ }
     await store.set({ postHost: next });
     return next.api ? next : null;

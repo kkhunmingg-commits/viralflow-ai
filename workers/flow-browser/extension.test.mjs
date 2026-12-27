@@ -21,7 +21,7 @@ test("runs on the ViralFlow pages, Shopee/Lazada, and the three posting sites on
   assert.deepEqual(script("https://www.meta.ai/*").matches, ["https://www.meta.ai/*"]);
   assert.ok(manifest.host_permissions.every(h => /^https:\/\/(viralflow\.example|(\*\.)?(shopee|lazada)\.[a-z.]+|(www|web)\.facebook\.com|www\.instagram\.com|studio\.youtube\.com|shop\.tiktok\.com|www\.tiktok\.com\/tiktokstudio|www\.meta\.ai|\*\.fbcdn\.net)\/\*$/.test(h) || h === "http://127.0.0.1:47391/*"
     // 25 Dec: the second, free posting host (Render) for the posting checks.
-    || h === "https://*.onrender.com/*"));
+    || h === "https://*.onrender.com/*" || h === "https://*.ts.net/*"));
 });
 
 test("12 Dec: works on both names of the live site, whichever one the worker was installed from", () => {

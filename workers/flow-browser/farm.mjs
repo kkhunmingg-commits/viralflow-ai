@@ -71,12 +71,14 @@ export function setPostHost(value) {
   if (next !== postHost) { postHost = next; postHostDownUntil = 0; if (next || value === "") stamp(next ? `งานโพสต์ไปที่ ${next}` : "งานโพสต์กลับไปที่เว็บหลัก"); }
 }
 /** 27 Dec: deploy/posting-host/host.json on GitHub ({"postHost": "https://….onrender.com"} or ""), read with each update check. */
+/** 27 Dec: a Render service, or the owner's own PC published through Tailscale Funnel (fixed https name). */
+export const POST_HOST_PATTERN = /^https:\/\/([a-z0-9-]+\.onrender\.com|[a-z0-9-]+\.[a-z0-9-]+\.ts\.net)$/;
 export const POST_HOST_FILE = "https://raw.githubusercontent.com/kkhunmingg-commits/viralflow-ai/refs/heads/claude/project-thread-s1uqs1-web/deploy/posting-host/host.json";
 export async function postHostFromFile(fetchImpl = fetch) {
   try {
     const response = await fetchImpl(POST_HOST_FILE, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
     const body = response.ok ? await response.json() : null;
-    return typeof body?.postHost === "string" && /^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(body.postHost) ? body.postHost : "";
+    return typeof body?.postHost === "string" && POST_HOST_PATTERN.test(body.postHost) ? body.postHost : "";
   } catch { return ""; }
 }
 export const apiBase = portal => postHost && Date.now() > postHostDownUntil ? postHost : portal;
@@ -94,7 +96,8 @@ export function portalApi({ portal, token }, fetchImpl = fetch) {
     let response = null;
     if (base !== portal) {
       response = await send(base).catch(() => null);
-      if (!response || response.status >= 500) { postHostDownUntil = Date.now() + 10 * 60_000; stamp(`โฮสต์งานโพสต์ไม่ตอบ (${response?.status ?? "ไม่มีสัญญาณ"}) ใช้เว็บหลัก 10 นาที`); response = null; }
+      // 27 Dec: a host that does not know this computer's token (401/403) also sends the calls back to the site.
+      if (!response || response.status >= 500 || response.status === 401 || response.status === 403) { postHostDownUntil = Date.now() + 10 * 60_000; stamp(`โฮสต์งานโพสต์ไม่ตอบ (${response?.status ?? "ไม่มีสัญญาณ"}) ใช้เว็บหลัก 10 นาที`); response = null; }
     }
     if (!response) response = await send(portal);
     const data = await response.json().catch(() => ({}));
@@ -190,7 +193,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
 export const PHONE_AGENT_REV = 148; // 27 Dec: deletions match whole phrases, reach older Shopee posts (up to 45, 15 min); look-alike note only for the clip's own brand
-export const EXTENSION_REV = 53; // 27 Dec: extension 1.11.53 (Shopee check-ahead uses the phone's tier rule: "E29 Ultra" is not "E29")
+export const EXTENSION_REV = 54; // 27 Dec: extension 1.11.54 (posting checks may also go to the owner's PC through Tailscale Funnel)
 export function workerVersion(files) {
   const hash = createHash("sha256");
   for (const name of VERSION_FILES) hash.update(name).update("\0").update(files[name] ?? "").update("\0");
