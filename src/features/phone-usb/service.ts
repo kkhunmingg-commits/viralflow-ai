@@ -21,7 +21,14 @@ const DEVICE_COLUMNS = "id,serial,label,brand,model,apps,accounts,connected,last
 const JOB_COLUMNS = "id,clip_id,platform,account,live,status,note,created_at,finished_at";
 
 export async function listPhones(client: SupabaseClient, owner: string) {
-  return check(await client.from("phone_devices").select(DEVICE_COLUMNS).eq("owner_id", owner).order("created_at"), "phones_unavailable") as PhoneDevice[];
+  const [phones, worker] = await Promise.all([
+    client.from("phone_devices").select(DEVICE_COLUMNS).eq("owner_id", owner).order("created_at"),
+    client.from("flow_worker_status").select("last_seen_at").eq("owner_id", owner).maybeSingle()]);
+  const list = check(phones, "phones_unavailable") as PhoneDevice[];
+  // 27 Dec: "connected" is what the computer said last; with the computer off (no heartbeat for 20 minutes) nobody can
+  // say, so no phone is shown as plugged in.
+  const seen = (worker.data as { last_seen_at: string } | null)?.last_seen_at;
+  return seen && Date.now() - Date.parse(seen) < 20 * 60_000 ? list : list.map(phone => ({ ...phone, connected: false }));
 }
 
 export async function listPhoneJobs(client: SupabaseClient, owner: string, limit = 30) {
