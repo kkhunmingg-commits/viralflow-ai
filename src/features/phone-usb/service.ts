@@ -100,7 +100,7 @@ async function freshCounts(admin: SupabaseClient, owner: string, jobs: Array<{ p
       { platform: string; account: string; finished_at: string | null } | null;
     if (!original?.finished_at) continue;
     const later = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("platform", original.platform)
-      .eq("account", original.account).eq("status", "POSTED").eq("live", true).gt("finished_at", original.finished_at).is("product->checkOf", null)
+      .eq("account", original.account).eq("status", "POSTED").eq("live", true).gt("finished_at", original.finished_at).is("product->checkOf", null).is("product->checkPost", null).is("product->checkVideo", null).is("product->deleteVideo", null).is("product->deleteTikTok", null)
       .or("product->>deleted.is.null,product->>deleted.neq.true");
     if (later.error || later.count === null) continue;
     const n = later.count;
@@ -669,7 +669,7 @@ async function followUpShopeeDeletion(admin: SupabaseClient, owner: string, job:
   const made = (await admin.from("product_link_clips").select("external_id").eq("owner_id", owner).eq("final_clip_id", job.clip_id).limit(1).maybeSingle()).data as { external_id: string | null } | null;
   const instead = await substituteShopee(admin, owner, { clip_id: job.clip_id, account: job.account }, made?.external_id ?? null).catch(() => null)
     ?? await import("@/features/affiliate/rotation").then(m => m.makeShopeeMakeup(admin, owner, { jobId: original.id, clipId: job.clip_id, account: job.account }, new Date(), true)).catch(() => null);
-  await admin.from("phone_post_jobs").update({ note: `ลบคลิปที่ปักผิดแล้ว · ${instead ? `ลง Shopee ด้วยคลิปอื่นแทน: ${instead}` : "ไม่มีคลิปอื่นให้ลงแทน"}`.slice(0, 299) })
+  await admin.from("phone_post_jobs").update({ note: `ลบคลิปที่ปักผิดแล้ว · ${instead ? `ลง Shopee ด้วยคลิปอื่นแทน: ${instead}` : `ไม่มีคลิปอื่นให้ลงแทน (${(await import("@/features/affiliate/rotation")).lastMakeupWhy() || "ไม่มีสินค้าในร้าน Shopee นี้"})`}`.slice(0, 299) })
     .eq("owner_id", owner).eq("id", job.id);
 }
 
@@ -691,14 +691,16 @@ async function sweepFollowUps(admin: SupabaseClient, owner: string) {
   const usmile = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,product,note").eq("owner_id", owner).eq("platform", "shopee").eq("status", "DRY_RUN_OK")
     .not("product->deleteVideo", "is", null).gte("created_at", "2026-12-27T22:00:00Z").limit(50)).data as
     { id: string; clip_id: string; account: string; product: PhoneJobProduct | null; note: string | null }[] | null;
-  const again = usmile?.find(j => j.id.startsWith("7a4edf72") && j.note?.includes("ไม่มีคลิปอื่นให้ลงแทน") && !(j.product as { followUpAgain?: boolean } | null)?.followUpAgain);
+  // 28 Dec 06:34 (coordinator: still "ไม่มีคลิปอื่นให้ลงแทน"): two tries in all (followUpAgain, then followUpAgain2).
+  const used = (j: { product: PhoneJobProduct | null }) => { const p = j.product as { followUpAgain?: boolean; followUpAgain2?: boolean } | null; return (p?.followUpAgain ? 1 : 0) + (p?.followUpAgain2 ? 1 : 0); };
+  const again = usmile?.find(j => j.id.startsWith("7a4edf72") && j.note?.includes("ไม่มีคลิปอื่นให้ลงแทน") && used(j) < 2);
   if (again?.product?.checkOf) {
     const { readRotation } = await import("@/features/affiliate/rotation");
     const { planRunning } = await import("@/features/affiliate/rotation-plan");
     if (planRunning(await readRotation(admin, owner).catch(() => null))) {
       const { followUp, ...rest } = again.product as PhoneJobProduct & { followUp?: string };
       void followUp;
-      const product = { ...rest, followUpAgain: true } as PhoneJobProduct;
+      const product = { ...rest, ...(used(again) ? { followUpAgain2: true } : { followUpAgain: true }) } as PhoneJobProduct;
       await admin.from("phone_post_jobs").update({ product }).eq("owner_id", owner).eq("id", again.id);
       const original = (await admin.from("phone_post_jobs").select("id,product").eq("owner_id", owner).eq("id", again.product.checkOf).maybeSingle()).data as { id: string; product: PhoneJobProduct | null } | null;
       if (original) await followUpShopeeDeletion(admin, owner, { ...again, product }, original).catch(() => {});
@@ -788,7 +790,7 @@ export async function tiktokMissing(admin: SupabaseClient, owner: string, now = 
  * (the phone adds the product to that showcase before it posts); it never moves to another account.
  */
 async function retrySameAccount(admin: SupabaseClient, owner: string, job: { id: string; clip_id: string; account: string; caption: string; product: PhoneJobProduct | null }, note: string) {
-  const tried = check(await admin.from("phone_post_jobs").select("account,status").eq("owner_id", owner).eq("clip_id", job.clip_id).eq("platform", "tiktok"),
+  const tried = check(await admin.from("phone_post_jobs").select("account,status").eq("owner_id", owner).eq("clip_id", job.clip_id).eq("platform", "tiktok").is("product->checkOf", null).is("product->checkPost", null).is("product->checkVideo", null).is("product->deleteVideo", null).is("product->deleteTikTok", null),
     "phone_jobs_unavailable") as { account: string; status: string }[];
   if (tried.some(t => ["QUEUED", "RUNNING", "POSTED", "DRY_RUN_OK"].includes(t.status))) return;
   if (tried.filter(t => t.account === job.account).length >= 2) {

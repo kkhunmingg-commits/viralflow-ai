@@ -12,7 +12,7 @@ import { confirmedMatch, preferOnShopee, type Precheck } from "./shopee-precheck
 import { preferSafeShapes } from "./shape-risk";
 
 const USE_SHOWCASE_MEMORY = false;
-import { clipsToPost, handle, handOutWaiting, nextRoundTime, planRunning, PULL_WAIT_MS, roundDue, roundStep, slowSocialsFor, socialPlanFromMain, socialPlanRunning, socialsFor, MAX_TOPUPS, shortAccounts, TOPUP_WINDOW_MS, type TopupClip, type TopupJob, type RotationClip, type RotationMark, type RotationPlan, type SocialPlan } from "./rotation-plan";
+import { clipsToPost, handle, handOutWaiting, nextRoundTime, planRunning, PULL_WAIT_MS, roundDue, roundStep, slowSocialsFor, socialPlanFromMain, socialPlanRunning, socialsFor, MAX_TOPUPS, shortAccounts, TOPUP_JOB_COLUMNS, TOPUP_WINDOW_MS, type TopupClip, type TopupJob, type RotationClip, type RotationMark, type RotationPlan, type SocialPlan } from "./rotation-plan";
 
 /** See rotation-plan.ts. The plan is one small private file per owner (no new table); its clips carry script.rotation. */
 const planPath = (owner: string) => {
@@ -85,11 +85,13 @@ export async function tickRotation(admin: SupabaseClient, owner: string, now = n
   // 28 Dec 05:51 (run 86afc539 was closed while rosierachel._ was one short, its deleted table post still counted): this run
   // is opened again once, for what is left only (top-ups, Shopee make-ups; all its rounds are started, so no new round).
   // A newer run, or a run stopped by hand, is never touched.
-  if (plan?.id.startsWith("86afc539") && plan.finishedAt && !plan.stoppedAt && !(plan as { reopenedAt?: string }).reopenedAt && now.getTime() < Date.parse("2026-12-28T06:00:00Z")
+  // 28 Dec 06:28 (it closed again in the same tick, its count still 15): once more, after the count fix.
+  const reopened = plan as { reopenedAt?: string; reopenedAgainAt?: string } | null;
+  if (plan?.id.startsWith("86afc539") && plan.finishedAt && !plan.stoppedAt && !reopened?.reopenedAgainAt && now.getTime() < Date.parse("2026-12-28T06:00:00Z")
     && plan.roundsStarted >= plan.rounds) {
     const { finishedAt, ...rest } = plan;
     void finishedAt;
-    plan = { ...rest, reopenedAt: now.toISOString() } as RotationPlan;
+    plan = { ...rest, ...(reopened?.reopenedAt ? { reopenedAgainAt: now.toISOString() } : { reopenedAt: now.toISOString() }) } as RotationPlan;
     await savePlan(admin, owner, plan);
   }
   if (!planRunning(plan)) return;
@@ -133,23 +135,26 @@ async function topUpAccounts(admin: SupabaseClient, owner: string, plan: Rotatio
   if (made.error) return true; // unknown: try again at the next tick, never make clips blindly
   const clips = made.data as unknown as TopupClip[], ids = clips.map(c => c.final_clip_id).filter((id): id is string => !!id), jobs: TopupJob[] = [];
   for (let i = 0; i < ids.length; i += 100) {
-    const part = await admin.from("phone_post_jobs").select("clip_id,status,updated_at,deleted:product->>deleted").eq("owner_id", owner).eq("platform", "tiktok").is("product->checkOf", null).in("clip_id", ids.slice(i, i + 100)).limit(1000);
+    // Looks and deletions are read too and left out by shortAccounts (isLookJob).
+    const part = await admin.from("phone_post_jobs").select(TOPUP_JOB_COLUMNS).eq("owner_id", owner).eq("platform", "tiktok").in("clip_id", ids.slice(i, i + 100)).limit(1000);
     if (part.error) return true;
     jobs.push(...(part.data as TopupJob[]));
   }
   const { waiting, short } = shortAccounts(plan, clips, jobs, now);
+  // 28 Dec: a run is not closed while a look or deletion that can change an account's count still waits on the phone
+  // (asked before the "all level" end below: it did not keep the run open after it).
+  const pending = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"])
+    .or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null,product->checkVideo.not.is.null,product->checkPost.not.is.null");
+  const lookWaits = !!pending.error || (pending.count ?? 0) > 0;
   // 28 Dec (coordinator): once every TikTok account is level, the run's empty Shopee places with tries left are made up,
   // one at a time, only with products confirmed on Shopee ahead.
-  if (!short.length && !waiting) return await fillShopeePlaces(admin, owner, plan, now).catch(() => false);
+  if (!short.length && !waiting) return (await fillShopeePlaces(admin, owner, plan, now).catch(() => false)) || lookWaits;
   // 28 Dec: a short account's finished spare goes first, also once its top-ups are used up (it costs no new clip).
   let spared = false;
   for (const account of short) if (await useSpareClip(admin, owner, account.accountId).catch(() => false)) spared = true;
   if (spared) return true;
   const todo = short.filter(s => s.topups < MAX_TOPUPS);
-  // 28 Dec: a run is not closed while a look or deletion that can change an account's count still waits on the phone.
-  const pending = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"])
-    .or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null,product->checkVideo.not.is.null,product->checkPost.not.is.null");
-  if (pending.error || (pending.count ?? 0) > 0) return true;
+  if (lookWaits) return true;
   // An account still short keeps the run open (its top-ups may be used up: the window above is the final limit).
   if (!todo.length) return waiting || short.length > 0;
   // Without a phone plugged in every new clip would fail too.
@@ -270,7 +275,7 @@ export async function useSpareClip(admin: SupabaseClient, owner: string, account
     const clip = (await admin.from("product_link_clips").select("id").eq("owner_id", owner).eq("final_clip_id", job.clip_id).eq("tiktok_account_id", accountId).limit(1)).data;
     if (!clip?.length) continue;
     const again = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("clip_id", job.clip_id)
-      .eq("platform", "tiktok").eq("account", job.account).in("status", ["QUEUED", "RUNNING", "POSTED"]);
+      .eq("platform", "tiktok").eq("account", job.account).in("status", ["QUEUED", "RUNNING", "POSTED"]).is("product->checkOf", null).is("product->checkPost", null).is("product->checkVideo", null).is("product->deleteVideo", null).is("product->deleteTikTok", null);
     if (again.error) return false;
     if ((again.count ?? 0) === 0) {
       const error = await queuePhoneJob(admin, owner, { clipId: job.clip_id, target: `tiktok:${job.account}`, caption: job.caption }).then(() => "", (e: unknown) => e instanceof Error ? e.message : String(e));
@@ -302,7 +307,7 @@ export async function replaceFailedClip(admin: SupabaseClient, owner: string, fi
   const replaces = (mark.replaces ?? 0) + 1;
   if (replaces > MAX_REPLACEMENTS) return `เปลี่ยนสินค้าให้บัญชีนี้ครบ ${MAX_REPLACEMENTS} ครั้งแล้วยังโพสต์ไม่ได้ ข้ามที่นี้ในรอบนี้`;
   // 27 Dec: when this clip's Shopee post did not go out (held with it, or never made), the replacement posts to Shopee too.
-  const shopeePosted = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("clip_id", finalClipId).eq("platform", "shopee").in("status", ["QUEUED", "RUNNING", "POSTED"]);
+  const shopeePosted = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("clip_id", finalClipId).eq("platform", "shopee").in("status", ["QUEUED", "RUNNING", "POSTED"]).is("product->checkOf", null).is("product->checkPost", null).is("product->checkVideo", null).is("product->deleteVideo", null).is("product->deleteTikTok", null);
   const shopeeToo = (mark.replaces ? !!mark.shopeeToo : true) && !shopeePosted.error && (shopeePosted.count ?? 0) === 0;
   if (await useSpareClip(admin, owner, row.tiktok_account_id).catch(() => false)) return "โพสต์คลิปที่ทำเสร็จแล้วของบัญชีนี้แทน (คลิปที่โพสต์ไม่ผ่านเพราะระบบตรวจช่องพิมพ์ผิดเอง)";
   const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
@@ -330,46 +335,62 @@ async function fillShopeePlaces(admin: SupabaseClient, owner: string, plan: Rota
   const open = (await admin.from("product_link_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("script->rotation->>plan", plan.id)
     .not("script->rotation->shopeeOnly", "is", null).is("script->rotation->>error", null).in("status", ["PRODUCING", "ASSEMBLING", "REVIEW", "APPROVED"]).is("script->rotation->>handedAt", null));
   if (open.error || (open.count ?? 0) > 0) return true;
-  const jobs = (await admin.from("phone_post_jobs").select("id,clip_id,account,status").eq("owner_id", owner).eq("platform", "shopee").in("status", ["CANCELLED", "FAILED"])
+  const jobs = (await admin.from("phone_post_jobs").select("id,clip_id,account,status,note").eq("owner_id", owner).eq("platform", "shopee").in("status", ["CANCELLED", "FAILED"])
     .gte("created_at", "2026-12-27T05:00:00Z").limit(500)).data as { id: string; clip_id: string; account: string; status: string }[] | null;
   for (const prefix of EMPTY_SHOPEE) {
     const job = (jobs ?? []).find(j => j.id.startsWith(prefix) || j.clip_id.startsWith(prefix));
-    if (!job) continue;
-    const made = await makeShopeeMakeup(admin, owner, { jobId: job.id, clipId: job.clip_id, account: job.account }, now, false, true).catch(() => null);
+    if (!job) { console.log(`fillShopeePlaces ${prefix}: no FAILED/CANCELLED Shopee job since 27 Dec 05:00`); continue; }
+    const made = await makeShopeeMakeup(admin, owner, { jobId: job.id, clipId: job.clip_id, account: job.account }, now, false, true).catch((e: unknown) => { makeupWhy = `error: ${e instanceof Error ? e.message : String(e)}`; return null; });
     if (made) return true;
+    // 28 Dec (coordinator): the place stays empty, with the reason written on the skipped job (once per reason).
+    const why = `เติมที่ว่างไม่ได้: ${makeupWhy || "ไม่ทราบสาเหตุ"}`;
+    console.log(`fillShopeePlaces ${prefix}: ${why}`);
+    const note = (job as { note?: string | null }).note ?? "";
+    if (!note.includes(why)) await admin.from("phone_post_jobs").update({ note: `${note.replace(/ · เติมที่ว่างไม่ได้: .*$/, "")} · ${why}`.slice(0, 299) }).eq("owner_id", owner).eq("id", job.id);
   }
   return false;
 }
 
+/** 28 Dec (coordinator): why the last makeShopeeMakeup made nothing, for the notes. */
+let makeupWhy = "";
+export const lastMakeupWhy = () => makeupWhy;
+const no = (why: string) => { makeupWhy = why; return null; };
+
 export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, skipped: { jobId: string; clipId: string; account: string }, now = new Date(), deleted = false, confirmedOnly = false) {
+  makeupWhy = "";
   const row = (await admin.from("product_link_clips").select("tiktok_account_id,external_id,rotation:script->rotation")
     .eq("owner_id", owner).eq("final_clip_id", skipped.clipId).limit(1).maybeSingle()).data as { tiktok_account_id: string; external_id: string | null; rotation: RotationMark | null } | null;
   const plan = await readRotation(admin, owner).catch(() => null);
-  if (!plan || !planRunning(plan) || plan.device !== "PHONE") return null;
+  if (!plan || !planRunning(plan) || plan.device !== "PHONE") return no("ไม่มีรอบที่กำลังเดินบนมือถือ");
   // 27 Dec 22:30 (Lucky): a deleted wrong post of an earlier run is made up in the running one.
   const mark: RotationMark | null | undefined = row?.rotation?.plan === plan.id || !deleted ? row?.rotation
     : row ? { plan: plan.id, round: plan.roundsStarted, slot: Math.max(0, plan.accounts.indexOf(row.tiktok_account_id)) } : null;
-  if (!row || !mark || mark.shopeeOnly) return null; // not a run's clip, or itself a make-up: no make-up of a make-up
-  if (plan.id !== mark.plan) return null;
+  if (!row || !mark) return no("คลิปนี้ไม่ใช่คลิปของรอบ"); // not a run's clip
+  if (mark.shopeeOnly) return no("คลิปนี้เป็นคลิปเติมอยู่แล้ว"); // no make-up of a make-up
+  if (plan.id !== mark.plan) return no("คลิปนี้เป็นของรอบอื่น");
   const made = (await admin.from("product_link_clips").select("status,held:script->rotation->>error").eq("owner_id", owner).eq("script->rotation->shopeeOnly->>forJob", skipped.jobId).limit(5)).data as { status: string; held: string | null }[] | null;
   // One make-up per skipped post; 27 Dec (ANKER Space 2's make-up timed out at Meta, Merach's was held): one that failed
   // or was held is made once more, and a second failure stops there.
   // A make-up that ended unposted (held, or Shopee had no such product) counts as failed too (27 Dec: Merach).
   // 28 Dec: a make-up skipped only because our own pick doubled a product ("สินค้าซ้ำ") is not a used try; 4 in all at most.
   const ours = (m: { held: string | null }) => !!m.held?.startsWith(DUPLICATE_HOLD);
-  if (!made || made.some(m => !["FAILED", "REJECTED"].includes(m.status) && !m.held) || made.filter(m => !ours(m)).length >= 2 || made.length >= 4) return null;
+  if (!made) return no("อ่านคลิปเติมเดิมไม่ได้");
+  if (made.some(m => !["FAILED", "REJECTED"].includes(m.status) && !m.held)) return no("มีคลิปเติมของที่นี้อยู่แล้ว");
+  if (made.filter(m => !ours(m)).length >= 2 || made.length >= 4) return no(`ลองเติมครบแล้ว (${made.length} ครั้ง)`);
   const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
   const precheck = await readPrecheckFor(admin, owner, plan);
   const taken = await takenProducts(admin, owner, plan.id, now);
   const todo = preferOnShopee(preferSafeShapes(ranking.filter(p => needsClip(p) && !taken.has(p.product.product_id) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category)
     && (!confirmedOnly || !!confirmedMatch(precheck, p.product.product_id, now.getTime())))), precheck, now.getTime());
+  if (!todo.length) return no(confirmedOnly ? `ไม่มีสินค้าที่ยืนยันว่ามีใน Shopee แล้ว (สินค้าที่ยังไม่มีคลิป ${ranking.filter(p => needsClip(p)).length} ชิ้น)` : "ไม่มีสินค้าที่ยังไม่มีคลิป");
+  let last = "";
   for (const pick of todo.slice(0, 3)) {
     try {
       await makeRotationClip(admin, owner, plan, row.tiktok_account_id, pick.product, { plan: plan.id, round: mark.round, slot: mark.slot, shopeeOnly: { forJob: skipped.jobId, account: skipped.account } }, now, precheck);
       return pick.product.title.slice(0, 60);
-    } catch { /* next product */ }
+    } catch (e) { last = e instanceof Error ? e.message : String(e); /* next product */ }
   }
-  return null;
+  return no(`ทำคลิปไม่สำเร็จ ${Math.min(3, todo.length)} ชิ้น (${last.slice(0, 60)})`);
 }
 
 /** 27 Dec: a Shopee-only make-up that failed (META_TIMEOUT) in the last 6 hours is made once more (see makeShopeeMakeup). */

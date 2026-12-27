@@ -140,7 +140,15 @@ export const MAX_TOPUPS = 3;
 export const TOPUP_WINDOW_MS = 6 * 3_600_000;
 const JUST_NOW_MS = 10 * 60_000;
 export interface TopupClip { id: string; status: string; tiktok_account_id: string; final_clip_id: string | null; rotation: RotationMark }
-export interface TopupJob { clip_id: string; status: string; updated_at: string; deleted?: string | null }
+export interface TopupJob {
+  clip_id: string; status: string; updated_at: string; deleted?: string | null;
+  /** product.checkOf / checkPost / checkVideo / deleteVideo / deleteTikTok, when the row is a look or a deletion. */
+  checkOf?: string | null; checkPost?: string | null; checkVideo?: string | null; deleteVideo?: string | null; deleteTikTok?: string | null;
+}
+/** 28 Dec (f7a2500a: two DRY_RUN_OK looks of a deleted post counted as a post): a look or a deletion is never a post. */
+export const isLookJob = (job: Partial<TopupJob>) => !!(job.checkOf || job.checkPost || job.checkVideo || job.deleteVideo || job.deleteTikTok);
+/** The columns a TopupJob is read with. */
+export const TOPUP_JOB_COLUMNS = "clip_id,status,updated_at,deleted:product->>deleted,checkOf:product->>checkOf,checkPost:product->>checkPost,checkVideo:product->>checkVideo,deleteVideo:product->>deleteVideo,deleteTikTok:product->>deleteTikTok";
 
 /**
  * 25 Dec (Lucky: "จำไว้ว่าบัญชีต้องลงสินค้าเท่ากัน"): phone runs only. Once every round has started, each account must reach
@@ -156,7 +164,9 @@ export function shortAccounts(plan: RotationPlan, clips: TopupClip[], jobs: Topu
     const mine = clips.filter(c => c.rotation.plan === plan.id && c.tiktok_account_id === accountId && !c.rotation.shopeeOnly); // Shopee-only clips post no TikTok
     let count = 0;
     for (const clip of mine) {
-      const own = jobs.filter(job => job.clip_id === clip.final_clip_id);
+      const own = jobs.filter(job => job.clip_id === clip.final_clip_id && !isLookJob(job));
+      // A post deleted by a deletion row whose original is not in `own` still shows as deleted on its looks.
+      const gone = jobs.some(job => job.clip_id === clip.final_clip_id && job.deleted === "true");
       // 27 Dec: a post the phone deleted (wrong) no longer counts; the account gets another clip.
       if (own.some(job => (job.status === "POSTED" || job.status === "DRY_RUN_OK") && job.deleted !== "true")) { count++; continue; }
       const open = own.some(job => job.status === "QUEUED" || job.status === "RUNNING" || (job.status === "FAILED" && recent(job.updated_at)))
@@ -164,7 +174,7 @@ export function shortAccounts(plan: RotationPlan, clips: TopupClip[], jobs: Topu
         || (!clip.rotation.handedAt && !clip.rotation.error && !DEAD.has(clip.status) && !["PUBLISHED", "CANCELLED"].includes(clip.status));
       // Marked posted by the owner by hand.
       // 28 Dec (rosierachel._'s table f7a2500a): a clip marked published whose TikTok post was deleted does not count either.
-      if (open) { count++; waiting = true; } else if (clip.status === "PUBLISHED" && !own.some(job => job.deleted === "true")) count++;
+      if (open) { count++; waiting = true; } else if (clip.status === "PUBLISHED" && !gone) count++;
     }
     if (count < plan.rounds) short.push({ accountId, slot, missing: plan.rounds - count, topups: mine.filter(c => c.rotation.topup).length });
   }
