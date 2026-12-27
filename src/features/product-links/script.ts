@@ -423,8 +423,9 @@ export function narrationFor(role: ShotRole, name: string, facts: string[], seed
  */
 // 12 Dec (Lucky: natural, like a young Thai TikToker): short, lively lines told to a friend, a little excited or
 // surprised; no ad phrases, no claims. Lines with ถือ/หยิบ/ใกล้ตัว are left out for large products.
-export const FILLERS = ["ส่วนตัวคือชอบมากอะ", "ตัวจริงสวยกว่าในรูปอีกอะ", "บอกเลยว่าคุ้มอยู่นะ", "แอบชอบตรงนี้สุด ๆ", "ใช้ทุกวันเลยตอนนี้อะ",
-  "ใครเห็นก็ถามว่าซื้อที่ไหน", "ตอนแรกไม่คิดว่าจะชอบขนาดนี้", "เพื่อนเห็นยังอยากได้เลยอะ", "คือดีย์อะ ไม่รู้จะพูดไง", "งานดีกว่าที่คิดไว้เยอะเลย",
+// 27 Dec (coordinator): no line nobody can back up ("ตัวจริงสวยกว่าในรูป", "ใครเห็นก็ถาม", "ดีกว่าที่คิด").
+export const FILLERS = ["ส่วนตัวคือชอบมากอะ", "ดูทรงชัด ๆ ตรงนี้นะ", "บอกเลยว่าคุ้มอยู่นะ", "แอบชอบตรงนี้สุด ๆ", "ใช้ทุกวันเลยตอนนี้อะ",
+  "ลองดูรายละเอียดกันนะ", "ตอนแรกไม่คิดว่าจะชอบขนาดนี้", "ดูใกล้ ๆ ให้เห็นกันเลย", "คือดีย์อะ ไม่รู้จะพูดไง", "ดูงานตรงนี้กันนะ",
   "ถือแล้วกำลังดี ไม่เทอะทะเลย", "เก็บไว้ใกล้ตัว หยิบง่ายดีอะ", "ดูดิ ตรงนี้แหละที่ชอบ", "ใครยังไม่รู้จัก ลองดูไว้นะ", "ตัวนี้คือดีเลยอะ",
   "แบบใช้ไปยิ่งชอบอะ", "หน้าตาจริงก็ตามนี้เลยนะ", "เห็นแล้วต้องมาบอกต่อเลย", "ชอบความเรียบ ๆ ของมันอะ", "แอบเป็นของที่ใช้บ่อยมาก",
   "ใครสายนี้ต้องชอบแน่ ๆ", "เดี๋ยวให้ดูอีกมุมนะ", "เห็นแล้วแบบ อยากได้เลยอะ", "บอกต่อแบบเพื่อนบอกเพื่อนเลย", "คือดีจนต้องมาเล่า",
@@ -572,7 +573,7 @@ export function productColour(title: string) {
 }
 export function productLookLine(title: string) {
   const colour = productColour(title);
-  return `PRODUCT: show that exact product (ตรงปก) from the attached photo${colour ? `, in its ${colour} colour` : ""}: the same shape, parts, colours, logo, buttons, printed text and proportions, never a generic look-alike, and exactly that look in every second of the clip: its colour, grille or surface and logo never change. The photo may be a shop banner with text, a model, extras, a grid of small pictures or several colours side by side: show only the main product in one colour, copying its largest, clearest picture, never the banner, a box or a printed card.`;
+  return `PRODUCT: show that exact product (ตรงปก) from the attached photo${colour ? `, in its ${colour} colour` : ""}: the same shape, parts, colours, logo, buttons, printed text and proportions, never a generic look-alike, and exactly that look in every second of the clip: its colour, grille or surface and logo never change. The photo may be a banner, a model, extras, a grid or several colours: show only the main product, one colour shown, copied exactly from its largest picture; never add text or a logo not on it, never the banner, a box or a printed card.`;
 }
 /**
  * 10 Dec (Lucky: "คลิปพูดเป็นภาษาอังกฤษ"): the Flow prompt is over 4,000 characters and the extension sends Meta AI only
@@ -788,11 +789,11 @@ export function metaShotPrompt(input: { title: string; style: SetStyle; role: Sh
     // 26 Dec: the product line grew (one colour, never the banner); the pacing words give way before the shot is cut.
     p => /^(SPEECH|VOICE-OVER)/.test(p) ? p.replace(/ (Speak|The voice talks) at a relaxed, steady pace from the first second to about second 9\.5[^.]*\./, " Talk steadily to about second 9.5: no silence and no laughing at the end.") : p,
     p => p.startsWith("PRODUCT: ") ? p.replace(", buttons, printed text and proportions", " and printed text") : p,
-    p => p.startsWith("PRODUCT: ") ? p.replace(/: the same shape[^]*$/, ", never a generic look-alike: the photo's exact shape, proportions, colours and logo, unchanged all clip; only the main product in one colour, never the banner, a box or a printed card.") : p,
+    p => p.startsWith("PRODUCT: ") ? p.replace(/: the same shape[^]*$/, ", never a generic look-alike: the photo's exact shape, proportions, colours and logo, unchanged all clip, no added text; only the main product in one colour, never the banner, a box or a printed card.") : p,
     p => p.startsWith("Real-looking") ? "Real-looking vertical 9:16 phone video, 10 seconds, one continuous take, like a genuine TikTok product review." : p,
     p => p.startsWith("SPEECH") ? p.replace(/ voice with a native Bangkok Thai accent, lively and casual\./, " voice, native Bangkok accent.") : p,
     p => p.startsWith("SHOT: ") ? p.replace("Camera: a slow, smooth glide past the product at eye level.", "Camera: a slow glide at eye level.").replace(/, both sharp\./, ".") : p,
-    p => p.startsWith("PRODUCT: ") ? p.replace(/ from the attached photo[^]*$/, " from the photo: the main product only, its exact shape, colours and logo all clip, never the banner or a box.") : p,
+    p => p.startsWith("PRODUCT: ") ? p.replace(/ from the attached photo[^]*$/, " from the photo: the main product only, one colour, its exact shape, colours and logo all clip, no added text, never the banner or a box.") : p,
   ];
   let kept = parts, text = parts.join("\n");
   for (const cut of cuts) {
