@@ -180,7 +180,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 // with a touch of farm.mjs, e.g. EXTENSION_REV below).
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
-export const PHONE_AGENT_REV = 146; // 27 Dec: TikTok's 30-letter name box that is the clip's own title cut short counts; TikTok deletion of one wrong post (tiktok-delete)
+export const PHONE_AGENT_REV = 147; // 27 Dec: TikTok deletion has a look-only first run (finds the post, deletes nothing)
 export const EXTENSION_REV = 53; // 27 Dec: extension 1.11.53 (Shopee check-ahead uses the phone's tier rule: "E29 Ultra" is not "E29")
 export function workerVersion(files) {
   const hash = createHash("sha256");

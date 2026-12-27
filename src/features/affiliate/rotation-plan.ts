@@ -133,7 +133,7 @@ export const MAX_TOPUPS = 3;
 export const TOPUP_WINDOW_MS = 6 * 3_600_000;
 const JUST_NOW_MS = 10 * 60_000;
 export interface TopupClip { id: string; status: string; tiktok_account_id: string; final_clip_id: string | null; rotation: RotationMark }
-export interface TopupJob { clip_id: string; status: string; updated_at: string }
+export interface TopupJob { clip_id: string; status: string; updated_at: string; deleted?: string | null }
 
 /**
  * 25 Dec (Lucky: "จำไว้ว่าบัญชีต้องลงสินค้าเท่ากัน"): phone runs only. Once every round has started, each account must reach
@@ -150,7 +150,8 @@ export function shortAccounts(plan: RotationPlan, clips: TopupClip[], jobs: Topu
     let count = 0;
     for (const clip of mine) {
       const own = jobs.filter(job => job.clip_id === clip.final_clip_id);
-      if (own.some(job => job.status === "POSTED" || job.status === "DRY_RUN_OK")) { count++; continue; }
+      // 27 Dec: a post the phone deleted (wrong) no longer counts; the account gets another clip.
+      if (own.some(job => (job.status === "POSTED" || job.status === "DRY_RUN_OK") && job.deleted !== "true")) { count++; continue; }
       const open = own.some(job => job.status === "QUEUED" || job.status === "RUNNING" || (job.status === "FAILED" && recent(job.updated_at)))
         || (!own.length && recent(clip.rotation.handedAt) && !clip.rotation.error)
         || (!clip.rotation.handedAt && !clip.rotation.error && !DEAD.has(clip.status) && !["PUBLISHED", "CANCELLED"].includes(clip.status));

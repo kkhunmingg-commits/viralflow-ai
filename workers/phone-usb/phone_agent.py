@@ -3210,7 +3210,8 @@ def cmd_tiktok_delete(_: list[str]) -> None:
     want = job_product().get("deleteTikTok") or {}
     has = [x for x in want.get("has") or [] if _norm_title(x)]
     basket = [x for x in want.get("basket") or [] if _norm_title(x)]
-    if len(has) < 2 or not basket:
+    look = bool(want.get("look"))  # the first run only finds the post and says what it saw
+    if len(has) < 2 or not (basket or look):
         sys.exit("งานลบ TikTok ไม่ได้บอกชัดว่าโพสต์ไหน จึงไม่ลบ")
     d = connect(); d.screen_on(); d.unlock()
     pkg = first_installed(d, TIKTOK_PACKAGES)
@@ -3251,7 +3252,7 @@ def cmd_tiktok_delete(_: list[str]) -> None:
                 d.click((n["box"][0] + n["box"][2]) // 2, (n["box"][1] + n["box"][3]) // 2); time.sleep(2); break
         snap(d, f"tt-del-{tag}", picture=True)
         page = _norm_title(" | ".join(t for n in _nodes(d.dump_hierarchy()) for t in (n["text"], n["desc"]) if t))
-        return all(_norm_title(x)[:8] in page for x in has) and all(_norm_title(x)[:10] in page for x in basket)
+        return all(_norm_title(x)[:8] in page for x in has) and (look or all(_norm_title(x)[:10] in page for x in basket))
 
     open_profile()
     grid = tiles()
@@ -3264,6 +3265,10 @@ def cmd_tiktok_delete(_: list[str]) -> None:
         if this_one(f"look{i + 1}"):
             hits.append(i)
         d.press("back"); time.sleep(random.uniform(3, 4))
+    if look:
+        d.press("home")
+        print(f"TTDELETE: look {len(hits)} {','.join(str(i + 1) for i in hits)}", flush=True)
+        log(f"TikTok delete (look only): {len(hits)} post(s) match, nothing deleted"); return
     if len(hits) != 1:
         fail("count", f"เจอโพสต์ที่ตรงทุกข้อ {len(hits)} โพสต์ (ต้องเป็น 1 พอดี) จึงไม่ลบ")
     grid = tiles()
@@ -4304,7 +4309,10 @@ def cmd_web_run(_: list[str]) -> None:
         # 26 Dec: what the phone really read on the screen goes into the job's note, for the web to check.
         said = {k: next((l.split(":", 1)[1].strip() for l in r.stdout.splitlines() if l.startswith(k + ":")), "") for k in ("PINNED", "BASKET", "ITEM", "TTCHECK", "AILABEL", "TTDELETE")}
         if r.returncode == 0 and deleting:
-            if tt_delete:
+            if tt_delete and said["TTDELETE"].startswith("look"):
+                n, at = (said["TTDELETE"].split() + ["", "", ""])[1:3]
+                report("DRY_RUN_OK", f"เปิดดูโพสต์ที่จะลบแล้ว (แค่ดู ยังไม่ลบ) · เจอที่ตรงทุกข้อ {n} โพสต์ (คลิปที่ {at or '-'}) ดูภาพ tt-del-look")
+            elif tt_delete:
                 report("DRY_RUN_OK", "ลบโพสต์ TikTok ที่ผิดแล้ว เช็กซ้ำไม่เจอโพสต์นั้นแล้ว (งานนี้ไม่ได้โพสต์อะไร)" if said["TTDELETE"] == "done" else "กดลบแล้วแต่ยังเห็นโพสต์อยู่")
             elif tt_check:
                 report("DRY_RUN_OK", "เช็กโปรไฟล์ TikTok แล้ว (แค่ดู) · " + ("โพสต์ขึ้นโปรไฟล์แล้ว" if said["TTCHECK"] == "found" else "ยังไม่เห็นโพสต์ในโปรไฟล์" if said["TTCHECK"] == "missing" else "เลื่อนไม่ถึงโพสต์นี้ (ยังไม่สรุป)"))

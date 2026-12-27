@@ -119,7 +119,7 @@ async function topUpAccounts(admin: SupabaseClient, owner: string, plan: Rotatio
   if (made.error) return true; // unknown: try again at the next tick, never make clips blindly
   const clips = made.data as unknown as TopupClip[], ids = clips.map(c => c.final_clip_id).filter((id): id is string => !!id), jobs: TopupJob[] = [];
   for (let i = 0; i < ids.length; i += 100) {
-    const part = await admin.from("phone_post_jobs").select("clip_id,status,updated_at").eq("owner_id", owner).eq("platform", "tiktok").in("clip_id", ids.slice(i, i + 100)).limit(1000);
+    const part = await admin.from("phone_post_jobs").select("clip_id,status,updated_at,deleted:product->>deleted").eq("owner_id", owner).eq("platform", "tiktok").is("product->checkOf", null).in("clip_id", ids.slice(i, i + 100)).limit(1000);
     if (part.error) return true;
     jobs.push(...(part.data as TopupJob[]));
   }
@@ -240,13 +240,16 @@ export async function replaceFailedClip(admin: SupabaseClient, owner: string, fi
  * could not tell which item it is) and no ready clip could take its place. One new clip of the next product is made
  * for Shopee only: it never posts on TikTok, and if it is skipped too, nothing more is made for that place.
  */
-export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, skipped: { jobId: string; clipId: string; account: string }, now = new Date()) {
+export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, skipped: { jobId: string; clipId: string; account: string }, now = new Date(), deleted = false) {
   const row = (await admin.from("product_link_clips").select("tiktok_account_id,external_id,rotation:script->rotation")
-    .eq("owner_id", owner).eq("final_clip_id", skipped.clipId).maybeSingle()).data as { tiktok_account_id: string; external_id: string | null; rotation: RotationMark | null } | null;
-  const mark = row?.rotation;
-  if (!row || !mark || mark.shopeeOnly) return null; // not a run's clip, or itself a make-up: no make-up of a make-up
+    .eq("owner_id", owner).eq("final_clip_id", skipped.clipId).limit(1).maybeSingle()).data as { tiktok_account_id: string; external_id: string | null; rotation: RotationMark | null } | null;
   const plan = await readRotation(admin, owner).catch(() => null);
-  if (!plan || plan.id !== mark.plan || !planRunning(plan) || plan.device !== "PHONE") return null;
+  if (!plan || !planRunning(plan) || plan.device !== "PHONE") return null;
+  // 27 Dec 22:30 (Lucky): a deleted wrong post of an earlier run is made up in the running one.
+  const mark: RotationMark | null | undefined = row?.rotation?.plan === plan.id || !deleted ? row?.rotation
+    : row ? { plan: plan.id, round: plan.roundsStarted, slot: Math.max(0, plan.accounts.indexOf(row.tiktok_account_id)) } : null;
+  if (!row || !mark || mark.shopeeOnly) return null; // not a run's clip, or itself a make-up: no make-up of a make-up
+  if (plan.id !== mark.plan) return null;
   const made = (await admin.from("product_link_clips").select("status,held:script->rotation->>error").eq("owner_id", owner).eq("script->rotation->shopeeOnly->>forJob", skipped.jobId).limit(5)).data as { status: string; held: string | null }[] | null;
   // One make-up per skipped post; 27 Dec (ANKER Space 2's make-up timed out at Meta, Merach's was held): one that failed
   // or was held is made once more, and a second failure stops there.
@@ -327,9 +330,9 @@ async function accountShowcases(admin: SupabaseClient, owner: string, accounts: 
 
 /** Passes the clip without review and posts it on its own account (Chrome: TikTok Studio; phone: that TikTok account). */
 /** 27 Dec: clips held by hand before they post (Tpartner Maxxie: its script names it "อันดับ 1"). */
-const HOLD_CLIPS = ["15a1e3ef", "31151ba0", "a91a929f", "9240458a", "d7e59e48", "87a20709", "49d9994f"];
+const HOLD_CLIPS = ["15a1e3ef", "31151ba0", "a91a929f", "9240458a", "d7e59e48", "87a20709", "49d9994f", "ec475c94"];
 /** 27 Dec: MAONO DM40's clip shows another microphone than its photo. */
-const HOLD_LOOK_CLIPS = ["31151ba0", "a91a929f", "9240458a", "d7e59e48", "87a20709", "49d9994f"];
+const HOLD_LOOK_CLIPS = ["31151ba0", "a91a929f", "9240458a", "d7e59e48", "87a20709", "49d9994f", "ec475c94"];
 
 async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan, clip: RotationClip, now: Date, sent: Array<{ at: string; socials: string[] }>, slow: SocialPlan | null) {
   // 27 Dec (coordinator, after two wrong clips went out within a minute of being ready): a ready clip waits

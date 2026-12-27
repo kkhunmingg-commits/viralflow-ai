@@ -61,7 +61,9 @@ export async function affiliateBoard(admin: SupabaseClient, owner: string, now =
     .sort((a, b) => a.backAt.localeCompare(b.backAt));
   // 15 Dec 21:15 (Lucky): quality first (reviews, discount, sales, stock), then commission (see sellScore).
   // 11 Dec (Lucky): no supplements or skincare (violation risk), varied kinds, a slightly different order each day.
-  const open = products.filter(p => !passedAt(p)), safe = open.filter(p => !riskyKind(p.title));
+  // 27 Dec 22:30 (Lucky): the RIFOAM vibration machine is never posted again.
+  const NEVER = /RIFOAM.*(เครื่องสั่น|สั่น|vibration)|(เครื่องสั่น|vibration).*RIFOAM/i;
+  const open = products.filter(p => !passedAt(p) && !NEVER.test(p.title ?? "")), safe = open.filter(p => !riskyKind(p.title));
   const spread = spreadKinds(chooseMostSellable(safe.length >= RANK_SIZE ? safe : open, RANK_SIZE * 8, { seed: daySeed(now) }), RANK_SIZE)
     .map(p => ({ ...p, reason: p.reason.replace(" · ของใช้ซื้อซ้ำ (เดาจากชื่อ)", "") }));
   const linked = new Map((await fillShowcaseLinks(admin, owner, spread.map(p => p.product))).map(p => [p.id, p]));

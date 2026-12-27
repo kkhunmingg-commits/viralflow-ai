@@ -65,7 +65,7 @@ const HOLD_NAME = ["5a4c9bc5", "abc612aa"];
  */
 async function freshCaptions(admin: SupabaseClient, owner: string, jobs: Array<{ id: string; clip_id: string; platform: string; caption: string; product: PhoneJobProduct | null }>) {
   // Look-only checks and deletions keep theirs (their phrases were taken from the posted caption).
-  const mine = jobs.filter(job => (job.platform === "tiktok" || job.platform === "shopee") && !job.product?.checkOf && !job.product?.checkPost && !job.product?.deleteVideo);
+  const mine = jobs.filter(job => (job.platform === "tiktok" || job.platform === "shopee") && !job.product?.checkOf && !job.product?.checkPost && !job.product?.deleteVideo && !job.product?.deleteTikTok);
   if (!mine.length) return;
   const rows = check(await admin.from("product_link_clips").select("final_clip_id,title,script").eq("owner_id", owner).in("final_clip_id", [...new Set(mine.map(j => j.clip_id))])
     .not("script->rotation", "is", null), "product_clips_unavailable") as Array<{ final_clip_id: string; title: string; script: { facts?: string[]; family?: string } }>;
@@ -133,7 +133,7 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
       await makeShopeeMakeup(admin, owner, { jobId: job.id, clipId: job.clip_id, account: job.account }).catch(() => null);
   }
   const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job));
-  const jobs = (await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev))).slice(0, 3);
+  const jobs = (await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (!job.product?.deleteTikTok || agentRev >= 147))).slice(0, 3);
   await addLateShopee(admin, owner, jobs);
   await freshCaptions(admin, owner, jobs).catch(() => {});
   // Product clips are already kept on the PC (D:\ViralFlowAI\clip-library): the worker uses that copy instead of downloading.
@@ -311,6 +311,9 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
   if (input.status === "POSTED" && updated[0]) await closePostedClip(admin, owner, updated[0].clip_id).catch(() => {});
   if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await checkTikTokPosts(admin, owner, updated[0], input.status, input.note ?? "").catch(() => {});
   if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await lookAtUnsurePins(admin, owner).catch(() => {});
+  if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await queueListedDeletions(admin, owner).catch(() => {});
+  if (updated[0]?.platform === "tiktok" && input.status === "DRY_RUN_OK" && updated[0].product?.deleteTikTok && !updated[0].product.deleteTikTok.look && updated[0].product.checkOf
+    && input.note?.startsWith("ลบโพสต์ TikTok ที่ผิดแล้ว")) await markDeleted(admin, owner, updated[0].product.checkOf).catch(() => {});
   if (updated[0]?.platform === "shopee" && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await checkShopeePin(admin, owner, updated[0], input.status, input.note ?? "").catch(() => {});
   // 27 Dec: a job the phone found held just before posting: its place is filled like a hold's (TikTok: a new clip;
   // Shopee: a Shopee-only clip).
@@ -405,12 +408,69 @@ async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: Shope
   }
 }
 
+/**
+ * 27 Dec 22:30 (Lucky, answering the card that listed these posts: "ให้ระบบลบออโต้เลยแล้วหาคลิปใหม่มาลง"): wrong posts to
+ * delete, one deletion at a time. The phone deletes only when exactly one video shows the caption's phrases, the extra
+ * words and the basket words (or no basket at all), and the post's age. TikTok runs look-only first (look: true).
+ */
+const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean }> = [
+  { job: "aa8f41f0", onVideo: ["Acer OSK221"] },
+  { job: "ed431b63", onVideo: ["เครื่องหนีบผมช่าง", "9928"], has: ["เครื่องหนีบร้อยล้าน"] },
+  { job: "991fc6f6", onVideo: ["KULTHIRA ชุดเครื่องนอน", "รุ่น cotton เกรดพรีเมี่ยม"], hasNot: ["ปักลายซูพีเรีย"] },
+  { job: "82d96fc1", onVideo: ["Mellow Line Collection"] },
+  { job: "67ffbd35", onVideo: ["Cotton Two tone"] },
+  { job: "35ff0b7c", onVideo: ["Gehoo รุ่นที่ 11"] },
+  { job: "fe36365d", onVideo: ["RIFOAM จักรยานออกกำลังกาย"] },
+  { job: "80dab13b", noBasket: true, has: ["Century", "แบรนด์เยอรมัน"] },
+  { job: "ac443851", onVideo: ["REAIM โต๊ะสแตนเลส"], look: true },
+  { job: "5a4c9bc5", onVideo: ["Tpartner กระเป๋าเดินทาง"], has: ["20/24/29 นิ้ว"], look: true },
+  { job: "c703134d", onVideo: ["Acer OSK221"], look: true },
+];
+const LISTED_UNTIL = Date.parse("2026-12-29T17:00:00Z");
+
+async function queueListedDeletions(admin: SupabaseClient, owner: string) {
+  if (Date.now() > LISTED_UNTIL) return;
+  const open = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"])
+    .or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null");
+  if (open.error || (open.count ?? 0) > 0) return;
+  const tried = (await admin.from("phone_post_jobs").select("status,checkOf:product->>checkOf,look:product->deleteTikTok->>look").eq("owner_id", owner)
+    .or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null").gte("created_at", "2026-12-27T15:00:00Z").limit(100)).data as { status: string; checkOf: string | null; look: string | null }[] | null;
+  if (!tried) return;
+  const originals = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,product,finished_at,status").eq("owner_id", owner).eq("status", "POSTED")
+    .gte("finished_at", "2026-12-24T00:00:00Z").in("platform", ["shopee", "tiktok"]).limit(2000)).data as Array<{ id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null; finished_at: string; status: string }> | null;
+  const { checkPhrases } = await import("./pin-check");
+  for (const entry of LISTED_DELETIONS) {
+    const original = (originals ?? []).find(o => o.id.startsWith(entry.job));
+    if (!original || original.product?.deleted) continue;
+    const mine = tried.filter(t => t.checkOf === original.id);
+    // One go each (a look-only TikTok run counts separately from its deletion); a failure is left for a person to read.
+    if (mine.some(t => entry.look ? t.look === "true" : t.look !== "true")) continue;
+    const has = [...checkPhrases(original.caption), ...(entry.has ?? [])];
+    if (has.length < 2) continue;
+    const product: PhoneJobProduct = original.platform === "tiktok"
+      ? { title: original.product?.title, checkOf: original.id, deleteTikTok: { has, basket: entry.onVideo ?? [], look: entry.look } }
+      : { title: original.product?.title, checkOf: original.id, deleteVideo: { has, hasNot: entry.hasNot ?? [], onVideo: entry.onVideo ?? [], postedAt: original.finished_at, allowDays: true, ...(entry.noBasket ? { noBasket: true } : {}) } };
+    check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: original.clip_id, platform: original.platform, account: original.account, caption: original.caption, live: false, product }), "phone_job_not_saved");
+    return; // one at a time
+  }
+}
+
+/** A TikTok post the phone deleted: its place is counted as empty again, so the run gives the account another clip. */
+async function markDeleted(admin: SupabaseClient, owner: string, jobId: string) {
+  const row = (await admin.from("phone_post_jobs").select("product").eq("owner_id", owner).eq("id", jobId).maybeSingle()).data as { product: PhoneJobProduct | null } | null;
+  if (!row) return;
+  await admin.from("phone_post_jobs").update({ product: { ...(row.product ?? {}), deleted: true, pinCheck: "deleted" }, note: "ลบโพสต์นี้แล้ว (ปักผิด/สคริปต์ผิด) ทำคลิปใหม่ลงแทน" }).eq("owner_id", owner).eq("id", jobId);
+}
+
 /** 26 Dec: a deletion cannot be undone, so a wrong pin found after posting is only flagged until Lucky allows deleting it by itself. */
 /** 27 Dec 12:16 (Lucky: "จะเริ่มรอบใหม่ของวันนี้แล้วของเก่าไม่ต้องทำอะไรแล้ว"): posts before today's new run are never checked or touched. */
 const CHECK_FROM = "2026-12-27T05:15:00Z";
 /** Lucky's answer was for posts from now on: posts made before this went live are never deleted by themselves. */
 const AUTO_DELETE_FROM = CHECK_FROM;
-const AUTO_DELETE_WRONG_PIN = false; // Lucky allowed it (27 Dec 00:14 Bangkok), off until the deletion cautions are met: a cut strip name, a caption that matches an older post
+// 27 Dec 22:30 (Lucky: "ให้ระบบลบออโต้เลยแล้วหาคลิปใหม่มาลง ... ไม่ใช่ต้องให้มานั่งลบเอง"): on, for a wrong model the phone
+// proved on the video (the page's own name states another model, the strip is known), at most AUTO_DELETE_PER_DAY a day.
+const AUTO_DELETE_WRONG_PIN = true;
+const AUTO_DELETE_PER_DAY = 5;
 
 type ShopeeJob = { id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null; live: boolean };
 
@@ -464,7 +524,9 @@ async function checkShopeePin(admin: SupabaseClient, owner: string, job: ShopeeJ
     // the strip is known: the phone deletes a video only while that wrong strip is on it, so an older post of the same
     // product with the same caption and the right tag is never the one deleted.
     const sure = Boolean(seen.item && seen.basket) && pinVerdict(title, seen.item) === "wrong";
-    if (!sure || !AUTO_DELETE_WRONG_PIN || !original.finished_at || original.finished_at < AUTO_DELETE_FROM) {
+    const today = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).not("product->deleteVideo", "is", null)
+      .gte("created_at", new Date(Date.now() - 86_400_000).toISOString());
+    if (!sure || !AUTO_DELETE_WRONG_PIN || !original.finished_at || original.finished_at < AUTO_DELETE_FROM || today.error || (today.count ?? 0) >= AUTO_DELETE_PER_DAY + LISTED_DELETIONS.length) {
       await admin.from("phone_post_jobs").update({ note: `⚠️ ปักผิด: ตะกร้าเป็น '${shown.slice(0, 60)}' ไม่ใช่สินค้าของคลิป (รอ Lucky ว่าจะให้ลบแล้วลงใหม่ไหม)`.slice(0, 299) })
         .eq("owner_id", owner).eq("id", original.id);
       return;
@@ -474,8 +536,9 @@ async function checkShopeePin(admin: SupabaseClient, owner: string, job: ShopeeJ
     return;
   }
   if (product.deleteVideo && status === "DRY_RUN_OK") {
-    const instead = await substituteShopee(admin, owner, { clip_id: job.clip_id, account: job.account }).catch(() => null);
-    await save(original.id, { pinCheck: "deleted" }, original.product ?? {});
+    const instead = await substituteShopee(admin, owner, { clip_id: job.clip_id, account: job.account }).catch(() => null)
+      ?? await import("@/features/affiliate/rotation").then(m => m.makeShopeeMakeup(admin, owner, { jobId: original.id, clipId: job.clip_id, account: job.account }, new Date(), true)).catch(() => null);
+    await save(original.id, { pinCheck: "deleted", deleted: true }, original.product ?? {});
     await admin.from("phone_post_jobs").update({ note: `ลบคลิปที่ปักผิดแล้ว · ${instead ? `ลง Shopee ด้วยคลิปอื่นแทน: ${instead}` : "ไม่มีคลิปอื่นให้ลงแทน"}`.slice(0, 299) })
       .eq("owner_id", owner).eq("id", job.id);
   }
