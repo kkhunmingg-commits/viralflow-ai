@@ -15,6 +15,9 @@ export const ROTATION_MAX_GAP_HOURS = 168;
 
 export interface RotationPlan {
   id: string;
+  /** 27 Dec (two wrong clips were handed out within a minute of being ready): minutes a ready clip waits before it is
+   * handed out, so it can be looked at first; 0 turns the wait off. Unset = HAND_OUT_WAIT_MIN. */
+  handOutWaitMin?: number;
   /** TikTok accounts (tiktok_accounts.id) in posting order. */
   accounts: string[];
   rounds: number;
@@ -43,12 +46,26 @@ export interface RotationPlan {
   note?: string;
 }
 
+/** Default minutes a ready clip waits before hand-out (see RotationPlan.handOutWaitMin). */
+export const HAND_OUT_WAIT_MIN = 15;
+
+/** Whether a ready clip is still inside its look-first wait (or held by hand). */
+export function handOutWaiting(plan: Pick<RotationPlan, "handOutWaitMin">, mark: Pick<RotationMark, "readyAt" | "hold">, now: Date) {
+  if (mark.hold) return true;
+  const wait = Math.max(0, plan.handOutWaitMin ?? HAND_OUT_WAIT_MIN) * 60_000;
+  return wait > 0 && (!mark.readyAt || now.getTime() - Date.parse(mark.readyAt) < wait);
+}
+
 /** The rotation mark kept in the clip's script. */
 export interface RotationMark { plan: string; round: number; slot: number; handedAt?: string; error?: string;
   /** 24 Dec: how many clips before this one failed for the same account and place (see replaceFailedClip). */
   replaces?: number;
   /** 27 Dec (BAGSMART got no Shopee post): the clip it replaces never posted to Shopee, so the replacement goes there too. */
   shopeeToo?: boolean;
+  /** When the clip was first seen ready (the hand-out wait counts from here). */
+  readyAt?: string;
+  /** 27 Dec: set by hand (script->rotation->hold = true) to keep a ready clip from being handed out, without a deploy. */
+  hold?: boolean;
   /** 25 Dec: made after the last round to bring this account up to the same number of posts (see shortAccounts). */
   topup?: boolean;
   /** The places besides TikTok this clip was sent to (for the daily caps). */

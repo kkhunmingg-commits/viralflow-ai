@@ -2242,6 +2242,11 @@ def cmd_tiktok_post(args: list[str]) -> None:
         sys.exit("คำบรรยายในช่องไม่ตรงกับที่ส่งไป (แอปแก้ข้อความระหว่างพิมพ์) ไม่ไปต่อ")
     human_pause(); d.press("back"); human_pause()
     tiktok_add_product(d, job_product(), fail)
+    # 27 Dec: TikTok's own AI-generated label, like Facebook's and Shopee's. Not found: posted anyway, and flagged.
+    why = tiktok_ai_label(d)
+    print("AILABEL: on" if not why else f"AILABEL: missing {why}", flush=True)
+    if why:
+        log(f"TikTok: AI label not on ({why}), posting without it")
     # 17 Dec (seen live): back on the post screen TikTok's preview video keeps playing and a screen read can come back
     # with only the status bar for a while; one instant look then missed the Post button. Look again for up to 20 s.
     post_btn = d(text="โพสต์", className="android.widget.Button")
@@ -2641,6 +2646,66 @@ def _switch_look(d, box: tuple[int, int, int, int]) -> tuple[bool, tuple[int, in
         return False, None
     xs, ys = sorted(x for x, _ in seen), sorted(y for _, y in seen)
     return colour * 9 > 1200 * fx * fy, (int(xs[len(xs) // 2] / fx), int(ys[len(ys) // 2] / fy))
+
+
+def tiktok_ai_label(d) -> str:
+    """27 Dec (the coordinator: TikTok had no AI-label step, Facebook and Shopee do): on the post screen open "More options"
+    and turn on "AI-generated content". Taps only rows with those exact words and the switch in that row. Not found: the
+    post goes on, both screens are kept for the web, and the job's note says so. Returns "" when the label is on."""
+    w, h = d.window_size()
+    MORE = ("ตัวเลือกเพิ่มเติม", "More options", "การตั้งค่าเพิ่มเติม", "ตั้งค่าเพิ่มเติม")
+    AI = ("เนื้อหาที่สร้างโดย AI", "AI-generated content", "ป้ายกำกับเนื้อหา AI", "เนื้อหาที่ AI สร้างขึ้น", "AIGC")
+
+    def find(words):
+        for t in words:
+            for sel in (d(text=t), d(description=t), d(textStartsWith=t)):
+                if sel.exists:
+                    return sel[0]
+        return None
+    more = find(MORE)
+    for _ in range(3):
+        if more is not None and more.info["bounds"]["bottom"] < h * 0.85:
+            break
+        d.swipe(w * 0.5, h * 0.65, w * 0.5, h * 0.4, duration=0.3); time.sleep(1.2)
+        more = find(MORE)
+    if more is None:
+        snap(d, "tt-ai-0-post-screen", picture=True)
+        return "หาเมนูตัวเลือกเพิ่มเติมไม่เจอ"
+    more.click(); human_pause()
+    label = find(AI)
+    for _ in range(3):
+        if label is not None and label.info["bounds"]["bottom"] < h * 0.9:
+            break
+        d.swipe(w * 0.5, h * 0.7, w * 0.5, h * 0.4, duration=0.3); time.sleep(1.2)
+        label = find(AI)
+    snap(d, "tt-ai-1-options", picture=True)
+    if label is None:
+        d.press("back"); human_pause()
+        return "หาสวิตช์เนื้อหาที่สร้างโดย AI ไม่เจอ"
+    b = label.info["bounds"]
+
+    def switch():
+        for sel in (d(className="android.widget.Switch"), d(checkable=True)):
+            for i in range(sel.count if sel.exists else 0):
+                sb = sel[i].info["bounds"]
+                if sb["left"] > w * 0.6 and b["top"] - 40 <= (sb["top"] + sb["bottom"]) / 2 <= b["bottom"] + 90:
+                    return sel[i]
+        return None
+    sw = switch()
+    if sw is None:
+        d.press("back"); human_pause()
+        return "หาสวิตช์ในแถวป้าย AI ไม่เจอ"
+    if not sw.info.get("checked"):
+        sw.click(); human_pause()
+        for t in ("เปิด", "Turn on", "ตกลง", "OK"):  # a confirm box may ask once
+            ok = d(text=t, className="android.widget.Button")
+            if ok.exists:
+                ok.click(); human_pause(); break
+        sw = switch()
+    on = bool(sw is not None and sw.info.get("checked"))
+    snap(d, "tt-ai-2-after", picture=True)
+    d.press("back"); human_pause()
+    return "" if on else "กดสวิตช์ป้าย AI แล้วแต่ยังไม่เห็นว่าเปิด"
 
 
 def shopee_ai_label(d) -> str:
@@ -4043,7 +4108,7 @@ def cmd_web_run(_: list[str]) -> None:
             report("FAILED", "มือถือค้างเกิน 15 นาที (หน้าจอดับหรือแอปค้าง) ลองใหม่อีกครั้ง"); continue
         lines = [l for l in (r.stdout + "\n" + r.stderr).splitlines() if l.strip()]
         # 26 Dec: what the phone really read on the screen goes into the job's note, for the web to check.
-        said = {k: next((l.split(":", 1)[1].strip() for l in r.stdout.splitlines() if l.startswith(k + ":")), "") for k in ("PINNED", "BASKET", "ITEM", "TTCHECK")}
+        said = {k: next((l.split(":", 1)[1].strip() for l in r.stdout.splitlines() if l.startswith(k + ":")), "") for k in ("PINNED", "BASKET", "ITEM", "TTCHECK", "AILABEL")}
         if r.returncode == 0 and deleting:
             if tt_check:
                 report("DRY_RUN_OK", "เช็กโปรไฟล์ TikTok แล้ว (แค่ดู) · " + ("โพสต์ขึ้นโปรไฟล์แล้ว" if said["TTCHECK"] == "found" else "ยังไม่เห็นโพสต์ในโปรไฟล์" if said["TTCHECK"] == "missing" else "เลื่อนไม่ถึงโพสต์นี้ (ยังไม่สรุป)"))
@@ -4053,6 +4118,8 @@ def cmd_web_run(_: list[str]) -> None:
                 report("DRY_RUN_OK", "ลบคลิปที่ปักผิดสินค้าแล้ว เช็คซ้ำไม่เจอคลิปนั้นแล้ว (งานนี้ไม่ได้โพสต์อะไร)")
         elif r.returncode == 0:
             pinned = f" · ปักจริง: {said['PINNED']}" if said["PINNED"] else ""
+            if said["AILABEL"]:
+                pinned += " · ป้าย AI: เปิดแล้ว" if said["AILABEL"] == "on" else f" · ⚠️ ป้าย AI ไม่ได้เปิด ({said['AILABEL'][8:]})"
             report("POSTED", f"โพสต์จริงแล้ว{pinned}"[:300]) if live else report("DRY_RUN_OK", f"ซ้อมถึงปุ่มโพสต์แล้วถอยออก (ยังไม่โพสต์จริง){pinned}"[:300])
         elif "PHONE_IN_USE" in r.stdout:
             app = (re.search(r"PHONE_IN_USE ([\w.]+)", r.stdout) or [None, "?"])[1]  # the package name only, never the screen

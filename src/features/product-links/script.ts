@@ -250,7 +250,7 @@ const NEGATIVE = [
 const ACCESSORY = /(^|\s)(มา)?(พร้อม|แถม|ฟรี|free\b|with\b)|สปาตูล่า|spatula|ช้อน|spoon|พัฟ|puff|แปรง|brush|applicator/i;
 /** The product itself, without the shop's second half of the title or the bundled extras. */
 /** 27 Dec (a suitcase's script called it "อันดับ 1"): sales words a listing puts before the product's name. */
-const SALES_LEAD = /^(?:[\s\-–:!,.]*(?:ขายดี(?:ที่สุด)?|อันดับ\s*(?:1|หนึ่ง)|no\.?\s*1|#1|best\s*seller|top\s*\d*|hot(?:\s*sale)?|new(?:\s*arrival)?|ของแท้(?:\s*100\s*%?)?|แท้\s*100\s*%?|พร้อมส่ง|ส่งฟรี|ส่งไว|ลดราคา|ราคาถูก|ราคาส่ง|โปร(?:โมชั่น|\s*พิเศษ)?|flash\s*sale|sale|มาใหม่|ใหม่ล่าสุด|รุ่นใหม่|ยอดฮิต|ฮิต|สินค้าขายดี|แนะนำ|\d+\s*%))+[\s\-–:!,.]*/i;
+const SALES_LEAD = /^(?:[\s\-–:!,.]*(?:ขายดี(?:ที่สุด)?|อันดับ\s*(?:1|หนึ่ง)|no\.?\s*1|#1|best\s*seller|top\s*\d*|hot(?:\s*sale)?|new(?:\s*arrival)?|ของแท้(?:\s*100\s*%?)?|แท้\s*100\s*%?|พร้อมส่ง|ส่งฟรี|ส่งไว|ลดราคา|ราคาถูก|ราคาส่ง|โปร(?:โมชั่น|\s*พิเศษ)?|flash\s*sale|sale|มาใหม่|(?:รุ่น)?ใหม่ล่าสุด|ล่าสุด|รุ่นใหม่|ยอดฮิต|ฮิต|สินค้าขายดี|แนะนำ|\d+\s*%))+[\s\-–:!,.]*/i;
 const stripSalesLead = (text: string) => text.replace(SALES_LEAD, " ").trim();
 /** A part of the title that holds nothing but sales words. */
 export const salesOnly = (text: string) => !stripSalesLead(cleanTitle(text)).replace(/[^\p{L}\p{N}]+/gu, "");
@@ -290,7 +290,16 @@ export function cleanTitle(title: string) {
 }
 export function shortProductName(title: string) {
   const parts = title.split(/[|｜]/);
-  return shorten(stripSalesLead(cleanTitle(parts.find(part => !salesOnly(part)) ?? title)) || cleanTitle(title), 34) || "สินค้านี้";
+  const text = stripSalesLead(cleanTitle(stripSalesLead(parts.find(part => !salesOnly(part)) ?? title))).replace(/^รุ่น\s+/, "") || cleanTitle(title);
+  const short = shorten(text, 34);
+  // 27 Dec (Cupicute JMF-ET 9932 was said without its model): a cut that drops the model keeps the brand and model instead.
+  const words = text.split(" "), code = words.findIndex(w => /\d/.test(w) && /[A-Za-z]/.test(w) && w.length <= 10 || /^\d{3,5}$/.test(w));
+  if (code > 0 && !short.split(" ").includes(words[code])) {
+    const latin = words.map((w, i) => ({ w, i })).filter(({ w, i }) => i <= code + 1 && /^[A-Za-z0-9][A-Za-z0-9.+-]*$/.test(w) && w.length <= 12).map(x => x.w);
+    for (const kept of [shorten([words[0], ...latin.filter(w => w !== words[0])].join(" "), 34), shorten(latin.join(" "), 34)])
+      if (kept.split(" ").includes(words[code])) return kept;
+  }
+  return short || "สินค้านี้";
 }
 
 /** Keeps only plain, checkable product facts; everything else is dropped with the reason shown to the owner. */
@@ -981,6 +990,8 @@ export function productCaption(input: { title: string; facts: string[]; family: 
     .map(f => f.replace(/\s+/g, " ").trim())
     // 27 Dec: never a fragment ("2 เท่า!!") or a phrase that stops on a linking word ("… Mini Mic สำหรับ").
     .map(f => f.replace(/[!！]+$/g, "").replace(/\s*(?:สำหรับ|สําหรับ|และ|กับ|ที่|ของ|เพื่อ|for|and|with)\s*$/i, "").trim())
+    // 27 Dec (CAMEL CROWN: "ใบไม้ร่วงปี X24B0697606 X14B097607 …"): a run of product codes is not a fact; neither is a season cut short.
+    .map(f => f.replace(/(?:\s*\b[A-Za-z]*\d[A-Za-z0-9-]{5,}\b){2,}/g, " ").replace(/\s*(?:ใบไม้ร่วง|ใบไม้ผลิ|ฤดู\S*|ซีซั่น|season)\s*(?:ปี|year)?\s*(?:\d{2,4})?\s*$/i, "").replace(/\s+/g, " ").trim())
     .filter(f => f && !/^\d+(?:\.\d+)?\s*เท่า$/.test(f) && [...f.replace(/[\d\s.,%x×+-]/g, "")].length >= 4)
     .filter(f => f && !(brand && f.includes(brand)) && !(model && /\D{2}/.test(model) && f.includes(model)) && !head.replace(/\s/g, "").includes(f.replace(/\s/g, "")) && !/^\d+\s*ปี\b/.test(f) && !EXAGGERATION.test(f));
   const lead = facts.find(f => /\d/.test(f)) ?? facts[0];

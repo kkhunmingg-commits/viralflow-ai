@@ -11,7 +11,7 @@ import { firstFit } from "./showcase-fit";
 import { confirmedMatch, preferOnShopee, type Precheck } from "./shopee-precheck-plan";
 
 const USE_SHOWCASE_MEMORY = false;
-import { clipsToPost, handle, nextRoundTime, planRunning, PULL_WAIT_MS, roundDue, roundStep, slowSocialsFor, socialPlanFromMain, socialPlanRunning, socialsFor, MAX_TOPUPS, shortAccounts, TOPUP_WINDOW_MS, type TopupClip, type TopupJob, type RotationClip, type RotationMark, type RotationPlan, type SocialPlan } from "./rotation-plan";
+import { clipsToPost, handle, handOutWaiting, nextRoundTime, planRunning, PULL_WAIT_MS, roundDue, roundStep, slowSocialsFor, socialPlanFromMain, socialPlanRunning, socialsFor, MAX_TOPUPS, shortAccounts, TOPUP_WINDOW_MS, type TopupClip, type TopupJob, type RotationClip, type RotationMark, type RotationPlan, type SocialPlan } from "./rotation-plan";
 
 /** See rotation-plan.ts. The plan is one small private file per owner (no new table); its clips carry script.rotation. */
 const planPath = (owner: string) => {
@@ -91,6 +91,7 @@ export async function tickRotation(admin: SupabaseClient, owner: string, now = n
     // round waits until the last round's posts have left the queue (the round after it is set from when it really starts).
     if (step === "START" && !(plan.device === "PHONE" && await phoneBusy(admin, owner))) await startRound(admin, owner, plan, now);
   }
+  if (plan.device === "PHONE") await retryFailedMakeups(admin, owner, plan.id, now).catch(() => {});
   const pending = await pendingClips(admin, owner, plan.id);
   const ready = clipsToPost(plan, pending);
   // The separate Facebook / Instagram / YouTube plan rides on the same clips (read only when a clip is handed off).
@@ -245,8 +246,9 @@ export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, ski
   if (!row || !mark || mark.shopeeOnly) return null; // not a run's clip, or itself a make-up: no make-up of a make-up
   const plan = await readRotation(admin, owner).catch(() => null);
   if (!plan || plan.id !== mark.plan || !planRunning(plan) || plan.device !== "PHONE") return null;
-  const made = await admin.from("product_link_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("script->rotation->shopeeOnly->>forJob", skipped.jobId);
-  if ((made.count ?? 0) > 0) return null; // one make-up per skipped post
+  const made = (await admin.from("product_link_clips").select("status").eq("owner_id", owner).eq("script->rotation->shopeeOnly->>forJob", skipped.jobId).limit(5)).data as { status: string }[] | null;
+  // One make-up per skipped post; 27 Dec (ANKER Space 2's make-up timed out at Meta): one that failed is made once more.
+  if (!made || made.some(m => !["FAILED", "REJECTED"].includes(m.status)) || made.length >= 2) return null;
   const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
   const precheck = await readPrecheckFor(admin, owner, plan);
   const todo = preferOnShopee(ranking.filter(p => needsClip(p) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category)), precheck, now.getTime());
@@ -257,6 +259,20 @@ export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, ski
     } catch { /* next product */ }
   }
   return null;
+}
+
+/** 27 Dec: a Shopee-only make-up that failed (META_TIMEOUT) in the last 6 hours is made once more (see makeShopeeMakeup). */
+async function retryFailedMakeups(admin: SupabaseClient, owner: string, planId: string, now: Date) {
+  // One cheap read per tick: every make-up of the last 6 hours, so a failed one already made again costs nothing more.
+  const rows = (await admin.from("product_link_clips").select("status,forJob:script->rotation->shopeeOnly->>forJob").eq("owner_id", owner).eq("script->rotation->>plan", planId)
+    .not("script->rotation->shopeeOnly", "is", null).gte("created_at", new Date(now.getTime() - 6 * 3_600_000).toISOString()).limit(60)).data as { status: string; forJob: string | null }[] | null;
+  const dead = (status: string) => status === "FAILED" || status === "REJECTED";
+  const due = [...new Set((rows ?? []).map(r => r.forJob).filter((j): j is string => !!j))]
+    .filter(job => { const mine = rows!.filter(r => r.forJob === job); return mine.length < 2 && mine.every(r => dead(r.status)); });
+  for (const forJob of due.slice(0, 2)) {
+    const job = (await admin.from("phone_post_jobs").select("clip_id,account").eq("owner_id", owner).eq("id", forJob).maybeSingle()).data as { clip_id: string; account: string } | null;
+    if (job) await makeShopeeMakeup(admin, owner, { jobId: forJob, clipId: job.clip_id, account: job.account }, now);
+  }
 }
 
 /** More than two posts still waiting on the phone. */
@@ -295,6 +311,12 @@ const HOLD_CLIPS = ["15a1e3ef", "31151ba0"];
 const HOLD_LOOK_CLIPS = ["31151ba0"];
 
 async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan, clip: RotationClip, now: Date, sent: Array<{ at: string; socials: string[] }>, slow: SocialPlan | null) {
+  // 27 Dec (coordinator, after two wrong clips went out within a minute of being ready): a ready clip waits
+  // HAND_OUT_WAIT_MIN minutes, so it can be looked at and held (script->rotation->hold) before it is handed out.
+  if (handOutWaiting(plan, clip.rotation, now)) {
+    if (!clip.rotation.readyAt && !clip.rotation.hold) await markClip(admin, owner, clip.id, { readyAt: now.toISOString() }, true).catch(() => {});
+    return;
+  }
   // 27 Dec: a Shopee-only make-up is posted only once Shopee Affiliate has found its product (the regular lookup takes
   // made clips first); Shopee not having it ends the make-up, unposted, so it is never one more skipped post.
   if (clip.rotation.shopeeOnly) {

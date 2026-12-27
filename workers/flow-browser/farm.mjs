@@ -180,7 +180,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 // with a touch of farm.mjs, e.g. EXTENSION_REV below).
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
-export const PHONE_AGENT_REV = 140; // 27 Dec: a tier word on one side only ("E29" vs "E29 Ultra", "Space 2 Pro") is never a proven pin
+export const PHONE_AGENT_REV = 141; // 27 Dec: TikTok posts turn on TikTok's AI-generated label (posted and flagged when not found); a tier word on one side only is never a proven pin
 export const EXTENSION_REV = 52; // 27 Dec: extension 1.11.52 (Shopee: the link is read from the dialog's text too and waited for longer; "UI: no link" is tried again)
 export function workerVersion(files) {
   const hash = createHash("sha256");
