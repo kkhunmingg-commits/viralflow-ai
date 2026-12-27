@@ -81,7 +81,17 @@ async function markClip(admin: SupabaseClient, owner: string, id: string, patch:
 
 /** Runs with every regular tick of the product clips (worker / extension check, page load). Cheap when nothing is due. */
 export async function tickRotation(admin: SupabaseClient, owner: string, now = new Date()) {
-  const plan = await readRotation(admin, owner).catch(() => null);
+  let plan = await readRotation(admin, owner).catch(() => null);
+  // 28 Dec 05:51 (run 86afc539 was closed while rosierachel._ was one short, its deleted table post still counted): this run
+  // is opened again once, for what is left only (top-ups, Shopee make-ups; all its rounds are started, so no new round).
+  // A newer run, or a run stopped by hand, is never touched.
+  if (plan?.id.startsWith("86afc539") && plan.finishedAt && !plan.stoppedAt && !(plan as { reopenedAt?: string }).reopenedAt && now.getTime() < Date.parse("2026-12-28T06:00:00Z")
+    && plan.roundsStarted >= plan.rounds) {
+    const { finishedAt, ...rest } = plan;
+    void finishedAt;
+    plan = { ...rest, reopenedAt: now.toISOString() } as RotationPlan;
+    await savePlan(admin, owner, plan);
+  }
   if (!planRunning(plan)) return;
   // 20 Dec 20:48 (Lucky): the showcase is read again before each round (no hourly read), so the round picks from fresh products.
   if (roundDue(plan, new Date(now.getTime() + 10 * 60_000))) {
@@ -136,7 +146,12 @@ async function topUpAccounts(admin: SupabaseClient, owner: string, plan: Rotatio
   for (const account of short) if (await useSpareClip(admin, owner, account.accountId).catch(() => false)) spared = true;
   if (spared) return true;
   const todo = short.filter(s => s.topups < MAX_TOPUPS);
-  if (!todo.length) return waiting;
+  // 28 Dec: a run is not closed while a look or deletion that can change an account's count still waits on the phone.
+  const pending = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"])
+    .or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null,product->checkVideo.not.is.null,product->checkPost.not.is.null");
+  if (pending.error || (pending.count ?? 0) > 0) return true;
+  // An account still short keeps the run open (its top-ups may be used up: the window above is the final limit).
+  if (!todo.length) return waiting || short.length > 0;
   // Without a phone plugged in every new clip would fail too.
   const phones = await admin.from("phone_devices").select("id").eq("owner_id", owner).eq("connected", true).limit(1);
   if (!phones.data?.length) return true;

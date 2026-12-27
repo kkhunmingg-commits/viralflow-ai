@@ -685,6 +685,24 @@ async function sweepFollowUps(admin: SupabaseClient, owner: string) {
   const done = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,product,note,status,updated_at").eq("owner_id", owner).in("status", ["DRY_RUN_OK", "CANCELLED"])
     .gte("created_at", "2026-12-27T15:00:00Z").lt("updated_at", settled).is("product->followUp", null).limit(200)).data as
     { id: string; clip_id: string; platform: string; account: string; product: PhoneJobProduct | null; note: string | null; status: string; updated_at: string }[] | null;
+  // 28 Dec 06:07 (usmile ef3d1c62: deleted, but its run was already closed, so "ไม่มีคลิปอื่นให้ลงแทน"): its place is
+  // filled once more, only while the run is open again.
+  const usmile = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,product,note").eq("owner_id", owner).eq("platform", "shopee").eq("status", "DRY_RUN_OK")
+    .not("product->deleteVideo", "is", null).gte("created_at", "2026-12-27T22:00:00Z").limit(50)).data as
+    { id: string; clip_id: string; account: string; product: PhoneJobProduct | null; note: string | null }[] | null;
+  const again = usmile?.find(j => j.id.startsWith("7a4edf72") && j.note?.includes("ไม่มีคลิปอื่นให้ลงแทน") && !(j.product as { followUpAgain?: boolean } | null)?.followUpAgain);
+  if (again?.product?.checkOf) {
+    const { readRotation } = await import("@/features/affiliate/rotation");
+    const { planRunning } = await import("@/features/affiliate/rotation-plan");
+    if (planRunning(await readRotation(admin, owner).catch(() => null))) {
+      const { followUp, ...rest } = again.product as PhoneJobProduct & { followUp?: string };
+      void followUp;
+      const product = { ...rest, followUpAgain: true } as PhoneJobProduct;
+      await admin.from("phone_post_jobs").update({ product }).eq("owner_id", owner).eq("id", again.id);
+      const original = (await admin.from("phone_post_jobs").select("id,product").eq("owner_id", owner).eq("id", again.product.checkOf).maybeSingle()).data as { id: string; product: PhoneJobProduct | null } | null;
+      if (original) await followUpShopeeDeletion(admin, owner, { ...again, product }, original).catch(() => {});
+    }
+  }
   for (const job of done ?? []) {
     if (job.status === "DRY_RUN_OK" && job.platform === "shopee" && job.product?.deleteVideo && job.product.checkOf && !job.note?.startsWith("ลบคลิปที่ปักผิดแล้ว")) {
       const original = (await admin.from("phone_post_jobs").select("id,product").eq("owner_id", owner).eq("id", job.product.checkOf).maybeSingle()).data as { id: string; product: PhoneJobProduct | null } | null;
