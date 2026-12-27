@@ -5,6 +5,23 @@ phone posts and their Chrome extensions can send their posting calls (`/api/flow
 to a Render Free web service that runs this same app. The server's background ticks (schedules, rotation, product
 clips) then run there too.
 
+**Since 28 Dec 2026 the host is the owner's own PC** (Render asked for a payment card); see "On the owner's PC" below.
+
+## On the owner's PC
+
+- Public address `https://luck.tail831301.ts.net` (Tailscale Funnel, free plan), only `/api/flow-worker` and
+  `/api/social-post/browser`; the app runs on `127.0.0.1:3999` with `VF_POSTING_ONLY=1`, so pages answer 404.
+- `D:\vf-host`: runner, `post.env` (secrets, never in the repo), `current.txt` (the live build folder), logs. The logon
+  task "ViralFlow Post Host" starts it; it needs someone signed in to Windows.
+- `D:\vf-builds\<commit>`: one permanent folder per build. Never move or rename one: pnpm's links are full paths.
+- `update-host.mjs` (task "ViralFlow Post Host Update", every 5 minutes) builds, tests and swaps in each new commit of the
+  production branch, and goes back to the old one when the new one fails. The task runs the copy in `D:\vf-host`; that
+  copy does not update itself. What it did is in `D:\vf-host\update.log`.
+- **Turn the self-update off:** create an empty file `D:\vf-host\OFF`. Delete it to turn it on again. To remove it for
+  good, delete the task.
+- Cloudflare WARP on that PC blocks Tailscale unless `tailscale.com`, `*.tailscale.com` and the Singapore and Hong Kong
+  relay addresses are excluded in WARP.
+
 ## How it is switched
 
 - Vercel env `POSTING_HOST` = the Render origin, e.g. `https://viralflow-post.onrender.com` (optional
