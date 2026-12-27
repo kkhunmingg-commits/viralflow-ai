@@ -349,7 +349,10 @@ export async function tickProductClips(admin: SupabaseClient, owner: string, now
   await runDueSchedules(admin, owner, now).catch(error => console.error("[product-clips] schedules failed", error));
   // 20 Dec (Lucky): the auto-post run over several TikTok accounts (affiliate/rotation.ts).
   await import("@/features/affiliate/rotation").then(m => m.tickRotation(admin, owner, now)).catch(error => console.error("[product-clips] rotation failed", error));
-  const result = await admin.from("product_link_clips").select(COLUMNS).eq("owner_id", owner).in("status", ["PRODUCING", "ASSEMBLING", "PUBLISHING"]).limit(20);
+  const result = await admin.from("product_link_clips").select(COLUMNS).eq("owner_id", owner).in("status", ["PRODUCING", "ASSEMBLING", "PUBLISHING"])
+    // 28 Dec (HAN RIVER air fryer 4a0afbc5 sat on PRODUCING after META_TIMEOUT): the least recently handled first, so with
+    // more than 20 open clips none is left out of the retry of a failed take.
+    .order("updated_at", { ascending: true }).limit(20);
   if (result.error) return { jobs: 0 }; // migration not applied yet
   const jobs = (result.data ?? []) as ProductClipJob[];
   for (const job of jobs) {

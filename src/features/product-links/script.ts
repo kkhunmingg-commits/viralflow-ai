@@ -280,11 +280,20 @@ export function shorten(text: string, max: number) {
   return (space > max * 0.5 ? head.slice(0, space) : head).replace(/[\s,;:–-]+$/, "");
 }
 
+const BRACKET_PROMO = /^(hot|live|new|sale|flash|official|promo|promotion|hit|best|top|ready|free|mall|bcd|cod|pre-?order|stock|in stock|lazmall|shopee|tiktok|ของแท้)$/i;
+/** A bracket that holds only a brand ("LYO", "ONKE", "Tpartner"): Latin letters, one or two words, not a promo word. */
+export function bracketBrand(inner: string) {
+  const t = inner.replace(/[✨!！]+/g, "").trim();
+  return /^[A-Za-z][A-Za-z&'.-]{1,19}(?: [A-Za-z][A-Za-z&'.-]{1,19})?$/.test(t) && !BRACKET_PROMO.test(t);
+}
+
 /** A speakable product name from a keyword-stuffed marketplace title: no brackets, emoji, shipping words or SKU noise. */
 export function cleanTitle(title: string) {
   return title.normalize("NFC")
     .replace(/\bcode\s*\d+\b|มอก\.?\s*[\d-]*|รับประกัน\s*\d*\s*(?:ปี|เดือน)?/gi, " ") // 27 Dec: "CODE 1" left a stray "E" once "cod" was cut
-    .replace(/[【\[(（{《][^】\])）}》]*[】\])）}》]/g, " ")
+    // 28 Dec (LYO's caption opened with "ml." and tagged #ml, its name being "[LYO] …"): a brand in brackets stays, a
+    // promo tag ("[HOT]", "[Live]", "[พร้อมส่ง]", "[BCD!]", "[แบตอึด 365 วัน]") goes.
+    .replace(/[【\[(（{《]([^】\])）}》]*)[】\])）}》]/g, (_, inner: string) => bracketBrand(inner) ? ` ${inner.trim()} ` : " ")
     .replace(/\p{Extended_Pictographic}|[\u{FE0F}\u{200D}]/gu, " ")
     .replace(/พร้อมส่ง|ส่งไว|ส่งฟรี|ของแท้|แท้\s*100%?|ราคาถูก|ถูกที่สุด|ขายดี|มีประกัน|ประกันศูนย์|ใหม่ล่าสุด|hot\s*sale|best\s*seller|flash\s*sale|cod/gi, " ")
     .replace(/[|｜/\\]+/g, " ").replace(/\s+/g, " ").trim() || title.trim();
@@ -851,7 +860,7 @@ const KINDS: ProductKind[] = [
   { re: /แมว|สุนัข|น้องหมา|ทาสหมา|อาหารหมา|สัตว์เลี้ยง|\bcat\b|\bdog\b|\bpets?\b/i, type: "ของใช้สัตว์เลี้ยง", who: "ทาสหมาทาสแมวต้องมี", benefit: "ใช้กับน้อง ๆ ได้ทุกวัน", tags: ["#สัตว์เลี้ยง", "#ทาสแมว", "#ทาสหมา", "#ของใช้สัตว์เลี้ยง"] },
 ];
 /** English words in titles that are never a brand (they describe the product). */
-const NOT_BRAND = /^(super|professional|profesional|usb|usb-c|type-c|led|wifi|wi-fi|bluetooth|wireless|portable|digital|electric|auto|automatic|magnetic|universal|multi|hd|uv|ac|dc|gps|code|new|package|official|store|shop|mall|sale|hot|free|promotion|promo|set|pro|plus|max|mini|series|smart|tv|air|styler|high-speed|high|speed|vibration|plate|front|open|carry|on|in|laptop|tsa|lock|the|and|with|for|ml|cm|mm|kg|w|l|ultra|premium|original|edition|version|type|model|size|color|colour|black|white|pink|blue)$/i;
+const NOT_BRAND = /^(super|professional|profesional|usb|usb-c|type-c|led|wifi|wi-fi|bluetooth|wireless|portable|digital|electric|auto|automatic|magnetic|universal|multi|hd|uv|ac|dc|gps|code|new|package|official|store|shop|mall|sale|hot|free|promotion|promo|set|pro|plus|max|mini|series|smart|tv|air|styler|high-speed|high|speed|vibration|plate|front|open|carry|on|in|laptop|tsa|lock|the|and|with|for|ml|cm|mm|kg|w|l|ultra|premium|original|edition|version|type|model|size|color|colour|black|white|pink|blue|g|mg|oz|pcs|mah)\.?$/i;
 /** Materials a title names its product by ("โต๊ะสแตนเลส"). */
 const MATERIAL = /สแตนเลส|สเตนเลส|อลูมิเนียม|อะลูมิเนียม|ไม้สัก|ไม้ยางพารา|ไม้|เหล็ก|พลาสติก|ไม้ไผ่|หนังแท้|เซรามิก|แก้ว|กระจก/;
 const SIZE = /\d+(?:[.,/]\d+)*\s*(?:ลิตร|มล\.?|ml\.?|L\b|นิ้ว|ซม\.?|cm\b|มม\.?|กก\.?|kg\b|กรัม|g\b|วัตต์|W\b|ขวด|ชิ้น|ที่นั่ง)/i;
