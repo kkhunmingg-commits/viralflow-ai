@@ -8,6 +8,7 @@ import { SOCIAL_PLATFORMS, type SocialPlatform } from "@/features/social-publish
 import { affiliateRanking, needsClip, type RankedProduct } from "./auto";
 import { CLOUD_STOP_BYTES, storageUsedBytes } from "./library";
 import { firstFit } from "./showcase-fit";
+import { confirmedMatch, preferOnShopee, type Precheck } from "./shopee-precheck-plan";
 
 const USE_SHOWCASE_MEMORY = false;
 import { clipsToPost, handle, nextRoundTime, planRunning, PULL_WAIT_MS, roundDue, roundStep, slowSocialsFor, socialPlanFromMain, socialPlanRunning, socialsFor, MAX_TOPUPS, shortAccounts, TOPUP_WINDOW_MS, type TopupClip, type TopupJob, type RotationClip, type RotationMark, type RotationPlan, type SocialPlan } from "./rotation-plan";
@@ -151,7 +152,8 @@ async function startRound(admin: SupabaseClient, owner: string, plan: RotationPl
   else {
     // The best products without a clip, from rank 1 down; each account gets the next one, so no two are the same.
     const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
-    const todo = ranking.filter(p => needsClip(p) && !furnitureNeedsSize(p.product.title, p.product.category));
+    const precheck = await readPrecheckFor(admin, owner, plan);
+    const todo = preferOnShopee(ranking.filter(p => needsClip(p) && !furnitureNeedsSize(p.product.title, p.product.category)), precheck, now.getTime());
     // 22 Dec (Lucky: "เลือกสินค้าตามโชว์เคสแต่ละบัญชี"): an account only gets products not known to be missing from its
     // own showcase (see showcase-fit.ts); the others stay for the next accounts. Each product still goes to one account.
     const empty = { missing: new Map<string, Set<string>>(), found: new Map<string, Set<string>>() };
@@ -168,7 +170,7 @@ async function startRound(admin: SupabaseClient, owner: string, plan: RotationPl
         if (at < 0) break;
         const pick = todo.splice(at, 1)[0], p = pick.product;
         try {
-          await makeRotationClip(admin, owner, plan, accountId, p, { plan: plan.id, round, slot }, now);
+          await makeRotationClip(admin, owner, plan, accountId, p, { plan: plan.id, round, slot }, now, precheck);
           done = true; made++;
         } catch { /* this product's photo or script failed: the account takes the next product */ }
       }
@@ -182,12 +184,22 @@ async function startRound(admin: SupabaseClient, owner: string, plan: RotationPl
     note: notes.length ? `รอบ ${round + 1}: ${notes.join(" · ")}`.slice(0, 300) : made ? undefined : base.note });
 }
 
-async function makeRotationClip(admin: SupabaseClient, owner: string, plan: RotationPlan, accountId: string, p: RankedProduct["product"], rotation: RotationMark, now: Date) {
+/** The products confirmed on Shopee ahead (only a phone run that posts to Shopee looks them up). */
+async function readPrecheckFor(admin: SupabaseClient, owner: string, plan: RotationPlan): Promise<Precheck | null> {
+  if (plan.device !== "PHONE" || !plan.socials.some(s => s.startsWith("shopee"))) return null;
+  return (await import("./shopee-precheck")).readPrecheck(admin, owner).catch(() => null);
+}
+
+async function makeRotationClip(admin: SupabaseClient, owner: string, plan: RotationPlan, accountId: string, p: RankedProduct["product"], rotation: RotationMark, now: Date, precheck: Precheck | null = null) {
   const clip = await createProductClip(admin, owner, { tiktokAccountId: accountId, platform: "TIKTOK", source: "TIKTOK_SHOP", link: p.product_url, productUrl: p.product_url,
     externalId: p.product_id, title: p.title, facts: factsFromTitle(p.title, 6), lengthSeconds: plan.lengthSeconds as ClipLength, category: p.category,
     shotSeconds: plan.shotSeconds as ShotSeconds, imageUrls: p.image_url ? [p.image_url] : [], uploads: [] }, now);
   await admin.from("tiktok_shop_products").update({ clip_id: clip.id, updated_at: now.toISOString() }).eq("owner_id", owner).eq("id", p.id);
-  await admin.from("product_link_clips").update({ script: { ...clip.script, rotation } }).eq("owner_id", owner).eq("id", clip.id);
+  // 27 Dec: a product confirmed on Shopee ahead is made with its Shopee product set (the same check as a later lookup).
+  const found = confirmedMatch(precheck, p.product_id, now.getTime());
+  const { modelNameClash } = await import("@/features/product-links/shopee-match");
+  const shopee = found && !modelNameClash(p.title, found.title) ? { shopee: { ...found, at: now.toISOString() } } : {};
+  await admin.from("product_link_clips").update({ script: { ...clip.script, ...shopee, rotation } }).eq("owner_id", owner).eq("id", clip.id);
 }
 
 /** At most this many new products for one account's place in a round, so a showcase that refuses everything cannot loop all day. */
@@ -233,10 +245,11 @@ export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, ski
   const made = await admin.from("product_link_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("script->rotation->shopeeOnly->>forJob", skipped.jobId);
   if ((made.count ?? 0) > 0) return null; // one make-up per skipped post
   const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
-  const todo = ranking.filter(p => needsClip(p) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category));
+  const precheck = await readPrecheckFor(admin, owner, plan);
+  const todo = preferOnShopee(ranking.filter(p => needsClip(p) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category)), precheck, now.getTime());
   for (const pick of todo.slice(0, 3)) {
     try {
-      await makeRotationClip(admin, owner, plan, row.tiktok_account_id, pick.product, { plan: plan.id, round: mark.round, slot: mark.slot, shopeeOnly: { forJob: skipped.jobId, account: skipped.account } }, now);
+      await makeRotationClip(admin, owner, plan, row.tiktok_account_id, pick.product, { plan: plan.id, round: mark.round, slot: mark.slot, shopeeOnly: { forJob: skipped.jobId, account: skipped.account } }, now, precheck);
       return pick.product.title.slice(0, 60);
     } catch { /* next product */ }
   }

@@ -1,0 +1,49 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { readStateFile, saveStateFile } from "@/features/flow-farm/service";
+import { nextToCheck, pruneItems, PRECHECK_IDLE_MS, PRECHECK_PENDING_MS, type Precheck } from "./shopee-precheck-plan";
+
+const path = (owner: string) => {
+  if (!/^[0-9a-f-]{36}$/i.test(owner)) throw new Error("INVALID_OWNER");
+  return `owner/${owner}/shopee-precheck.json`;
+};
+export async function readPrecheck(admin: SupabaseClient, owner: string) {
+  return readStateFile<Precheck>(admin, path(owner));
+}
+
+/** See shopee-precheck-plan.ts. Called by the extension's regular check only when no made clip needs a lookup. */
+export async function claimPrecheck(admin: SupabaseClient, owner: string, now = new Date()) {
+  const { readRotation } = await import("./rotation");
+  const { planRunning } = await import("./rotation-plan");
+  const plan = await readRotation(admin, owner).catch(() => null);
+  if (!planRunning(plan) || plan.device !== "PHONE" || !plan.socials.some(s => s.startsWith("shopee"))) return null;
+  const state: Precheck = (await readPrecheck(admin, owner)) ?? { items: {} };
+  if (state.pending && now.getTime() - Date.parse(state.pending.at) < PRECHECK_PENDING_MS) return null;
+  if (state.idleUntil && Date.parse(state.idleUntil) > now.getTime()) return null;
+  const { affiliateRanking, needsClip } = await import("./auto");
+  const { furnitureNeedsSize } = await import("@/features/product-links/service");
+  const ranking = await affiliateRanking(admin, owner, now);
+  const todo = ranking.filter(p => needsClip(p) && !furnitureNeedsSize(p.product.title, p.product.category));
+  const next = nextToCheck(todo, state, now.getTime());
+  if (!next) {
+    await saveStateFile(admin, path(owner), { ...state, pending: undefined, idleUntil: new Date(now.getTime() + PRECHECK_IDLE_MS).toISOString() }, "precheck_not_saved");
+    return null;
+  }
+  const p = next.product;
+  await saveStateFile(admin, path(owner), { ...state, idleUntil: undefined, pending: { id: p.id, productId: p.product_id, title: p.title.slice(0, 300), at: now.toISOString() } }, "precheck_not_saved");
+  const { shopeeQuery } = await import("@/features/product-links/shopee-match");
+  return { job: p.id, query: shopeeQuery(p.title), title: p.title, price: p.price === null || p.price === undefined ? null : Number(p.price) };
+}
+
+/** The lookup's answer for a product confirmed ahead; false when the id is not the pending one. */
+export async function reportPrecheck(admin: SupabaseClient, owner: string, id: string, result: { ok?: boolean; error?: string; match?: unknown }, now = new Date()) {
+  const state = await readPrecheck(admin, owner);
+  if (!state?.pending || state.pending.id !== id) return null;
+  const { shopeeMatchSchema, modelNameClash } = await import("@/features/product-links/shopee-match");
+  const parsed = result.ok ? shopeeMatchSchema.safeParse(result.match) : null;
+  const clash = parsed?.success ? modelNameClash(state.pending.title, parsed.data.title) : false;
+  const item = parsed?.success && !clash ? { at: now.toISOString(), ok: true, match: parsed.data }
+    : { at: now.toISOString(), ok: false, error: (clash ? "SHOPEE_OTHER_MODEL" : String(result.error ?? "BAD_MATCH")).slice(0, 80) };
+  await saveStateFile(admin, path(owner), { items: pruneItems({ ...state.items, [state.pending.productId]: item }) }, "precheck_not_saved");
+  return item.ok;
+}

@@ -865,7 +865,8 @@ export async function claimShopeeLookup(admin: SupabaseClient, owner: string, no
     .gte("created_at", new Date(now.getTime() - 30 * 86_400_000).toISOString()).order("created_at", { ascending: false }).limit(20)).data ?? []) as
     Array<{ id: string; title: string; external_id: string | null; script: Record<string, unknown> & { shopeeTry?: { at?: string }; rotation?: { handedAt?: string } } }>;
   const next = rows.find(r => !r.script.shopeeTry?.at || now.getTime() - Date.parse(r.script.shopeeTry.at) > 12 * 3_600_000);
-  if (!next) return null;
+  // 27 Dec: with no made clip to look up, the same lookup confirms the next ranked products ahead (see shopee-precheck-plan.ts).
+  if (!next) return (await import("@/features/affiliate/shopee-precheck")).claimPrecheck(admin, owner, now).catch(() => null);
   if (!(await saveScript(admin, owner, next.id, next.script, { script: { ...next.script, shopeeTry: { at: now.toISOString() } } }))) return null; // changed meanwhile: the next check takes it
   const price = next.external_id ? ((await admin.from("tiktok_shop_products").select("price").eq("owner_id", owner).eq("product_id", next.external_id).maybeSingle()).data as { price: number | null } | null)?.price ?? null : null;
   const { shopeeQuery } = await import("./shopee-match");
@@ -874,6 +875,8 @@ export async function claimShopeeLookup(admin: SupabaseClient, owner: string, no
 
 /** The background lookup's answer: a match is saved like the page's; nothing found is noted so it waits 12 hours. */
 export async function reportShopeeLookup(admin: SupabaseClient, owner: string, id: string, result: { ok?: boolean; error?: string; match?: unknown; seen?: number; paying?: number }, now = new Date()) {
+  const ahead = await (await import("@/features/affiliate/shopee-precheck")).reportPrecheck(admin, owner, id, result, now);
+  if (ahead !== null) return ahead;
   const { shopeeMatchSchema } = await import("./shopee-match");
   const parsed = result.ok ? shopeeMatchSchema.safeParse(result.match) : null;
   let error = String(result.error ?? "BAD_MATCH");
