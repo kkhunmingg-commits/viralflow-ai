@@ -2915,6 +2915,13 @@ def cmd_tiktok_check(_: list[str]) -> None:
         ensure_tiktok_account(d, account)
     _tiktok_clear_screen(d); _tiktok_profile_tab(d); time.sleep(random.uniform(5, 7))
     w, h = d.window_size()
+    # 27 Dec: the profile can open on the shopping-bag tab: tap the tab named exactly "วิดีโอ" (not "วิดีโอส่วนตัว",
+    # "วิดีโอที่รีโพสต์" or "วิดีโอที่ถูกใจ" beside it). Found by its name, as the tab row moves with the profile text.
+    tab = d(description="วิดีโอ")
+    if not tab.exists:
+        tab = d(text="วิดีโอ")
+    if tab.exists:
+        tab[0].click(); time.sleep(random.uniform(3, 4))
     snap(d, "tt-check-1-profile", picture=True)
 
     def tiles() -> list[tuple]:
