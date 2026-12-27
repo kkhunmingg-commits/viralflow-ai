@@ -3355,21 +3355,43 @@ def cmd_tiktok_delete(_: list[str]) -> None:
         fail("delete", "หาปุ่มลบในเมนูไม่เจอ จึงไม่ลบ")
     delete.click(); time.sleep(random.uniform(2, 3))
     snap(d, "tt-del-confirm", picture=True)
-    # The confirmation must be about deleting this post ("ลบวิดีโอนี้…", "Delete this video?"); anything else stops it.
+    # 28 Dec 01:27 (dumps 9723/9724): after ลบ, TikTok opens a sheet titled "ลบ" with two rows: "ลบและแก้ไขอีกครั้ง" (never
+    # pressed) and a red "ลบ" with "กู้คืนโพสต์ภายใน 30 วัน…" under it. Only that row's "ลบ" is pressed, never the title.
+    def bounds_of(sel, k=0):
+        b = sel[k].info["bounds"]
+        return b["left"], b["top"], b["right"], b["bottom"]
+    again, keep = d(textStartsWith="ลบและแก้ไข"), d(textContains="กู้คืนโพสต์ภายใน 30 วัน")
+    if again.exists and keep.exists:
+        _, a_top, _, a_bot = bounds_of(again)
+        _, k_top, _, _ = bounds_of(keep)
+        labels = d(text="ลบ")
+        rows = [k for k in range(labels.count if labels.exists else 0) if a_bot <= bounds_of(labels, k)[1] < k_top]
+        if len(rows) != 1:
+            d.press("back"); time.sleep(1); d.press("back")
+            fail("confirm-row", "หน้ายืนยันการลบมีปุ่มลบไม่ตรงแบบที่รู้จัก จึงไม่ลบ")
+        ok = labels[rows[0]]
+    else:
+        # Another kind of confirmation is accepted only when it asks about deleting this post.
+        about = " ".join(_screen_texts(d))
+        if not re.search(r"ลบ(วิดีโอ|โพสต์|คลิป)|ต้องการลบ|delete (this )?(video|post)", about, re.I):
+            snap(d, "tt-del-unknown", picture=True)
+            d.press("back"); time.sleep(1); d.press("back")
+            fail("confirm-what", "หน้ายืนยันไม่ได้ถามเรื่องลบโพสต์นี้ จึงไม่ลบ")
+        ok = None
+        for t in ("ลบ", "Delete", "ยืนยัน", "Confirm"):
+            sel = d(text=t, className="android.widget.Button")
+            if sel.exists:
+                ok = sel[-1]; break
+        if ok is None:
+            fail("confirm", "หาปุ่มยืนยันการลบไม่เจอ จึงไม่ลบ")
+    ok.click(); time.sleep(random.uniform(4, 6))
+    snap(d, "tt-del-after", picture=True)
+    # One more question may follow; it is answered only when it is about deleting this post.
     about = " ".join(_screen_texts(d))
-    if not re.search(r"ลบ(วิดีโอ|โพสต์|คลิป)|ต้องการลบ|delete (this )?(video|post)", about, re.I):
-        d.press("back"); time.sleep(1); d.press("back")
-        fail("confirm-what", "หน้ายืนยันไม่ได้ถามเรื่องลบโพสต์นี้ จึงไม่ลบ")
-    ok = None
-    for t in ("ลบ", "Delete", "ยืนยัน", "Confirm"):
-        sel = d(text=t, className="android.widget.Button")
-        if not sel.exists:
-            sel = d(text=t)
+    if re.search(r"ลบ(วิดีโอ|โพสต์|คลิป)|ต้องการลบ|delete (this )?(video|post)", about, re.I):
+        sel = d(text="ลบ", className="android.widget.Button")
         if sel.exists:
-            ok = sel[-1]; break
-    if ok is None:
-        fail("confirm", "หาปุ่มยืนยันการลบไม่เจอ จึงไม่ลบ")
-    ok.click(); time.sleep(random.uniform(5, 7))
+            sel[-1].click(); time.sleep(random.uniform(4, 6))
     # Check: the post is no longer among the newest videos.
     open_profile()
     gone = True

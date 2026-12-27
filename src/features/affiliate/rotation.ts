@@ -192,7 +192,20 @@ async function readPrecheckFor(admin: SupabaseClient, owner: string, plan: Rotat
   return (await import("./shopee-precheck")).readPrecheck(admin, owner).catch(() => null);
 }
 
+/** 28 Dec (three replacements made in one second were all the CAMEL blender): products picked by this server copy in the
+ * last minutes. The showcase read is cached for a while, so a product just given a clip still looks free in it. */
+const justPicked = new Map<string, number>();
+export const notePicked = (productId: string, now: Date) => { justPicked.set(productId, now.getTime()); };
+/** The products that already have a live clip in this run (made, being made or waiting), plus those picked moments ago. */
+export async function takenProducts(admin: SupabaseClient, owner: string, planId: string, now: Date) {
+  const rows = (await admin.from("product_link_clips").select("external_id").eq("owner_id", owner).eq("script->rotation->>plan", planId)
+    .in("status", ["PRODUCING", "ASSEMBLING", "REVIEW", "APPROVED"]).is("script->rotation->>error", null).limit(300)).data as { external_id: string | null }[] | null;
+  for (const [id, at] of justPicked) if (now.getTime() - at > 15 * 60_000) justPicked.delete(id);
+  return new Set([...(rows ?? []).map(r => r.external_id).filter((v): v is string => !!v), ...justPicked.keys()]);
+}
+
 async function makeRotationClip(admin: SupabaseClient, owner: string, plan: RotationPlan, accountId: string, p: RankedProduct["product"], rotation: RotationMark, now: Date, precheck: Precheck | null = null) {
+  notePicked(p.product_id, now);
   const clip = await createProductClip(admin, owner, { tiktokAccountId: accountId, platform: "TIKTOK", source: "TIKTOK_SHOP", link: p.product_url, productUrl: p.product_url,
     externalId: p.product_id, title: p.title, facts: factsFromTitle(p.title, 6), lengthSeconds: plan.lengthSeconds as ClipLength, category: p.category,
     shotSeconds: plan.shotSeconds as ShotSeconds, imageUrls: p.image_url ? [p.image_url] : [], uploads: [] }, now);
@@ -225,7 +238,8 @@ export async function replaceFailedClip(admin: SupabaseClient, owner: string, fi
   const shopeePosted = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("clip_id", finalClipId).eq("platform", "shopee").in("status", ["QUEUED", "RUNNING", "POSTED"]);
   const shopeeToo = (mark.replaces ? !!mark.shopeeToo : true) && !shopeePosted.error && (shopeePosted.count ?? 0) === 0;
   const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
-  const todo = ranking.filter(p => needsClip(p) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category));
+  const taken = await takenProducts(admin, owner, plan.id, now);
+  const todo = ranking.filter(p => needsClip(p) && !taken.has(p.product.product_id) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category));
   for (const pick of todo.slice(0, 3)) {
     try {
       await makeRotationClip(admin, owner, plan, row.tiktok_account_id, pick.product, { plan: plan.id, round: mark.round, slot: mark.slot, replaces, ...(shopeeToo ? { shopeeToo } : {}) }, now);
@@ -257,7 +271,8 @@ export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, ski
   if (!made || made.some(m => !["FAILED", "REJECTED"].includes(m.status) && !m.held) || made.length >= 2) return null;
   const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
   const precheck = await readPrecheckFor(admin, owner, plan);
-  const todo = preferOnShopee(ranking.filter(p => needsClip(p) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category)), precheck, now.getTime());
+  const taken = await takenProducts(admin, owner, plan.id, now);
+  const todo = preferOnShopee(ranking.filter(p => needsClip(p) && !taken.has(p.product.product_id) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category)), precheck, now.getTime());
   for (const pick of todo.slice(0, 3)) {
     try {
       await makeRotationClip(admin, owner, plan, row.tiktok_account_id, pick.product, { plan: plan.id, round: mark.round, slot: mark.slot, shopeeOnly: { forJob: skipped.jobId, account: skipped.account } }, now, precheck);
