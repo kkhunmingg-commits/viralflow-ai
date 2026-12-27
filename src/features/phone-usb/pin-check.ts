@@ -86,7 +86,15 @@ const sameWords = (a: string, b: string) => { const x = norm(a), y = norm(b), n 
  * gate (pin_confirmed): a shared model number or code, the clip's own name, or, when neither name states any model,
  * the same brand worded almost the same. Two different numbers stay "unknown" here (a number alone never deletes).
  */
+/** The phone's screens cut names at about 55-62 letters, or end them with "…". */
+export const maybeCut = (t: string) => /(…|\.\.\.)\s*$/.test(t) || ([...t.trim()].length >= 55 && [...t.trim()].length <= 62);
+/** "600 เส้นด้าย": a sheet's thread count, which tells one line of a bedding brand from another. */
+export const threadCount = (t: string) => /(\d{3,4})\s*เส้นด้าย/.exec(t.normalize("NFKC"))?.[1] ?? "";
+
 export function modelsSay(title: string, shown: string): "same" | "other" | "unknown" {
+  // 27 Dec (KULTHIRA ผ้าแพร 3D 600 เส้นด้าย vs "… Forest … 500 เส้นด้าย"): another thread count is another product.
+  const ta = threadCount(title), tb = threadCount(shown);
+  if (ta && tb && ta !== tb) return "other";
   const mine = modelsOf(title), theirs = modelsOf(shown);
   if (!mine.length || !theirs.length) {
     const codes = modelCodes(title), seen = new Set(modelCodes(shown));
@@ -100,7 +108,8 @@ export function modelsSay(title: string, shown: string): "same" | "other" | "unk
     const words = (t: string) => new Set(t.toLowerCase().replace(BOILER, " ").match(/[a-z]{3,}|[\u0E00-\u0E7F]{3,}/g) ?? []);
     const a = words(title), b = words(shown);
     const overlap = [...a].filter(w => b.has(w)).length / Math.max(1, Math.min(a.size, b.size));
-    return brand.length >= 2 && shown.toLowerCase().includes(brand) && overlap >= 0.6 ? "same" : "unknown";
+    // A name the screen cut (about 55+ letters) never proves a match by its words: what was cut may be the model.
+    return brand.length >= 2 && shown.toLowerCase().includes(brand) && overlap >= 0.6 && !maybeCut(shown) ? "same" : "unknown";
   }
   return mine.some(a => theirs.some(b => phrasesMatch(a, b, title, shown))) ? "same" : "other";
 }

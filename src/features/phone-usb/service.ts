@@ -71,7 +71,14 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   const wrong = waiting.filter(job => !old.includes(job) && captionKindClash(job.product?.title ?? "", job.caption ?? ""));
   if (wrong.length) await admin.from("phone_post_jobs").update({ status: "CANCELLED", note: "ระงับไว้: แคปชันพูดถึงสินค้าคนละประเภทกับคลิป (ไม่ได้โพสต์)", finished_at: now.toISOString(), updated_at: now.toISOString() })
     .eq("owner_id", owner).eq("status", "QUEUED").in("id", wrong.map(job => job.id));
-  const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job));
+  // 27 Dec (KULTHIRA ผ้าแพร 3D 600 เส้นด้าย matched to "… Forest … 500 เส้นด้าย"): a Shopee post whose saved Shopee product
+  // names another model than the clip is held, never posted.
+  const { pinVerdict } = await import("./pin-check");
+  const otherPin = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && job.platform === "shopee" && job.product?.shopeeTitle
+    && pinVerdict(job.product.title ?? "", job.product.shopeeTitle) === "wrong");
+  if (otherPin.length) await admin.from("phone_post_jobs").update({ status: "CANCELLED", note: "ค้น Shopee แล้วสินค้าที่จับคู่ไว้เป็นคนละรุ่นกับคลิป จึงไม่โพสต์ (ระงับก่อนส่งให้มือถือ)", finished_at: now.toISOString(), updated_at: now.toISOString() })
+    .eq("owner_id", owner).eq("status", "QUEUED").in("id", otherPin.map(job => job.id));
+  const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job));
   const jobs = (await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev))).slice(0, 3);
   await addLateShopee(admin, owner, jobs);
   // Product clips are already kept on the PC (D:\ViralFlowAI\clip-library): the worker uses that copy instead of downloading.

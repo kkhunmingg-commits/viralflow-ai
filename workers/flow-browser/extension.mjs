@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.50";
+export const EXTENSION_VERSION = "1.11.51";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -2415,7 +2415,9 @@ function shopeeAffiliatePage() {
     const bags = v => { const t = String(v || "").normalize("NFKC"); if (!/กระเป๋า|bag|backpack|wallet|luggage|suitcase/i.test(t)) return []; return [["backpack", /เป้|backpack|laptop|แล็ปท็อป|โน้ตบุ๊ก|โน๊ตบุ๊ค|notebook/i], ["organiser", /จัดระเบียบ|เครื่องสำอาง|cosmetic|toiletry|makeup|ห้องน้ำ/i], ["luggage", /ล้อลาก|luggage|suitcase|กระเป๋าเดินทาง/i], ["wallet", /สตางค์|wallet|ใส่บัตร/i]].filter(([, re]) => re.test(t)).map(([k]) => k); };
     const ba = bags(title), bb = bags(item.title), otherBag = ba.length > 0 && bb.length > 0 && !ba.some(k => bb.includes(k));
     // 27 Dec: a model number on one side only, or a different one on each side, is never a confirmed match.
-    const na = codesOf(title), nb = codesOf(item.title), numberOff = (na.size > 0) !== (nb.size > 0) || (na.size > 0 && ![...na].some(c => nb.has(c)));
+    const thread = v => (/(\d{3,4})\s*เส้นด้าย/.exec(String(v || "").normalize("NFKC")) || [])[1] || "";
+    const threadOff = !!thread(title) && !!thread(item.title) && thread(title) !== thread(item.title); // 27 Dec: 600 vs 500 เส้นด้าย
+    const na = codesOf(title), nb = codesOf(item.title), numberOff = threadOff || (na.size > 0) !== (nb.size > 0) || (na.size > 0 && ![...na].some(c => nb.has(c)));
     const other = numberOff || otherModel || otherBag || (!!gen(title) && !!gen(item.title) && gen(title) !== gen(item.title)) || !!machine && !kind && !!machineOf(item.title) && !String(item.title).normalize("NFKC").includes(machine) && !brand && !(wanted.size && have.size && spec === 1); // another machine or generation
     return { name, spec, ratio, brand, kind, other, hasSpec: wanted.size > 0 && have.size > 0, total: name * 0.6 + spec * 0.1 + (ratio === null ? 0.15 : ratio * 0.3) };
   }

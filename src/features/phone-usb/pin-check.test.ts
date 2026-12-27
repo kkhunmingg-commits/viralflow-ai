@@ -41,3 +41,11 @@ describe("27 Dec: the web check takes the phone gate's proof", () => {
     expect(pinVerdict("เครื่องหนีบผมเงา เครื่องหนีบร้อยล้าน CODE 1", "เครื่องหนีบผมช่าง สำหรับมืออาชีพ 9928 CODE 1")).toBe("unknown");
   });
 });
+
+describe("27 Dec KULTHIRA thread count", () => {
+  it("another thread count is another product, and a cut name proves nothing by its words", async () => {
+    const { pinVerdict } = await import("./pin-check");
+    expect(pinVerdict("KULTHIRA ผ้าแพร 3D พิมพ์ลาย 600 เส้นด้าย", "KULTHIRA ชุดเครื่องนอนผ้าแพร Forest พิมพ์ลาย 500 เส้นด้าย")).toBe("wrong");
+    expect(pinVerdict("KULTHIRA ผ้าแพร 3D พิมพ์ลาย 600 เส้นด้าย", "KULTHIRA ชุดเครื่องนอนผ้าแพร Forest พิมพ์ลาย")).toBe("unknown");
+  });
+});

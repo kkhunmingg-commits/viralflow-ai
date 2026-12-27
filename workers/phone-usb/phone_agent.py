@@ -109,7 +109,12 @@ if adb_path() != "adb":
     __import__("os").environ["ADBUTILS_ADB_PATH"] = adb_path()
 
 
+FRONT_CHECK = None  # 27 Dec: set by guard_taps; every input the agent sends checks first that its app is in front
+
+
 def adb(*args: str, check: bool = False) -> str:
+    if FRONT_CHECK and "input" in args[:3]:
+        FRONT_CHECK()
     pre = ["-s", SERIAL] if SERIAL and args and args[0] not in ("devices", "version") else []
     # 20 Dec: never wait forever on a phone that dropped mid-command (it held up every later check).
     try:
@@ -216,8 +221,71 @@ def guard_taps(d) -> None:
                 box = allow_media(d)
                 if box and box[0] <= x <= box[2] and box[1] <= y <= box[3]:
                     return None  # this tap was for the button just answered
+        front_ok()
         return click(x, y)
     d.app_start, d.click = app_start, guarded
+
+    # 27 Dec (18:00: Instagram was in front, Lucky was using the phone, and the Shopee search text went into a private
+    # chat): before every tap, swipe, key and typed text, the job's own app must be in front. Another app in front means
+    # someone is using the phone: nothing is sent, nothing is saved from the screen, and the job goes back to the queue.
+    def front_ok():
+        if not used["pkg"]:
+            return
+        for _ in range(4):  # a dialog of the system or a keyboard comes and goes: look again for up to ~12 s
+            try:
+                front = d.app_current().get("package", "")
+            except Exception:
+                return
+            if front_allowed(front, used["pkg"]):
+                return
+            time.sleep(3)
+        log(f"{front} is in front, not {used['pkg']}: someone is using the phone, nothing more is sent")
+        print("PHONE_IN_USE", flush=True)
+        raise SystemExit("มีคนใช้มือถืออยู่ (แอปอื่นอยู่หน้าจอ) ไม่ได้พิมพ์หรือแตะอะไรต่อ งานกลับเข้าคิว")
+
+    def wrap(name):
+        real = getattr(d, name, None)
+        if real is None:
+            return
+        def inner(*a, **kw):
+            front_ok()
+            return real(*a, **kw)
+        setattr(d, name, inner)
+    for name in ("swipe", "swipe_ext", "press", "send_keys", "long_click", "double_click", "drag"):
+        wrap(name)
+    try:  # a selector's own set_text / click / long_click go past d.click
+        from uiautomator2 import UiObject
+        for name in ("set_text", "clear_text", "send_keys", "long_click"):
+            real = getattr(UiObject, name, None)
+            if real and not getattr(real, "_front", False):
+                def make(real):
+                    def inner(self, *a, **kw):
+                        front_ok()
+                        return real(self, *a, **kw)
+                    inner._front = True
+                    return inner
+                setattr(UiObject, name, make(real))
+    except Exception as e:
+        log(f"front check on selectors not set: {e}")
+    global FRONT_CHECK, SNAP_ALLOWED
+    FRONT_CHECK = front_ok
+    SNAP_ALLOWED = lambda: not used["pkg"] or front_allowed(d.app_current().get("package", ""), used["pkg"])
+
+
+# Windows that may sit over the job's app: the system, its dialogs and pickers (never another app someone uses).
+_SYSTEM_FRONT = ("com.android.systemui", "android", "com.android.permissioncontroller", "com.google.android.permissioncontroller",
+                 "com.android.packageinstaller", "com.google.android.packageinstaller", "com.android.documentsui",
+                 "com.google.android.documentsui", "com.github.uiautomator")
+
+
+def front_allowed(front: str, pkg: str) -> bool:
+    if not front or front == pkg or front in _SYSTEM_FRONT or is_home_screen(front):
+        return True  # the home screen: the tap guard opens the app again
+    same = next((g for g in (TIKTOK_PACKAGES, META_AI_PACKAGES) if pkg in g), [])
+    return front in same
+
+
+SNAP_ALLOWED = None
 
 
 # Never switched off: the system itself, keyboards, launchers and the apps the agent posts to.
@@ -656,6 +724,9 @@ def snap(d, name: str, picture: bool = False) -> None:
     """A screen at one step, sent to the web for calibration (no screenshot file kept). A screen with no labels
     (TikTok's web-like pages) goes as a small picture instead, so it can still be read."""
     try:
+        if SNAP_ALLOWED and not SNAP_ALLOWED():
+            log(f"snap {name}: another app is in front, nothing saved")
+            return
         xml = d.dump_hierarchy()
         lines = compact_layout(xml).splitlines()
         # 17 Dec: a read that holds only the status bar (nothing below the top 8 % of the screen) also goes as a picture.
@@ -1296,6 +1367,10 @@ def pin_confirmed(title: str, shown: str) -> str:
     states any model) the same brand worded almost the same."""
     if name_says(title, shown) == "other":
         return "wrong"
+    # 27 Dec (KULTHIRA ผ้าแพร 3D 600 เส้นด้าย matched to "… Forest … 500 เส้นด้าย"): another thread count is another product.
+    thread = lambda t: (re.search(r"(\d{3,4})\s*เส้นด้าย", t or "") or [None, ""])[1]
+    if thread(title) and thread(shown) and thread(title) != thread(shown):
+        return "wrong"
     nums_a, nums_b = model_codes(title), model_codes(shown)
     al_a, al_b = _alnum_codes(title), _alnum_codes(shown)
     shared = bool(nums_a & nums_b) or any(_code_like(x, y) for x in al_a for y in al_b)
@@ -1312,7 +1387,8 @@ def pin_confirmed(title: str, shown: str) -> str:
     words = lambda t: {w for w in re.findall(r"[a-z]{3,}|[\u0e00-\u0e7f]{3,}", _BOILER.sub(" ", t.lower()))}
     mine, theirs = words(title), words(shown)
     overlap = len(mine & theirs) / max(1, min(len(mine), len(theirs)))
-    return "right" if brand and brand in shown.lower() and overlap >= 0.6 else "unsure"
+    # A name the screen cut (about 55+ letters) never proves a match by its words: what was cut may be the model.
+    return "right" if brand and brand in shown.lower() and overlap >= 0.6 and not (re.search(r"(…|\.\.\.)\s*$", shown) or 55 <= len(shown.strip()) <= 62) else "unsure"
 
 
 def same_words(expected: str, shown: str) -> bool:
@@ -3845,6 +3921,36 @@ def job_video(job: dict) -> Path:
     return cached
 
 
+def phone_front(serial: str) -> str:
+    """The package in front on a phone, read with adb only (nothing is tapped), or "" when the screen is off or unknown."""
+    try:
+        power = subprocess.run([adb_path(), "-s", serial, "shell", "dumpsys", "power"], capture_output=True, text=True, timeout=20).stdout
+        if "mWakefulness=Asleep" in power or "mWakefulness=Dozing" in power:
+            return ""
+        out = subprocess.run([adb_path(), "-s", serial, "shell", "dumpsys", "window"], capture_output=True, text=True, timeout=20).stdout
+        m = re.search(r"mCurrentFocus=Window\{\S+ \S+ ([\w.]+)/", out) or re.search(r"mFocusedApp=.*? ([\w.]+)/", out)
+        return m.group(1) if m else ""
+    except Exception:
+        return ""
+
+
+def phone_idle_seconds(serial: str):
+    """Seconds since the phone's screen was last touched (by anyone), or None when the phone does not say."""
+    try:
+        power = subprocess.run([adb_path(), "-s", serial, "shell", "dumpsys", "power"], capture_output=True, text=True, timeout=20).stdout
+        m = re.search(r"mLastUserActivityTime=(-?[\w.+]+)", power)
+        if not m:
+            return None
+        value = m.group(1)
+        if re.fullmatch(r"\d+", value):
+            up = subprocess.run([adb_path(), "-s", serial, "shell", "cat", "/proc/uptime"], capture_output=True, text=True, timeout=20).stdout.split()
+            return max(0.0, float(up[0]) - int(value) / 1000) if up else None
+        parts = re.findall(r"(\d+)(h|ms|m|s)", value)  # "-1m2s345ms" (ago)
+        return sum(int(n) * {"h": 3600, "m": 60, "s": 1, "ms": 0.001}[u] for n, u in parts) if parts else None
+    except Exception:
+        return None
+
+
 def dropped_before_any_tap(output: str) -> bool:
     """25 Dec: the phone fell off USB before anything was tapped in the app, so nothing can have been posted."""
     lost = re.search(r"device '?[\w.:-]+'? (not found|not online|offline)|device offline|no devices/emulators found|ไม่พบมือถือ", output)
@@ -3880,6 +3986,12 @@ def cmd_web_run(_: list[str]) -> None:
             time.sleep(10)
         if serial not in list_serials():
             log(f"web: phone {serial} is not connected, {len(jobs) - i} job(s) left queued until it is back")
+            return
+        # 27 Dec: someone is using the phone (another app in front, not the home screen): the job waits, nothing is opened.
+        front, idle = phone_front(serial), phone_idle_seconds(serial)
+        # Another app in front means use; one of the posting apps left in front by an earlier job only when touched lately.
+        if front and not is_home_screen(front) and front not in _SYSTEM_FRONT and (front not in APP_PACKAGES or (idle is not None and idle < 90)):
+            log(f"web: {front} is in front on {serial}: someone is using the phone, {len(jobs) - i} job(s) wait")
             return
         # 25 Dec (Lucky): jobs cancelled on the web while this list was being worked through were still posted.
         if not report("RUNNING"):
@@ -3918,6 +4030,10 @@ def cmd_web_run(_: list[str]) -> None:
         elif r.returncode == 0:
             pinned = f" · ปักจริง: {said['PINNED']}" if said["PINNED"] else ""
             report("POSTED", f"โพสต์จริงแล้ว{pinned}"[:300]) if live else report("DRY_RUN_OK", f"ซ้อมถึงปุ่มโพสต์แล้วถอยออก (ยังไม่โพสต์จริง){pinned}"[:300])
+        elif "PHONE_IN_USE" in r.stdout:
+            report("QUEUED", "มีคนใช้มือถืออยู่ (แอปอื่นอยู่หน้าจอ) ไม่ได้แตะหรือพิมพ์อะไรต่อ รอแล้วทำต่อเอง")
+            log(f"web: someone is using {serial}, job {job['id'][:8]} goes back to the queue")
+            return
         elif dropped_before_any_tap(r.stdout + "\n" + r.stderr):
             # Three posts of one round were marked failed this way while the cable link kept dropping. Put the job back
             # and stop here, so the worker can reconnect the phone (it never does while posts are running).

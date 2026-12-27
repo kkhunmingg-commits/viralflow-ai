@@ -39,7 +39,9 @@ describe("phoneAgentCan", () => {
   it("holds Shopee posts for a computer that cannot turn the AI label on yet", () => {
     expect(phoneAgentCan("shopee", 0)).toBe(false);
     expect(phoneAgentCan("shopee", 122)).toBe(false);
-    expect(phoneAgentCan("shopee", 123)).toBe(true);
-    expect(phoneAgentCan("tiktok", 0)).toBe(true);
+    expect(phoneAgentCan("shopee", 137)).toBe(true);
+    expect(phoneAgentCan("tiktok", 137)).toBe(true);
+    // 27 Dec: nothing at all before rev 137 (stops when another app is in front)
+    expect(phoneAgentCan("tiktok", 136)).toBe(false);
   });
 });

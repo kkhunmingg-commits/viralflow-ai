@@ -23,7 +23,10 @@ export type PhoneAccounts = z.infer<typeof phoneAccountsSchema>;
 /** 26 Dec (Lucky): every Shopee post carries the AI label. A computer whose phone program cannot turn it on yet (before
  * rev 109, and the strict product check of rev 112) is not given Shopee posts; they wait in the queue until it has updated itself. */
 export const SHOPEE_AI_LABEL_REV = 123;
-export const phoneAgentCan = (platform: string, agentRev: number) => platform !== "shopee" || agentRev >= SHOPEE_AI_LABEL_REV;
+/** 27 Dec (18:00: the Shopee search text went into a private Instagram chat Lucky had open): no phone job at all goes to a
+ * computer before rev 137, which stops when another app is in front. Posting resumes by itself once it has updated. */
+export const PHONE_FRONT_REV = 137;
+export const phoneAgentCan = (platform: string, agentRev: number) => agentRev >= PHONE_FRONT_REV && (platform !== "shopee" || agentRev >= SHOPEE_AI_LABEL_REV);
 
 export const phoneStatusSchema = z.object({
   setup: z.enum(["none", "installing", "ready", "failed"]),

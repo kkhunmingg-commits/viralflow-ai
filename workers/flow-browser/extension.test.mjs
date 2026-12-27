@@ -344,7 +344,7 @@ test("26 Dec: the Shopee match never takes another รุ่น of the same bran
 });
 test("27 Dec: a model number on one side only, or another one, is never the Shopee product", () => {
   const page = files["shopee-affiliate.js"] || Object.values(files).find(f => /AffiliateItemCard/.test(f));
-  assert.match(page, /numberOff = \(na\.size > 0\) !== \(nb\.size > 0\)/);
+  assert.match(page, /numberOff = threadOff \|\| \(na\.size > 0\) !== \(nb\.size > 0\)/);
   assert.match(page, /สำหรับมืออาชีพ/);
 });
 
