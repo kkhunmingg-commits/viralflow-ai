@@ -126,6 +126,8 @@ export function clipsToPost(plan: RotationPlan, clips: RotationClip[]) {
   for (const clip of ordered) {
     if (settled(clip)) continue;
     if (clip.status === "REVIEW" || clip.status === "APPROVED") { out.push(clip); continue; }
+    // 28 Dec: a clip held with a reason while still being made is dealt with now (skipped, replaced; its making stops).
+    if (clip.rotation.hold && clip.rotation.holdWhy) { out.push(clip); continue; }
     // 25 Dec: a clip that makes up for a failed one does not hold the later rounds; it goes when it is ready.
     if (clip.rotation.replaces || clip.rotation.shopeeOnly) continue;
     break; // still making (PRODUCING / ASSEMBLING): wait for it
