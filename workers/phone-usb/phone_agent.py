@@ -1685,6 +1685,9 @@ def shopee_find(d, product: dict) -> tuple:
             if row:
                 log(f"Shopee: found '{title[:60]}' (search '{q}', the only one of its kind)")
                 return row, q, seen
+    # 27 Dec (T-shirts and a bag were called "6 look-alike models"): only rows of the clip's own brand are look-alikes.
+    brand = _brand_of(product.get("title") or product.get("query") or "").lower()
+    unsure = {k: v for k, v in unsure.items() if brand and brand in v.lower()}
     if unsure:
         log(f"Shopee: {len(unsure)} products of this brand look alike and none has the clip's photo: " + "; ".join(t[:40] for t in list(unsure.values())[:5]))
         product["unsure"] = len(unsure)
@@ -3062,7 +3065,9 @@ def cmd_shopee_delete(_: list[str]) -> None:
 
     # 26 Dec: the wrong one can be a dozen posts back, so go on down the list (at most 24 openings, 8 minutes).
     found, page_no, spot, opened, start, slid, last = False, 0, 0, 0, time.time(), 0.0, -9e9
-    while not found and opened < 24 and time.time() - start < 8 * 60:
+    # 27 Dec: an older post (31st, 33rd newest) can be named a longer reach.
+    most, limit = int(want.get("reach") or 24), (15 if int(want.get("reach") or 24) > 24 else 8) * 60
+    while not found and opened < most and time.time() - start < limit:
         done = last
         for spot, box in enumerate(grid):
             if box[1] + slid <= done + 0.17 * w:  # this row was opened before the list moved
@@ -3073,7 +3078,7 @@ def cmd_shopee_delete(_: list[str]) -> None:
             opened += 1
             if not to_list():
                 fail("back", "กลับหน้ารายการคลิปไม่ได้")
-            if opened >= 24 or time.time() - start > 8 * 60:
+            if opened >= most or time.time() - start > limit:
                 break
         if not found:
             slid += further(grid); page_no += 1
@@ -3252,7 +3257,8 @@ def cmd_tiktok_delete(_: list[str]) -> None:
                 d.click((n["box"][0] + n["box"][2]) // 2, (n["box"][1] + n["box"][3]) // 2); time.sleep(2); break
         snap(d, f"tt-del-{tag}", picture=True)
         page = _norm_title(" | ".join(t for n in _nodes(d.dump_hierarchy()) for t in (n["text"], n["desc"]) if t))
-        return all(_norm_title(x)[:8] in page for x in has) and (look or all(_norm_title(x)[:10] in page for x in basket))
+        # 27 Dec: whole phrases and whole basket words ("กระเป๋าเดินทาง Tpartner" alone fits every suitcase there).
+        return all(_norm_title(x) in page for x in has) and (look or all(_norm_title(x) in page for x in basket))
 
     open_profile()
     grid = tiles()
@@ -4301,7 +4307,7 @@ def cmd_web_run(_: list[str]) -> None:
             r = subprocess.run([sys.executable, __file__, "--device", serial, "--account", account, "tiktok-delete" if tt_delete else "tiktok-check" if tt_check else "shopee-delete" if deleting else PLATFORM_COMMANDS[platform],
                             str(video), caption, *(["--live"] if live else [])],
                             env={**__import__("os").environ, "VF_PRODUCT": json.dumps(job.get("product") or {}, ensure_ascii=False), "VF_JOB_ID": str(job.get("id") or "")}, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                            timeout=15 * 60)
+                            timeout=(22 if deleting else 15) * 60)
         except subprocess.TimeoutExpired:
             adb("-s", serial, "shell", "input", "keyevent", "KEYCODE_HOME")
             report("FAILED", "มือถือค้างเกิน 15 นาที (หน้าจอดับหรือแอปค้าง) ลองใหม่อีกครั้ง"); continue

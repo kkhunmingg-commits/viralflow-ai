@@ -133,7 +133,7 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
       await makeShopeeMakeup(admin, owner, { jobId: job.id, clipId: job.clip_id, account: job.account }).catch(() => null);
   }
   const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job));
-  const jobs = (await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (!job.product?.deleteTikTok || agentRev >= 147))).slice(0, 3);
+  const jobs = (await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (!job.product?.deleteTikTok || agentRev >= 148) && (!job.product?.deleteVideo?.reach || agentRev >= 148))).slice(0, 3);
   await addLateShopee(admin, owner, jobs);
   await freshCaptions(admin, owner, jobs).catch(() => {});
   // Product clips are already kept on the PC (D:\ViralFlowAI\clip-library): the worker uses that copy instead of downloading.
@@ -413,25 +413,25 @@ async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: Shope
  * delete, one deletion at a time. The phone deletes only when exactly one video shows the caption's phrases, the extra
  * words and the basket words (or no basket at all), and the post's age. TikTok runs look-only first (look: true).
  */
-const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean }> = [
+const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; reach?: number; newer?: number }> = [
   { job: "aa8f41f0", onVideo: ["Acer OSK221"] },
   { job: "ed431b63", onVideo: ["เครื่องหนีบผมช่าง", "9928"], has: ["เครื่องหนีบร้อยล้าน"] },
   { job: "991fc6f6", onVideo: ["KULTHIRA ชุดเครื่องนอน", "รุ่น cotton เกรดพรีเมี่ยม"], hasNot: ["ปักลายซูพีเรีย"] },
   { job: "82d96fc1", onVideo: ["Mellow Line Collection"] },
-  { job: "67ffbd35", onVideo: ["Cotton Two tone"] },
+  { job: "67ffbd35", onVideo: ["Cotton Two tone"], reach: 45 },
   { job: "35ff0b7c", onVideo: ["Gehoo รุ่นที่ 11"] },
-  { job: "fe36365d", onVideo: ["RIFOAM จักรยานออกกำลังกาย"] },
+  { job: "fe36365d", onVideo: ["RIFOAM จักรยานออกกำลังกาย"], reach: 45 },
   { job: "80dab13b", noBasket: true, has: ["Century", "แบรนด์เยอรมัน"] },
-  { job: "ac443851", onVideo: ["REAIM โต๊ะสแตนเลส"], look: true },
-  { job: "5a4c9bc5", onVideo: ["Tpartner กระเป๋าเดินทาง"], has: ["20/24/29 นิ้ว"], look: true },
-  { job: "c703134d", onVideo: ["Acer OSK221"], look: true },
+  { job: "ac443851", onVideo: ["REAIM โต๊ะสแตนเลส"], look: true, newer: 6 },
+  { job: "5a4c9bc5", onVideo: ["Tpartner กระเป๋าเดินทาง"], has: ["20/24/29 นิ้ว"], look: true, newer: 6 },
+  { job: "c703134d", onVideo: ["Acer OSK221"], look: true, newer: 6 },
 ];
 const LISTED_UNTIL = Date.parse("2026-12-29T17:00:00Z");
 
 async function queueListedDeletions(admin: SupabaseClient, owner: string) {
   if (Date.now() > LISTED_UNTIL) return;
-  const open = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"])
-    .or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null");
+  // 27 Dec: a deletion holds the phone for minutes: it goes only when nothing else is waiting.
+  const open = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]);
   if (open.error || (open.count ?? 0) > 0) return;
   const tried = (await admin.from("phone_post_jobs").select("status,checkOf:product->>checkOf,look:product->deleteTikTok->>look").eq("owner_id", owner)
     .or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null").gte("created_at", "2026-12-27T15:00:00Z").limit(100)).data as { status: string; checkOf: string | null; look: string | null }[] | null;
@@ -443,13 +443,14 @@ async function queueListedDeletions(admin: SupabaseClient, owner: string) {
     const original = (originals ?? []).find(o => o.id.startsWith(entry.job));
     if (!original || original.product?.deleted) continue;
     const mine = tried.filter(t => t.checkOf === original.id);
-    // One go each (a look-only TikTok run counts separately from its deletion); a failure is left for a person to read.
-    if (mine.some(t => entry.look ? t.look === "true" : t.look !== "true")) continue;
+    // Two goes each (a look-only TikTok run counts separately from its deletion); then a failure is left for a person to read.
+    const goes = mine.filter(t => entry.look ? t.look === "true" : t.look !== "true");
+    if (goes.length >= 2 || goes.some(t => t.status !== "FAILED")) continue;
     const has = [...checkPhrases(original.caption), ...(entry.has ?? [])];
     if (has.length < 2) continue;
     const product: PhoneJobProduct = original.platform === "tiktok"
-      ? { title: original.product?.title, checkOf: original.id, deleteTikTok: { has, basket: entry.onVideo ?? [], look: entry.look } }
-      : { title: original.product?.title, checkOf: original.id, deleteVideo: { has, hasNot: entry.hasNot ?? [], onVideo: entry.onVideo ?? [], postedAt: original.finished_at, allowDays: true, ...(entry.noBasket ? { noBasket: true } : {}) } };
+      ? { title: original.product?.title, checkOf: original.id, deleteTikTok: { has, basket: entry.onVideo ?? [], look: entry.look, newer: entry.newer ?? 6 } }
+      : { title: original.product?.title, checkOf: original.id, deleteVideo: { has, hasNot: entry.hasNot ?? [], onVideo: entry.onVideo ?? [], postedAt: original.finished_at, allowDays: true, ...(entry.noBasket ? { noBasket: true } : {}), ...(entry.reach ? { reach: entry.reach } : {}) } };
     check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: original.clip_id, platform: original.platform, account: original.account, caption: original.caption, live: false, product }), "phone_job_not_saved");
     return; // one at a time
   }
