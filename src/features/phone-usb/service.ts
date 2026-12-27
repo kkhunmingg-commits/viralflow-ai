@@ -316,8 +316,12 @@ async function checkShopeePin(admin: SupabaseClient, owner: string, job: ShopeeJ
       }
       return;
     }
-    const seen = basketFrom(note), shown = status === "DRY_RUN_OK" ? seen.item || seen.basket : "";
-    const verdict = status === "FAILED" ? "unknown" : pinVerdict(title, shown);
+    const seen = basketFrom(note), names = status === "DRY_RUN_OK" ? [seen.item, seen.basket].filter(Boolean) : [];
+    // 27 Dec (PLAYBOY: the product page's name was cut before "3026", the strip had it): both names are judged. Right when
+    // one states the model and none another; wrong when one names another and none this one; a conflict is unknown.
+    const says = names.map(n => pinVerdict(title, n));
+    const verdict = says.includes("right") ? (says.includes("wrong") ? "unknown" : "right") : says.includes("wrong") ? "wrong" : "unknown";
+    const shown = [...names].sort((a, b) => b.length - a.length)[0] ?? "";
     await save(original.id, { pinnedTitle: shown || original.product?.pinnedTitle, pinCheck: verdict, pinCheckedAt: new Date().toISOString() }, original.product ?? {});
     if (verdict !== "wrong" || !product.checkVideo.has || product.checkVideo.has.length < 2) return;
     // Deleted only when the product page's own name (never the strip, cut at about 60 letters) states another model, and
