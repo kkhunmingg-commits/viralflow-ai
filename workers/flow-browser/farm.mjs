@@ -70,6 +70,15 @@ export function setPostHost(value) {
   try { const url = new URL(String(value || "")); if (url.protocol === "https:" && !url.username && url.pathname === "/") next = url.origin; } catch { /* none */ }
   if (next !== postHost) { postHost = next; postHostDownUntil = 0; if (next || value === "") stamp(next ? `งานโพสต์ไปที่ ${next}` : "งานโพสต์กลับไปที่เว็บหลัก"); }
 }
+/** 27 Dec: deploy/posting-host/host.json on GitHub ({"postHost": "https://….onrender.com"} or ""), read with each update check. */
+export const POST_HOST_FILE = "https://raw.githubusercontent.com/kkhunmingg-commits/viralflow-ai/refs/heads/claude/project-thread-s1uqs1-web/deploy/posting-host/host.json";
+export async function postHostFromFile(fetchImpl = fetch) {
+  try {
+    const response = await fetchImpl(POST_HOST_FILE, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+    const body = response.ok ? await response.json() : null;
+    return typeof body?.postHost === "string" && /^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(body.postHost) ? body.postHost : "";
+  } catch { return ""; }
+}
 export const apiBase = portal => postHost && Date.now() > postHostDownUntil ? postHost : portal;
 
 /** Talks to ViralFlow's /api/flow-worker endpoints with the worker token. */
@@ -202,10 +211,16 @@ async function selfUpdate(settings, current) {
   // A file this version needs but an older updater never wrote (extension.mjs) is fetched even at the same version.
   const missing = (await Promise.all(WORKER_FILES.map(name => access(join(here, name)).then(() => false, () => true)))).some(Boolean);
   // 25 Dec (Vercel Hobby free CPU): with every file here, the site answers "same version" without sending ~0.5 MB.
-  const response = await fetch(`${settings.portal}/api/flow-worker/worker-files${missing ? "" : `?have=${encodeURIComponent(current)}`}`, { headers: { authorization: `Bearer ${settings.token}` } });
-  if (!response.ok) return false;
+  // 27 Dec: the posting host can also be named in a file on GitHub, which wins, so computers find it (and keep updating
+  // from it) even while the site itself is paused.
+  const fromFile = await postHostFromFile();
+  if (fromFile) setPostHost(fromFile);
+  const path = `/api/flow-worker/worker-files${missing ? "" : `?have=${encodeURIComponent(current)}`}`, auth = { headers: { authorization: `Bearer ${settings.token}` } };
+  let response = await fetch(`${settings.portal}${path}`, auth).catch(() => null);
+  if (!response?.ok && postHost) response = await fetch(`${postHost}${path}`, { ...auth, signal: AbortSignal.timeout(90_000) }).catch(() => null);
+  if (!response?.ok) return false;
   const bundle = await response.json().catch(() => null);
-  if (bundle && "postHost" in bundle) setPostHost(bundle.postHost ?? "");
+  if (!fromFile && bundle && "postHost" in bundle) setPostHost(bundle.postHost ?? "");
   if (!bundle?.version || (bundle.version === current && !missing) || !WORKER_FILES.every(name => typeof bundle.files?.[name] === "string" && bundle.files[name].length > 100)) return false;
   if (workerVersion(bundle.files) !== bundle.version) return false;
   const { spawnSync } = await import("node:child_process");

@@ -11,7 +11,10 @@ clips) then run there too.
   `POSTING_HOST_OWNERS` = comma-separated account ids to move only those accounts). Redeploy Vercel.
 - Every PC worker learns it on its next update check (at most 20 minutes) through `/api/flow-worker/worker-files`
   (still on Vercel), and tells its Chrome extension through `http://127.0.0.1:47391/post-host`.
-- Back to Vercel: remove `POSTING_HOST` and redeploy. Workers move back within 20 minutes. A host that does not answer
+- Or, with no Vercel deploy (also while Vercel is paused): put the Render origin in `deploy/posting-host/host.json`
+  (`{ "postHost": "https://….onrender.com" }`) on the production branch; it wins over `POSTING_HOST`. Workers read it on
+  each update check (at most 20 minutes) and then also update themselves from the Render host.
+- Back to Vercel: set `host.json` back to `""` and remove `POSTING_HOST` and redeploy. Workers move back within 20 minutes. A host that does not answer
   (asleep for more than 90 s, down, suspended) sends each computer's calls back to Vercel by itself for 10 minutes.
 
 ## Image

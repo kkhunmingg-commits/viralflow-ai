@@ -36,3 +36,12 @@ test("only an https origin is taken as a posting host", () => {
     assert.equal(apiBase(PORTAL), PORTAL, bad);
   }
 });
+
+test("the GitHub file names the posting host; anything but a Render https origin counts as none", async () => {
+  const { postHostFromFile } = await import("./farm.mjs");
+  const file = body => async () => new Response(JSON.stringify(body), { status: 200 });
+  assert.equal(await postHostFromFile(file({ postHost: HOST })), HOST);
+  assert.equal(await postHostFromFile(file({ postHost: "" })), "");
+  assert.equal(await postHostFromFile(file({ postHost: "https://evil.example.com" })), "");
+  assert.equal(await postHostFromFile(async () => { throw new Error("offline"); }), "");
+});
