@@ -3281,6 +3281,27 @@ def cmd_shopee_delete(_: list[str]) -> None:
     log("Shopee video deleted: it is no longer among the newest videos")
 
 
+def _two_button_sheet(d, w: int, h: int):
+    """The box of the "ลบ" button when the screen's bottom sheet is exactly two full-width buttons, "ลบ" above
+    "ยกเลิก", with no other words in the sheet (the part of the screen from a little above ลบ down); else None."""
+    nodes = _nodes(d.dump_hierarchy())
+    try:
+        buttons = [d(className="android.widget.Button")[k].info for k in range(d(className="android.widget.Button").count)]
+    except Exception:
+        return None
+    named = [(b.get("text") or b.get("contentDescription") or "").strip() for b in buttons]
+    if sorted(named) != sorted(["ลบ", "ยกเลิก"]):
+        return None
+    box = {n: (b["bounds"]["left"], b["bounds"]["top"], b["bounds"]["right"], b["bounds"]["bottom"]) for n, b in zip(named, buttons)}
+    dl, cancel = box["ลบ"], box["ยกเลิก"]
+    if not (dl[3] <= cancel[1] and dl[1] > h * 0.6 and dl[2] - dl[0] >= 0.8 * w and cancel[2] - cancel[0] >= 0.8 * w):
+        return None
+    top = dl[1] - int(0.12 * h)
+    others = [n for n in nodes if (n["text"] or n["desc"]).strip() and n["box"][1] >= top
+              and (n["text"] or n["desc"]).strip() not in ("ลบ", "ยกเลิก")]
+    return None if others else dl
+
+
 def cmd_tiktok_delete(_: list[str]) -> None:
     """27 Dec (Lucky: "ให้ระบบลบออโต้เลยแล้วหาคลิปใหม่มาลง"): delete ONE own TikTok post that went out wrong. The job names
     the post's caption phrases ("has") and words its basket shows ("basket"). Among the newest videos exactly one must show
@@ -3466,6 +3487,18 @@ def cmd_tiktok_delete(_: list[str]) -> None:
                 time.sleep(wait_s)
                 snap(d, f"tt-del-after-{at}s", picture=True)
                 log(f"TikTok delete, {at} s after the tap: {' | '.join(_screen_texts(d))[:400]}")
+    elif want.get("rowTap") and (pair := _two_button_sheet(d, w, h)):
+        # 28 Dec 03:15 (pictures 10051/10053, dump 10052): the other form of the confirmation: a small sheet whose
+        # 30-day line is only in the picture, with exactly Button "ลบ" above Button "ยกเลิก" and no other words.
+        # Straight after ลบ in this post's own menu, its ลบ button is tapped once.
+        x1, y1, x2, y2 = pair
+        log(f"TikTok delete: two-button sheet, tapping its ลบ button {pair}")
+        ok = None
+        d.click((x1 + x2) // 2, (y1 + y2) // 2)
+        for at, wait_s in ((1, 1), (3, 2), (6, 3)):
+            time.sleep(wait_s)
+            snap(d, f"tt-del-after-{at}s", picture=True)
+            log(f"TikTok delete, {at} s after the tap: {' | '.join(_screen_texts(d))[:400]}")
     else:
         # Another kind of confirmation is accepted only when it asks about deleting this post.
         about = " ".join(_screen_texts(d))
