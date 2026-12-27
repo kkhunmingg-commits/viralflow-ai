@@ -2329,6 +2329,7 @@ def cmd_tiktok_post(args: list[str]) -> None:
         d.press("home")
         log("DRY RUN ok: reached the Post button with caption typed; nothing published.")
         return
+    held_before_post(d)
     human_pause()
     if red:
         d.click(*red)
@@ -2922,6 +2923,7 @@ def cmd_shopee_post(args: list[str]) -> None:
         back_out(d)
         log("SHOPEE DRY RUN ok: reached the Post button with caption typed; discarded.")
         return
+    held_before_post(d)
     human_pause(); post.click(); time.sleep(random.uniform(15, 25))
     record_post("shopee", account, video)
     log(f"POSTED to Shopee Video: {video.name}")
@@ -3960,6 +3962,24 @@ WEB_CLIPS = OUT / "web-clips"  # clips downloaded for phone jobs (only when the 
 PLATFORM_COMMANDS = {"tiktok": "tiktok-post", "facebook": "fb-post", "instagram": "ig-post", "shopee": "shopee-post", "youtube": "yt-post"}
 
 
+def held_before_post(d) -> None:
+    """27 Dec (two posts went out while a hold was being deployed): one look at the web just before the final post button.
+    A held job backs out without posting; when the web cannot be reached the post goes on as usual."""
+    import os
+    job = os.environ.get("VF_JOB_ID", "")
+    if not job:
+        return
+    try:
+        said = web_call("phone-hold", {"jobId": job})
+    except Exception as e:
+        log(f"hold check skipped ({str(e)[:60]}), posting as usual"); return
+    if said.get("hold"):
+        why = str(said.get("why") or "")[:120]
+        back_out(d)
+        print(f"HELD: {why}", flush=True)
+        sys.exit(f"ระงับก่อนกดโพสต์: {why}")
+
+
 def web_call(action: str, body: dict | None = None) -> dict:
     import os
     import urllib.request
@@ -4144,7 +4164,7 @@ def cmd_web_run(_: list[str]) -> None:
         try:
             r = subprocess.run([sys.executable, __file__, "--device", serial, "--account", account, "tiktok-check" if tt_check else "shopee-delete" if deleting else PLATFORM_COMMANDS[platform],
                             str(video), caption, *(["--live"] if live else [])],
-                            env={**__import__("os").environ, "VF_PRODUCT": json.dumps(job.get("product") or {}, ensure_ascii=False)}, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                            env={**__import__("os").environ, "VF_PRODUCT": json.dumps(job.get("product") or {}, ensure_ascii=False), "VF_JOB_ID": str(job.get("id") or "")}, capture_output=True, text=True, encoding="utf-8", errors="replace",
                             timeout=15 * 60)
         except subprocess.TimeoutExpired:
             adb("-s", serial, "shell", "input", "keyevent", "KEYCODE_HOME")

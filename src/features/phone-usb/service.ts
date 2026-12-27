@@ -253,6 +253,23 @@ export async function cancelPhoneJob(admin: SupabaseClient, owner: string, id: s
     .eq("owner_id", owner).eq("id", id).eq("status", "QUEUED"), "phone_job_not_saved");
 }
 
+/**
+ * 27 Dec (coordinator: posts went out while a hold was on its way): the phone asks once, just before its final post
+ * button, whether this job is held: cancelled on the web, named in a hold list, or its clip held (script->rotation->hold,
+ * or a "ระงับไว้" mark).
+ */
+export async function phoneJobHeld(admin: SupabaseClient, owner: string, jobId: string) {
+  const job = (await admin.from("phone_post_jobs").select("id,clip_id,status").eq("owner_id", owner).eq("id", jobId).maybeSingle()).data as { id: string; clip_id: string; status: string } | null;
+  if (!job) return { hold: false };
+  if (job.status === "CANCELLED") return { hold: true, why: "งานนี้ถูกยกเลิกบนเว็บ" };
+  if (HOLD_LOOK.some(p => job.id.startsWith(p))) return { hold: true, why: "งานนี้อยู่ในรายการระงับ" };
+  const clip = (await admin.from("product_link_clips").select("id,rotation:script->rotation").eq("owner_id", owner).eq("final_clip_id", job.clip_id).limit(1).maybeSingle()).data as
+    { id: string; rotation: { hold?: boolean; error?: string } | null } | null;
+  if (clip?.rotation?.hold) return { hold: true, why: "คลิปนี้ถูกตั้งระงับไว้" };
+  if (clip?.rotation?.error?.startsWith("ระงับไว้")) return { hold: true, why: clip.rotation.error.slice(0, 100) };
+  return { hold: false };
+}
+
 /** The worker's progress on one job: QUEUED → RUNNING → a final state, or back to QUEUED when the phone dropped off USB before the post began. */
 export async function updatePhoneJob(admin: SupabaseClient, owner: string, input: { jobId: string; status: "RUNNING" | "QUEUED" | "DRY_RUN_OK" | "POSTED" | "FAILED"; note?: string }) {
   // 26 Dec (Lucky: "หาสินค้าไม่เจอ ... อย่าให้เป็นอีก"): a product Shopee does not sell is not a failed post. The clip skips Shopee and is done.
@@ -295,6 +312,13 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
   if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await checkTikTokPosts(admin, owner, updated[0], input.status, input.note ?? "").catch(() => {});
   if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await lookAtUnsurePins(admin, owner).catch(() => {});
   if (updated[0]?.platform === "shopee" && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await checkShopeePin(admin, owner, updated[0], input.status, input.note ?? "").catch(() => {});
+  // 27 Dec: a job the phone found held just before posting: its place is filled like a hold's (TikTok: a new clip;
+  // Shopee: a Shopee-only clip).
+  if (input.status === "FAILED" && updated[0] && input.note?.includes("ระงับก่อนกดโพสต์")) {
+    const rotation = await import("@/features/affiliate/rotation");
+    if (updated[0].platform === "tiktok") await rotation.replaceFailedClip(admin, owner, updated[0].clip_id).catch(() => null);
+    if (updated[0].platform === "shopee") await rotation.makeShopeeMakeup(admin, owner, { jobId: input.jobId, clipId: updated[0].clip_id, account: updated[0].account }).catch(() => null);
+  } else
   // 27 Dec (ECOgarden table: TikTok would not let the account sell it): no retry; another product takes the place.
   if (input.status === "FAILED" && updated[0]?.platform === "tiktok" && input.note?.includes("TikTok ไม่ให้ปักสินค้านี้")) {
     const { replaceFailedClip } = await import("@/features/affiliate/rotation");
