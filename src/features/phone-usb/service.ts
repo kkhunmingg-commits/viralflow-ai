@@ -52,6 +52,7 @@ export function phoneTargets(devices: PhoneDevice[]) {
  * Rides on the worker's existing one-minute check: phones and their accounts (so web edits reach the PC) and the next
  * queued jobs. Owners without phones cost one tiny indexed read.
  */
+const HOLD_LOOK = ["aebbe18b", "8aab8bef"];
 export async function workerPhoneState(admin: SupabaseClient, owner: string, agentRev = 0) {
   const devices = check(await admin.from("phone_devices").select("serial,accounts,connected,updated_at").eq("owner_id", owner), "phones_unavailable") as
     { serial: string; accounts: PhoneAccounts; connected: boolean; updated_at: string }[];
@@ -78,7 +79,16 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
     && pinVerdict(job.product.title ?? "", job.product.shopeeTitle) === "wrong");
   if (otherPin.length) await admin.from("phone_post_jobs").update({ status: "CANCELLED", note: "ค้น Shopee แล้วสินค้าที่จับคู่ไว้เป็นคนละรุ่นกับคลิป จึงไม่โพสต์ (ระงับก่อนส่งให้มือถือ)", finished_at: now.toISOString(), updated_at: now.toISOString() })
     .eq("owner_id", owner).eq("status", "QUEUED").in("id", otherPin.map(job => job.id));
-  const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job));
+  // 27 Dec 18:37 (JMAX JM-10PRO: the clip's speaker has another colour and logo than the product photo, changing during
+  // the clip): its two posts are held and a new clip of another product takes the account's place.
+  const looksWrong = waiting.filter(job => HOLD_LOOK.some(p => job.id.startsWith(p)) && !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job));
+  if (looksWrong.length) {
+    await admin.from("phone_post_jobs").update({ status: "CANCELLED", note: "ระงับไว้: สินค้าในคลิปสีและโลโก้ไม่ตรงรูปสินค้า (ไม่ได้โพสต์) ทำคลิปสินค้าใหม่แทน", finished_at: now.toISOString(), updated_at: now.toISOString() })
+      .eq("owner_id", owner).eq("status", "QUEUED").in("id", looksWrong.map(job => job.id));
+    const { replaceFailedClip } = await import("@/features/affiliate/rotation");
+    for (const clip of new Set(looksWrong.filter(job => job.platform === "tiktok").map(job => job.clip_id))) await replaceFailedClip(admin, owner, clip).catch(() => null);
+  }
+  const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job));
   const jobs = (await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev))).slice(0, 3);
   await addLateShopee(admin, owner, jobs);
   // Product clips are already kept on the PC (D:\ViralFlowAI\clip-library): the worker uses that copy instead of downloading.

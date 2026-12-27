@@ -552,7 +552,7 @@ export function productColour(title: string) {
 }
 export function productLookLine(title: string) {
   const colour = productColour(title);
-  return `PRODUCT: show that exact product (ตรงปก) from the attached photo${colour ? `, in its ${colour} colour` : ""}: the same shape, parts, colours, logo, buttons, printed text and proportions, never a generic look-alike. The photo may be a shop banner with text, a model, extras or several colours side by side: show only the main product in one colour, never the banner, a box or a printed card.`;
+  return `PRODUCT: show that exact product (ตรงปก) from the attached photo${colour ? `, in its ${colour} colour` : ""}: the same shape, parts, colours, logo, buttons, printed text and proportions, never a generic look-alike, and exactly that look in every second of the clip: its colour, grille or surface and logo never change. The photo may be a shop banner with text, a model, extras or several colours side by side: show only the main product in one colour, never the banner, a box or a printed card.`;
 }
 /**
  * 10 Dec (Lucky: "คลิปพูดเป็นภาษาอังกฤษ"): the Flow prompt is over 4,000 characters and the extension sends Meta AI only
@@ -768,11 +768,11 @@ export function metaShotPrompt(input: { title: string; style: SetStyle; role: Sh
     // 26 Dec: the product line grew (one colour, never the banner); the pacing words give way before the shot is cut.
     p => /^(SPEECH|VOICE-OVER)/.test(p) ? p.replace(/ (Speak|The voice talks) at a relaxed, steady pace from the first second to about second 9\.5[^.]*\./, " Talk steadily to about second 9.5: no silence and no laughing at the end.") : p,
     p => p.startsWith("PRODUCT: ") ? p.replace(", buttons, printed text and proportions", " and printed text") : p,
-    p => p.startsWith("PRODUCT: ") ? p.replace(/: the same shape[^]*$/, ", never a generic look-alike: only the main product in one colour, never the banner, a box or a printed card.") : p,
+    p => p.startsWith("PRODUCT: ") ? p.replace(/: the same shape[^]*$/, ", never a generic look-alike: the photo's exact colours and logo, unchanged all clip; only the main product in one colour, never the banner, a box or a printed card.") : p,
     p => p.startsWith("Real-looking") ? "Real-looking vertical 9:16 phone video, 10 seconds, one continuous take, like a genuine TikTok product review." : p,
     p => p.startsWith("SPEECH") ? p.replace(/ voice with a native Bangkok Thai accent, lively and casual\./, " voice, native Bangkok accent.") : p,
     p => p.startsWith("SHOT: ") ? p.replace("Camera: a slow, smooth glide past the product at eye level.", "Camera: a slow glide at eye level.").replace(/, both sharp\./, ".") : p,
-    p => p.startsWith("PRODUCT: ") ? p.replace(/ from the attached photo[^]*$/, " from the photo: the main product only, one colour, never the banner or a box.") : p,
+    p => p.startsWith("PRODUCT: ") ? p.replace(/ from the attached photo[^]*$/, " from the photo: the main product only, its exact colours and logo all clip, never the banner or a box.") : p,
   ];
   let kept = parts, text = parts.join("\n");
   for (const cut of cuts) {
@@ -847,7 +847,7 @@ const RESISTS = /(?:กัน|ทนต่อ|ทน|ป้องกัน|ไ�
  * the one of these named first anywhere in the title, glued text included ("JMAX-4PROลำโพงบลูทูธ"); the longest at that
  * place wins ("กระเป๋าเดินทาง" over "กระเป๋า"). Not on the list: the caption opens with the brand and model, no noun.
  */
-const NOUNS = `กระเป๋าเดินทาง กระเป๋าเป้ กระเป๋าสะพายข้าง กระเป๋าสะพาย กระเป๋าสตางค์ กระเป๋าจัดระเบียบ กระเป๋าเครื่องสำอาง กระเป๋าถือ กระเป๋าผ้า กระเป๋า รองเท้าวิ่ง รองเท้าผ้าใบ รองเท้าแตะ รองเท้าส้นสูง
+const NOUNS = `ผ้าเทนเซล เทนเซล ผ้า_Tencel ผ้า_TENCEL Tencel TENCEL กระเป๋าเดินทาง กระเป๋าเป้ กระเป๋าสะพายข้าง กระเป๋าสะพาย กระเป๋าสตางค์ กระเป๋าจัดระเบียบ กระเป๋าเครื่องสำอาง กระเป๋าถือ กระเป๋าผ้า กระเป๋า รองเท้าวิ่ง รองเท้าผ้าใบ รองเท้าแตะ รองเท้าส้นสูง
 รองเท้าบูท รองเท้าแฟชั่น รองเท้ากีฬา รองเท้า นาฬิกาข้อมือ นาฬิกาปลุก นาฬิกาแขวน นาฬิกาตั้งโต๊ะ นาฬิกา สมาร์ทวอทช์ เตาอบไฟฟ้า เตาอบ หม้อทอดไร้น้ำมัน หม้อทอด
 หม้อหุงข้าว หม้อไฟฟ้า หม้อ กระทะไฟฟ้า กระทะ เครื่องปั่นน้ำผลไม้ เครื่องปั่น เครื่องชงกาแฟ เครื่องบดกาแฟ กาแฟ แก้วชง แก้วปั่น แก้วน้ำ ขวดน้ำ
 กระติกน้ำ ไดร์เป่าผม ไดร์ หวีไฟฟ้า หวีไดร์ แปรงหนีบผม แปรงไดร์ แปรงไฟฟ้า ไดร์เป่าขน เครื่องหนีบผม ที่หนีบผม เครื่องม้วนผม เครื่องโกนหนวด เครื่องกำจัดขน
@@ -860,7 +860,7 @@ const NOUNS = `กระเป๋าเดินทาง กระเป๋า�
 จักรยานไฟฟ้า จักรยาน ลู่วิ่งไฟฟ้า ลู่วิ่ง เครื่องสั่น เครื่องเขย่า ดัมเบล เสื่อโยคะ เสื้อยืด เสื้อ กางเกง เดรส กระโปรง ชุดชั้นใน
 ถุงเท้า หมวก แว่นตา ของเล่น ตุ๊กตา ผ้าปู กันแดด จอมอนิเตอร์ ซาวด์การ์ด เตาแม่เหล็กไฟฟ้า เตาปิ้งย่าง เครื่องตีไข่ น้ำสลัด มัทฉะ
 ชาเขียว ชุดชงมัทฉะ ข้าวหอม ชุดบิกินี่ ชุดว่ายน้ำ แปรงพรีเมียม เครื่องพิมพ์ เครื่องปริ้น ปริ้นเตอร์ ปั๊มน้ำ ปั๊มลม ปั๊ม ไมค์ ผ้าแพร
-จานหมุนออกกำลังกาย จานหมุน เครื่องม้าโยก ม้าโยก สครับ`.split(/\s+/).filter(Boolean).sort((a, b) => b.length - a.length);
+จานหมุนออกกำลังกาย จานหมุน เครื่องม้าโยก ม้าโยก สครับ`.split(/\s+/).filter(Boolean).map(n => n.replace(/_/g, " ")).sort((a, b) => b.length - a.length);
 
 /** The product noun named first in the title (see NOUNS), or "". */
 export function productNoun(title: string) {
@@ -926,7 +926,7 @@ export function productCaption(input: { title: string; facts: string[]; family: 
   const known = kindOf(input.title);
   // 27 Dec: no certain kind: the post opens with the product's own noun (or its own name), with neutral lines and tags.
   const own = known ? "" : productNoun(input.title);
-  const base: Omit<ProductKind, "re"> = known ?? { ...NEUTRAL, type: own, tags: own ? [`#${own}`, ...NEUTRAL.tags] : NEUTRAL.tags };
+  const base: Omit<ProductKind, "re"> = known ?? { ...NEUTRAL, type: own, tags: own ? [`#${own.replace(/\s+/g, "")}`, ...NEUTRAL.tags] : NEUTRAL.tags };
   // 27 Dec: #รองเท้าผ้าใบ only on a sneaker, never on heels, boots or sandals.
   const kind = base.type === "รองเท้า" && !/ผ้าใบ|sneaker/i.test(input.title) ? { ...base, tags: base.tags.filter(t => t !== "#รองเท้าผ้าใบ") } : base;
   const words = main.split(/[\s—–]+/).filter(Boolean);
@@ -961,13 +961,17 @@ export function productCaption(input: { title: string; facts: string[]; family: 
   // The product's own noun when it is the kind's word made precise ("รองเท้าส้นสูง" for "รองเท้า").
   const noun = productNoun(input.title), type = kind.type && noun.startsWith(kind.type) ? noun : kind.type;
   // Never only a size or a fragment ("29L", "150 กรัม"): with no noun, a brand is needed, else the start of the name.
-  const head = (type || brand ? [type, brand, model, sized].filter(Boolean).join(" ") : shorten(main, 40)).replace(/\s+/g, " ").trim();
+  const head = (type || brand ? [type, brand, model, sized].filter(Boolean).join(" ") : shorten(main, 40)).replace(/\s+/g, " ").trim()
+    .replace(/\s*(?:สำหรับ|สําหรับ|และ|กับ|ที่|เพื่อ)$/, "");
   // Facts that only repeat the name, the brand or a warranty fragment say nothing new.
   // 17 Dec (Lucky): furniture shows its width × length × height on its own line, right under the name.
   const dims = isFurniture(input.title) || input.facts.some(f => /^ขนาด .*×/.test(f)) ? furnitureDimensions([input.title, ...input.facts].join("\n")) : null;
   const facts = input.family === "HEALTH_SUPPLEMENT" ? [] : input.facts
     .filter(f => !dims || !furnitureDimensions(f))
     .map(f => f.replace(/\s+/g, " ").trim())
+    // 27 Dec: never a fragment ("2 เท่า!!") or a phrase that stops on a linking word ("… Mini Mic สำหรับ").
+    .map(f => f.replace(/[!！]+$/g, "").replace(/\s*(?:สำหรับ|สําหรับ|และ|กับ|ที่|ของ|เพื่อ|for|and|with)\s*$/i, "").trim())
+    .filter(f => f && !/^\d+(?:\.\d+)?\s*เท่า$/.test(f) && [...f.replace(/[\d\s.,%x×+-]/g, "")].length >= 4)
     .filter(f => f && !(brand && f.includes(brand)) && !(model && /\D{2}/.test(model) && f.includes(model)) && !head.replace(/\s/g, "").includes(f.replace(/\s/g, "")) && !/^\d+\s*ปี\b/.test(f) && !EXAGGERATION.test(f));
   const lead = facts.find(f => /\d/.test(f)) ?? facts[0];
   const rest = facts.filter(f => f !== lead).slice(0, 2);

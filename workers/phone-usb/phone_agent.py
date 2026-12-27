@@ -3131,7 +3131,8 @@ def cmd_tiktok_check(_: list[str]) -> None:
                 d.click((n["box"][0] + n["box"][2]) // 2, (n["box"][1] + n["box"][3]) // 2); time.sleep(2); break
         snap(d, f"tt-check-2-video{i + 1}", picture=True)
         page = _norm_title(page_words())
-        if all(_norm_title(x) in page for x in has):
+        # 27 Dec (fitness platform: TikTok cut the caption to "แพลตฟอร์มเขย่าฟิต…เพิ่มเติม"): the start of each phrase is enough.
+        if all(_norm_title(x)[:8] in page for x in has):
             found = True
         d.press("back"); time.sleep(random.uniform(3, 4))
         if found:

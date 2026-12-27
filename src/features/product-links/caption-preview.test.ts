@@ -71,4 +71,13 @@ describe("13 Dec: post text = product, details, ad line and its own tags only (L
     expect(first("ส่งฟรี กระเป๋าเป้ BAGSMART")).toMatch(/^กระเป๋าเป้/);
     expect(first("29L ถุงซิปล็อค")).not.toMatch(/^29L$/);
   });
+
+  it("names Tencel bedding and drops fragments and dangling words (27 Dec 18:37)", () => {
+    const k = productCaption({ title: "KULTHIRA ชุดผ้า Tencel รุ่น Premium Luxury นุ่มลื่น", facts: ["2 เท่า!!", "นุ่มลื่นเย็นสบาย"], family: "GENERAL", platform: "TIKTOK" });
+    expect(k.caption.split("\n")[0]).toMatch(/^ผ้า Tencel KULTHIRA/);
+    expect(k.caption).not.toMatch(/2 เท่า/);
+    expect(k.hashtags).toContain("#ผ้าTencel");
+    const b = productCaption({ title: "BOYA mini 2 Super Mini Mic สําหรับ มือถือ", facts: ["ไมค์ไร้สาย Super Mini Mic สําหรับ"], family: "GENERAL", platform: "TIKTOK" });
+    expect(b.caption).not.toMatch(/ส[ำํ]า?หรับ\s*(✨|\n|$)/);
+  });
 });
