@@ -19,5 +19,6 @@ export function productKinds(text: string) {
 /** True when the caption names kinds of product and none of them is the clip's own (the clip's name says its kind). */
 export function captionKindClash(title: string, caption: string) {
   const mine = productKinds(title), said = productKinds(caption);
-  return mine.length > 0 && said.length > 0 && !said.some(k => mine.includes(k));
+  // 27 Dec 14:36: the bike's blender caption also said "จักรยานฟิตเนส": any kind the clip's name does not have is enough.
+  return mine.length > 0 && said.some(k => !mine.includes(k));
 }
