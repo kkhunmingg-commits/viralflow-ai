@@ -56,4 +56,19 @@ describe("13 Dec: post text = product, details, ad line and its own tags only (L
       ["RIN นาฬิกาปลุกหัวเตียง", /นาฬิกาข้อมือ/], ["Love Honey เซรั่มบำรุงผม", /สกินแคร์/], ["รองเท้าส้นสูง แฟชั่น", /รองเท้าผ้าใบ/]] as const)
       expect(productCaption({ title, facts: [], family: "GENERAL", platform: "TIKTOK" }).caption, title).not.toMatch(not);
   });
+
+  it("takes the phone thread's six (27 Dec 16:49) and never a gift's noun", () => {
+    const first = (title: string) => productCaption({ title, facts: [], family: "GENERAL", platform: "TIKTOK" }).caption.split("\n")[0];
+    expect(first("Goojodoq AC1064 จอมอนิเตอร์พกพา พร้อมเคส")).toMatch(/^จอมอนิเตอร์/);
+    expect(first("MAPLE'S ผ้าปู Cooling Satin-Silk พร้อมผ้าห่ม")).toMatch(/^ผ้าปู/);
+    expect(first("BioActive Kera คอลลาเจน รสโยเกิร์ต")).not.toMatch(/โยเกิร์ต/);
+    expect(first("MISTINE กันแดด ฟิล์มบางเบา SPF50")).toMatch(/^กันแดด MISTINE/);
+    expect(first("กันแดดไม่ง้อรองพื้น")).toMatch(/^กันแดด/);
+    expect(first("Matcha Powder มัทฉะ ขนมทำได้")).toMatch(/^มัทฉะ/);
+    expect(first("KULTHIRA ชุดเครื่องนอน รุ่น Cozy Blossom พิเศษหมอน 4 ใบ!!")).toMatch(/^ชุดเครื่องนอน KULTHIRA/);
+    expect(first("KULTHIRA รุ่น Cozy Blossom พิเศษหมอน 4 ใบ!!")).toMatch(/^หมอน|^KULTHIRA/);
+    expect(first("พิเศษ! กระเป๋าเดินทาง Tpartner 24 นิ้ว")).toMatch(/^กระเป๋าเดินทาง/);
+    expect(first("ส่งฟรี กระเป๋าเป้ BAGSMART")).toMatch(/^กระเป๋าเป้/);
+    expect(first("29L ถุงซิปล็อค")).not.toMatch(/^29L$/);
+  });
 });

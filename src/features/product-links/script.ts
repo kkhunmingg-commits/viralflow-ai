@@ -842,28 +842,35 @@ const RESISTS = /(?:กัน|ทนต่อ|ทน|ป้องกัน|ไ�
  * the one of these named first anywhere in the title, glued text included ("JMAX-4PROลำโพงบลูทูธ"); the longest at that
  * place wins ("กระเป๋าเดินทาง" over "กระเป๋า"). Not on the list: the caption opens with the brand and model, no noun.
  */
-const NOUNS = `กระเป๋าเดินทาง กระเป๋าเป้ กระเป๋าสะพายข้าง กระเป๋าสะพาย กระเป๋าสตางค์ กระเป๋าจัดระเบียบ กระเป๋าเครื่องสำอาง กระเป๋าถือ กระเป๋าผ้า กระเป๋า
-รองเท้าวิ่ง รองเท้าผ้าใบ รองเท้าแตะ รองเท้าส้นสูง รองเท้าบูท รองเท้าแฟชั่น รองเท้ากีฬา รองเท้า นาฬิกาข้อมือ นาฬิกาปลุก นาฬิกาแขวน นาฬิกาตั้งโต๊ะ นาฬิกา สมาร์ทวอทช์
-เตาอบไฟฟ้า เตาอบ หม้อทอดไร้น้ำมัน หม้อทอด หม้อหุงข้าว หม้อไฟฟ้า หม้อ กระทะไฟฟ้า กระทะ เครื่องปั่นน้ำผลไม้ เครื่องปั่น เครื่องชงกาแฟ เครื่องบดกาแฟ กาแฟ
-แก้วชง แก้วปั่น แก้วน้ำ ขวดน้ำ กระติกน้ำ ไดร์เป่าผม ไดร์ หวีไฟฟ้า หวีไดร์ แปรงหนีบผม แปรงไดร์ แปรงไฟฟ้า ไดร์เป่าขน เครื่องหนีบผม ที่หนีบผม เครื่องม้วนผม เครื่องโกนหนวด เครื่องกำจัดขน
-แปรงสีฟันไฟฟ้า แปรงสีฟัน แปรงแต่งหน้า น้ำหอม เจลน้ำหอม สเปรย์ ลิปสติก ลิปกลอส ลิปทินท์ บลัช คุชชั่น รองพื้น แป้ง มาสคาร่า อายไลเนอร์ เซรั่ม ครีมกันแดด ครีม โลชั่น สบู่ แชมพู ครีมนวด
-คอลลาเจน วิตามิน อาหารเสริม โยเกิร์ต วุ้น ขนม เยลลี่ ช็อกโกแลต
-โซฟาเบด โซฟา บีนแบค เก้าอี้ โต๊ะ ตู้เสื้อผ้า ตู้ ชั้นวาง เตียงพับ เตียง ที่นอน ท็อปเปอร์ ผ้าปูที่นอน ชุดเครื่องนอน ชุดผ้าปู ผ้านวม ผ้าห่ม หมอน ปลอกหมอน
-เครื่องฟอกอากาศ เครื่องดูดฝุ่น หุ่นยนต์ดูดฝุ่น พัดลม แอร์เคลื่อนที่ แอร์ เครื่องปรับอากาศ ทีวี สมาร์ททีวี โปรเจคเตอร์ โปรเจกเตอร์ ลำโพง หูฟัง ไมโครโฟน คีย์บอร์ด เมาส์
-พาวเวอร์แบงค์ แบตสำรอง สายชาร์จ หัวชาร์จ ที่ชาร์จ ที่วางโทรศัพท์ ขาตั้งโทรศัพท์ ขาตั้งกล้อง กล้อง เคส ฟิล์ม
-เครื่องชั่ง ที่ฉีดชำระ ทิชชู่ ผ้าเช็ดตัว ถังขยะ ไม้ถูพื้น เครื่องซักผ้า ตู้เย็น
-เครื่องปั่นจักรยาน จักรยานฟิตเนส จักรยานออกกำลังกาย จักรยานไฟฟ้า จักรยาน ลู่วิ่งไฟฟ้า ลู่วิ่ง เครื่องสั่น เครื่องเขย่า ดัมเบล เสื่อโยคะ
-เสื้อยืด เสื้อ กางเกง เดรส กระโปรง ชุดชั้นใน ถุงเท้า หมวก แว่นตา ของเล่น ตุ๊กตา`.split(/\s+/).filter(Boolean).sort((a, b) => b.length - a.length);
+const NOUNS = `กระเป๋าเดินทาง กระเป๋าเป้ กระเป๋าสะพายข้าง กระเป๋าสะพาย กระเป๋าสตางค์ กระเป๋าจัดระเบียบ กระเป๋าเครื่องสำอาง กระเป๋าถือ กระเป๋าผ้า กระเป๋า รองเท้าวิ่ง รองเท้าผ้าใบ รองเท้าแตะ รองเท้าส้นสูง
+รองเท้าบูท รองเท้าแฟชั่น รองเท้ากีฬา รองเท้า นาฬิกาข้อมือ นาฬิกาปลุก นาฬิกาแขวน นาฬิกาตั้งโต๊ะ นาฬิกา สมาร์ทวอทช์ เตาอบไฟฟ้า เตาอบ หม้อทอดไร้น้ำมัน หม้อทอด
+หม้อหุงข้าว หม้อไฟฟ้า หม้อ กระทะไฟฟ้า กระทะ เครื่องปั่นน้ำผลไม้ เครื่องปั่น เครื่องชงกาแฟ เครื่องบดกาแฟ กาแฟ แก้วชง แก้วปั่น แก้วน้ำ ขวดน้ำ
+กระติกน้ำ ไดร์เป่าผม ไดร์ หวีไฟฟ้า หวีไดร์ แปรงหนีบผม แปรงไดร์ แปรงไฟฟ้า ไดร์เป่าขน เครื่องหนีบผม ที่หนีบผม เครื่องม้วนผม เครื่องโกนหนวด เครื่องกำจัดขน
+แปรงสีฟันไฟฟ้า แปรงสีฟัน แปรงแต่งหน้า น้ำหอม เจลน้ำหอม สเปรย์ ลิปสติก ลิปกลอส ลิปทินท์ บลัช คุชชั่น รองพื้น แป้ง มาสคาร่า
+อายไลเนอร์ เซรั่ม ครีมกันแดด ครีม โลชั่น สบู่ แชมพู ครีมนวด คอลลาเจน วิตามิน อาหารเสริม วุ้น ขนม เยลลี่
+ช็อกโกแลต โซฟาเบด โซฟา บีนแบค เก้าอี้ โต๊ะ ตู้เสื้อผ้า ตู้ ชั้นวาง เตียงพับ เตียง ที่นอน ท็อปเปอร์ ผ้าปูที่นอน
+ชุดเครื่องนอน ชุดผ้าปู ผ้านวม ผ้าห่ม หมอน ปลอกหมอน เครื่องฟอกอากาศ เครื่องดูดฝุ่น หุ่นยนต์ดูดฝุ่น พัดลม แอร์เคลื่อนที่ แอร์ เครื่องปรับอากาศ ทีวี
+สมาร์ททีวี โปรเจคเตอร์ โปรเจกเตอร์ ลำโพง หูฟัง ไมโครโฟน คีย์บอร์ด เมาส์ พาวเวอร์แบงค์ แบตสำรอง สายชาร์จ หัวชาร์จ ที่ชาร์จ ที่วางโทรศัพท์
+ขาตั้งโทรศัพท์ ขาตั้งกล้อง กล้อง เครื่องชั่ง ที่ฉีดชำระ ทิชชู่ ผ้าเช็ดตัว ถังขยะ ไม้ถูพื้น เครื่องซักผ้า ตู้เย็น เครื่องปั่นจักรยาน จักรยานฟิตเนส จักรยานออกกำลังกาย
+จักรยานไฟฟ้า จักรยาน ลู่วิ่งไฟฟ้า ลู่วิ่ง เครื่องสั่น เครื่องเขย่า ดัมเบล เสื่อโยคะ เสื้อยืด เสื้อ กางเกง เดรส กระโปรง ชุดชั้นใน
+ถุงเท้า หมวก แว่นตา ของเล่น ตุ๊กตา ผ้าปู กันแดด จอมอนิเตอร์ ซาวด์การ์ด เตาแม่เหล็กไฟฟ้า เตาปิ้งย่าง เครื่องตีไข่ น้ำสลัด มัทฉะ
+ชาเขียว ชุดชงมัทฉะ ข้าวหอม ชุดบิกินี่ ชุดว่ายน้ำ แปรงพรีเมียม เครื่องพิมพ์ เครื่องปริ้น ปริ้นเตอร์ ปั๊มน้ำ ปั๊มลม ปั๊ม ไมค์ ผ้าแพร
+จานหมุนออกกำลังกาย จานหมุน เครื่องม้าโยก ม้าโยก สครับ`.split(/\s+/).filter(Boolean).sort((a, b) => b.length - a.length);
 
 /** The product noun named first in the title (see NOUNS), or "". */
 export function productNoun(title: string) {
+  // 27 Dec (KULTHIRA "… พิเศษหมอน 4 ใบ!!"): a noun right after "พิเศษ", "แถม" or "ฟรี" (not "ส่งฟรี") is a gift, not the
+  // product; it is taken only when the name has no other noun ("พิเศษ! กระเป๋าเดินทาง …").
+  const gift = (text: string, at: number) => /(?:พิเศษ|แถม|(?<!ส่ง)ฟรี)[!\s]*$/.test(text.slice(Math.max(0, at - 12), at));
   const first = (text: string) => {
-    let best: { noun: string; at: number } | undefined;
+    let best: { noun: string; at: number } | undefined, any: { noun: string; at: number } | undefined;
     for (const noun of NOUNS) {
-      const at = text.indexOf(noun);
-      if (at >= 0 && (!best || at < best.at)) best = { noun, at };
+      for (let at = text.indexOf(noun); at >= 0; at = text.indexOf(noun, at + 1)) {
+        if (!any || at < any.at) any = { noun, at };
+        if (!gift(text, at)) { if (!best || at < best.at) best = { noun, at }; break; }
+      }
     }
-    return best?.noun ?? "";
+    return (best ?? any)?.noun ?? "";
   };
   // The main part first ("… | Tpartner กระเป๋าเดินทาง" when the part before "|" is shop talk: the whole title).
   return first(mainProductTitle(title).normalize("NFC").replace(RESISTS, " ")) || first(title.normalize("NFC").replace(RESISTS, " "));
@@ -948,7 +955,8 @@ export function productCaption(input: { title: string; facts: string[]; family: 
   // 27 Dec: no known noun: the brand and model, without a noun (never a guessed word); else the start of its own name.
   // The product's own noun when it is the kind's word made precise ("รองเท้าส้นสูง" for "รองเท้า").
   const noun = productNoun(input.title), type = kind.type && noun.startsWith(kind.type) ? noun : kind.type;
-  const head = ([type, brand, model, sized].filter(Boolean).join(" ") || shorten(main, 40)).replace(/\s+/g, " ").trim();
+  // Never only a size or a fragment ("29L", "150 กรัม"): with no noun, a brand is needed, else the start of the name.
+  const head = (type || brand ? [type, brand, model, sized].filter(Boolean).join(" ") : shorten(main, 40)).replace(/\s+/g, " ").trim();
   // Facts that only repeat the name, the brand or a warranty fragment say nothing new.
   // 17 Dec (Lucky): furniture shows its width × length × height on its own line, right under the name.
   const dims = isFurniture(input.title) || input.facts.some(f => /^ขนาด .*×/.test(f)) ? furnitureDimensions([input.title, ...input.facts].join("\n")) : null;
