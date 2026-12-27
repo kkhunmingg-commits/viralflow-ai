@@ -1136,6 +1136,15 @@ def shopee_searches(product: dict) -> list[str]:
         out.append(brand)
     else:
         out += [" ".join(words[:n]) for n in (3, 2) if len(words) > n]
+        # 27 Dec (Lucky: a shorter search when the name is long): "เครื่องเขย่าออกกำลังกายทั้งตัว" found nothing as one
+        # phrase: what it is ("เครื่องเขย่า"), and its first word cut before the words every product shares.
+        first = next((w for w in re.findall(r"[\u0E00-\u0E7F]{6,}", main)), "")
+        cut = re.split(_GENERIC.pattern, first)[0] if first else ""
+        machine = _machine_of(full)
+        if len(cut) >= 4 and cut != first:
+            out.append(cut)
+        elif machine and machine in main and len(machine) >= 6:
+            out.append(machine)
     if models:
         out.append(models[0])
     return list(dict.fromkeys(q for q in out if len(q) >= 3))
