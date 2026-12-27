@@ -3584,13 +3584,15 @@ def cmd_tiktok_delete(_: list[str]) -> None:
     grid = tiles()
     if not grid:
         fail("nogrid", "เปิดโปรไฟล์ TikTok แล้วอ่านรายการคลิปไม่ได้ จึงไม่ลบ")
-    reach = min(int(want.get("newer") or 0) + 4, 12)
+    # 28 Dec: the post's place is newer + 1 (pinned not counted): the walk scrolls to 2 before it and goes 3 past.
+    target = int(want.get("newer") or 0) + 1
+    first, last = max(1, target - 2), target + 3
     hits = []
-    for i, box in enumerate(grid[:reach]):
-        d.click((box[0] + box[2]) // 2, (box[1] + box[3]) // 2); time.sleep(random.uniform(5, 7))
-        if this_one(f"look{i + 1}"):
-            hits.append(i)
-        d.press("back"); time.sleep(random.uniform(3, 4))
+
+    def look_at(place):
+        if this_one(f"look{place}"):
+            hits.append(place)
+    passed, opened = tiktok_grid_walk(d, w, h, tiles, first, last, look_at)
     if look:
         d.press("home")
         print(f"TTDELETE: look {len(hits)} {','.join(str(i + 1) for i in hits)}", flush=True)
@@ -3601,8 +3603,7 @@ def cmd_tiktok_delete(_: list[str]) -> None:
     # 28 Dec (coordinator): "gone" only when every one of the newest videos was opened and read and none shows the
     # post's caption phrases; one whose caption fits but whose strip was not read, or one not read at all: "unsure".
     if want.get("checkFirst") and not hits and not want.get("menuOnly"):
-        seen = reads[:reach]
-        if len(grid) >= reach and len(seen) >= reach and all(r["read"] for r in seen) and not any(r["caption"] for r in seen):
+        if passed and len(reads) >= len(opened) > 0 and all(r["read"] for r in reads) and not any(r["caption"] for r in reads):
             d.press("home")
             print("TTDELETE: done", flush=True)
             log("TikTok delete: after a fresh start every newest video was read and none is the post; nothing tapped"); return
@@ -3610,12 +3611,15 @@ def cmd_tiktok_delete(_: list[str]) -> None:
         fail("unsure", "เปิดแอปใหม่แล้วอ่านคลิปล่าสุดได้ไม่ครบ หรือเจอแคปชันตรงแต่อ่านแถบสินค้าไม่ได้ จึงไม่แน่ใจและไม่กดอะไร")
     if len(hits) != 1:
         fail("count", f"เจอโพสต์ที่ตรงทุกข้อ {len(hits)} โพสต์ (ต้องเป็น 1 พอดี) จึงไม่ลบ")
-    grid = tiles()
-    if len(grid) <= hits[0]:
-        fail("again", "กลับมาที่รายการแล้วหาโพสต์เดิมไม่เจอ จึงไม่ลบ")
-    box = grid[hits[0]]
-    d.click((box[0] + box[2]) // 2, (box[1] + box[3]) // 2); time.sleep(random.uniform(5, 7))
-    if not this_one("again"):
+    # The same walk again, from a fresh profile, to the one post that fitted: opened and checked once more, and left open.
+    open_profile()
+    again = {"ok": False}
+
+    def reopen(place):
+        again["ok"] = this_one("again")
+        return "stop"
+    tiktok_grid_walk(d, w, h, tiles, hits[0], hits[0], reopen)
+    if not again["ok"]:
         fail("again2", "เปิดโพสต์เดิมซ้ำแล้วไม่ตรงทุกข้อ จึงไม่ลบ")
     held_before_post(d)  # a hold set meanwhile stops the deletion too
     # The own video's menu: "…" / share on the right rail, then "ลบ" in the sheet, then confirm.
@@ -3744,19 +3748,56 @@ def cmd_tiktok_delete(_: list[str]) -> None:
             sel[-1].click(); time.sleep(random.uniform(4, 6))
     # Check: the post is no longer among the newest videos.
     open_profile()
-    gone = True
-    for i, box in enumerate(tiles()[:reach]):
-        d.click((box[0] + box[2]) // 2, (box[1] + box[3]) // 2); time.sleep(random.uniform(5, 7))
-        if this_one(f"after{i + 1}"):
-            gone = False
-        d.press("back"); time.sleep(random.uniform(3, 4))
-        if not gone:
-            break
+    still = []
+
+    def after(place):
+        if this_one(f"after{place}"):
+            still.append(place)
+        return "stop" if still else None
+    went_past, _ = tiktok_grid_walk(d, w, h, tiles, first, last, after)
+    gone = not still and went_past  # not seen, and the walk went past its place
     d.press("home")
     print(f"TTDELETE: {'done' if gone else 'still'}", flush=True)
     if not gone:
         sys.exit("กดลบแล้วแต่ยังเห็นโพสต์อยู่ในโปรไฟล์")
     log("TikTok: the wrong post was deleted")
+
+
+def tiktok_grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit) -> tuple:
+    """28 Dec (d04e9ba7: six tiles on the first screen, the suitcase 7th): go through the account's posts in order, at
+    places first..last (1 = newest, pinned posts not counted). The first tile is opened and the player is swiped up from
+    post to post (TikTok's player goes on to the next older post), so no grid tile is opened twice or skipped. Pinned
+    posts (always first, labelled on the grid) are passed. visit(place) reads the open post; "stop" leaves it open.
+    Returns (went past `last`, places visited); otherwise the player is closed back to the grid."""
+    boxes = tiles_fn()
+    if not boxes:
+        return False, []
+    nodes = _nodes(d.dump_hierarchy())
+    def pinned(b):
+        return any(re.search(r"ปักหมุด|pinned", (n["text"] or "") + " " + (n["desc"] or ""), re.I)
+                   and b[0] <= (n["box"][0] + n["box"][2]) // 2 <= b[2] and b[1] <= (n["box"][1] + n["box"][3]) // 2 <= b[3] for n in nodes)
+    skip = sum(1 for b in boxes[:3] if pinned(b))
+    b0 = boxes[0]
+    d.click((b0[0] + b0[2]) // 2, (b0[1] + b0[3]) // 2); time.sleep(random.uniform(5, 7))
+    at, opened = 0, []
+    def words():
+        return "|".join(t for n in _nodes(d.dump_hierarchy()) for t in (n["text"], n["desc"]) if t)
+    for place in range(first, last + 1):
+        while at < skip + place - 1:
+            before = words()
+            # Above the caption (which a check may have unfolded), so the swipe moves the player, not the text.
+            d.swipe(w * 0.5, h * 0.42, w * 0.5, h * 0.06, duration=0.25); time.sleep(random.uniform(2.5, 3.5))
+            if words() == before:
+                time.sleep(3)
+            if words() == before:  # the last post: nothing further down
+                d.press("back"); time.sleep(2)
+                return False, opened
+            at += 1
+        opened.append(place)
+        if visit(place) == "stop":
+            return place >= last, opened
+    d.press("back"); time.sleep(random.uniform(2.5, 3.5))
+    return True, opened
 
 
 def cmd_tiktok_check(_: list[str]) -> None:
@@ -3815,24 +3856,27 @@ def cmd_tiktok_check(_: list[str]) -> None:
         sys.exit("เปิดโปรไฟล์ TikTok แล้วอ่านรายการคลิปไม่ได้")
     # The post has "newer" posts of this account after it, and up to 3 pinned videos can come first: it is among the
     # first newer + 4 tiles. Fewer tiles on the screen than that means it was not reached, which is not "missing".
-    reach = min(int(want.get("newer") or 0) + 4, 12)
-    found = False
-    for i, box in enumerate(grid[:reach]):
-        d.click((box[0] + box[2]) // 2, (box[1] + box[3]) // 2); time.sleep(random.uniform(5, 7))
+    # 28 Dec: the post's place is newer + 1 (pinned posts not counted); the walk scrolls to 2 before it and goes 2 past.
+    target = int(want.get("newer") or 0) + 1
+    found = {"yes": False}
+
+    def visit(place):
         for n in _nodes(d.dump_hierarchy()):
             if n["text"] in ("เพิ่มเติม", "more", "ดูเพิ่มเติม"):
                 d.click((n["box"][0] + n["box"][2]) // 2, (n["box"][1] + n["box"][3]) // 2); time.sleep(2); break
-        snap(d, f"tt-check-2-video{i + 1}", picture=True)
+        snap(d, f"tt-check-2-video{place}", picture=True)
         page = _norm_title(page_words())
         # 27 Dec (fitness platform: TikTok cut the caption to "แพลตฟอร์มเขย่าฟิต…เพิ่มเติม"): the start of each phrase is enough.
         if all(_norm_title(x)[:8] in page for x in has):
-            found = True
-        d.press("back"); time.sleep(random.uniform(3, 4))
-        if found:
-            break
+            found["yes"] = True
+        return "stop" if found["yes"] else None
+    passed, _ = tiktok_grid_walk(d, w, h, tiles, max(1, target - 2), target + 2, visit)
+    found = found["yes"]
+    if found:
+        d.press("back"); time.sleep(2)
     d.press("home")
-    # 28 Dec: "missing" only when the videos looked at go past where the post should be (newer + 1), else "not reached".
-    verdict = "found" if found else "missing" if len(grid) >= reach and reach > int(want.get("newer") or 0) + 1 else "notreached"
+    # "missing" only when the walk went past the post's place, else "not reached".
+    verdict = "found" if found else "missing" if passed else "notreached"
     print(f"TTCHECK: {verdict}", flush=True)
     log(f"TikTok profile check: {'the post is there' if found else 'the post was not among the newest videos'}")
 
