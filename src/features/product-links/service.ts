@@ -372,6 +372,15 @@ export async function tickProductClips(admin: SupabaseClient, owner: string, now
 }
 
 async function produceStep(admin: SupabaseClient, owner: string, job: ProductClipJob, now: Date) {
+  // 27 Dec (the held suitcase got a new take after its takes were dropped): a run clip that was held or stopped is never
+  // made further; its open takes are dropped and it ends as failed.
+  const held = (job.script as { rotation?: { error?: string } } | null)?.rotation?.error;
+  if (held) {
+    if (job.shot_clip_ids.length) await admin.from("flow_clips").update({ status: "DISCARDED", lease_until: null, updated_at: now.toISOString() })
+      .eq("owner_id", owner).in("id", job.shot_clip_ids).in("status", ["QUEUED", "GENERATING"]);
+    await save(admin, owner, job.id, { status: "FAILED", error: held.slice(0, 480), updated_at: now.toISOString() });
+    return;
+  }
   const clips = check(await admin.from("flow_clips").select("id,status,error,storage_path,duration_seconds,updated_at").eq("owner_id", owner).in("id", job.shot_clip_ids), "flow_clips_unavailable") as
     Array<{ id: string; status: string; error: string | null; storage_path: string | null; duration_seconds: number | null; updated_at: string }>;
   const byId = new Map(clips.map(c => [c.id, c]));
