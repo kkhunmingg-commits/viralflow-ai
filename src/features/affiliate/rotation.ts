@@ -327,9 +327,9 @@ async function accountShowcases(admin: SupabaseClient, owner: string, accounts: 
 
 /** Passes the clip without review and posts it on its own account (Chrome: TikTok Studio; phone: that TikTok account). */
 /** 27 Dec: clips held by hand before they post (Tpartner Maxxie: its script names it "อันดับ 1"). */
-const HOLD_CLIPS = ["15a1e3ef", "31151ba0", "a91a929f", "9240458a", "d7e59e48", "87a20709"];
+const HOLD_CLIPS = ["15a1e3ef", "31151ba0", "a91a929f", "9240458a", "d7e59e48", "87a20709", "49d9994f"];
 /** 27 Dec: MAONO DM40's clip shows another microphone than its photo. */
-const HOLD_LOOK_CLIPS = ["31151ba0", "a91a929f", "9240458a", "d7e59e48", "87a20709"];
+const HOLD_LOOK_CLIPS = ["31151ba0", "a91a929f", "9240458a", "d7e59e48", "87a20709", "49d9994f"];
 
 async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan, clip: RotationClip, now: Date, sent: Array<{ at: string; socials: string[] }>, slow: SocialPlan | null) {
   // 27 Dec (coordinator, after two wrong clips went out within a minute of being ready): a ready clip waits

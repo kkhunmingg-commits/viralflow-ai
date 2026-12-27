@@ -782,8 +782,9 @@ export function metaShotPrompt(input: { title: string; style: SetStyle; role: Sh
     p => p.startsWith("PERSON: ") ? p.replace(/; a real, good-looking [^.]*\./, ".") : p,
     p => p.startsWith("PLACE: ") ? `PLACE: ${s.set.split(",")[0]}; tidy, uncluttered.` : p,
     p => p.startsWith("Real-looking") ? p.replace(shorten(input.title, 80), shorten(input.title, 36)) : p,
-    p => p.startsWith("Part ") ? p.replace(": the same person and clothes, another spot in the same place (not far away)", "") : p,
-    p => p.startsWith("Part ") && !last ? "" : p,
+    // 27 Dec (BAGSMART: a beauty shelf in take 1, a pet-shop shelf in take 2): the takes keep one person and one place.
+    p => p.startsWith("Part ") ? p.replace(": the same person and clothes, another spot in the same place (not far away)", ": same person, clothes and place") : p,
+    p => p.startsWith("Part ") && !last ? p.replace(/^Part \d+ of \d+ of one advert: /, "").replace(/^same/, "Same") : p,
     p => p.startsWith("PRODUCT DETAILS") ? "" : p,
     p => p.startsWith("SHOT: ") ? p.replace("; the very first second grabs attention", "") : p,
     // 26 Dec: the product line grew (one colour, never the banner); the pacing words give way before the shot is cut.
