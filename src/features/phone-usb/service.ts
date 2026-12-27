@@ -148,7 +148,7 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   }
   const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job));
   const deletingFirst = <T extends { product: PhoneJobProduct | null }>(list: T[]) => [...list.filter(j => j.product?.deleteVideo || j.product?.deleteTikTok), ...list.filter(j => !(j.product?.deleteVideo || j.product?.deleteTikTok))];
-  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (agentRev >= (job.platform === "shopee" ? 159 : 161) || !["tiktok", "shopee"].includes(job.platform)) && (!job.product?.deleteTikTok || agentRev >= (job.product.deleteTikTok.rowTap ? 157 : 152)) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= 156)))).slice(0, 3);
+  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (agentRev >= (job.platform === "shopee" ? 159 : 161) || !["tiktok", "shopee"].includes(job.platform)) && (!job.product?.deleteTikTok || agentRev >= (job.product.deleteTikTok.rowTap ? 157 : 152)) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= (job.product?.checkVideo ? 162 : 156))))).slice(0, 3);
   await addLateShopee(admin, owner, jobs);
   await freshCaptions(admin, owner, jobs).catch(() => {});
   // Product clips are already kept on the PC (D:\ViralFlowAI\clip-library): the worker uses that copy instead of downloading.
@@ -428,7 +428,7 @@ async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: Shope
  * delete, one deletion at a time. The phone deletes only when exactly one video shows the caption's phrases, the extra
  * words and the basket words (or no basket at all), and the post's age. TikTok runs look-only first (look: true).
  */
-const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; rowTap?: boolean; reach?: number; newer?: number; gone?: boolean; why?: string; exact?: boolean }> = [
+const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; rowTap?: boolean; reach?: number; newer?: number; gone?: boolean; why?: string; exact?: boolean; when?: (p: PhoneJobProduct | null) => boolean }> = [
   // 28 Dec 03:46 (job ef3d1c62): the usmile P10 clip went out with the Y1S basket ("_models_of" ignored "P10"); deleted
   // and replaced by Lucky's standing rule. First in the list: it sits near the top of the profile.
   { job: "ef3d1c62", onVideo: ["usmile Y1S"], has: ["usmile P10"] },
@@ -450,7 +450,12 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   // look-only run (checkVideo: nothing is deleted) that goes 60 videos down and needs the caption's own first line, as
   // "KULTHIRA" and "สินค้า" fit other KULTHIRA posts too. It reports the basket strip; posted before 27 Dec, so a wrong
   // strip is only flagged, never deleted by itself.
-  { job: "6eede449", look: true, exact: true, reach: 60 },
+  // 28 Dec 05:08 (2d734cd9 reached it, but the panel was closed and no strip showed): a third look (rev 162 plays the video
+  // and opens the panel again). Wrong under Lucky's rule when the strip is Cotton Two tone (the wrong match saved on it)
+  // or there is no basket: then the deletions below go, with the usual checks.
+  { job: "6eede449", look: true, exact: true, reach: 60, maxGoes: 3 },
+  { job: "6eede449", exact: true, onVideo: ["Cotton Two tone"], when: p => p?.pinCheck === "wrong" && /two\s*tone/i.test(p?.pinnedTitle ?? "") },
+  { job: "6eede449", exact: true, noBasket: true, when: p => (p?.basketMisses ?? 0) >= 1 && p?.pinCheck === "unknown" },
   // Deleted on 26 Dec by the phone (jobs 3fb0e0bf at 04:49 and b0165041 at 23:03); their rows still said POSTED.
   { job: "c1038dc6", gone: true, why: "ลบโพสต์นี้แล้วเมื่อ 26 ธ.ค. 04:49 (งาน 3fb0e0bf)" },
   { job: "e286ec8a", gone: true, why: "ลบโพสต์นี้แล้วเมื่อ 26 ธ.ค. 23:03 (งาน b0165041)" },
@@ -490,6 +495,7 @@ async function queueListedDeletions(admin: SupabaseClient, owner: string, afterP
   for (const entry of LISTED_DELETIONS) {
     const original = (originals ?? []).find(o => o.id.startsWith(entry.job));
     if (!original || original.product?.deleted) continue;
+    if (entry.when && !entry.when(original.product)) continue;
     if (entry.gone) { await markDeleted(admin, owner, original.id, entry.why ?? "โพสต์นี้ไม่อยู่ในโปรไฟล์แล้ว (เห็นตอน 22:44) นับเป็นที่ว่าง ทำคลิปใหม่ลงแทน"); continue; }
     const mine = tried.filter(t => t.checkOf === original.id);
     // Two goes each (a look-only TikTok run counts separately from its deletion); then a failure is left for a person to read.

@@ -3387,6 +3387,21 @@ def cmd_shopee_delete(_: list[str]) -> None:
         # without a basket, which is not the same as a screen that could not be read.
         nodes = _nodes(d.dump_hierarchy())
         price = next((n for n in nodes if n["text"].startswith("฿") and n["box"][1] < h * 0.45), None)
+        if price is None:
+            # 28 Dec (2d734cd9 on Clover leaf: the panel was closed and the video paused, no strip showed): play the video
+            # (a tap on its upper part) and unfold the caption panel again, with a screen of each, then read once more.
+            d.click(int(w * 0.5), int(h * 0.3)); time.sleep(3)
+            snap(d, "sc-0-play", picture=True)
+            for n in _nodes(d.dump_hierarchy()):
+                if "ดูเพิ่มเติม" in n["text"]:
+                    d.click(n["box"][2] - 40, n["box"][3] - 20); time.sleep(2.5); break
+            snap(d, "sc-0-panel", picture=True)
+            nodes = _nodes(d.dump_hierarchy())
+            price = next((n for n in nodes if n["text"].startswith("฿") and n["box"][1] < h * 0.45), None)
+            if price is None:  # the tap may have paused a playing video: once more
+                d.click(int(w * 0.5), int(h * 0.3)); time.sleep(3); snap(d, "sc-0-play2", picture=True)
+                nodes = _nodes(d.dump_hierarchy())
+                price = next((n for n in nodes if n["text"].startswith("฿") and n["box"][1] < h * 0.45), None)
         basket = [n for n in nodes if price and n["text"] and n is not price and abs(n["box"][3] - price["box"][1]) <= 16
                   and abs(n["box"][0] - price["box"][0]) <= 40] if price else []
         if not basket:  # the older way: a label holding the brand, high on the screen
