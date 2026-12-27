@@ -1217,21 +1217,58 @@ def _models_of(title: str) -> list[str]:
             and not re.fullmatch(r"[\d.]+[A-Za-z]{1,4}(/[A-Za-z])?|[\d.]+-(inch|in|point|way|pack|piece|pcs|step|speed)(-\d+)?|\d+x\d+[a-z]*|\d+-in-\d+", w, re.I)]
 
 
+def _line_of(title: str, brand: str) -> str:
+    """28 Dec (ONKE "Faymar รุ่นที่ 3" searched only by long names, "not on Shopee"; Lucky: brand plus model): the model or
+    line name a shop gives with no digits: Latin words after "รุ่น" ("รุ่น Cozy Blossom Collection"), or before
+    "รุ่นที่ N", "Collection" or a small number ("Faymar รุ่นที่ 3", "Space 2", "mini 2")."""
+    t = re.sub(r"[【】\[\]()（）]", " ", title or "")
+    skip = {w.lower() for w in brand.split()} | {"collection", "series", "edition", "new", "the", "and", "with", "for", "official", "store", "shop"}
+    m = re.search(r"รุ่น(?!ที่)\s*((?:[A-Za-z][A-Za-z0-9.+-]*\s*)+)", t)
+    if m:
+        words = [w for w in m.group(1).split() if w.lower() not in skip]
+        if words:
+            return " ".join(words[:3])
+    m = re.search(r"((?:[A-Za-z][A-Za-z-]{2,}\s+){0,2}[A-Za-z][A-Za-z-]{2,})(?=\s*(?:Collection|Series|Edition)\b|\s*รุ่นที่\s*\d|\s+\d{1,2}(?![\d.,]))", t)
+    if m:
+        words = [w for w in m.group(1).split() if w.lower() not in skip]
+        num = re.match(r"\s+(\d{1,2})(?![\d.,])", t[m.end():])
+        if words:
+            return " ".join(words) + (f" {num.group(1)}" if num else "")
+    return ""
+
+
+def _word_cut(text: str, n: int) -> str:
+    """At most n letters, cut at a space, never inside a word."""
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) <= n:
+        return text
+    cut = text[:n].rsplit(" ", 1)[0]
+    return cut if len(cut) >= 8 else ""
+
+
 def shopee_searches(product: dict) -> list[str]:
-    """What to type, best first. 26 Dec (Lucky: "ค้นหาสินค้าไม่เจอ ... ให้แก้ไข"): "เครื่องชั่งน้ำมันในร่างกายอัจฉริยะ Arboleaf" is only
-    two words, so no shorter search was ever tried. The brand with its model code, then the brand alone, find it."""
+    """What to type, best first. 28 Dec (Lucky: brand plus model): the brand with the model or line name the confirmed
+    Shopee item's own name carries ("ONKE Faymar"), then with a model code, then the name itself without brackets, cut
+    only between words; then the brand with what the product is. Never the brand alone, never half a word."""
     main = product.get("shopeeTitle") or product.get("query") or product.get("title") or ""
     full = product.get("title") or main
-    words = main.split()
-    head = main if len(main) <= 60 else (main[:60].rsplit(" ", 1)[0] or main[:60])
-    brand, models = _brand_whole(full), _models_of(full)
-    out = [head]
+    plain_main = re.sub(r"[【】\[\]]", " ", main)
+    words = plain_main.split()
+    head = _word_cut(plain_main, 60)
+    brand = _brand_whole(main) or _brand_whole(full)
+    models = _models_of(main) or _models_of(full)
+    line = (_line_of(main, brand) or _line_of(full, brand)) if brand else ""
+    out = []
+    if brand and line:
+        out.append(f"{brand} {line}")
     if brand and models:
         out.append(f"{brand} {models[0]}")
+    out.append(head)
     if brand:  # "RIFOAM เครื่องสั่น": the brand with what it is (27 Dec: never the brand alone, it finds other products)
-        out.append(f"{brand} {_machine_of(full) or _kind_of(full)[:14]}".strip())
-        phrases = [w for w in re.findall(r"[\u0E00-\u0E7F]{8,}", full) if w not in main]
-        out += [f"{brand} {w}" for w in phrases[:1]]
+        # The whole Thai word that says what it is, never a piece of one ("เครื่องดูดฝ").
+        kind = next((w for w in re.findall(r"[\u0E00-\u0E7F]{4,}", full) if w.startswith("เครื่อง")), "") or _kind_of(full)
+        if kind and len(kind) <= 20 and kind in full:
+            out.append(f"{brand} {kind}")
     else:
         out += [" ".join(words[:n]) for n in (3, 2) if len(words) > n]
         # 27 Dec (Lucky: a shorter search when the name is long): "เครื่องเขย่าออกกำลังกายทั้งตัว" found nothing as one
@@ -1658,6 +1695,8 @@ def shopee_find(d, product: dict) -> tuple:
             d.press("enter"); time.sleep(random.uniform(4, 6))
             rows = shopee_rows(d)
             empty = d(textContains="ไม่พบผลการค้นหา").exists or d(textContains="No results").exists
+            if empty:
+                rows = []  # 28 Dec (dump 9751): what is on screen then is Shopee's suggestions, not results
             if not rows and not empty:  # still loading, a load error, or a blind read
                 if d(descriptionContains="ลองอีกครั้ง").exists or d(textContains="ลองอีกครั้ง").exists:
                     tap_exact_once(d, ["ลองอีกครั้ง"])
