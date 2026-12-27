@@ -295,7 +295,12 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
   if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await checkTikTokPosts(admin, owner, updated[0], input.status, input.note ?? "").catch(() => {});
   if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await lookAtUnsurePins(admin, owner).catch(() => {});
   if (updated[0]?.platform === "shopee" && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await checkShopeePin(admin, owner, updated[0], input.status, input.note ?? "").catch(() => {});
-  if (input.status === "FAILED" && updated[0]?.platform === "tiktok" && productMissingNote(input.note)) await retrySameAccount(admin, owner, updated[0], input.note ?? "").catch(() => {});
+  // 27 Dec (ECOgarden table: TikTok would not let the account sell it): no retry; another product takes the place.
+  if (input.status === "FAILED" && updated[0]?.platform === "tiktok" && input.note?.includes("TikTok ไม่ให้ปักสินค้านี้")) {
+    const { replaceFailedClip } = await import("@/features/affiliate/rotation");
+    const replaced = await replaceFailedClip(admin, owner, updated[0].clip_id).catch(() => null);
+    if (replaced) await admin.from("phone_post_jobs").update({ note: `${replaced} · ${input.note}`.slice(0, 300) }).eq("owner_id", owner).eq("id", input.jobId);
+  } else if (input.status === "FAILED" && updated[0]?.platform === "tiktok" && productMissingNote(input.note)) await retrySameAccount(admin, owner, updated[0], input.note ?? "").catch(() => {});
   return { ok: updated.length > 0 };
 }
 

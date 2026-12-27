@@ -50,6 +50,12 @@ export async function affiliateBoard(admin: SupabaseClient, owner: string, now =
     const id = j.product?.tiktokId;
     if (id && !(byProduct.get(id) && byProduct.get(id)! > j.created_at)) byProduct.set(id, j.created_at);
   }
+  // 27 Dec (ANKER Space 2 timed out at Meta four times): a product whose clip failed 3 times in a day rests like a posted one.
+  const failed = (await admin.from("product_link_clips").select("external_id,updated_at").eq("owner_id", owner).eq("status", "FAILED")
+    .gte("updated_at", new Date(now.getTime() - 86_400_000).toISOString()).not("external_id", "is", null).limit(500)).data as Array<{ external_id: string; updated_at: string }> | null;
+  const fails = new Map<string, string[]>();
+  for (const f of failed ?? []) fails.set(f.external_id, [...(fails.get(f.external_id) ?? []), f.updated_at]);
+  for (const [id, times] of fails) if (times.length >= 3 && !byProduct.has(id)) byProduct.set(id, times.sort().at(-1)!);
   const passedAt = (p: { clip_id: string | null; product_id: string; title?: string | null }) => (p.clip_id ? byClip.get(p.clip_id) : undefined) ?? byProduct.get(p.product_id) ?? byTitle.get(restKey(p.title));
   const resting = products.filter(p => passedAt(p)).map(p => ({ id: p.id, title: p.title, backAt: new Date(Date.parse(passedAt(p)!) + REST_DAYS * 86_400_000).toISOString() }))
     .sort((a, b) => a.backAt.localeCompare(b.backAt));

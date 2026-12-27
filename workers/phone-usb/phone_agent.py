@@ -981,8 +981,20 @@ def tiktok_add_to_showcase(d, pkg: str, product: dict) -> None:
             tap_exact(d, ["เพิ่ม", "ยืนยัน", "ตกลง", "Add", "Confirm", "OK"], timeout=3)
             time.sleep(2)
         snap(d, "tt-sc-1-after", picture=True)
+    # 27 Dec (ECOgarden table: "สินค้าไม่พร้อมจำหน่าย: ไม่สามารถเพิ่มสินค้านี้ได้ …", "ไม่มีสิทธิ์ในการรับค่าคอมมิชชั่น"): TikTok
+    # will not let this account sell it; the post then found another shop's table by name. Such a product is not posted.
+    refused = next((t for t in _TT_REFUSED if d(textContains=t).exists or d(descriptionContains=t).exists), "")
     d.app_start(pkg, stop=True); time.sleep(random.uniform(6, 9))
     _tiktok_clear_screen(d)
+    if refused:
+        raise TikTokUnavailable(refused)
+
+
+_TT_REFUSED = ("ไม่สามารถเพิ่มสินค้านี้ได้", "สินค้าไม่พร้อมจำหน่าย", "ไม่มีสิทธิ์ในการรับค่าคอมมิชชั่น", "ไม่มีสิทธิ์รับค่าคอมมิชชั่น", "can't be added", "not eligible for commission")
+
+
+class TikTokUnavailable(Exception):
+    """TikTok refused the product for this account (not for sale here, or no commission)."""
 
 
 def tiktok_add_product(d, product: dict, fail) -> None:
@@ -1086,7 +1098,7 @@ def tiktok_anchor_check(d, names: list[str], fail) -> None:
         if attempt:
             time.sleep(2); restart_reader(d)
         labels = tiktok_anchor_labels(d)
-        if any(titles_match(n, l) for n in names if n for l in labels):
+        if any(titles_match(n, l) and pin_confirmed(names[0], l) != "wrong" and (n != names[0] or pin_confirmed(n, l) == "right") for n in names if n for l in labels):
             log("TikTok: the basket on the post screen is the clip's product"); return
         if labels:
             break
@@ -1160,7 +1172,8 @@ def verify_tiktok_product(d, title: str, fail) -> bool:
             if attempt >= 2:
                 restart_reader(d)
         texts = _screen_texts(d)
-        if any(titles_match(title, t) for t in texts):
+        # 27 Dec (another shop's table was accepted by its words): the same proof as Shopee's pin check, never words alone.
+        if any(titles_match(title, t) and pin_confirmed(title, t) == "right" for t in texts):
             log("TikTok: the picked product is the clip's product"); return True
         # 22 Dec 22:00: the name screen fills in a moment after it opens (first read: only the keyboard's clipboard
         # line): a mismatch is read again too, and only a mismatch on every read stops the post.
@@ -2175,6 +2188,9 @@ def cmd_tiktok_post(args: list[str]) -> None:
         # account's showcase first, so the basket can always be pinned on every account.
         try:
             tiktok_add_to_showcase(d, pkg, job_product())
+        except TikTokUnavailable as e:
+            snap(d, "tt-sc-refused", picture=True)
+            sys.exit(f"TikTok ไม่ให้ปักสินค้านี้ ({e}) ไม่โพสต์ ให้ลงสินค้าอื่นแทน")
         except Exception as e:
             log(f"TikTok showcase add skipped: {e}")
     # browse a little first, like a person
@@ -2679,21 +2695,22 @@ def tiktok_ai_label(d) -> str:
     and turn on "AI-generated content". Taps only rows with those exact words and the switch in that row. Not found: the
     post goes on, both screens are kept for the web, and the job's note says so. Returns "" when the label is on."""
     w, h = d.window_size()
-    MORE = ("ตัวเลือกเพิ่มเติม", "More options", "การตั้งค่าเพิ่มเติม", "ตั้งค่าเพิ่มเติม")
+    MORE = ("เพิ่มเติม", "ตัวเลือกเพิ่มเติม", "More options")  # 27 Dec (seen): the last row, exactly "เพิ่มเติม"
     AI = ("เนื้อหาที่สร้างโดย AI", "AI-generated content", "ป้ายกำกับเนื้อหา AI", "เนื้อหาที่ AI สร้างขึ้น", "AIGC")
 
-    def find(words):
+    def find(words, whole=False):
         for t in words:
-            for sel in (d(text=t), d(description=t), d(textStartsWith=t)):
+            # whole text only for the menu row: "ข้อมูลเพิ่มเติม" is the location's info icon
+            for sel in ((d(text=t), d(description=t)) if whole else (d(text=t), d(description=t), d(textStartsWith=t))):
                 if sel.exists:
                     return sel[0]
         return None
-    more = find(MORE)
+    more = find(MORE, True)
     for _ in range(3):
         if more is not None and more.info["bounds"]["bottom"] < h * 0.85:
             break
         d.swipe(w * 0.5, h * 0.65, w * 0.5, h * 0.4, duration=0.3); time.sleep(1.2)
-        more = find(MORE)
+        more = find(MORE, True)
     if more is None:
         snap(d, "tt-ai-0-post-screen", picture=True)
         return "หาเมนูตัวเลือกเพิ่มเติมไม่เจอ"

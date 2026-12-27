@@ -180,7 +180,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 // with a touch of farm.mjs, e.g. EXTENSION_REV below).
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
-export const PHONE_AGENT_REV = 143; // 27 Dec: an unbranded product is a proven pin only with the same wording and the same size
+export const PHONE_AGENT_REV = 144; // 27 Dec: TikTok refusing a product (not for sale here, no commission) stops the post; a TikTok pin needs the same proof as Shopee's; AI label row "เพิ่มเติม" matched whole
 export const EXTENSION_REV = 53; // 27 Dec: extension 1.11.53 (Shopee check-ahead uses the phone's tier rule: "E29 Ultra" is not "E29")
 export function workerVersion(files) {
   const hash = createHash("sha256");
