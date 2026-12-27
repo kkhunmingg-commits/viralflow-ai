@@ -76,3 +76,13 @@ describe("one brand, another kind of bag (27 Dec)", () => {
     expect(modelNameClash("Tpartner กระเป๋าเดินทาง รุ่น Duraguard 24 นิ้ว", "Tpartner กระเป๋าเดินทางล้อลาก รุ่น Duraguard")).toBe(false);
   });
 });
+
+describe("an exercise bike is not a blender (27 Dec)", () => {
+  it("RIFOAM เครื่องปั่นจักรยาน gets the bike's caption words", async () => {
+    const mod = await import("./script");
+    const title = "RIFOAM เครื่องปั่นจักรยาน Spinning Bike จักรยานออกกำลังกาย ปรับระดับได้";
+    const clip = mod.writeProductClip({ title, facts: [], lengthSeconds: 10 } as never);
+    const caption = JSON.stringify(clip);
+    expect(caption).not.toMatch(/สมูทตี้|น้ำผลไม้|#เครื่องครัว/);
+  });
+});

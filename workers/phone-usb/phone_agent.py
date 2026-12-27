@@ -569,13 +569,21 @@ def limit_hashtags(caption: str, most: int) -> str:
     return "\n".join(" ".join(line.split()) if "#" in line or not line.strip() else line for line in out.split("\n")).strip()
 
 
+def _units(text: str) -> int:
+    """Length as the apps count it (UTF-16: an emoji such as 🥤 is 2)."""
+    return len(text.encode("utf-16-le")) // 2
+
+
 def short_caption(caption: str, most: int) -> str:
-    """The caption's text lines (no hashtags), cut at a word near `most` characters."""
+    """The caption's text lines (no hashtags), cut at a word so that it is at most `most` characters as the app counts
+    them. 27 Dec: Shopee's box counted an emoji as 2 and stopped at 150/150 before the typed caption ended."""
     body = " ".join(l.strip() for l in caption.splitlines() if l.strip() and not l.strip().startswith("#"))
-    if len(body) <= most:
+    if _units(body) <= most:
         return body
-    cut = body[:most]
-    return (cut[:cut.rfind(" ")] if cut.rfind(" ") > most // 2 else cut).strip()
+    cut = body
+    while _units(cut) > most:
+        cut = cut[:-1]
+    return (cut[:cut.rfind(" ")] if cut.rfind(" ") > len(cut) // 2 else cut).strip()
 
 
 def caption_matches(d, caption: str) -> bool:
@@ -2553,7 +2561,7 @@ def cmd_shopee_post(args: list[str]) -> None:
     args = [a for a in args if a != "--live"]
     if len(args) < 2:
         sys.exit('ใช้: shopee-post <ไฟล์วิดีโอ> "<แคปชัน>" [--live]')
-    video, caption = Path(args[0]), short_caption(args[1], 150)  # 16 Dec: Shopee Video cuts long captions
+    video, caption = Path(args[0]), short_caption(args[1], 145)  # 16 Dec: Shopee Video cuts long captions (150, with room for the closing space)
     if not video.exists():
         sys.exit(f"ไม่พบไฟล์ {video}")
     if live:

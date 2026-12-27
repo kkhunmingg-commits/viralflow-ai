@@ -20,7 +20,7 @@ export function riskyKind(title: string): "SUPPLEMENT" | "SKINCARE" | null {
 /** A rough kind of product from its name, so one kind does not fill the ranking. */
 const KINDS: Array<[string, RegExp]> = [
   ["ไอที/เกม", /คีย์บอร์ด|keyboard|เมาส์|mouse|หูฟัง|earbud|headphone|ลำโพง|speaker|โน้ตบุ๊ก|notebook|laptop|แท็บเล็ต|tablet|มือถือ|smartphone|จอ|monitor|โปรเจคเตอร์|projector|ชาร์จ|charger|power\s*bank|พาวเวอร์แบงค์|สายชาร์จ|usb|bluetooth|เกม|game|จอย|controller|กล้อง|camera|ไมโครโฟน|microphone|ไมค์|router|smart\s*watch/i],
-  ["เครื่องใช้ไฟฟ้า", /เครื่องดูดฝุ่น|vacuum|หุ่นยนต์|robot|พัดลม|fan\b|แอร์|เครื่องฟอก|purifier|หม้อทอด|air\s*fryer|ไมโครเวฟ|เตา|เครื่องปั่น|blender|กาต้มน้ำ|kettle|ไดร์|dryer|เตารีด|iron\b|เครื่องซักผ้า|เครื่องชง|ตู้เย็น/i],
+  ["เครื่องใช้ไฟฟ้า", /เครื่องดูดฝุ่น|vacuum|หุ่นยนต์|robot|พัดลม|fan\b|แอร์|เครื่องฟอก|purifier|หม้อทอด|air\s*fryer|ไมโครเวฟ|เตา|เครื่องปั่น(?!จักรยาน)|blender|กาต้มน้ำ|kettle|ไดร์|dryer|เตารีด|iron\b|เครื่องซักผ้า|เครื่องชง|ตู้เย็น/i],
   ["ห้องนอน", /ผ้าปู|ที่นอน|หมอน|ผ้าห่ม|ผ้านวม|เครื่องนอน|เตียง|bed\b|mattress/i],
   ["บ้าน/ครัว", /โซฟา|sofa|ชั้นวาง|กล่อง|ตะกร้า|ครัว|kitchen|กระทะ|หม้อ|จาน|แก้ว|ขวดน้ำ|ม่าน|พรม|ไฟ|led|โคม|ห้องน้ำ|ทำความสะอาด|ผงซักฟอก|น้ำยา|ไม้ถูพื้น|ถังขยะ|เฟอร์นิเจอร์/i],
   ["แฟชั่น", /เสื้อ|กางเกง|กระโปรง|เดรส|dress|รองเท้า|shoe|sneaker|กระเป๋า|bag\b|หมวก|เข็มขัด|ถุงเท้า|ชุดชั้นใน|แว่น|นาฬิกา|watch|สร้อย|แหวน|ต่างหู|เครื่องประดับ/i],
