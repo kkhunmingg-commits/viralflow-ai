@@ -81,10 +81,27 @@ async function freshCaptions(admin: SupabaseClient, owner: string, jobs: Array<{
     job.caption = caption;
   }
 }
+/** 28 Dec 04:10 (1f0cd8bf, Jeep EW119): rev 158-160 refused TikTok's own caption box (a keyboard key was taken for the
+ * focused element). Posts failed only by that bug are queued once more, once a fixed agent asks, and do not count. */
+let focusRequeued = false;
+async function requeueFocusFailures(admin: SupabaseClient, owner: string) {
+  const failed = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,note").eq("owner_id", owner).eq("status", "FAILED")
+    .like("note", "%ช่องที่จะพิมพ์ไม่ได้อยู่ในโฟกัส (android%").gte("created_at", "2026-12-27T20:00:00Z").limit(20)).data as
+    { id: string; clip_id: string; platform: string; account: string; caption: string; note: string }[] | null;
+  for (const job of failed ?? []) {
+    const again = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("clip_id", job.clip_id)
+      .eq("platform", job.platform).eq("account", job.account).in("status", ["QUEUED", "RUNNING", "POSTED"]);
+    if (again.error || (again.count ?? 0) > 0) continue;
+    await queuePhoneJob(admin, owner, { clipId: job.clip_id, target: `${job.platform}:${job.account}`, caption: job.caption }).catch(() => null);
+    await admin.from("phone_post_jobs").update({ note: `ระบบตรวจช่องพิมพ์ผิดเอง ไม่นับเป็นครั้งที่ลอง ส่งโพสต์นี้ใหม่แล้ว · ${job.note}`.slice(0, 300) }).eq("owner_id", owner).eq("id", job.id);
+  }
+}
+
 export async function workerPhoneState(admin: SupabaseClient, owner: string, agentRev = 0) {
   const devices = check(await admin.from("phone_devices").select("serial,accounts,connected,updated_at").eq("owner_id", owner), "phones_unavailable") as
     { serial: string; accounts: PhoneAccounts; connected: boolean; updated_at: string }[];
   if (!devices.length) return null;
+  if (!focusRequeued && agentRev >= 161) { focusRequeued = true; await requeueFocusFailures(admin, owner).catch(() => { focusRequeued = false; }); }
   // 22 Dec: a post the computer stopped half way (restart) stayed "RUNNING" for hours. A post takes ~10 minutes: after
   // 40 it is closed as failed, with a note to check TikTok (it may have gone out, so it is not posted again by itself).
   await admin.from("phone_post_jobs").update({ status: "FAILED", note: "ค้างเพราะคอมรีสตาร์ตระหว่างโพสต์ เช็กในแอปว่าโพสต์ไปแล้วหรือยัง ถ้ายังให้สั่งใหม่", finished_at: new Date().toISOString(), updated_at: new Date().toISOString() })

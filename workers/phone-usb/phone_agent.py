@@ -221,6 +221,36 @@ def _banner(d, h: int):
     return None
 
 
+def edit_boxes(xml: str, pkg: str) -> list[dict]:
+    """28 Dec (1f0cd8bf: the first focused element was a keyboard key, a FrameLayout): the app's own edit boxes, never the
+    keyboard's window: class, text (an empty box shows its hint), whether focused, bounds."""
+    out = []
+    for m in re.finditer(r"<node ([^>]*)>", xml or ""):
+        a = dict(re.findall(r'([\w-]+)="([^"]*)"', m.group(1)))
+        b = re.match(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", a.get("bounds", ""))
+        if b and "EditText" in a.get("class", "") and (not pkg or a.get("package") == pkg):
+            out.append({"text": html.unescape(a.get("text", "")), "focused": a.get("focused") == "true", "box": tuple(int(x) for x in b.groups())})
+    return out
+
+
+def typing_box(xml: str, pkg: str, tapped: tuple | None, keyboard: bool) -> dict | None:
+    """The box typing would go into: the app's focused edit box; else, with the keyboard open, the edit box just tapped."""
+    boxes = edit_boxes(xml, pkg)
+    focused = [b for b in boxes if b["focused"]]
+    if focused:
+        return focused[0]
+    if keyboard and tapped:
+        x, y = tapped
+        return next((b for b in boxes if b["box"][0] <= x <= b["box"][2] and b["box"][1] <= y <= b["box"][3]), None)
+    return None
+
+
+def chat_box(box: dict | None) -> bool:
+    """An empty box shows its hint as its text ("ส่งข้อความ..."); a long text is what was typed (a caption may say "แชท")."""
+    text = (box or {}).get("text", "").lower()
+    return bool(box) and len(text.strip()) <= 25 and any(c in text for c in CHAT_HINTS)
+
+
 def guard_taps(d) -> None:
     """25 Dec (TECNO, first run): TikTok had left the screen, a tap meant for its Profile tab landed on the home screen
     and opened the camera. Before every tap, on any phone: if the app being used is no longer in front, bring it back
@@ -247,20 +277,36 @@ def guard_taps(d) -> None:
             time.sleep(2.5)
         return _banner(d, h) is None
 
-    def in_chat() -> bool:
+    def keyboard_open() -> bool:
+        try:
+            out = d.shell("dumpsys input_method").output
+            return "mInputShown=true" in out or "mIsInputViewShown=true" in out
+        except Exception:
+            return False
+
+    def current_box() -> dict | None:
+        try:
+            xml = d.dump_hierarchy()
+        except Exception:
+            return None
+        return typing_box(xml, used["pkg"], last_tap.get("at"), keyboard_open())
+
+    def in_chat(box: dict | None = None) -> bool:
         try:
             act = (d.app_current().get("activity") or "").lower()
         except Exception:
             act = ""
         if re.search(r"chat|\.im\.|conversation", act):
             return True
+        if box is None:
+            box = current_box()
+        if chat_box(box):
+            return True
+        # Any focused box of any app on screen that reads like a chat.
         try:
-            f = d(focused=True)
-            text = ((f.info.get("text") or "") + " " + (f.info.get("contentDescription") or "")).lower() if f.exists else ""
+            return any(chat_box(b) for b in edit_boxes(d.dump_hierarchy(), "") if b["focused"])
         except Exception:
-            text = ""
-        # An empty box shows its hint as its text ("ส่งข้อความ..."); a long text is what was typed (a caption may say "แชท").
-        return len(text.strip()) <= 25 and any(c in text for c in CHAT_HINTS)
+            return False
 
     def leave_chat():
         snap(d, "chat-opened", picture=True)
@@ -271,6 +317,7 @@ def guard_taps(d) -> None:
         raise SystemExit("มีหน้าแชทเปิดขึ้นมาโดยไม่ได้ตั้งใจ ไม่ได้พิมพ์หรือส่งอะไร ออกจากหน้าแชทแล้ว (อาจเพราะแถบข้อความเด้งทับ)")
 
     typed_ok = {"at": 0.0}
+    last_tap: dict = {}
 
     def type_ok(focus: bool):
         """28 Dec: right before text is typed or Enter pressed: no banner, no chat page, and (TikTok, Shopee) an edit box has
@@ -279,21 +326,17 @@ def guard_taps(d) -> None:
             return
         if not clear_banner():
             raise SystemExit("แถบข้อความเด้งทับหน้าจอไม่หายไป ไม่ได้พิมพ์อะไร")
-        if in_chat():
+        box = current_box()
+        if in_chat(box):
             leave_chat()
-        if focus and used["pkg"] in TYPING_APPS:
-            try:
-                f = d(focused=True)
-                cls = f.info.get("className") or "" if f.exists else ""
-            except Exception:
-                cls = ""
-            if not re.search(r"Edit|AutoComplete|TextField", cls):
-                snap(d, "type-nofocus", picture=True)
-                raise SystemExit(f"ช่องที่จะพิมพ์ไม่ได้อยู่ในโฟกัส ({cls or 'ไม่มี'}) ไม่ได้พิมพ์หรือกด Enter")
+        if focus and used["pkg"] in TYPING_APPS and box is None:
+            snap(d, "type-nofocus", picture=True)
+            raise SystemExit("ช่องที่จะพิมพ์ไม่ได้อยู่ในโฟกัส (ไม่เจอช่องพิมพ์ของแอป) ไม่ได้พิมพ์หรือกด Enter")
         typed_ok["at"] = time.time()
 
     def guarded(x, y):
         typed_ok["at"] = 0.0  # any tap can change the page: the next typing is checked afresh
+        last_tap["at"] = (int(x), int(y))
         h = w_h.get("h") or w_h.setdefault("h", d.window_size()[1])
         if y < h * 0.45 and _banner(d, h) is not None and not clear_banner():
             log("a message banner stays over the top of the screen: tap left out")
@@ -797,10 +840,11 @@ def compact_layout(xml: str) -> str:
     for m in re.finditer(r"<node ([^>]*)>", xml):
         a = dict(re.findall(r'([\w-]+)="([^"]*)"', m.group(1)))
         text, desc, rid = a.get("text", ""), a.get("content-desc", ""), a.get("resource-id", "").split("/")[-1]
-        clk = a.get("clickable") == "true"
-        if not (text or desc or clk):
+        clk, foc = a.get("clickable") == "true", a.get("focused") == "true"
+        if not (text or desc or clk or foc):
             continue
-        out.append("|".join([a.get("class", "").split(".")[-1], text[:60], desc[:60], rid[:30], "C" if clk else "", a.get("bounds", "")]))
+        # 28 Dec: "F" marks a focused element (the box typing goes into).
+        out.append("|".join([a.get("class", "").split(".")[-1], text[:60], desc[:60], rid[:30], ("C" if clk else "") + ("F" if foc else ""), a.get("bounds", "")]))
     return "\n".join(out)
 
 

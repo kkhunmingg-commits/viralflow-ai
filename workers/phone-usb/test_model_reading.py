@@ -19,3 +19,35 @@ def test_models_of():
 
 if __name__ == "__main__":
     test_pin_confirmed_pairs(); test_models_of(); print("ok")
+
+
+def _xml(*nodes):
+    return "".join(f'<node class="{c}" package="{p}" text="{t}" focused="{"true" if f else "false"}" bounds="{b}">' for c, p, t, f, b in nodes)
+
+
+TT = "com.ss.android.ugc.trill"
+KEY = ("android.widget.FrameLayout", "com.google.android.inputmethod.latin", "", True, "[0,1500][108,1600]")
+
+
+def test_typing_box():
+    # 1f0cd8bf / dump 10202: a keyboard key is focused first; the caption box is TikTok's EditText.
+    caption = ("android.widget.EditText", TT, "เพิ่มคำอธิบาย...", True, "[48,253][624,721]")
+    assert pa.typing_box(_xml(KEY, caption), TT, None, True)["text"] == "เพิ่มคำอธิบาย..."
+    # Not marked focused: the box just tapped, with the keyboard open, is taken; without the keyboard it is not.
+    caption_nf = caption[:3] + (False,) + caption[4:]
+    assert pa.typing_box(_xml(KEY, caption_nf), TT, (300, 400), True) is not None
+    assert pa.typing_box(_xml(KEY, caption_nf), TT, (300, 400), False) is None
+    assert pa.typing_box(_xml(KEY), TT, (300, 400), True) is None  # only the keyboard: nothing to type into
+    shopee = "com.shopee.th"
+    for box in [("android.widget.EditText", shopee, "เขียนแคปชั่น...", True, "[40,300][1040,600]"),
+                ("android.widget.EditText", shopee, "ค้นหาสินค้า", True, "[144,303][1032,357]"),
+                ("android.widget.EditText", TT, "ค้นหา", True, "[144,303][1032,357]")]:
+        got = pa.typing_box(_xml(KEY, box), box[1], None, True)
+        assert got is not None and not pa.chat_box(got)
+    chat = ("android.widget.EditText", TT, "ส่งข้อความ...", True, "[40,2000][900,2100]")
+    assert pa.chat_box(pa.typing_box(_xml(KEY, chat), TT, None, True))
+    assert not pa.chat_box({"text": "ทักแชทมาได้เลย สินค้าดีมาก ราคาถูก ส่งไว ของแท้ 100%"})
+
+
+if __name__ == "__main__":
+    test_typing_box(); print("typing ok")
