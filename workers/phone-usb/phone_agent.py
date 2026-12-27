@@ -3831,7 +3831,8 @@ def cmd_tiktok_check(_: list[str]) -> None:
         if found:
             break
     d.press("home")
-    verdict = "found" if found else "missing" if len(grid) >= reach else "notreached"
+    # 28 Dec: "missing" only when the videos looked at go past where the post should be (newer + 1), else "not reached".
+    verdict = "found" if found else "missing" if len(grid) >= reach and reach > int(want.get("newer") or 0) + 1 else "notreached"
     print(f"TTCHECK: {verdict}", flush=True)
     log(f"TikTok profile check: {'the post is there' if found else 'the post was not among the newest videos'}")
 

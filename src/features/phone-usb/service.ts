@@ -86,10 +86,50 @@ async function freshCaptions(admin: SupabaseClient, owner: string, jobs: Array<{
 /** The note a failed post gets once its finished clip was posted again as a spare (rotation.ts useSpareClip). */
 export const FOCUS_REQUEUED = "ระบบตรวจช่องพิมพ์ผิดเอง ไม่นับเป็นครั้งที่ลอง ส่งโพสต์นี้ใหม่แล้ว";
 
+/**
+ * 28 Dec (look 70a06778: queued at 04:10 with no newer posts, run at 05:30 after three more, it stopped one video short
+ * and said "missing"): how far down the profile a look or deletion goes is worked out when the job is handed out, from
+ * the posts of that account that went out after the one it looks for (TikTok "newer", Shopee "at").
+ */
+async function freshCounts(admin: SupabaseClient, owner: string, jobs: Array<{ product: PhoneJobProduct | null }>) {
+  for (const job of jobs) {
+    const p = job.product;
+    const of = p?.checkPost?.of ?? (p?.deleteTikTok || p?.deleteVideo?.at || p?.checkVideo?.at ? p?.checkOf : undefined);
+    if (!p || !of) continue;
+    const original = (await admin.from("phone_post_jobs").select("platform,account,finished_at").eq("owner_id", owner).eq("id", of).maybeSingle()).data as
+      { platform: string; account: string; finished_at: string | null } | null;
+    if (!original?.finished_at) continue;
+    const later = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("platform", original.platform)
+      .eq("account", original.account).eq("status", "POSTED").eq("live", true).gt("finished_at", original.finished_at).is("product->checkOf", null)
+      .or("product->>deleted.is.null,product->>deleted.neq.true");
+    if (later.error || later.count === null) continue;
+    const n = later.count;
+    if (p.checkPost) job.product = { ...p, checkPost: { ...p.checkPost, newer: n } };
+    else if (p.deleteTikTok) job.product = { ...p, deleteTikTok: { ...p.deleteTikTok, newer: Math.max(n, p.deleteTikTok.newer ?? 0) } };
+    else if (p.deleteVideo) job.product = { ...p, deleteVideo: { ...p.deleteVideo, at: n + 1 } };
+    else if (p.checkVideo) job.product = { ...p, checkVideo: { ...p.checkVideo, at: n + 1 } };
+  }
+}
+
+/** 28 Dec: KULTHIRA Two tone (c1fe5697) was looked for one video short; a "missing" from that look is taken back. */
+let twoToneCleared = false;
+async function clearShortLook(admin: SupabaseClient, owner: string) {
+  const rows = (await admin.from("phone_post_jobs").select("id,product,note").eq("owner_id", owner).eq("platform", "tiktok").eq("status", "POSTED")
+    .gte("finished_at", "2026-12-27T20:00:00Z").lte("finished_at", "2026-12-27T21:30:00Z").limit(100)).data as { id: string; product: PhoneJobProduct | null; note: string | null }[] | null;
+  const row = rows?.find(r => r.id.startsWith("c1fe5697"));
+  if (!row || (row.product as { shortLookCleared?: boolean } | null)?.shortLookCleared) return;
+  if (!/^⚠️ ไม่ขึ้นโปรไฟล์/.test(row.note ?? "") && !["missing", "pending"].includes(row.product?.postCheck ?? "")) return;
+  const note = (row.note ?? "").replace(/^⚠️ ไม่ขึ้นโปรไฟล์[^·]*·\s*/, "");
+  const { postCheck, postLooks, ...rest } = row.product ?? {};
+  void postLooks;
+  await admin.from("phone_post_jobs").update({ product: { ...rest, ...(postCheck === "up" ? { postCheck } : {}), postLooks: 0, shortLookCleared: true }, note }).eq("owner_id", owner).eq("id", row.id);
+}
+
 export async function workerPhoneState(admin: SupabaseClient, owner: string, agentRev = 0) {
   const devices = check(await admin.from("phone_devices").select("serial,accounts,connected,updated_at").eq("owner_id", owner), "phones_unavailable") as
     { serial: string; accounts: PhoneAccounts; connected: boolean; updated_at: string }[];
   if (!devices.length) return null;
+  if (!twoToneCleared) { twoToneCleared = true; await clearShortLook(admin, owner).catch(() => { twoToneCleared = false; }); }
   // 28 Dec 04:30 (coordinator): no automatic retry; a level-up clip already fills such a place. The finished clip is a
   // spare instead (rotation.ts useSpareClip), used before a new product is made for that account.
   // 22 Dec: a post the computer stopped half way (restart) stayed "RUNNING" for hours. A post takes ~10 minutes: after
@@ -151,6 +191,7 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (agentRev >= (job.platform === "shopee" ? 159 : 161) || !["tiktok", "shopee"].includes(job.platform)) && (!job.product?.deleteTikTok || agentRev >= (job.product.deleteTikTok.rowTap ? 157 : 152)) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= (job.product?.checkVideo ? 162 : 156))))).slice(0, 3);
   await addLateShopee(admin, owner, jobs);
   await freshCaptions(admin, owner, jobs).catch(() => {});
+  await freshCounts(admin, owner, jobs).catch(() => {});
   // Product clips are already kept on the PC (D:\ViralFlowAI\clip-library): the worker uses that copy instead of downloading.
   const clipIds = [...new Set(jobs.map(job => job.clip_id))];
   const local = clipIds.length ? check(await admin.from("flow_clips").select("id,local_path").eq("owner_id", owner).in("id", clipIds), "flow_clips_unavailable") as
