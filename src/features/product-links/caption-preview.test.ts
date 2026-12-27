@@ -29,10 +29,10 @@ describe("13 Dec: post text = product, details, ad line and its own tags only (L
   it("says what an unknown product is from its own title (27 Dec: \"สินค้า\" / \"ของกิน\" said nothing)", () => {
     const first = (title: string) => productCaption({ title, facts: [], family: "GENERAL", platform: "TIKTOK" }).caption.split("\n")[0];
     expect(first("VIVA LIFE NEXT LEVEL กาแฟปรุงสำเร็จชนิดผง 3in1 ขนาด 20 ซอง")).toMatch(/^กาแฟ VIVA LIFE/);
-    expect(first("Zinney ZNPAC-12A แอร์เคลื่อนที่ 12000 BTU")).toMatch(/^แอร์ Zinney/);
+    expect(first("Zinney ZNPAC-12A แอร์เคลื่อนที่ 12000 BTU")).toMatch(/^แอร์เคลื่อนที่ Zinney/);
     expect(first("เครื่องหนีบผม LESASHA รุ่น LS1234")).toMatch(/^เครื่องหนีบผม LESASHA/);
-    expect(first("ABC ผ้าห่มนาโน นุ่มพิเศษ")).toMatch(/^ผ้าห่มนาโน ABC/);
-    expect(titleType("ส่งฟรี ของแท้ ผ้าห่มนาโน")).toBe("ผ้าห่มนาโน");
+    expect(first("ABC ผ้าห่มนาโน นุ่มพิเศษ")).toMatch(/^ผ้าห่ม ABC/);
+    expect(titleType("ส่งฟรี ของแท้ ผ้าห่มนาโน")).toBe("ผ้าห่ม");
   });
 
   it("takes the kind its name says first (27 Dec: a bedding set \"ทนต่อ…ขนสัตว์เลี้ยง\" was captioned as a pet product)", () => {
@@ -42,5 +42,18 @@ describe("13 Dec: post text = product, details, ad line and its own tags only (L
     expect(first("เครื่องฟอกอากาศ PM2.5 เหมาะสำหรับพื้นที่ไม่เกิน 67 ตร.ม.")).toMatch(/^เครื่องฟอกอากาศ/);
     expect(first("ตู้เสื้อผ้า 2 บาน")).not.toMatch(/^เสื้อผ้า/);
     expect(first("ที่นอนแมว นุ่มสบาย สำหรับสัตว์เลี้ยง")).toMatch(/^ที่นอน|^ของใช้สัตว์เลี้ยง/);
+  });
+
+  it("opens only with a known product noun, glued text included (27 Dec: 670 real titles)", () => {
+    const first = (title: string) => productCaption({ title, facts: [], family: "PET" as "GENERAL", platform: "TIKTOK" }).caption.split("\n")[0];
+    expect(first("JMAX-4PROลำโพงบลูทูธ ปรับเบสได้")).toMatch(/^ลำโพง/);
+    expect(first("พร้อมส่งในไทย กระเป๋าเดินทางล้อลาก 20/26")).toMatch(/^กระเป๋าเดินทาง/);
+    expect(first("BAGSMART，กระเป๋าสะพายข้าง พร้อมสายสะพายไหล่ปรับระดับได้")).toMatch(/^กระเป๋าสะพายข้าง BAGSMART/);
+    expect(first("ขายดีอันดับ 1 | Tpartner กระเป๋าเดินทาง Maxxie")).toMatch(/^กระเป๋าเดินทาง Tpartner/);
+    expect(first("PANDA RUN EVA02 แบรนด์คนไทย")).toMatch(/^PANDA RUN EVA02/);
+    expect(first("FURYCUBE คีย์บอร์ด Lipstick Series")).toMatch(/^คีย์บอร์ด FURYCUBE/);
+    for (const [title, not] of [["Haftigt ไดร์เป่าขนสัตว์เลี้ยง", /ไดร์เป่าผม/], ["VEXOR K38 พัดลมระบายความร้อนมือถือ", /คนขี้ร้อน/], ["KATHWI น้ำหอมรถยนต์", /น้ำหอมพกพา/],
+      ["RIN นาฬิกาปลุกหัวเตียง", /นาฬิกาข้อมือ/], ["Love Honey เซรั่มบำรุงผม", /สกินแคร์/], ["รองเท้าส้นสูง แฟชั่น", /รองเท้าผ้าใบ/]] as const)
+      expect(productCaption({ title, facts: [], family: "GENERAL", platform: "TIKTOK" }).caption, title).not.toMatch(not);
   });
 });

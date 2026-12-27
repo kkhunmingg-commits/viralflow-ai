@@ -837,43 +837,67 @@ const KIND_EMOJI: Record<string, string> = {
 };
 const RESISTS = /(?:กัน|ทนต่อ|ทน|ป้องกัน|ไม่ติด|ไม่เกาะ|ลด)?\s*(?:ไรฝุ่น(?:และ|\s)*)?ขน\s*(?:สัตว์เลี้ยง|แมว|หมา|สุนัข)|pet\s*hair/gi;
 /** Leading words of a token that are shop talk or a pack, never the product ("โปรโมชั่นน้ำหอม" → "น้ำหอม"). */
-const LEAD_TALK = /^(?:โปรโมชั่น|โปรโมชัน|ใหม่ล่าสุด|ขายดี|ของแท้|ส่งฟรี|พร้อมส่ง|ราคาพิเศษ|ลดราคา|เซ็ท|เซ็ต|เซต|แพ็ค|แพ็ก)+(?=[\u0E00-\u0E7F]{3})/;
-/** Thai words that never are the product noun: whole words (adjectives, shop talk, units, packaging) ... */
-const NOT_NOUN = /^(?:รุ่น|สี|ขนาด|ไซส์|แบบ|ชุด|เซ็ท|เซต|คู่|ชิ้น|ซอง|กล่อง|ถุง|กระปุก|ขวด|แพ็ค|ฟุต|นิ้ว|ซม|มม|ลิตร|กรัม|และ|สำหรับ|พร้อม|ต่อ|ซื้อ|แถม|ฟรี|ลด|ใหม่|ล่าสุด|ขายดี|หิ้ว|ขาว|ดำ|นุ่ม|แท้|ของแท้|พรีเมียม|คุณภาพ|ทนทาน|กันน้ำ|พกพา|ไร้สาย|ไฟฟ้า|อัตโนมัติ|ผู้ชาย|ผู้หญิง|เด็ก)$/;
-/** ... and words that start shop talk ("คูปองลด", "รองรับการชาร์จ", "ตะกร้าขายดี"). */
-const NOT_NOUN_START = /^(?:คูปอง|โค้ด|รับประกัน|ประกัน|อัปเกรด|อัพเกรด|ตะกร้า|หนานุ่ม|เนื้อผ้า|ปักลาย|จัมโบ้|รสชาติ|รองรับ|ลิขสิทธิ์|ส่งไว|ส่งด่วน|ราคา|โปรโมชั่น|ลดราคา|แถม|รวม)/;
+/**
+ * 27 Dec (670 real titles: a list of words to skip never ends): the product nouns a caption may open with. The noun is
+ * the one of these named first anywhere in the title, glued text included ("JMAX-4PROลำโพงบลูทูธ"); the longest at that
+ * place wins ("กระเป๋าเดินทาง" over "กระเป๋า"). Not on the list: the caption opens with the brand and model, no noun.
+ */
+const NOUNS = `กระเป๋าเดินทาง กระเป๋าเป้ กระเป๋าสะพายข้าง กระเป๋าสะพาย กระเป๋าสตางค์ กระเป๋าจัดระเบียบ กระเป๋าเครื่องสำอาง กระเป๋าถือ กระเป๋าผ้า กระเป๋า
+รองเท้าวิ่ง รองเท้าผ้าใบ รองเท้าแตะ รองเท้าส้นสูง รองเท้าบูท รองเท้าแฟชั่น รองเท้ากีฬา รองเท้า นาฬิกาข้อมือ นาฬิกาปลุก นาฬิกาแขวน นาฬิกาตั้งโต๊ะ นาฬิกา สมาร์ทวอทช์
+เตาอบไฟฟ้า เตาอบ หม้อทอดไร้น้ำมัน หม้อทอด หม้อหุงข้าว หม้อไฟฟ้า หม้อ กระทะไฟฟ้า กระทะ เครื่องปั่นน้ำผลไม้ เครื่องปั่น เครื่องชงกาแฟ เครื่องบดกาแฟ กาแฟ
+แก้วชง แก้วปั่น แก้วน้ำ ขวดน้ำ กระติกน้ำ ไดร์เป่าผม ไดร์ หวีไฟฟ้า หวีไดร์ แปรงหนีบผม แปรงไดร์ แปรงไฟฟ้า ไดร์เป่าขน เครื่องหนีบผม ที่หนีบผม เครื่องม้วนผม เครื่องโกนหนวด เครื่องกำจัดขน
+แปรงสีฟันไฟฟ้า แปรงสีฟัน แปรงแต่งหน้า น้ำหอม เจลน้ำหอม สเปรย์ ลิปสติก ลิปกลอส ลิปทินท์ บลัช คุชชั่น รองพื้น แป้ง มาสคาร่า อายไลเนอร์ เซรั่ม ครีมกันแดด ครีม โลชั่น สบู่ แชมพู ครีมนวด
+คอลลาเจน วิตามิน อาหารเสริม โยเกิร์ต วุ้น ขนม เยลลี่ ช็อกโกแลต
+โซฟาเบด โซฟา บีนแบค เก้าอี้ โต๊ะ ตู้เสื้อผ้า ตู้ ชั้นวาง เตียงพับ เตียง ที่นอน ท็อปเปอร์ ผ้าปูที่นอน ชุดเครื่องนอน ชุดผ้าปู ผ้านวม ผ้าห่ม หมอน ปลอกหมอน
+เครื่องฟอกอากาศ เครื่องดูดฝุ่น หุ่นยนต์ดูดฝุ่น พัดลม แอร์เคลื่อนที่ แอร์ เครื่องปรับอากาศ ทีวี สมาร์ททีวี โปรเจคเตอร์ โปรเจกเตอร์ ลำโพง หูฟัง ไมโครโฟน คีย์บอร์ด เมาส์
+พาวเวอร์แบงค์ แบตสำรอง สายชาร์จ หัวชาร์จ ที่ชาร์จ ที่วางโทรศัพท์ ขาตั้งโทรศัพท์ ขาตั้งกล้อง กล้อง เคส ฟิล์ม
+เครื่องชั่ง ที่ฉีดชำระ ทิชชู่ ผ้าเช็ดตัว ถังขยะ ไม้ถูพื้น เครื่องซักผ้า ตู้เย็น
+เครื่องปั่นจักรยาน จักรยานฟิตเนส จักรยานออกกำลังกาย จักรยานไฟฟ้า จักรยาน ลู่วิ่งไฟฟ้า ลู่วิ่ง เครื่องสั่น เครื่องเขย่า ดัมเบล เสื่อโยคะ
+เสื้อยืด เสื้อ กางเกง เดรส กระโปรง ชุดชั้นใน ถุงเท้า หมวก แว่นตา ของเล่น ตุ๊กตา`.split(/\s+/).filter(Boolean).sort((a, b) => b.length - a.length);
 
-/** The Thai noun that says what the product is: the first Thai word of its own name that is not shop talk, or "". */
+/** The product noun named first in the title (see NOUNS), or "". */
 export function productNoun(title: string) {
-  const words = cleanTitle(mainProductTitle(title)).normalize("NFC").replace(/[()[\]【】|/,+*!]/g, " ").split(/\s+/).filter(Boolean);
-  for (const word of words.slice(0, 8)) {
-    const thai = (/^[\u0E00-\u0E7F]+/.exec(word)?.[0] ?? "").replace(LEAD_TALK, "");
-    if (!thai || /^[A-Za-z0-9]/.test(word) && !/^[\u0E00-\u0E7F]/.test(word)) continue;
-    if (NOT_NOUN.test(thai) || NOT_NOUN_START.test(thai) || [...thai].length < 3) continue;
-    return [...thai].length <= 40 ? thai : [...thai].slice(0, 40).join("");
-  }
-  return "";
+  const first = (text: string) => {
+    let best: { noun: string; at: number } | undefined;
+    for (const noun of NOUNS) {
+      const at = text.indexOf(noun);
+      if (at >= 0 && (!best || at < best.at)) best = { noun, at };
+    }
+    return best?.noun ?? "";
+  };
+  // The main part first ("… | Tpartner กระเป๋าเดินทาง" when the part before "|" is shop talk: the whole title).
+  return first(mainProductTitle(title).normalize("NFC").replace(RESISTS, " ")) || first(title.normalize("NFC").replace(RESISTS, " "));
 }
 
 /**
- * 27 Dec (stray words gave a keyboard "Lipstick Series" a lipstick caption, a bicycle an exercise bike's, a bedding set
- * "…ขนสัตว์เลี้ยง" a pet product's): a kind is taken only when the product's own noun is it: the noun starts with the
- * kind's word. A name with no Thai noun takes a kind only from a Latin word after its brand ("Xiaomi Smart TV").
- * No certain kind: undefined, and the caption stays neutral (never the category family's guess).
+ * 27 Dec: a kind is taken only when the product's own noun is it, and nothing in the name says it is the kind's look-alike
+ * (a pet dryer, a phone cooler, a car fragrance, a bedside clock, a hair serum, a topper, a straightening brush).
  */
+const LOOK_ALIKE: Array<[string, RegExp]> = [
+  ["ไดร์เป่าผม", /สัตว์เลี้ยง|ขนสัตว์|ขนแมว|ขนหมา|\bpet\b/i], ["พัดลม", /มือถือ|โทรศัพท์|\bphone\b|ระบายความร้อน/i],
+  ["น้ำหอม", /รถยนต์|ในรถ|\bcar\b|ปรับอากาศ/i], ["นาฬิกา", /ปลุก|ตั้งโต๊ะ|แขวน|หัวเตียง|\bclock\b/i],
+  ["สกินแคร์", /ผม|\bhair\b/i], ["ชุดเครื่องนอน", /เสริมใย|ท็อปเปอร์|topper|ไม่มีซิป/i], ["เครื่องหนีบผม", /แปรง|หวี|brush|comb/i],
+];
 export function kindOf(title: string): ProductKind | undefined {
-  const noun = productNoun(title);
   const starts = (text: string, re: RegExp) => { const m = new RegExp(re.source, re.flags.replace("g", "")).exec(text); return !!m && m.index === 0; };
-  if (noun) return KINDS.find(k => starts(noun, k.re));
-  const text = cleanTitle(mainProductTitle(title)).normalize("NFKC").replace(RESISTS, " ");
-  const latin = text.split(/\s+/).slice(1, 8).join(" ");
-  if (/[\u0E00-\u0E7F]/.test(latin.replace(/นิ้ว|ลิตร|ซม\.?/g, ""))) return undefined;
-  let best: { kind: ProductKind; at: number } | undefined;
-  for (const kind of KINDS) {
-    const m = new RegExp(kind.re.source, kind.re.flags.replace("g", "")).exec(latin);
-    if (m && (m.index === 0 || /\s/.test(latin[m.index - 1])) && (!best || m.index < best.at)) best = { kind, at: m.index };
+  let kind: ProductKind | undefined;
+  const noun = productNoun(title);
+  if (noun) kind = KINDS.find(k => starts(noun, k.re));
+  else {
+    // No Thai noun: a kind only from a Latin word after the brand ("Xiaomi Smart TV").
+    const text = cleanTitle(mainProductTitle(title)).normalize("NFKC");
+    const latin = text.split(/\s+/).slice(1, 8).join(" ");
+    if (!/[\u0E00-\u0E7F]/.test(latin.replace(/นิ้ว|ลิตร|ซม\.?/g, ""))) {
+      let best: { kind: ProductKind; at: number } | undefined;
+      for (const k of KINDS) {
+        const m = new RegExp(k.re.source, k.re.flags.replace("g", "")).exec(latin);
+        if (m && (m.index === 0 || /\s/.test(latin[m.index - 1])) && (!best || m.index < best.at)) best = { kind: k, at: m.index };
+      }
+      kind = best?.kind;
+    }
   }
-  return best?.kind;
+  if (kind && LOOK_ALIKE.some(([type, re]) => kind!.type === type && re.test(title))) return undefined;
+  return kind;
 }
 
 /** Kept for callers: the product's own noun. */
@@ -883,11 +907,16 @@ export const titleType = (title: string) => productNoun(title);
 const NEUTRAL: Omit<ProductKind, "re"> = { type: "", who: "ของดีน่าใช้ บอกต่อ", benefit: "ดูรายละเอียดและราคาได้เลย", tags: ["#ของดีบอกต่อ", "#ของมันต้องมี", "#ของน่าใช้"] };
 
 export function productCaption(input: { title: string; facts: string[]; family: CategoryFamily; platform: ProductPlatform; link?: string }) {
-  const main = cleanTitle(mainProductTitle(input.title)).replace(/\*+/g, " ").replace(/\s+/g, " ").trim();
+  // 27 Dec: "BAGSMART，…", "Tpartner—…": a full-width comma or a dash never sticks to the brand.
+  // The main part of the name, unless it is only shop talk ("ขายดีอันดับ 1 | Tpartner กระเป๋าเดินทาง"): then all of it.
+  const part = /[|｜]/.test(input.title) && !NOUNS.some(n => mainProductTitle(input.title).includes(n)) ? input.title : mainProductTitle(input.title);
+  const main = cleanTitle(part).replace(/[*，、—–]+/g, " ").replace(/\s+/g, " ").trim();
   const known = kindOf(input.title);
   // 27 Dec: no certain kind: the post opens with the product's own noun (or its own name), with neutral lines and tags.
   const own = known ? "" : productNoun(input.title);
-  const kind: Omit<ProductKind, "re"> = known ?? { ...NEUTRAL, type: own, tags: own ? [`#${own}`, ...NEUTRAL.tags] : NEUTRAL.tags };
+  const base: Omit<ProductKind, "re"> = known ?? { ...NEUTRAL, type: own, tags: own ? [`#${own}`, ...NEUTRAL.tags] : NEUTRAL.tags };
+  // 27 Dec: #รองเท้าผ้าใบ only on a sneaker, never on heels, boots or sandals.
+  const kind = base.type === "รองเท้า" && !/ผ้าใบ|sneaker/i.test(input.title) ? { ...base, tags: base.tags.filter(t => t !== "#รองเท้าผ้าใบ") } : base;
   const words = main.split(/[\s—–]+/).filter(Boolean);
   const latin = (w: string) => /^[A-Za-z][A-Za-z0-9'&.-]*$/.test(w);
   let at = words.findIndex(w => latin(w) && w.length >= 3 && !NOT_BRAND.test(w));
@@ -915,7 +944,11 @@ export function productCaption(input: { title: string; facts: string[]; family: 
     .find(m => !/laptop|โน้ตบุ๊ก|notebook/i.test(input.title.slice(Math.max(0, (m.index ?? 0) - 12), m.index)))?.[0].replace(/\s+/g, " ").trim() ?? "";
   // "Seagull 60 ลิตร": the number after the brand is the size, said once.
   if (model && size.startsWith(model)) model = "";
-  const head = (kind.type ? [kind.type, brand, model, size && !`${model} ${brand}`.includes(size) ? size : ""].filter(Boolean).join(" ") : shorten(main, 60)).replace(/\s+/g, " ").trim();
+  const sized = size && !`${model} ${brand}`.includes(size) ? size : "";
+  // 27 Dec: no known noun: the brand and model, without a noun (never a guessed word); else the start of its own name.
+  // The product's own noun when it is the kind's word made precise ("รองเท้าส้นสูง" for "รองเท้า").
+  const noun = productNoun(input.title), type = kind.type && noun.startsWith(kind.type) ? noun : kind.type;
+  const head = ([type, brand, model, sized].filter(Boolean).join(" ") || shorten(main, 40)).replace(/\s+/g, " ").trim();
   // Facts that only repeat the name, the brand or a warranty fragment say nothing new.
   // 17 Dec (Lucky): furniture shows its width × length × height on its own line, right under the name.
   const dims = isFurniture(input.title) || input.facts.some(f => /^ขนาด .*×/.test(f)) ? furnitureDimensions([input.title, ...input.facts].join("\n")) : null;
