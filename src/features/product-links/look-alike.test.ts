@@ -6,6 +6,12 @@ const input = { platform: "TIKTOK" as const, link: "https://shop.tiktok.com/x", 
 
 // 26 Dec (Lucky: "ยังมีสินค้าที่เจนออกมาไม่ตรงปกหลายชิ้น"): real clips from 25-26 Dec.
 describe("product clips stay true to the listing (ตรงปก)", () => {
+  it("shows a soundbar as a long bar under a TV, never a small speaker held up (27 Dec, Acer OSK221)", async () => {
+    const { sizeLine, productSize } = await import("./script");
+    const title = "Acer ลำโพงซาวด์บาร์ OSK221 Soundbar บลูทูธ";
+    expect(productSize(title)).toBe("LARGE");
+    expect(sizeLine(productSize(title), true, title)).toMatch(/long, slim, low soundbar.*under a TV.*Never a short or round portable speaker/);
+  });
   it("shows bedding spread on a bed in the bedroom, never as a box held up", () => {
     for (const title of ["KULTHIRA รุ่น Premium Luxury ผ้า Tencel 100% ผลิตจากใยไผ่ออแกนิค นุ่มลื่นเป็นพิเศษ 2 เท่า!!",
       "KULTHIRA รุ่น Cotton หนานุ่ม ฟู ห่มอุ่น เนื้อผ้าคอตตอน 100% หนา นุ่มฟู เกรดพรีเมี่ยม รุ่นขายดี!! Bestseller",

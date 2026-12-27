@@ -574,8 +574,9 @@ const SMALL_ITEM = /ลิป|lip|หวี|\bcomb\b|แปรง|brush|หู�
  */
 const BEDDING = /ผ้าปู|ผ้าห่ม|ผ้านวม|ชุดเครื่องนอน|เครื่องนอน|ปลอกหมอน|ปลอกผ้านวม|ผ้าคลุมเตียง|ผ้ารองกันเปื้อน|กันไรฝุ่น|ห่มอุ่น|ผ้าแพร|tencel|เทนเซล|bed\s*sheet|bedding|duvet|comforter|blanket/i;
 export const isBedding = (title: string) => BEDDING.test(title.normalize("NFC"));
+const SOUNDBAR = /ซาวด์บาร์|ซาวด์บา|soundbar|sound\s*bar/i;
 export const productSize = (title: string, category?: string | null): ProductSize =>
-  isBedding(title) || LARGE_ITEM.test(title) ? "LARGE" : SMALL_ITEM.test(title) ? "SMALL" : isFurniture(title, category) ? "LARGE" : "MEDIUM";
+  isBedding(title) || LARGE_ITEM.test(title) || SOUNDBAR.test(title) ? "LARGE" : SMALL_ITEM.test(title) ? "SMALL" : isFurniture(title, category) ? "LARGE" : "MEDIUM";
 /**
  * 12 Dec (Lucky: TikTok rules, furniture and other large products say their rough size so the clip is not misleading).
  * Only a number the product name or its facts really give: W×D(×H) with a unit, inch sizes (a list of sizes is said as
@@ -674,6 +675,9 @@ const toCm = (d: Dimensions, v: string) => Number(v) * (d.unit === "ม." ? 100 
 export function sizeLine(size: ProductSize, person: boolean, title = "", exact?: Dimensions | null) {
   // 17 Dec (Lucky): furniture with its listed width × length × height keeps exactly those proportions.
   const scale = size === "LARGE" ? ` ${exact ? `Real size from the listing: ${dimensionsEnglish(exact)} (${bodyScale(Math.max(...exact.parts.map(p => toCm(exact, p.value))))}); keep exactly these proportions.` : scaleFor(title)}` : "";
+  // 27 Dec (Acer OSK221: a soundbar came out as a short portable speaker held in one hand): a soundbar is a long, low
+  // bar that lies under a TV.
+  if (SOUNDBAR.test(title)) return `SIZE: LONG. The product is a long, slim, low soundbar about 80-100 cm wide and under 10 cm tall, exactly the bar shape of the listing photo, lying flat on a TV cabinet right under a TV${person ? "; the presenter stands beside it, does not hold or lift it, only points at it and touches it" : "; nobody holds or lifts it"}. Never a short or round portable speaker, never held in a hand.`;
   if (size === "LARGE" && isBedding(title)) return `SIZE: LARGE. The product is shown at real-life scale${person ? " next to the presenter" : ""}, spread neatly over a whole full-size bed exactly as in the listing photo; ${person ? "the presenter does not hold or lift it, only points at it and touches it" : "nobody holds or lifts it"}.${scale} True real-world size, never folded up, never in a box, bag or package, never held up to the camera.`;
   if (size === "LARGE") return `SIZE: LARGE. The product is shown at real-life scale${person ? " next to the presenter" : ""}, standing where it belongs (on the floor or its stand); ${person ? "the presenter does not hold or lift it, only points at it and touches it" : "nobody holds or lifts it"}.${scale} True real-world size, never miniature, never shrunk to fit her hands or a tabletop; a floor item stands on the floor, never on a table.`;
   if (size === "SMALL") return `SIZE: SMALL. A small item at its true real-life size, held in ${person ? "the presenter's hand" : "one hand"}.`;
