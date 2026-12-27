@@ -192,7 +192,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 // with a touch of farm.mjs, e.g. EXTENSION_REV below).
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
-export const PHONE_AGENT_REV = 150; // 28 Dec: the TikTok delete swipes only the menu sheet's own-actions row to reach ลบ, and stops unless the confirmation is about deleting the post; before (149): a Shopee post only for the item the web confirmed, two-word brands searched whole, the TikTok delete menu found by "แชร์วิดีโอ" (menu-only run); before: deletions match whole phrases, reach older Shopee posts (up to 45, 15 min); look-alike note only for the clip's own brand
+export const PHONE_AGENT_REV = 151; // 28 Dec: the phone's web calls fall back to the site when the posting host is down, and a job starts only once its start is saved; before (150): the TikTok delete swipes only the menu sheet's own-actions row to reach ลบ, and stops unless the confirmation is about deleting the post; before (149): a Shopee post only for the item the web confirmed, two-word brands searched whole, the TikTok delete menu found by "แชร์วิดีโอ" (menu-only run); before: deletions match whole phrases, reach older Shopee posts (up to 45, 15 min); look-alike note only for the clip's own brand
 export const EXTENSION_REV = 54; // 27 Dec: extension 1.11.54 (posting checks may also go to the owner's PC through Tailscale Funnel)
 export function workerVersion(files) {
   const hash = createHash("sha256");
@@ -560,7 +560,7 @@ async function phoneAgent(settings, command, state) {
   const log = await open(join(dir, "out", "web-run.log"), "a");
   phoneChildAt = Date.now(); phoneChildCmd = command;
   phoneChild = spawn(python, [join(dir, "phone_agent.py"), command], { cwd: dir, windowsHide: true, stdio: ["ignore", log.fd, log.fd],
-    env: { ...process.env, VF_PORTAL: apiBase(settings.portal), VF_WORKER_TOKEN: settings.token, PYTHONIOENCODING: "utf-8" } });
+    env: { ...process.env, VF_PORTAL: apiBase(settings.portal), VF_PORTAL_FALLBACK: settings.portal, VF_WORKER_TOKEN: settings.token, PYTHONIOENCODING: "utf-8" } });
   const child = phoneChild;
   const done = () => { if (phoneChild === child) phoneChild = null; void log.close().catch(() => {}); };
   child.on("exit", done); child.on("error", done);

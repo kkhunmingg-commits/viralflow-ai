@@ -4174,12 +4174,24 @@ def web_call(action: str, body: dict | None = None) -> dict:
     portal, token = os.environ.get("VF_PORTAL", ""), os.environ.get("VF_WORKER_TOKEN", "")
     if not portal or not token:
         raise RuntimeError("ไม่มีที่อยู่เว็บ/โทเคน (ต้องเริ่มจากโปรแกรม ClipMaker)")
-    req = urllib.request.Request(f"{portal}/api/flow-worker/{action}", method="POST" if body is not None else "GET",
-                                 data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"authorization": f"Bearer {token}", "content-type": "application/json",
-                                          "x-flow-worker": "self-update-1", "user-agent": "viralflow-phone-agent"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.loads(r.read().decode() or "{}")
+    # 28 Dec: the posting host (the owner's PC) can go down in the middle of a job; the same call then goes to the site
+    # itself, like the worker's own calls (farm.mjs), so a finished post is never left unreported.
+    fallback = os.environ.get("VF_PORTAL_FALLBACK", "")
+    bases = [portal] + ([fallback] if fallback and fallback != portal else [])
+    for i, base in enumerate(bases):
+        req = urllib.request.Request(f"{base}/api/flow-worker/{action}", method="POST" if body is not None else "GET",
+                                     data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"authorization": f"Bearer {token}", "content-type": "application/json",
+                                              "x-flow-worker": "self-update-1", "user-agent": "viralflow-phone-agent"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.loads(r.read().decode() or "{}")
+        except Exception as e:
+            code = getattr(e, "code", None)  # an answer such as 409 is final; no answer, 5xx, 401 and 403 are not
+            if i == len(bases) - 1 or (code is not None and code < 500 and code not in (401, 403)):
+                raise
+            log(f"web: {action} got no answer from the posting host ({code or type(e).__name__}), using the site")
+    return {}
 
 
 def apply_web_accounts(devices: list[dict]) -> None:
@@ -4304,12 +4316,16 @@ def cmd_web_run(_: list[str]) -> None:
     jobs = state.get("jobs", [])
     for i, job in enumerate(jobs):
         def report(status: str, note: str = "") -> bool:
-            """False only when the web says the job is no longer waiting (cancelled or already done)."""
-            try:
-                return web_call("phone-job", {"jobId": job["id"], "status": status, **({"note": note[:300]} if note else {})}).get("ok") is not False
-            except Exception as e:  # the next minute's check sends the job again if it is still queued
-                log(f"web: report {status} failed: {e}")
-            return True
+            """False when the web says the job is no longer waiting (cancelled or already done), or could not be told that it starts."""
+            # 28 Dec: a job whose start could not be recorded is not posted (it stays queued and comes again), and a result
+            # is tried again, because a live post that is never reported stays queued and would be posted twice.
+            for wait in ((0, 5) if status == "RUNNING" else (0, 15, 60, 120)):
+                time.sleep(wait)
+                try:
+                    return web_call("phone-job", {"jobId": job["id"], "status": status, **({"note": note[:300]} if note else {})}).get("ok") is not False
+                except Exception as e:
+                    log(f"web: report {status} failed: {e}")
+            return status != "RUNNING"
         if get_mode() != "phone":
             report("FAILED", "คอมอยู่โหมดคอม (pc): สลับเป็นโหมดมือถือก่อน"); continue
         platform, account = job["platform"], job["account"]
@@ -4335,7 +4351,7 @@ def cmd_web_run(_: list[str]) -> None:
             return
         # 25 Dec (Lucky): jobs cancelled on the web while this list was being worked through were still posted.
         if not report("RUNNING"):
-            log(f"web: job {job['id'][:8]} was cancelled on the web, skipped"); continue
+            log(f"web: job {job['id'][:8]} was cancelled on the web or its start could not be saved, skipped"); continue
         deleting = platform == "shopee" and bool({"deleteVideo", "checkVideo"} & set(job.get("product") or {}))
         tt_check = platform == "tiktok" and "checkPost" in (job.get("product") or {})  # 26 Dec: look-only profile check
         tt_delete = platform == "tiktok" and "deleteTikTok" in (job.get("product") or {})  # 27 Dec: delete one wrong post
