@@ -18,7 +18,8 @@ clips) then run there too.
   production branch, and goes back to the old one when the new one fails. The task runs the copy in `D:\vf-host`; that
   copy does not update itself. What it did is in `D:\vf-host\update.log`.
 - `drain.mjs` (loaded by `start-post.cmd` with `node --import file:///D:/vf-host/drain.mjs`) lets the old copy finish before
-  a swap: it waits for a minute without requests or database calls, then finishes open requests and their `after()` work.
+  a swap: after 5 seconds without requests or database calls (or 5 minutes at most) it takes no new requests, finishes the
+  open ones and their `after()` work, and stops.
 - **Turn the self-update off:** create an empty file `D:\vf-host\OFF`. Delete it to turn it on again. To remove it for
   good, delete the task.
 - Cloudflare WARP on that PC blocks Tailscale unless `tailscale.com`, `*.tailscale.com` and the Singapore and Hong Kong

@@ -1,14 +1,17 @@
 // Loaded into the posting copy on the owner's PC (node --import, see README.md). Windows cannot ask a process to finish
-// and stop, so a swap used to cut off whatever the server was doing. When D:\vf-host\drain names this process, it waits for
-// a quiet minute and then runs Next's own shutdown, which finishes open requests and their after() work before it exits.
+// and stop, so a swap used to cut off whatever the server was doing. When D:\vf-host\drain names this process, it runs
+// Next's own shutdown, which takes no new requests, finishes the open ones and their after() work, and only then exits.
+// That is what protects the work. The short pause before it only keeps the time without a server short.
 import diagnostics from "node:diagnostics_channel";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const HOST = process.env.VF_HOST_DIR || "D:\\vf-host";
-const CHECK_MS = 2000, QUIET_MS = Number(process.env.VF_QUIET_MS || 60_000);
-/** After this long without a quiet minute, a short pause is enough: Next's shutdown still finishes the work itself. */
-const PATIENT_MS = Number(process.env.VF_PATIENT_MS || 30 * 60_000);
+const CHECK_MS = 1000;
+/** 28 Dec: was a whole quiet minute, which a busy night did not give for half an hour. */
+const QUIET_MS = Number(process.env.VF_QUIET_MS || 5000);
+/** After this long without such a pause it stops anyway: Next's shutdown finishes what is still going on. */
+const PATIENT_MS = Number(process.env.VF_PATIENT_MS || 5 * 60_000);
 
 let open = 0, last = Date.now(), askedAt = 0;
 const touch = () => { last = Date.now(); };
@@ -20,11 +23,12 @@ const asked = () => { try { return readFileSync(join(HOST, "drain"), "utf8").tri
 const timer = setInterval(() => {
   if (!asked()) { askedAt = 0; return; }
   askedAt ||= Date.now();
-  if (open > 0 || Date.now() - last < (Date.now() - askedAt > PATIENT_MS ? Math.min(5000, QUIET_MS) : QUIET_MS)) return;
+  const quiet = open === 0 && Date.now() - last >= QUIET_MS;
+  if (!quiet && Date.now() - askedAt < PATIENT_MS) return;
   clearInterval(timer);
-  console.log(`[drain] quiet, finishing and stopping (pid ${process.pid})`);
+  console.log(`[drain] ${new Date().toISOString()} ${quiet ? "quiet" : `still busy (${open} open)`}, finishing and stopping (pid ${process.pid})`);
   process.emit("SIGTERM", "SIGTERM");
-}, Math.min(CHECK_MS, QUIET_MS));
+}, CHECK_MS);
 timer.unref();
 
 // Tells update-host.mjs that this process understands the drain file.

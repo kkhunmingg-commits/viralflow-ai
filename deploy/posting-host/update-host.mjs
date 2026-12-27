@@ -15,7 +15,7 @@ const BRANCH = "claude/project-thread-s1uqs1-web";
 const HOST = "D:\\vf-host", BUILDS = "D:\\vf-builds", CACHE = "D:\\vf-post-cache";
 const LIVE = "http://127.0.0.1:3999", TEST = "http://127.0.0.1:4000";
 const PNPM = "pnpm@11.19.0", TASK = "ViralFlow Post Host";
-const MAX_TRIES = 3, JOB_WAIT_MS = 45 * 60_000, DRAIN_MS = 40 * 60_000, LOCK_STALE_MS = 3 * 3600_000;
+const MAX_TRIES = 3, JOB_WAIT_MS = 45 * 60_000, DRAIN_MS = 20 * 60_000, LOCK_STALE_MS = 3 * 3600_000;
 
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 
@@ -91,6 +91,7 @@ async function drainLive() {
   if (!pid || !running(pid)) { log("the live copy cannot drain, waiting 5 minutes instead"); await sleep(5 * 60_000); return true; }
   const file = join(HOST, "drain");
   writeFileSync(file, String(pid));
+  log(`asked the live copy (pid ${pid}) to finish and stop`);
   for (const end = Date.now() + DRAIN_MS; Date.now() < end; await sleep(200)) if (!running(pid)) { rmSync(file, { force: true }); return true; }
   rmSync(file, { force: true });
   return false;
