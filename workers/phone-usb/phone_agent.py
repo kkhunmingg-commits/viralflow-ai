@@ -3592,7 +3592,7 @@ def cmd_tiktok_delete(_: list[str]) -> None:
     def look_at(place):
         if this_one(f"look{place}"):
             hits.append(place)
-    passed, opened = tiktok_grid_walk(d, w, h, tiles, first, last, look_at)
+    passed, opened = tiktok_grid_walk(d, w, h, tiles, first, last, look_at, near=want.get("near") or [])
     if look:
         d.press("home")
         print(f"TTDELETE: look {len(hits)} {','.join(str(i) for i in hits)}", flush=True)
@@ -3758,7 +3758,7 @@ def cmd_tiktok_delete(_: list[str]) -> None:
         if this_one(f"after{place}"):
             still.append(place)
         return "stop" if still else None
-    went_past, _ = tiktok_grid_walk(d, w, h, tiles, first, last, after)
+    went_past, _ = tiktok_grid_walk(d, w, h, tiles, first, last, after, near=want.get("near") or [])
     gone = not still and went_past  # not seen, and the walk went past its place
     d.press("home")
     print(f"TTDELETE: {'done' if gone else 'still' if still else 'unsure'}", flush=True)
@@ -3769,24 +3769,37 @@ def cmd_tiktok_delete(_: list[str]) -> None:
     log("TikTok: the wrong post was deleted")
 
 
-def _picture_bits(img, box: tuple) -> int:
-    """A 16x16 average hash of part of a screen, to tell whether the player moved on."""
-    bits = 0
-    try:
-        px = list(img.crop(box).convert("L").resize((16, 16)).getdata()); mean = sum(px) / len(px)
-        for v in px:
-            bits = (bits << 1) | (v > mean)
-    except Exception:
-        pass
-    return bits
+# 28 Dec: the mark a settled TikTok "gone" / "missing" carries (rev 166 on); the server acts on no such answer without it.
+WALK_SETTLED = "เดินดูผ่านโพสต์ข้างเคียงแล้ว"
+_DATE = re.compile(r"^\d{1,2}-\d{1,2}$|^\d{4}-\d{1,2}-\d{1,2}$|ที่แล้ว|\bago\b|^เมื่อวาน|^\d+\s*(วัน|ชม|ชั่วโมง|นาที|สัปดาห์)")
 
 
-def tiktok_grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit) -> tuple:
+def _post_id(nodes: list, w: int, h: int):
+    """28 Dec (6f090ac0: the player did not move, but some words on screen changed, and the walk counted a post): what
+    tells one post from another in the player: its caption, date and basket strip (the texts low on the left, clear of
+    the right-hand buttons and the tab bar). None when no caption-like text can be read: unknown, never a move."""
+    texts = []
+    for n in nodes:
+        x = (n["box"][0] + n["box"][2]) // 2; y = (n["box"][1] + n["box"][3]) // 2
+        if not (x < w * 0.8 and h * 0.45 < y < h * 0.93):
+            continue
+        for t in (n["text"], n["desc"]):
+            t = (t or "").strip()
+            if t and not re.fullmatch(r"[\d.,:/ KkMmพันหมื่นล้าน]+", t) and t not in ("เพิ่มเติม", "more", "ดูเพิ่มเติม", "ซ่อน", "See less"):
+                texts.append(t[:60])  # an unfolded caption reads like the folded one
+    if not any(len(t) >= 8 and not _DATE.search(t) for t in texts):
+        return None
+    return "|".join(sorted(set(texts)))
+
+
+def tiktok_grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit, near=None) -> tuple:
     """28 Dec (d04e9ba7: six tiles on the first screen, the suitcase 7th): go through the account's posts in order, at
     places first..last (1 = newest, pinned posts not counted). The first tile is opened and the player is swiped up from
-    post to post (TikTok's player goes on to the next older post), so no grid tile is opened twice or skipped. Pinned
-    posts (always first, labelled on the grid) are passed. visit(place) reads the open post; "stop" leaves it open.
-    Returns (went past `last`, places visited); otherwise the player is closed back to the grid."""
+    post to post (TikTok's player goes on to the next older post). Pinned posts (always first, labelled on the grid) are
+    passed. A move is counted only when the post's caption, date or basket strip changed to one not seen on this walk;
+    unknown or a repeat ends the walk short. visit(place) reads the open post; "stop" leaves it open.
+    near: the first caption phrase of the posts our records put next to this one: "went past" also needs one of them
+    seen on the walk. Returns (went past `last`, places visited); otherwise the player is closed back to the grid."""
     boxes = tiles_fn()
     if not boxes:
         return False, []
@@ -3798,38 +3811,62 @@ def tiktok_grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit) 
     b0 = boxes[0]
     d.click((b0[0] + b0[2]) // 2, (b0[1] + b0[3]) // 2); time.sleep(random.uniform(5, 7))
     at, opened = 0, []
-    def words():
-        return "|".join(t for n in _nodes(d.dump_hierarchy()) for t in (n["text"], n["desc"]) if t)
-    def picture():
-        return _picture_bits(d.screenshot(), (int(w * 0.1), int(h * 0.15), int(w * 0.75), int(h * 0.7)))
-    def moved(was):
-        return words() != was[0] or bin(picture() ^ was[1]).count("1") > 20
+    need_near = near is not None
+    near = [_norm_title(x)[:8] for x in (near or []) if len(_norm_title(x)) >= 4]
+    near_seen, repeat = {"yes": False}, {"yes": False}
+    def look():
+        ns = _nodes(d.dump_hierarchy())
+        if near and not near_seen["yes"]:
+            page = _norm_title(" | ".join(t for n in ns for t in (n["text"], n["desc"]) if t))
+            near_seen["yes"] = any(x in page for x in near)
+        return _post_id(ns, w, h)
+    here = look()
+    if here is None:
+        snap(d, "tt-walk-unread-1", picture=True)
+        log("TikTok walk: the first post's caption could not be read; not reached")
+        d.press("back"); time.sleep(2)
+        return False, opened
+    visited = [here]
+    def done(went):
+        return went and not repeat["yes"] and (near_seen["yes"] or not need_near)
     for place in range(first, last + 1):
         while at < skip + place - 1:
-            was = (words(), picture())
             # 28 Dec 06:42 (7e21a58b: the short quick swipe from 42 % to 6 % did not move on): a longer, slower swipe in
             # the middle of the video, left of the right-hand buttons and above the caption and basket strip.
             d.swipe(w * 0.4, h * 0.72, w * 0.4, h * 0.25, duration=0.35); time.sleep(random.uniform(2.5, 3.5))
-            if not moved(was):
-                time.sleep(3)  # a slow load
-            if not moved(was):
+            now = look()
+            # A post seen before means the player did not move on (or went back): once that happened, this walk can
+            # never say "missing" or "gone", whatever comes after.
+            repeat["yes"] |= now in visited
+            if now is None or now in visited:
+                time.sleep(3); now = look()  # a slow load
+                repeat["yes"] |= now in visited
+            if now is None or now in visited:
                 # A popup or panel may hold the player: close it, then swipe once more another way.
                 for nd in _nodes(d.dump_hierarchy()):
                     if (nd["text"] or nd["desc"]) in ("ปิด", "Close", "ไม่ใช่ตอนนี้", "Not now", "ข้าม", "Skip"):
                         d.click((nd["box"][0] + nd["box"][2]) // 2, (nd["box"][1] + nd["box"][3]) // 2); time.sleep(2); break
                 d.swipe(w * 0.3, h * 0.65, w * 0.3, h * 0.15, duration=0.6); time.sleep(random.uniform(3.5, 4.5))
+                now = look()
+                repeat["yes"] |= now in visited
             snap(d, f"tt-walk-{skip + at + 2}")
-            if not moved(was):  # neither the words nor the picture changed: the walk ends here, short of its place
+            if now is None or now in visited:  # unknown, or a post already seen: short of its place, never "past" it
                 snap(d, f"tt-walk-stuck-{place}", picture=True)
-                log(f"TikTok walk: no next post after {at + 1} (wanted {skip + place}); not reached")
+                log(f"TikTok walk: no new post after {at + 1} ({'unread' if now is None else 'a repeat'}; wanted {skip + place}); not reached")
                 d.press("back"); time.sleep(2)
                 return False, opened
+            visited.append(now)
             at += 1
         opened.append(place)
         if visit(place) == "stop":
-            return place >= last, opened
+            look()
+            return done(place >= last), opened
+        look()
     d.press("back"); time.sleep(random.uniform(2.5, 3.5))
-    return True, opened
+    went = done(True)
+    if not went:
+        log("TikTok walk: went past the place, but no post that should be next to it was seen; not settled")
+    return went, opened
 
 
 def cmd_tiktok_check(_: list[str]) -> None:
@@ -3902,7 +3939,7 @@ def cmd_tiktok_check(_: list[str]) -> None:
         if all(_norm_title(x)[:8] in page for x in has):
             found["yes"] = True
         return "stop" if found["yes"] else None
-    passed, _ = tiktok_grid_walk(d, w, h, tiles, max(1, target - 2), target + 2, visit)
+    passed, _ = tiktok_grid_walk(d, w, h, tiles, max(1, target - 2), target + 2, visit, near=want.get("near") or [])
     found = found["yes"]
     if found:
         d.press("back"); time.sleep(2)
@@ -4834,9 +4871,9 @@ def cmd_web_run(_: list[str]) -> None:
             elif tt_delete and said["TTDELETE"].startswith("menu"):
                 report("DRY_RUN_OK", "เปิดเมนูโพสต์ที่จะลบแล้ว (แค่เปิดเมนู ยังไม่ลบ) · " + ("เห็นปุ่มลบ" if "delete-shown" in said["TTDELETE"] else "ไม่เห็นปุ่มลบในเมนู"))
             elif tt_delete:
-                report("DRY_RUN_OK", "ลบโพสต์ TikTok ที่ผิดแล้ว เช็กซ้ำไม่เจอโพสต์นั้นแล้ว (งานนี้ไม่ได้โพสต์อะไร)" if said["TTDELETE"] == "done" else "กดลบแล้วแต่ยังเห็นโพสต์อยู่")
+                report("DRY_RUN_OK", "ลบโพสต์ TikTok ที่ผิดแล้ว เช็กซ้ำไม่เจอโพสต์นั้นแล้ว (งานนี้ไม่ได้โพสต์อะไร) · " + WALK_SETTLED if said["TTDELETE"] == "done" else "กดลบแล้วแต่ยังเห็นโพสต์อยู่")
             elif tt_check:
-                report("DRY_RUN_OK", "เช็กโปรไฟล์ TikTok แล้ว (แค่ดู) · " + ("โพสต์ขึ้นโปรไฟล์แล้ว" if said["TTCHECK"] == "found" else "ยังไม่เห็นโพสต์ในโปรไฟล์" if said["TTCHECK"] == "missing" else "เลื่อนไม่ถึงโพสต์นี้ (ยังไม่สรุป)"))
+                report("DRY_RUN_OK", "เช็กโปรไฟล์ TikTok แล้ว (แค่ดู) · " + ("โพสต์ขึ้นโปรไฟล์แล้ว" if said["TTCHECK"] == "found" else "ยังไม่เห็นโพสต์ในโปรไฟล์ · " + WALK_SETTLED if said["TTCHECK"] == "missing" else "เลื่อนไม่ถึงโพสต์นี้ (ยังไม่สรุป)"))
             elif (job.get("product") or {}).get("checkVideo"):
                 report("DRY_RUN_OK", f"เปิดดูตะกร้าของคลิปแล้ว (แค่ดู) · ตะกร้า: {said['BASKET']} · สินค้า: {said['ITEM']}"[:300])
             else:

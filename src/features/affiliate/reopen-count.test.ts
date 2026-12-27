@@ -105,4 +105,28 @@ describe("28 Dec: a deleted post with two DRY_RUN_OK looks", () => {
     expect(after.finishedAt).toBeUndefined();
     expect(made).toEqual([rosie]);
   });
+
+  it("a queued look does not hold back the short account's top-up, and keeps the run open", async () => {
+    made.length = 0; files.clear();
+    const owner = "00000000-0000-4000-8000-000000000002", rosie = "acc-rosie", lunar = "acc-lunar";
+    const planId = "86afc539-0000-4000-8000-000000000001";
+    files.set(`owner/${owner}/affiliate-rotation.json`, JSON.stringify({ id: planId, accounts: [rosie, lunar], rounds: 15, roundsStarted: 15, gapHours: 1, lengthSeconds: 15, shotSeconds: 5,
+      device: "PHONE", socials: [], startedAt: "2026-12-27T10:00:00Z", nextRoundAt: "2026-12-27T22:00:00Z" }));
+    const clips: Row[] = [], jobs: Row[] = [];
+    for (const [slot, account] of [rosie, lunar].entries()) for (let round = 0; round < 15; round++) {
+      const final = `${account}-${round}`, gone = account === rosie && round === 3;
+      clips.push({ id: `${final}-row`, owner_id: owner, status: "PUBLISHED", tiktok_account_id: account, final_clip_id: final, external_id: `prod-${slot}-${round}`,
+        script: { rotation: { plan: planId, round, slot, handedAt: "2026-12-27T12:00:00Z" } } });
+      jobs.push({ id: `${final}-post`, owner_id: owner, clip_id: final, platform: "tiktok", account, status: "POSTED", updated_at: "2026-12-27T12:10:00Z", created_at: "2026-12-27T12:00:00Z",
+        product: gone ? { deleted: true } : {} });
+    }
+    // A look at another post (Jeep), queued seconds ago.
+    jobs.push({ id: "1789b22e-look", owner_id: owner, clip_id: `${lunar}-7`, platform: "tiktok", account: lunar, status: "QUEUED", updated_at: "2026-12-27T23:52:00Z",
+      created_at: "2026-12-27T23:52:00Z", product: { checkOf: `${lunar}-7-post`, deleteTikTok: { has: ["a", "b"], basket: [], look: true } } });
+    const admin = fakeDb({ product_link_clips: clips, phone_post_jobs: jobs, phone_devices: [{ id: "phone", owner_id: owner, connected: true, accounts: [] }], tiktok_shop_products: [] });
+    const { tickRotation, readRotation } = await import("./rotation");
+    await tickRotation(admin, owner, new Date("2026-12-27T23:55:00Z"));
+    expect(made).toEqual([rosie]);
+    expect((await readRotation(admin, owner) as unknown as Record<string, unknown>).finishedAt).toBeUndefined();
+  });
 });

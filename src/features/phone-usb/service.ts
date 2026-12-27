@@ -84,6 +84,10 @@ async function freshCaptions(admin: SupabaseClient, owner: string, jobs: Array<{
 /** 28 Dec 04:10 (1f0cd8bf, Jeep EW119): rev 158-160 refused TikTok's own caption box (a keyboard key was taken for the
  * focused element). Posts failed only by that bug are queued once more, once a fixed agent asks, and do not count. */
 /** The note a failed post gets once its finished clip was posted again as a spare (rotation.ts useSpareClip). */
+/** 28 Dec: the mark a settled TikTok "gone" / "missing" carries from the phone (rev 166 on, phone_agent.py WALK_SETTLED). */
+/** 28 Dec: when rev 166 (the walk that counts a post only by its caption, date and basket strip) went out. */
+const WALK_FROM = "2026-12-28T00:00:00Z";
+export const WALK_SETTLED = "เดินดูผ่านโพสต์ข้างเคียงแล้ว";
 export const FOCUS_REQUEUED = "ระบบตรวจช่องพิมพ์ผิดเอง ไม่นับเป็นครั้งที่ลอง ส่งโพสต์นี้ใหม่แล้ว";
 
 /**
@@ -104,8 +108,21 @@ async function freshCounts(admin: SupabaseClient, owner: string, jobs: Array<{ p
       .or("product->>deleted.is.null,product->>deleted.neq.true");
     if (later.error || later.count === null) continue;
     const n = later.count;
-    if (p.checkPost) job.product = { ...p, checkPost: { ...p.checkPost, newer: n } };
-    else if (p.deleteTikTok) job.product = { ...p, deleteTikTok: { ...p.deleteTikTok, newer: Math.max(n, p.deleteTikTok.newer ?? 0) } };
+    // 28 Dec (coordinator): a TikTok "missing" / "gone" also needs a post our records put next to this one seen on the
+    // walk: the first caption phrase of the account's posts just after and just before it.
+    const near: string[] = [];
+    if (p.checkPost || p.deleteTikTok) {
+      const { checkPhrases } = await import("./pin-check");
+      const side = (newer: boolean) => admin.from("phone_post_jobs").select("caption").eq("owner_id", owner).eq("platform", "tiktok").eq("account", original.account)
+        .eq("status", "POSTED").eq("live", true)[newer ? "gt" : "lt"]("finished_at", original.finished_at!).is("product->checkOf", null).is("product->checkPost", null).is("product->checkVideo", null).is("product->deleteVideo", null).is("product->deleteTikTok", null)
+        .or("product->>deleted.is.null,product->>deleted.neq.true").order("finished_at", { ascending: newer }).limit(1);
+      for (const rows of await Promise.all([side(true), side(false)])) {
+        const phrase = checkPhrases(((rows.data ?? [])[0] as { caption?: string } | undefined)?.caption ?? "")[0];
+        if (phrase) near.push(phrase);
+      }
+    }
+    if (p.checkPost) job.product = { ...p, checkPost: { ...p.checkPost, newer: n, near } };
+    else if (p.deleteTikTok) job.product = { ...p, deleteTikTok: { ...p.deleteTikTok, newer: Math.max(n, p.deleteTikTok.newer ?? 0), near } };
     else if (p.deleteVideo) job.product = { ...p, deleteVideo: { ...p.deleteVideo, at: n + 1 } };
     else if (p.checkVideo) job.product = { ...p, checkVideo: { ...p.checkVideo, at: n + 1 } };
   }
@@ -192,8 +209,21 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
       await makeShopeeMakeup(admin, owner, { jobId: job.id, clipId: job.clip_id, account: job.account }).catch(() => null);
   }
   const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job));
-  const deletingFirst = <T extends { product: PhoneJobProduct | null }>(list: T[]) => [...list.filter(j => j.product?.deleteVideo || j.product?.deleteTikTok), ...list.filter(j => !(j.product?.deleteVideo || j.product?.deleteTikTok))];
-  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (agentRev >= (job.platform === "shopee" ? 159 : 161) || !["tiktok", "shopee"].includes(job.platform)) && (!(job.product?.deleteTikTok || job.product?.checkPost) || agentRev >= 165) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= (job.product?.checkVideo ? 162 : 156))))).slice(0, 3);
+  // 28 Dec (coordinator): posts go before looks (a look-only TikTok or Shopee check); a real deletion still goes first.
+  const lookOnly = (j: { product: PhoneJobProduct | null }) => !!(j.product?.checkPost || j.product?.checkVideo || j.product?.deleteTikTok?.look || j.product?.deleteTikTok?.menuOnly);
+  const deleting = (j: { product: PhoneJobProduct | null }) => !lookOnly(j) && !!(j.product?.deleteVideo || j.product?.deleteTikTok);
+  const deletingFirst = <T extends { product: PhoneJobProduct | null }>(list: T[]) => [...list.filter(deleting), ...list.filter(j => !deleting(j) && !lookOnly(j)), ...list.filter(lookOnly)];
+  // 28 Dec (coordinator: the rev 164 walk counted a post it never moved to): on rev 166 one TikTok look or deletion goes
+  // out, and the next ones wait until a person has checked a finished one by eye (product.eyeChecked = true on it).
+  const tiktokWalk = (j: { product: PhoneJobProduct | null }) => !!(j.product?.deleteTikTok || j.product?.checkPost);
+  let walkSlots = Infinity;
+  if (queued.some(tiktokWalk)) {
+    const since = (await admin.from("phone_post_jobs").select("id,product->>eyeChecked,status").eq("owner_id", owner).eq("platform", "tiktok").in("status", ["RUNNING", "DRY_RUN_OK", "FAILED"])
+      .gte("updated_at", WALK_FROM).or("product->deleteTikTok.not.is.null,product->checkPost.not.is.null").limit(50)).data as { id: string; eyeChecked: string | null; status: string }[] | null;
+    walkSlots = !since ? 0 : since.some(r => r.eyeChecked === "true") ? Infinity : since.length ? 0 : 1;
+  }
+  const walkOk = (j: { product: PhoneJobProduct | null }) => !tiktokWalk(j) || walkSlots-- > 0;
+  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (agentRev >= (job.platform === "shopee" ? 159 : 161) || !["tiktok", "shopee"].includes(job.platform)) && (!(job.product?.deleteTikTok || job.product?.checkPost) || agentRev >= 166) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= (job.product?.checkVideo ? 162 : 156)) && walkOk(job)))).slice(0, 3);
   await addLateShopee(admin, owner, jobs);
   await freshCaptions(admin, owner, jobs).catch(() => {});
   await freshCounts(admin, owner, jobs).catch(() => {});
@@ -377,7 +407,7 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
   if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await lookAtUnsurePins(admin, owner).catch(() => {});
   if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await queueListedDeletions(admin, owner, input.status === "POSTED" && !updated[0].product?.checkOf).catch(() => {});
   if (updated[0]?.platform === "tiktok" && input.status === "DRY_RUN_OK" && updated[0].product?.deleteTikTok && !updated[0].product.deleteTikTok.look && updated[0].product.checkOf
-    && input.note?.startsWith("ลบโพสต์ TikTok ที่ผิดแล้ว")) await markDeleted(admin, owner, updated[0].product.checkOf).catch(() => {});
+    && input.note?.startsWith("ลบโพสต์ TikTok ที่ผิดแล้ว") && input.note.includes(WALK_SETTLED)) await markDeleted(admin, owner, updated[0].product.checkOf).catch(() => {});
   // 27 Dec: a job the phone found held just before posting: its place is filled like a hold's (TikTok: a new clip;
   // Shopee: a Shopee-only clip).
   if (input.status === "FAILED" && updated[0] && input.note?.includes("ระงับก่อนกดโพสต์")) {
@@ -407,9 +437,8 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
  */
 const LOOK_AGAIN = ["ed431b63"];
 async function lookAtUnsurePins(admin: SupabaseClient, owner: string) {
-  const open = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("platform", "shopee")
-    .in("status", ["QUEUED", "RUNNING"]).not("product->>checkOf", "is", null);
-  if (open.error || (open.count ?? 0) > 0) return;
+  const open = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]);
+  if (open.error || (open.count ?? 0) > 0) return; // 28 Dec: only when nothing waits (posts first)
   const rows = check(await admin.from("phone_post_jobs").select("id,clip_id,account,caption,product").eq("owner_id", owner).eq("platform", "shopee").eq("live", true)
     .eq("status", "POSTED").gte("finished_at", CHECK_FROM).in("product->>pinCheck", ["unknown", "wrong"]).order("finished_at", { ascending: true }).limit(20), "phone_jobs_unavailable") as
     Array<{ id: string; clip_id: string; account: string; caption: string; product: PhoneJobProduct | null }>;
@@ -430,7 +459,9 @@ async function lookAtUnsurePins(admin: SupabaseClient, owner: string) {
 async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: ShopeeJob, status: string, note: string) {
   const product = job.product ?? {};
   if (job.platform === "tiktok" && product.checkPost?.of) {
-    const seen = status === "DRY_RUN_OK" && /ขึ้นโปรไฟล์แล้ว/.test(note), missing = status === "DRY_RUN_OK" && /ยังไม่เห็นโพสต์/.test(note);
+    // 28 Dec (coordinator): a "missing" without the settled-walk mark (rev 164/165 could count a post it never moved to)
+    // is no answer, like "not reached".
+    const seen = status === "DRY_RUN_OK" && /ขึ้นโปรไฟล์แล้ว/.test(note), missing = status === "DRY_RUN_OK" && /ยังไม่เห็นโพสต์/.test(note) && note.includes(WALK_SETTLED);
     const original = check(await admin.from("phone_post_jobs").select("id,product,note").eq("owner_id", owner).eq("id", product.checkPost.of).maybeSingle(), "phone_jobs_unavailable") as
       { id: string; product: PhoneJobProduct | null; note: string | null } | null;
     if (!original || status !== "DRY_RUN_OK") return;
@@ -460,6 +491,10 @@ async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: Shope
   for (const p of posts) if (!due.has(p.account) && Date.parse(p.finished_at) <= ripe && !["up", "missing", "unknown"].includes(p.product?.postCheck ?? "")
     && (!p.product?.postCheckedAt || now - Date.parse(p.product.postCheckedAt) > 30 * 60_000) && checkPhrases(p.caption).length >= 2) due.set(p.account, p);
   if (!due.size) return;
+  // 28 Dec (coordinator): a look only when no post waits (posts first).
+  const waitingPosts = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"])
+    .is("product->checkOf", null).is("product->checkPost", null).is("product->checkVideo", null).is("product->deleteVideo", null).is("product->deleteTikTok", null);
+  if (waitingPosts.error || (waitingPosts.count ?? 0) > 0) return;
   const open = check(await admin.from("phone_post_jobs").select("account").eq("owner_id", owner).eq("platform", "tiktok").in("status", ["QUEUED", "RUNNING"])
     .not("product->checkPost", "is", null).limit(20), "phone_jobs_unavailable") as { account: string }[];
   for (const [account, post] of due) {
@@ -526,7 +561,9 @@ async function queueListedDeletions(admin: SupabaseClient, owner: string, afterP
   // 27 Dec: one deletion at a time, queued after a finished post (it then goes first, see workerPhoneState) or when the
   // phone has nothing to do; a long one (an old Shopee post far down the list) only when nothing waits.
   const open = (await admin.from("phone_post_jobs").select("id,product").eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]).limit(100)).data as { id: string; product: PhoneJobProduct | null }[] | null;
-  if (!open || open.some(j => j.product?.deleteVideo || j.product?.deleteTikTok || j.product?.checkVideo) || (open.length && !afterPost)) return;
+  // 28 Dec (coordinator): looks for old posts only when no post is due (posts first until 13:00).
+  void afterPost;
+  if (!open || open.length) return;
   const busy = open.length > 0;
   const tried = (await admin.from("phone_post_jobs").select("status,checkOf:product->>checkOf,look:product->deleteTikTok->>look,menu:product->deleteTikTok->>menuOnly,menuRun:product->deleteTikTok->>menuRun,seen:product->>checkVideo,note,created_at").eq("owner_id", owner)
     .or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null,product->checkVideo.not.is.null").gte("created_at", "2026-12-27T15:00:00Z").limit(100)).data as { status: string; checkOf: string | null; look: string | null; menu: string | null; menuRun: string | null; seen: string | null; note: string | null; created_at: string }[] | null;
@@ -559,7 +596,7 @@ async function queueListedDeletions(admin: SupabaseClient, owner: string, afterP
     // uses none): only after a TikTok look on rev 165 walked to its place and found its post.
     if (entry.walkProved) {
       const looks = (await admin.from("phone_post_jobs").select("id,note").eq("owner_id", owner).eq("platform", "tiktok").eq("status", "DRY_RUN_OK")
-        .gte("finished_at", "2026-12-28T00:05:00Z").limit(50)).data as { id: string; note: string | null }[] | null;
+        .gte("finished_at", "2026-12-28T00:20:00Z").limit(50)).data as { id: string; note: string | null }[] | null;
       if (!looks?.some(j => !j.id.startsWith("6f090ac0") && /โพสต์ขึ้นโปรไฟล์แล้ว|เจอที่ตรงทุกข้อ [1-9]/.test(j.note ?? ""))) continue;
     }
     // 28 Dec: where the post should be on its Shopee list (1 = newest): its own account's later posts that are still up.
@@ -720,7 +757,7 @@ async function sweepFollowUps(admin: SupabaseClient, owner: string) {
       const original = (await admin.from("phone_post_jobs").select("id,product").eq("owner_id", owner).eq("id", job.product.checkOf).maybeSingle()).data as { id: string; product: PhoneJobProduct | null } | null;
       if (original) await followUpShopeeDeletion(admin, owner, job, original).catch(() => {});
     } else if (job.status === "DRY_RUN_OK" && job.platform === "tiktok" && job.product?.deleteTikTok && !job.product.deleteTikTok.look && job.product.checkOf
-      && job.note?.startsWith("ลบโพสต์ TikTok ที่ผิดแล้ว")) {
+      && job.note?.startsWith("ลบโพสต์ TikTok ที่ผิดแล้ว") && (job.note.includes(WALK_SETTLED) || job.updated_at < "2026-12-27T23:00:00Z")) {
       const original = (await admin.from("phone_post_jobs").select("product").eq("owner_id", owner).eq("id", job.product.checkOf).maybeSingle()).data as { product: PhoneJobProduct | null } | null;
       if (original && !original.product?.deleted) await markDeleted(admin, owner, job.product.checkOf).catch(() => {});
     } else if (job.status === "CANCELLED" && job.platform === "shopee" && job.note?.startsWith("ข้าม Shopee: ไม่มีสินค้าตัวนี้") && job.updated_at >= "2026-12-27T18:00:00Z") {

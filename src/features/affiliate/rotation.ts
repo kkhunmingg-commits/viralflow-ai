@@ -141,8 +141,8 @@ async function topUpAccounts(admin: SupabaseClient, owner: string, plan: Rotatio
     jobs.push(...(part.data as TopupJob[]));
   }
   const { waiting, short } = shortAccounts(plan, clips, jobs, now);
-  // 28 Dec: a run is not closed while a look or deletion that can change an account's count still waits on the phone
-  // (asked before the "all level" end below: it did not keep the run open after it).
+  // 28 Dec: a run is not closed while a look or deletion that can change an account's count still waits on the phone;
+  // it holds back nothing else (top-ups, Shopee places).
   const pending = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"])
     .or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null,product->checkVideo.not.is.null,product->checkPost.not.is.null");
   const lookWaits = !!pending.error || (pending.count ?? 0) > 0;
@@ -154,9 +154,9 @@ async function topUpAccounts(admin: SupabaseClient, owner: string, plan: Rotatio
   for (const account of short) if (await useSpareClip(admin, owner, account.accountId).catch(() => false)) spared = true;
   if (spared) return true;
   const todo = short.filter(s => s.topups < MAX_TOPUPS);
-  if (lookWaits) return true;
+  // 28 Dec 06:52 (coordinator): a waiting look only keeps the run from closing; a short account gets its top-up now.
   // An account still short keeps the run open (its top-ups may be used up: the window above is the final limit).
-  if (!todo.length) return waiting || short.length > 0;
+  if (!todo.length) return waiting || short.length > 0 || lookWaits;
   // Without a phone plugged in every new clip would fail too.
   const phones = await admin.from("phone_devices").select("id").eq("owner_id", owner).eq("connected", true).limit(1);
   if (!phones.data?.length) return true;
