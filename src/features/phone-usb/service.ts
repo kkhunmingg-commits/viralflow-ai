@@ -54,6 +54,7 @@ export function phoneTargets(devices: PhoneDevice[]) {
  */
 const HOLD_LOOK = ["aebbe18b", "8aab8bef", "5a4c9bc5", "abc612aa", "0a55baaa", "a6d46583"];
 /** 27 Dec: Tpartner Maxxie's jobs: its script calls the product "อันดับ 1". */
+const SHOPEE_MAKEUP_FOR = ["abc612aa"];
 const HOLD_NAME = ["5a4c9bc5", "abc612aa"];
 
 /**
@@ -112,8 +113,20 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
       [looksWrong.filter(job => HOLD_NAME.some(p => job.id.startsWith(p))), "ระงับไว้: สคริปต์เรียกสินค้าด้วยคำขาย (อันดับ 1) ไม่ใช่ชื่อสินค้า (ไม่ได้โพสต์) ทำคลิปสินค้าใหม่แทน"]] as const)
       if (ids.length) await admin.from("phone_post_jobs").update({ status: "CANCELLED", note, finished_at: now.toISOString(), updated_at: now.toISOString() })
         .eq("owner_id", owner).eq("status", "QUEUED").in("id", ids.map(job => job.id));
-    const { replaceFailedClip } = await import("@/features/affiliate/rotation");
-    for (const clip of new Set(looksWrong.filter(job => job.platform === "tiktok").map(job => job.clip_id))) await replaceFailedClip(admin, owner, clip).catch(() => null);
+    const { replaceFailedClip, makeShopeeMakeup } = await import("@/features/affiliate/rotation");
+    const replaced = new Set(looksWrong.filter(job => job.platform === "tiktok").map(job => job.clip_id));
+    for (const clip of replaced) await replaceFailedClip(admin, owner, clip).catch(() => null);
+    // 27 Dec (the suitcase posted to TikTok before its hold): a held Shopee post whose TikTok post went out gets a Shopee-only clip.
+    for (const job of looksWrong.filter(job => job.platform === "shopee" && !replaced.has(job.clip_id)))
+      await makeShopeeMakeup(admin, owner, { jobId: job.id, clipId: job.clip_id, account: (job as { account?: string }).account ?? "" }).catch(() => null);
+  }
+  // The suitcase's Shopee post was held at 20:33 after its TikTok post went out: one Shopee-only clip takes its place.
+  if (now.getTime() < Date.parse("2026-12-28T03:00:00Z")) {
+    const held = (await admin.from("phone_post_jobs").select("id,clip_id,account").eq("owner_id", owner).eq("status", "CANCELLED").eq("platform", "shopee")
+      .gte("finished_at", "2026-12-27T13:20:00Z").limit(30)).data as Array<{ id: string; clip_id: string; account: string }> | null;
+    const { makeShopeeMakeup } = await import("@/features/affiliate/rotation");
+    for (const job of (held ?? []).filter(job => SHOPEE_MAKEUP_FOR.some(p => job.id.startsWith(p))))
+      await makeShopeeMakeup(admin, owner, { jobId: job.id, clipId: job.clip_id, account: job.account }).catch(() => null);
   }
   const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job));
   const jobs = (await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev))).slice(0, 3);
