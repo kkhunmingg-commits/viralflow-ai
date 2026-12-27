@@ -43,11 +43,12 @@ export const RIGHT: Array<[string, string, string]> = [
 ];
 
 describe("27 Dec: TikTok to Shopee match, the phone thread's checked pairs", () => {
-  it("keeps every right pair", () => {
-    expect(RIGHT.filter(([, a, b]) => modelNameClash(a, b)).map(([id]) => id)).toEqual([]);
+  it("keeps every right pair but one", () => {
+    // YOOLE names no model and Shopee words it differently ("Yoole S High-speed …"): its Shopee post is skipped, not risked.
+    expect(RIGHT.filter(([, a, b]) => modelNameClash(a, b)).map(([id]) => id)).toEqual(["deb6e4d4"]);
   });
-  it("refuses the wrong pairs that a name can tell", () => {
+  it("refuses every wrong pair", () => {
     console.log("refused:", WRONG.filter(([, a, b]) => modelNameClash(a, b)).map(([id]) => id).join(","));
-    expect(WRONG.filter(([, a, b]) => !modelNameClash(a, b)).map(([id]) => id)).toEqual(["8627a47d", "d7e59e48"]);
+    expect(WRONG.filter(([, a, b]) => !modelNameClash(a, b)).map(([id]) => id)).toEqual([]);
   });
 });

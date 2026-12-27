@@ -421,7 +421,7 @@ async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: Shope
  * delete, one deletion at a time. The phone deletes only when exactly one video shows the caption's phrases, the extra
  * words and the basket words (or no basket at all), and the post's age. TikTok runs look-only first (look: true).
  */
-const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; reach?: number; newer?: number; gone?: boolean }> = [
+const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; reach?: number; newer?: number; gone?: boolean; why?: string }> = [
   // 22:44: the table is no longer on the profile (deleted by hand, or held back by TikTok): its place counts as empty.
   { job: "ac443851", gone: true },
   // Found by the look-only run (first video, basket "Tpartner กระเป๋าเดินทาง"): deleted with exactly these words.
@@ -429,7 +429,9 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   { job: "5a4c9bc5", menuOnly: true, onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
   // 27 Dec (the phone thread): look-only reads of the baskets of two posts whose Shopee or TikTok item may be another model.
   { job: "6eede449", look: true, newer: 8 },
-  { job: "e286ec8a", look: true, newer: 8 },
+  // Deleted on 26 Dec by the phone (jobs 3fb0e0bf at 04:49 and b0165041 at 23:03); their rows still said POSTED.
+  { job: "c1038dc6", gone: true, why: "ลบโพสต์นี้แล้วเมื่อ 26 ธ.ค. 04:49 (งาน 3fb0e0bf)" },
+  { job: "e286ec8a", gone: true, why: "ลบโพสต์นี้แล้วเมื่อ 26 ธ.ค. 23:03 (งาน b0165041)" },
   { job: "c703134d", onVideo: ["Acer OSK221"], look: true, newer: 6 },
   { job: "aa8f41f0", onVideo: ["Acer OSK221"] },
   { job: "ed431b63", onVideo: ["เครื่องหนีบผมช่าง", "9928"], has: ["เครื่องหนีบร้อยล้าน"] },
@@ -458,7 +460,7 @@ async function queueListedDeletions(admin: SupabaseClient, owner: string, afterP
   for (const entry of LISTED_DELETIONS) {
     const original = (originals ?? []).find(o => o.id.startsWith(entry.job));
     if (!original || original.product?.deleted) continue;
-    if (entry.gone) { await markDeleted(admin, owner, original.id, "โพสต์นี้ไม่อยู่ในโปรไฟล์แล้ว (เห็นตอน 22:44) นับเป็นที่ว่าง ทำคลิปใหม่ลงแทน"); continue; }
+    if (entry.gone) { await markDeleted(admin, owner, original.id, entry.why ?? "โพสต์นี้ไม่อยู่ในโปรไฟล์แล้ว (เห็นตอน 22:44) นับเป็นที่ว่าง ทำคลิปใหม่ลงแทน"); continue; }
     const mine = tried.filter(t => t.checkOf === original.id);
     // Two goes each (a look-only TikTok run counts separately from its deletion); then a failure is left for a person to read.
     const kind = (t: { look: string | null; menu: string | null }) => t.look === "true" ? "look" : t.menu === "true" ? "menu" : "delete";

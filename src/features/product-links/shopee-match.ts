@@ -83,8 +83,29 @@ export function nameUnprovable(title: string) {
   const latin = (title.normalize("NFKC").match(/[A-Za-z][A-Za-z0-9-]{2,}/g) ?? []).filter(w => !PLAIN_LATIN.test(w) && !/^(pc|pp|abs)\d+$/i.test(w));
   return !latin.length && !modelCodesOf(title).length;
 }
+/** A line's own name said the way shops say models: "Century รุ่นที่ 15", "Marshmallow Collection", "Space 2", "mini 2"
+ * (the coordinator, 27 Dec: these count as model words when both names carry them). */
+export function lineNames(title: string) {
+  const t = title.normalize("NFKC").toLowerCase();
+  return [...new Set([...t.matchAll(/([a-z][a-z-]{2,})(?=\s*(?:collection|series|edition)\b|\s*รุ่นที่\s*\d|\s+\d{1,2}(?![\d.,]))/g)].map(m => m[1]))];
+}
+const plain = (t: string) => t.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+/** How much of the shorter name's letter triples the other has (1 = one name contains the other). */
+export function nameLikeness(a: string, b: string) {
+  const grams = (t: string) => { const n = plain(t), g = new Set<string>(); for (let i = 0; i + 3 <= n.length; i++) g.add(n.slice(i, i + 3)); return g; };
+  const x = grams(a), y = grams(b);
+  let shared = 0;
+  for (const g of x) if (y.has(g)) shared++;
+  return shared / Math.max(1, Math.min(x.size, y.size));
+}
+/** 27 Dec: a match whose clip name states no model is proven only by a practically identical Shopee name ("RIFOAM
+ * จักรยานออกกำลังกาย … Spin Bike" both sides); "RIFOAM เครื่องสั่น…" vs "… Vibration Plate 150W", or two Twisting Boards
+ * worded differently, are not. Tested on the phone thread's pairs: right ones 0.83 and up, wrong ones 0.75 and below. */
+export const SAME_NAME_MIN = 0.8;
 export function modelNameClash(tiktokTitle: string, shopeeTitle: string) {
   if (nameUnprovable(tiktokTitle)) return true;
+  if (!modelPhrase(tiktokTitle) && !modelName(tiktokTitle) && !modelCodesOf(tiktokTitle).length && !lineNames(tiktokTitle).some(w => new RegExp(`(?<![a-z])${w}(?![a-z])`).test(shopeeTitle.normalize("NFKC").toLowerCase()))
+    && nameLikeness(tiktokTitle, shopeeTitle) < SAME_NAME_MIN) return true;
   const ka = bagKinds(tiktokTitle), kb = bagKinds(shopeeTitle);
   if (ka.length && kb.length && !ka.some(k => kb.includes(k))) return true;
   const ta = threads(tiktokTitle), tb = threads(shopeeTitle);
