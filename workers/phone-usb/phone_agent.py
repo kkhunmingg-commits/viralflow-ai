@@ -3329,6 +3329,13 @@ def cmd_tiktok_delete(_: list[str]) -> None:
         d.press("home")
         print(f"TTDELETE: look {len(hits)} {','.join(str(i + 1) for i in hits)}", flush=True)
         log(f"TikTok delete (look only): {len(hits)} post(s) match, nothing deleted"); return
+    # 28 Dec (19d97f6e: ลบ was tapped, the post still showed 2 minutes later): a try after that opens TikTok afresh
+    # (open_profile stops the app first) and looks first: the post no longer among a full set of newest videos is
+    # taken as deleted, and nothing is tapped.
+    if want.get("checkFirst") and not hits and not want.get("menuOnly") and len(grid) >= reach:
+        d.press("home")
+        print("TTDELETE: done", flush=True)
+        log("TikTok delete: after a fresh start the post is no longer on the profile; nothing tapped"); return
     if len(hits) != 1:
         fail("count", f"เจอโพสต์ที่ตรงทุกข้อ {len(hits)} โพสต์ (ต้องเป็น 1 พอดี) จึงไม่ลบ")
     grid = tiles()
@@ -3409,6 +3416,25 @@ def cmd_tiktok_delete(_: list[str]) -> None:
             d.press("back"); time.sleep(1); d.press("back")
             fail("confirm-row", "หน้ายืนยันการลบมีปุ่มลบไม่ตรงแบบที่รู้จัก จึงไม่ลบ")
         ok = labels[rows[0]]
+        # 28 Dec (dump 9858): the word ลบ is not clickable; its row ([36,1804][1044,2100]) is. A rowTap job taps the middle
+        # of the smallest clickable box that holds the word, is wide and lies below "ลบและแก้ไข…"; none: nothing tapped.
+        if want.get("rowTap"):
+            lx1, ly1, lx2, ly2 = bounds_of(labels, rows[0])
+            cx, cy = (lx1 + lx2) // 2, (ly1 + ly2) // 2
+            boxes = [n["box"] for n in _nodes(d.dump_hierarchy()) if n["tap"] and n["box"][0] <= cx <= n["box"][2] and n["box"][1] <= cy <= n["box"][3]
+                     and n["box"][2] - n["box"][0] >= 0.6 * w and n["box"][1] >= a_bot - 5 and n["box"][3] - n["box"][1] <= 0.25 * h]
+            if not boxes:
+                d.press("back"); time.sleep(1); d.press("back")
+                fail("confirm-rowbox", "หาแถวลบที่กดได้ไม่เจอ จึงไม่ลบ")
+            row = min(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+            log(f"TikTok delete: tapping the delete row {row}")
+            ok = None
+            d.click((row[0] + row[2]) // 2, (row[1] + row[3]) // 2)
+            # A short message after the tap: the screen and its words at 1, 3 and 6 seconds.
+            for at, wait_s in ((1, 1), (3, 2), (6, 3)):
+                time.sleep(wait_s)
+                snap(d, f"tt-del-after-{at}s", picture=True)
+                log(f"TikTok delete, {at} s after the tap: {' | '.join(_screen_texts(d))[:400]}")
     else:
         # Another kind of confirmation is accepted only when it asks about deleting this post.
         about = " ".join(_screen_texts(d))
@@ -3423,8 +3449,9 @@ def cmd_tiktok_delete(_: list[str]) -> None:
                 ok = sel[-1]; break
         if ok is None:
             fail("confirm", "หาปุ่มยืนยันการลบไม่เจอ จึงไม่ลบ")
-    ok.click(); time.sleep(random.uniform(4, 6))
-    snap(d, "tt-del-after", picture=True)
+    if ok is not None:
+        ok.click(); time.sleep(random.uniform(4, 6))
+        snap(d, "tt-del-after", picture=True)
     # One more question may follow; it is answered only when it is about deleting this post.
     about = " ".join(_screen_texts(d))
     if re.search(r"ลบ(วิดีโอ|โพสต์|คลิป)|ต้องการลบ|delete (this )?(video|post)", about, re.I):

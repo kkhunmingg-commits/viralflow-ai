@@ -141,7 +141,7 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   }
   const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job));
   const deletingFirst = <T extends { product: PhoneJobProduct | null }>(list: T[]) => [...list.filter(j => j.product?.deleteVideo || j.product?.deleteTikTok), ...list.filter(j => !(j.product?.deleteVideo || j.product?.deleteTikTok))];
-  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (!job.product?.deleteTikTok || agentRev >= 152) && (!job.product?.deleteVideo?.reach || agentRev >= 148)))).slice(0, 3);
+  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (!job.product?.deleteTikTok || agentRev >= (job.product.deleteTikTok.rowTap ? 154 : 152)) && (!job.product?.deleteVideo?.reach || agentRev >= 148)))).slice(0, 3);
   await addLateShopee(admin, owner, jobs);
   await freshCaptions(admin, owner, jobs).catch(() => {});
   // Product clips are already kept on the PC (D:\ViralFlowAI\clip-library): the worker uses that copy instead of downloading.
@@ -421,7 +421,7 @@ async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: Shope
  * delete, one deletion at a time. The phone deletes only when exactly one video shows the caption's phrases, the extra
  * words and the basket words (or no basket at all), and the post's age. TikTok runs look-only first (look: true).
  */
-const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; reach?: number; newer?: number; gone?: boolean; why?: string; exact?: boolean }> = [
+const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; rowTap?: boolean; reach?: number; newer?: number; gone?: boolean; why?: string; exact?: boolean }> = [
   // 22:44: the table is no longer on the profile (deleted by hand, or held back by TikTok): its place counts as empty.
   { job: "ac443851", gone: true },
   // Found by the look-only run (first video, basket "Tpartner กระเป๋าเดินทาง"): deleted with exactly these words.
@@ -430,7 +430,9 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   // swipes that row; the real deletion goes only after it reports that it saw ลบ.
   { job: "5a4c9bc5", menuOnly: true, menuRun: 2, onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
   // 28 Dec 01:27: the real run stopped safely at TikTok's own "ลบ" sheet (two rows); rev 151 presses only its red ลบ row.
-  { job: "5a4c9bc5", afterMenu: true, maxGoes: 3, onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
+  // 28 Dec 02:17 (19d97f6e tapped the red ลบ word, the post stayed): one more go only, opened afresh, looking first, then
+  // tapping the clickable row and saving the screen 1, 3 and 6 s after; if it stays, no more goes until those are read.
+  { job: "5a4c9bc5", afterMenu: true, maxGoes: 4, rowTap: true, onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
   // 27 Dec (the phone thread): look-only reads of the baskets of two posts whose Shopee or TikTok item may be another model.
   // 28 Dec 01:56 (3d906aaf stopped at the 18th video, still on "1 วันที่แล้ว"; the post went up 25 Dec 20:31): a Shopee
   // look-only run (checkVideo: nothing is deleted) that goes 60 videos down and needs the caption's own first line, as
@@ -478,6 +480,9 @@ async function queueListedDeletions(admin: SupabaseClient, owner: string, afterP
     if (entry.afterMenu && !mine.some(t => t.menu === "true" && t.status === "DRY_RUN_OK" && t.note?.includes("เห็นปุ่มลบ") && !t.note.includes("ไม่เห็นปุ่มลบ"))) continue;
     if (goes.length >= (entry.maxGoes ?? 2) || goes.some(t => t.status !== "FAILED")) continue;
     if (busy && entry.reach) continue;
+    // 28 Dec (coordinator): other TikTok deletions wait until the suitcase's row tap has deleted a post.
+    if (original.platform === "tiktok" && !entry.look && !entry.menuOnly && !entry.job.startsWith("5a4c9bc5")
+      && !tried.some(t => t.status === "DRY_RUN_OK" && t.checkOf?.startsWith("5a4c9bc5") && kind(t) === "delete")) continue;
     const line = entry.exact ? captionLine(original.caption) : "";
     if (entry.exact && !line) continue;
     const has = entry.only ?? [...(line ? [line] : []), ...checkPhrases(original.caption), ...(entry.has ?? [])];
@@ -485,7 +490,7 @@ async function queueListedDeletions(admin: SupabaseClient, owner: string, afterP
     const product: PhoneJobProduct = original.platform === "shopee" && entry.look
       ? { title: original.product?.title, checkOf: original.id, checkVideo: { has, hasNot: entry.hasNot ?? [], basket: brandOf(original.product?.title ?? ""), ...(entry.reach ? { reach: entry.reach } : {}) } }
       : original.platform === "tiktok"
-      ? { title: original.product?.title, checkOf: original.id, deleteTikTok: { has, basket: entry.onVideo ?? [], look: entry.look, ...(entry.menuOnly ? { menuOnly: true, ...(entry.menuRun ? { menuRun: entry.menuRun } : {}) } : {}), newer: entry.newer ?? 6 } }
+      ? { title: original.product?.title, checkOf: original.id, deleteTikTok: { has, basket: entry.onVideo ?? [], look: entry.look, ...(entry.menuOnly ? { menuOnly: true, ...(entry.menuRun ? { menuRun: entry.menuRun } : {}) } : {}), ...(entry.rowTap ? { rowTap: true, checkFirst: true } : {}), newer: entry.newer ?? 6 } }
       : { title: original.product?.title, checkOf: original.id, deleteVideo: { has, hasNot: entry.hasNot ?? [], onVideo: entry.onVideo ?? [], postedAt: original.finished_at, allowDays: true, ...(entry.noBasket ? { noBasket: true } : {}), ...(entry.reach ? { reach: entry.reach } : {}) } };
     check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: original.clip_id, platform: original.platform, account: original.account, caption: original.caption, live: false, product }), "phone_job_not_saved");
     return; // one at a time
