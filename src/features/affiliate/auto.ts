@@ -26,23 +26,31 @@ export interface RankedProduct extends BestPick { rank: number; clipStatus: stri
 export const REST_DAYS = 3;
 const PASSED = ["APPROVED", "PUBLISHING", "PUBLISHED"];
 
+/** A product name compared for resting: letters and digits only, its first 40. Short names are never compared. */
+export const restKey = (title: string | null | undefined) => { const key = String(title ?? "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "").slice(0, 40); return key.length >= 16 ? key : ""; };
+
 export interface RestingProduct { id: string; title: string; backAt: string }
 
 /** The ranking without the products that rest, plus the resting ones (soonest back first). */
 export async function affiliateBoard(admin: SupabaseClient, owner: string, now = new Date()): Promise<{ ranking: RankedProduct[]; resting: RestingProduct[] }> {
   const products = await sellableShowcase(admin, owner, { light: true, now: now.getTime() });
   const since = new Date(now.getTime() - REST_DAYS * 86_400_000).toISOString();
-  const passed = await admin.from("product_link_clips").select("id,external_id,reviewed_at").eq("owner_id", owner).in("status", PASSED).gte("reviewed_at", since).limit(2000);
-  const rows = (passed.data ?? []) as Array<{ id: string; external_id: string | null; reviewed_at: string }>;
+  const passed = await admin.from("product_link_clips").select("id,external_id,title,reviewed_at").eq("owner_id", owner).in("status", PASSED).gte("reviewed_at", since).limit(2000);
+  const rows = (passed.data ?? []) as Array<{ id: string; external_id: string | null; title: string | null; reviewed_at: string }>;
+  // 27 Dec (YOOLE's dryer came back a day later under another TikTok listing number): the same name rests too.
+  const byTitle = new Map<string, string>();
+  const keep = (title: string | null | undefined, at: string) => { const key = restKey(title); if (key && !(byTitle.get(key)! > at)) byTitle.set(key, at); };
+  for (const r of rows) keep(r.title, r.reviewed_at);
   const byClip = new Map(rows.map(r => [r.id, r.reviewed_at])), byProduct = new Map(rows.filter(r => r.external_id).map(r => [r.external_id!, r.reviewed_at]));
   // 17 Dec (Lucky: the Thames sofa was made again the same day): a clip deleted after it was posted from the phone left
   // nothing to rest on. A product posted from the phone in the last REST_DAYS rests too.
   const phone = await admin.from("phone_post_jobs").select("product,created_at").eq("owner_id", owner).eq("status", "POSTED").gte("created_at", since).limit(2000);
-  for (const j of (phone.data ?? []) as Array<{ product: { tiktokId?: string } | null; created_at: string }>) {
+  for (const j of (phone.data ?? []) as Array<{ product: { tiktokId?: string; title?: string } | null; created_at: string }>) {
+    keep(j.product?.title, j.created_at);
     const id = j.product?.tiktokId;
     if (id && !(byProduct.get(id) && byProduct.get(id)! > j.created_at)) byProduct.set(id, j.created_at);
   }
-  const passedAt = (p: { clip_id: string | null; product_id: string }) => (p.clip_id ? byClip.get(p.clip_id) : undefined) ?? byProduct.get(p.product_id);
+  const passedAt = (p: { clip_id: string | null; product_id: string; title?: string | null }) => (p.clip_id ? byClip.get(p.clip_id) : undefined) ?? byProduct.get(p.product_id) ?? byTitle.get(restKey(p.title));
   const resting = products.filter(p => passedAt(p)).map(p => ({ id: p.id, title: p.title, backAt: new Date(Date.parse(passedAt(p)!) + REST_DAYS * 86_400_000).toISOString() }))
     .sort((a, b) => a.backAt.localeCompare(b.backAt));
   // 15 Dec 21:15 (Lucky): quality first (reviews, discount, sales, stock), then commission (see sellScore).

@@ -92,6 +92,7 @@ export async function tickRotation(admin: SupabaseClient, owner: string, now = n
     if (step === "START" && !(plan.device === "PHONE" && await phoneBusy(admin, owner))) await startRound(admin, owner, plan, now);
   }
   if (plan.device === "PHONE") await retryFailedMakeups(admin, owner, plan.id, now).catch(() => {});
+  await stopMaking(admin, owner, plan.id, now).catch(() => {});
   const pending = await pendingClips(admin, owner, plan.id);
   const ready = clipsToPost(plan, pending);
   // The separate Facebook / Instagram / YouTube plan rides on the same clips (read only when a clip is handed off).
@@ -211,9 +212,9 @@ export const MAX_REPLACEMENTS = 2; // 27 Dec (coordinator): a second failed repl
  * account (its product would not go into that account's showcase) is replaced by a clip of the next best product, for
  * the same account and the same place in the round, so every account still posts its share. Returns the note to show.
  */
-export async function replaceFailedClip(admin: SupabaseClient, owner: string, finalClipId: string, now = new Date()) {
+export async function replaceFailedClip(admin: SupabaseClient, owner: string, finalClipId: string, now = new Date(), byId = false) {
   const row = (await admin.from("product_link_clips").select("tiktok_account_id,external_id,rotation:script->rotation")
-    .eq("owner_id", owner).eq("final_clip_id", finalClipId).maybeSingle()).data as { tiktok_account_id: string; external_id: string | null; rotation: RotationMark | null } | null;
+    .eq("owner_id", owner).eq(byId ? "id" : "final_clip_id", finalClipId).maybeSingle()).data as { tiktok_account_id: string; external_id: string | null; rotation: RotationMark | null } | null;
   const mark = row?.rotation;
   if (!row || !mark) return null;
   const plan = await readRotation(admin, owner).catch(() => null);
@@ -249,7 +250,8 @@ export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, ski
   const made = (await admin.from("product_link_clips").select("status,held:script->rotation->>error").eq("owner_id", owner).eq("script->rotation->shopeeOnly->>forJob", skipped.jobId).limit(5)).data as { status: string; held: string | null }[] | null;
   // One make-up per skipped post; 27 Dec (ANKER Space 2's make-up timed out at Meta, Merach's was held): one that failed
   // or was held is made once more, and a second failure stops there.
-  if (!made || made.some(m => !["FAILED", "REJECTED"].includes(m.status) && !m.held?.startsWith("ระงับไว้")) || made.length >= 2) return null;
+  // A make-up that ended unposted (held, or Shopee had no such product) counts as failed too (27 Dec: Merach).
+  if (!made || made.some(m => !["FAILED", "REJECTED"].includes(m.status) && !m.held) || made.length >= 2) return null;
   const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
   const precheck = await readPrecheckFor(admin, owner, plan);
   const todo = preferOnShopee(ranking.filter(p => needsClip(p) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category)), precheck, now.getTime());
@@ -265,14 +267,29 @@ export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, ski
 /** 27 Dec: a Shopee-only make-up that failed (META_TIMEOUT) in the last 6 hours is made once more (see makeShopeeMakeup). */
 async function retryFailedMakeups(admin: SupabaseClient, owner: string, planId: string, now: Date) {
   // One cheap read per tick: every make-up of the last 6 hours, so a failed one already made again costs nothing more.
-  const rows = (await admin.from("product_link_clips").select("status,forJob:script->rotation->shopeeOnly->>forJob").eq("owner_id", owner).eq("script->rotation->>plan", planId)
-    .not("script->rotation->shopeeOnly", "is", null).gte("created_at", new Date(now.getTime() - 6 * 3_600_000).toISOString()).limit(60)).data as { status: string; forJob: string | null }[] | null;
-  const dead = (status: string) => status === "FAILED" || status === "REJECTED";
+  const rows = (await admin.from("product_link_clips").select("status,ended:script->rotation->>error,forJob:script->rotation->shopeeOnly->>forJob").eq("owner_id", owner).eq("script->rotation->>plan", planId)
+    .not("script->rotation->shopeeOnly", "is", null).gte("created_at", new Date(now.getTime() - 6 * 3_600_000).toISOString()).limit(60)).data as { status: string; ended: string | null; forJob: string | null }[] | null;
+  const dead = (r: { status: string; ended: string | null }) => r.status === "FAILED" || r.status === "REJECTED" || !!r.ended;
   const due = [...new Set((rows ?? []).map(r => r.forJob).filter((j): j is string => !!j))]
-    .filter(job => { const mine = rows!.filter(r => r.forJob === job); return mine.length < 2 && mine.every(r => dead(r.status)); });
+    .filter(job => { const mine = rows!.filter(r => r.forJob === job); return mine.length < 2 && mine.every(dead); });
   for (const forJob of due.slice(0, 2)) {
     const job = (await admin.from("phone_post_jobs").select("clip_id,account").eq("owner_id", owner).eq("id", forJob).maybeSingle()).data as { clip_id: string; account: string } | null;
     if (job) await makeShopeeMakeup(admin, owner, { jobId: forJob, clipId: job.clip_id, account: job.account }, now);
+  }
+}
+
+/** 27 Dec: clips stopped while still being made (YOOLE: the same product posted on this account the day before under
+ * another listing number); their unmade takes are dropped and the account gets another product. */
+const STOP_MAKING = ["deb6e4d4"];
+async function stopMaking(admin: SupabaseClient, owner: string, planId: string, now: Date) {
+  if (now.getTime() > Date.parse("2026-12-28T05:00:00Z")) return;
+  const rows = (await admin.from("product_link_clips").select("id,shot_clip_ids").eq("owner_id", owner).eq("script->rotation->>plan", planId)
+    .in("status", ["PRODUCING", "ASSEMBLING", "REVIEW"]).is("script->rotation->>error", null).limit(300)).data as { id: string; shot_clip_ids: string[] | null }[] | null;
+  for (const row of (rows ?? []).filter(r => STOP_MAKING.some(p => r.id.startsWith(p)))) {
+    if (!(await markClip(admin, owner, row.id, { handedAt: now.toISOString(), socials: [], error: "ระงับไว้: สินค้านี้เพิ่งลงในบัญชีนี้ภายใน 3 วัน (ชื่อเดียวกัน คนละรหัสสินค้า) ทำคลิปสินค้าอื่นแทน" }, true))) continue;
+    if (row.shot_clip_ids?.length) await admin.from("flow_clips").update({ status: "DISCARDED", lease_until: null, updated_at: now.toISOString() })
+      .eq("owner_id", owner).in("id", row.shot_clip_ids).in("status", ["QUEUED", "GENERATING"]);
+    await replaceFailedClip(admin, owner, row.id, now, true).catch(() => null);
   }
 }
 
