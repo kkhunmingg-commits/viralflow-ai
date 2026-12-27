@@ -133,7 +133,8 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
       await makeShopeeMakeup(admin, owner, { jobId: job.id, clipId: job.clip_id, account: job.account }).catch(() => null);
   }
   const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job));
-  const jobs = (await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (!job.product?.deleteTikTok || agentRev >= 148) && (!job.product?.deleteVideo?.reach || agentRev >= 148))).slice(0, 3);
+  const deletingFirst = <T extends { product: PhoneJobProduct | null }>(list: T[]) => [...list.filter(j => j.product?.deleteVideo || j.product?.deleteTikTok), ...list.filter(j => !(j.product?.deleteVideo || j.product?.deleteTikTok))];
+  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (!job.product?.deleteTikTok || agentRev >= 148) && (!job.product?.deleteVideo?.reach || agentRev >= 148)))).slice(0, 3);
   await addLateShopee(admin, owner, jobs);
   await freshCaptions(admin, owner, jobs).catch(() => {});
   // Product clips are already kept on the PC (D:\ViralFlowAI\clip-library): the worker uses that copy instead of downloading.
@@ -311,7 +312,7 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
   if (input.status === "POSTED" && updated[0]) await closePostedClip(admin, owner, updated[0].clip_id).catch(() => {});
   if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await checkTikTokPosts(admin, owner, updated[0], input.status, input.note ?? "").catch(() => {});
   if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await lookAtUnsurePins(admin, owner).catch(() => {});
-  if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await queueListedDeletions(admin, owner).catch(() => {});
+  if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await queueListedDeletions(admin, owner, input.status === "POSTED" && !updated[0].product?.checkOf).catch(() => {});
   if (updated[0]?.platform === "tiktok" && input.status === "DRY_RUN_OK" && updated[0].product?.deleteTikTok && !updated[0].product.deleteTikTok.look && updated[0].product.checkOf
     && input.note?.startsWith("ลบโพสต์ TikTok ที่ผิดแล้ว")) await markDeleted(admin, owner, updated[0].product.checkOf).catch(() => {});
   if (updated[0]?.platform === "shopee" && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await checkShopeePin(admin, owner, updated[0], input.status, input.note ?? "").catch(() => {});
@@ -414,6 +415,11 @@ async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: Shope
  * words and the basket words (or no basket at all), and the post's age. TikTok runs look-only first (look: true).
  */
 const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; reach?: number; newer?: number; gone?: boolean }> = [
+  // 22:44: the table is no longer on the profile (deleted by hand, or held back by TikTok): its place counts as empty.
+  { job: "ac443851", gone: true },
+  // Found by the look-only run (first video, basket "Tpartner กระเป๋าเดินทาง"): deleted with exactly these words.
+  { job: "5a4c9bc5", onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
+  { job: "c703134d", onVideo: ["Acer OSK221"], look: true, newer: 6 },
   { job: "aa8f41f0", onVideo: ["Acer OSK221"] },
   { job: "ed431b63", onVideo: ["เครื่องหนีบผมช่าง", "9928"], has: ["เครื่องหนีบร้อยล้าน"] },
   { job: "991fc6f6", onVideo: ["KULTHIRA ชุดเครื่องนอน", "รุ่น cotton เกรดพรีเมี่ยม"], hasNot: ["ปักลายซูพีเรีย"] },
@@ -422,19 +428,16 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   { job: "35ff0b7c", onVideo: ["Gehoo รุ่นที่ 11"] },
   { job: "fe36365d", onVideo: ["RIFOAM จักรยานออกกำลังกาย"], reach: 45 },
   { job: "80dab13b", noBasket: true, has: ["Century", "แบรนด์เยอรมัน"] },
-  // 22:44: the table is no longer on the profile (deleted by hand, or held back by TikTok): its place counts as empty.
-  { job: "ac443851", gone: true },
-  // Found by the look-only run (first video, basket "Tpartner กระเป๋าเดินทาง"): deleted with exactly these words.
-  { job: "5a4c9bc5", onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
-  { job: "c703134d", onVideo: ["Acer OSK221"], look: true, newer: 6 },
 ];
 const LISTED_UNTIL = Date.parse("2026-12-29T17:00:00Z");
 
-async function queueListedDeletions(admin: SupabaseClient, owner: string) {
+async function queueListedDeletions(admin: SupabaseClient, owner: string, afterPost = false) {
   if (Date.now() > LISTED_UNTIL) return;
-  // 27 Dec: a deletion holds the phone for minutes: it goes only when nothing else is waiting.
-  const open = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]);
-  if (open.error || (open.count ?? 0) > 0) return;
+  // 27 Dec: one deletion at a time, queued after a finished post (it then goes first, see workerPhoneState) or when the
+  // phone has nothing to do; a long one (an old Shopee post far down the list) only when nothing waits.
+  const open = (await admin.from("phone_post_jobs").select("id,product").eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]).limit(100)).data as { id: string; product: PhoneJobProduct | null }[] | null;
+  if (!open || open.some(j => j.product?.deleteVideo || j.product?.deleteTikTok) || (open.length && !afterPost)) return;
+  const busy = open.length > 0;
   const tried = (await admin.from("phone_post_jobs").select("status,checkOf:product->>checkOf,look:product->deleteTikTok->>look").eq("owner_id", owner)
     .or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null").gte("created_at", "2026-12-27T15:00:00Z").limit(100)).data as { status: string; checkOf: string | null; look: string | null }[] | null;
   if (!tried) return;
@@ -449,6 +452,7 @@ async function queueListedDeletions(admin: SupabaseClient, owner: string) {
     // Two goes each (a look-only TikTok run counts separately from its deletion); then a failure is left for a person to read.
     const goes = mine.filter(t => entry.look ? t.look === "true" : t.look !== "true");
     if (goes.length >= 2 || goes.some(t => t.status !== "FAILED")) continue;
+    if (busy && entry.reach) continue;
     const has = entry.only ?? [...checkPhrases(original.caption), ...(entry.has ?? [])];
     if (has.length < 2) continue;
     const product: PhoneJobProduct = original.platform === "tiktok"
