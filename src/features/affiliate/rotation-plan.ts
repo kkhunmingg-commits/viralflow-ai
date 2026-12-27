@@ -47,6 +47,8 @@ export interface RotationPlan {
 export interface RotationMark { plan: string; round: number; slot: number; handedAt?: string; error?: string;
   /** 24 Dec: how many clips before this one failed for the same account and place (see replaceFailedClip). */
   replaces?: number;
+  /** 27 Dec (BAGSMART got no Shopee post): the clip it replaces never posted to Shopee, so the replacement goes there too. */
+  shopeeToo?: boolean;
   /** 25 Dec: made after the last round to bring this account up to the same number of posts (see shortAccounts). */
   topup?: boolean;
   /** The places besides TikTok this clip was sent to (for the daily caps). */
@@ -153,7 +155,8 @@ export const bangkokDay = (at: Date | string) => new Date(at).toLocaleDateString
  * had nothing from the auto-post in the last hour (all accounts together). `sent` = what earlier clips were sent to.
  */
 export function socialsFor(plan: RotationPlan, mark: RotationMark, sent: Array<{ at: string; socials: string[] }> = [], now = new Date()) {
-  if (mark.replaces) return []; // a replacement only makes up the TikTok post; the other platforms already had this place
+  // A replacement only makes up the TikTok post; the other platforms already had this place, unless Shopee did not.
+  if (mark.replaces) return mark.shopeeToo ? plan.socials.filter(social => socialPlatform(social) === "SHOPEE") : [];
   // 25 Dec (Lucky): Facebook / Instagram / YouTube left the main auto-post; they follow their own plan (slowSocialsFor).
   const mine = plan.socials.filter(social => !isSlowSocial(social));
   if (!plan.socialCaps) return plan.socialsEveryClip || mark.slot === 0 ? mine : [];

@@ -181,7 +181,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
 export const PHONE_AGENT_REV = 139; // 21 Dec: phone_agent.py changes reach PCs only with a farm.mjs change: bump this on every phone_agent.py edit
-export const EXTENSION_REV = 51; // 27 Dec: extension 1.11.51 (Shopee: another thread count, "600 เส้นด้าย" vs "500", is another product)
+export const EXTENSION_REV = 52; // 27 Dec: extension 1.11.52 (Shopee: the link is read from the dialog's text too and waited for longer; "UI: no link" is tried again)
 export function workerVersion(files) {
   const hash = createHash("sha256");
   for (const name of VERSION_FILES) hash.update(name).update("\0").update(files[name] ?? "").update("\0");

@@ -863,8 +863,8 @@ export async function claimShopeeLookup(admin: SupabaseClient, owner: string, no
   const rows = ((await admin.from("product_link_clips").select("id,title,external_id,script").eq("owner_id", owner).eq("platform", "TIKTOK")
     .in("status", ["REVIEW", "APPROVED", "PUBLISHED"]).is("script->shopee", null)
     .gte("created_at", new Date(now.getTime() - 30 * 86_400_000).toISOString()).order("created_at", { ascending: false }).limit(20)).data ?? []) as
-    Array<{ id: string; title: string; external_id: string | null; script: Record<string, unknown> & { shopeeTry?: { at?: string }; rotation?: { handedAt?: string } } }>;
-  const next = rows.find(r => !r.script.shopeeTry?.at || now.getTime() - Date.parse(r.script.shopeeTry.at) > 12 * 3_600_000);
+    Array<{ id: string; title: string; external_id: string | null; script: Record<string, unknown> & { shopeeTry?: { at?: string; error?: string; uiTries?: number }; rotation?: { handedAt?: string } } }>;
+  const next = rows.find(r => !r.script.shopeeTry?.at || now.getTime() - Date.parse(r.script.shopeeTry.at) > (uiRetry(r.script.shopeeTry) ? 10 * 60_000 : 12 * 3_600_000));
   // 27 Dec: with no made clip to look up, the same lookup confirms the next ranked products ahead (see shopee-precheck-plan.ts).
   if (!next) return (await import("@/features/affiliate/shopee-precheck")).claimPrecheck(admin, owner, now).catch(() => null);
   if (!(await saveScript(admin, owner, next.id, next.script, { script: { ...next.script, shopeeTry: { at: now.toISOString() } } }))) return null; // changed meanwhile: the next check takes it
@@ -872,6 +872,11 @@ export async function claimShopeeLookup(admin: SupabaseClient, owner: string, no
   const { shopeeQuery } = await import("./shopee-match");
   return { job: next.id, query: shopeeQuery(next.title), title: next.title, price: price === null ? null : Number(price) };
 }
+
+/** Times a lookup whose page failed ("UI: …", not "Shopee has no such product") is tried again, 10 minutes apart. */
+export const SHOPEE_UI_RETRIES = 3;
+/** 27 Dec ("UI: no link" for BAGSMART and MAONO): a lookup the page broke is tried again soon, a few times. */
+export const uiRetry = (tried: { error?: string; uiTries?: number } | null | undefined) => !!tried?.error?.startsWith("UI:") && (tried.uiTries ?? 1) < SHOPEE_UI_RETRIES;
 
 /** The background lookup's answer: a match is saved like the page's; nothing found is noted so it waits 12 hours. */
 export async function reportShopeeLookup(admin: SupabaseClient, owner: string, id: string, result: { ok?: boolean; error?: string; match?: unknown; seen?: number; paying?: number }, now = new Date()) {
@@ -885,7 +890,9 @@ export async function reportShopeeLookup(admin: SupabaseClient, owner: string, i
     catch (e) { if (!(e instanceof Error) || e.message !== "SHOPEE_OTHER_MODEL") throw e; error = "SHOPEE_OTHER_MODEL"; }
   }
   const job = await loadJob(admin, owner, id);
-  await saveScript(admin, owner, id, job.script, { script: { ...job.script, shopeeTry: { at: now.toISOString(), error: error.slice(0, 80), seen: result.seen ?? null, paying: result.paying ?? null } } });
+  const before = (job.script as { shopeeTry?: { error?: string; uiTries?: number } }).shopeeTry;
+  const uiTries = error.startsWith("UI:") ? (before?.error?.startsWith("UI:") ? (before.uiTries ?? 1) + 1 : 1) : undefined;
+  await saveScript(admin, owner, id, job.script, { script: { ...job.script, shopeeTry: { at: now.toISOString(), error: error.slice(0, 80), seen: result.seen ?? null, paying: result.paying ?? null, ...(uiTries ? { uiTries } : {}) } } });
   return false;
 }
 

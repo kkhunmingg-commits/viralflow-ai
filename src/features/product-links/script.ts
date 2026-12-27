@@ -249,14 +249,23 @@ const NEGATIVE = [
 /** A bundled extra ("ตลับจริงพร้อมสปาตูล่า", "แถมฟรี…"): never the subject of a take or a spoken line. */
 const ACCESSORY = /(^|\s)(มา)?(พร้อม|แถม|ฟรี|free\b|with\b)|สปาตูล่า|spatula|ช้อน|spoon|พัฟ|puff|แปรง|brush|applicator/i;
 /** The product itself, without the shop's second half of the title or the bundled extras. */
+/** 27 Dec (a suitcase's script called it "อันดับ 1"): sales words a listing puts before the product's name. */
+const SALES_LEAD = /^(?:[\s\-–:!,.]*(?:ขายดี(?:ที่สุด)?|อันดับ\s*(?:1|หนึ่ง)|no\.?\s*1|#1|best\s*seller|top\s*\d*|hot(?:\s*sale)?|new(?:\s*arrival)?|ของแท้(?:\s*100\s*%?)?|แท้\s*100\s*%?|พร้อมส่ง|ส่งฟรี|ส่งไว|ลดราคา|ราคาถูก|ราคาส่ง|โปร(?:โมชั่น|\s*พิเศษ)?|flash\s*sale|sale|มาใหม่|ใหม่ล่าสุด|รุ่นใหม่|ยอดฮิต|ฮิต|สินค้าขายดี|แนะนำ|\d+\s*%))+[\s\-–:!,.]*/i;
+const stripSalesLead = (text: string) => text.replace(SALES_LEAD, " ").trim();
+/** A part of the title that holds nothing but sales words. */
+export const salesOnly = (text: string) => !stripSalesLead(cleanTitle(text)).replace(/[^\p{L}\p{N}]+/gu, "");
+
 export function mainProductTitle(title: string) {
-  const first = title.split(/[|｜]/)[0] ?? title;
-  const words = cleanTitle(first).split(" "), cut = words.findIndex(w => ACCESSORY.test(` ${w}`));
+  const parts = title.split(/[|｜]/);
+  const first = stripSalesLead(parts.find(part => !salesOnly(part)) ?? title);
+  const words = stripSalesLead(cleanTitle(first)).split(" "), cut = words.findIndex(w => ACCESSORY.test(` ${w}`));
   return (cut > 1 ? words.slice(0, cut) : words).join(" ").trim() || cleanTitle(title);
 }
 
 /** Words a seller page uses that this clip must never repeat (unverifiable, exaggerated, or sales pressure). */
 const EXAGGERATION = /ที่สุด|อันดับ\s*1|no\.?\s*1|ขายดี|ยอดขาย|แท้\s*100|ของแท้|เหนือกว่า|ปัง|เวอร์|มหัศจรรย์|ทันใจ|ทันที|ถาวร|การันตี|guarantee|best|#1|100\s*%|ไม่ผิดหวัง|ทุกคนต้องมี|จำนวนจำกัด|ด่วน|หมดแล้วหมดเลย/i;
+/** A name the presenter would say that is a sales claim, not the product. */
+export const salesClaimName = (name: string) => EXAGGERATION.test(name);
 const PRICE = /฿|บาท|ราคา|ลด\s*\d|ส่วนลด|โปร|sale|flash|ฟรี|แถม|cod|ปลายทาง/i;
 const EFFECT = /ขาว|ใส|ลดสิว|สิว|ฝ้า|กระ|ริ้วรอย|ตีนกา|กระชับ|หน้าเด็ก|ผอม|ลดน้ำหนัก|เผาผลาญ|ลดไขมัน|ลดพุง|บำรุง|รักษา|บรรเทา|แก้ปวด|ภูมิคุ้มกัน|ป้องกัน|ฆ่าเชื้อ\s*99|เชื้อโรค|ฟื้นฟู|ชะลอวัย|ผมร่วง|ผมดก|อาการ|โรค/i;
 const EFFECT_FAMILIES: CategoryFamily[] = ["BEAUTY", "HEALTH_SUPPLEMENT", "FOOD_SNACK", "BABY_TOY", "PET"];
@@ -280,7 +289,8 @@ export function cleanTitle(title: string) {
     .replace(/[|｜/\\]+/g, " ").replace(/\s+/g, " ").trim() || title.trim();
 }
 export function shortProductName(title: string) {
-  return shorten(cleanTitle(title), 34) || "สินค้านี้";
+  const parts = title.split(/[|｜]/);
+  return shorten(stripSalesLead(cleanTitle(parts.find(part => !salesOnly(part)) ?? title)) || cleanTitle(title), 34) || "สินค้านี้";
 }
 
 /** Keeps only plain, checkable product facts; everything else is dropped with the reason shown to the owner. */
@@ -1070,7 +1080,9 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   const claims = claimIssues(spoken, "GENERATIVE", [input.title, ...kept]);
   const issues = [...truth.issues.map(i => `${i.code}: ${i.message}`), ...claims.map(c => `${c.code}: ${c.text}`)];
   if (furniture && !dims) issues.push("SIZE_MISSING: สินค้าเฟอร์นิเจอร์ต้องบอกขนาด กว้าง × ยาว × สูง แต่ข้อมูลสินค้าไม่มีขนาด");
-  const status = truth.status === "REJECT" ? "REJECT" : truth.status === "REVIEW" || claims.length || (furniture && !dims) ? "REVIEW" : "PASS";
+  // 27 Dec: a presenter who would say a sales claim (อันดับ 1, ดีที่สุด) as the product is never filmed.
+  const spokenSuperlative = checkProductTruth(spoken.join("\n"), kept).issues.some(i => i.code === "UNSUPPORTED_SUPERLATIVE");
+  const status = truth.status === "REJECT" || spokenSuperlative ? "REJECT" : truth.status === "REVIEW" || claims.length || (furniture && !dims) ? "REVIEW" : "PASS";
   return { version: PRODUCT_SCRIPT_VERSION, lengthSeconds: input.lengthSeconds, shotSeconds, family, setId: style.id, setTh: style.nameTh, shortName: name, facts: kept, dropped,
     shots, caption, hashtags, comment, youtubeTitle, compliance: { status, issues }, disclosure,
     format: trend.format.format, formatTh: trend.format.nameTh, hookText: trend.hookText, moment: moment?.key ?? null, presenterIndex,

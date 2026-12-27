@@ -60,7 +60,7 @@ export function modelNameClash(tiktokTitle: string, shopeeTitle: string) {
 /** What to type in Shopee's search: the start of the product name without brackets, emoji or promo words. */
 export function shopeeQuery(title: string) {
   const plain = title.replace(/[\[【(（][^\]】)）]{0,40}[\]】)）]/g, " ").replace(/[^\p{L}\p{M}\p{N}.+\- ]+/gu, " ")
-    .replace(/(ส่งฟรี|พร้อมส่ง|ของแท้|ลดราคา|ราคาถูก|แถมฟรี|flash\s*sale)/gi, " ").replace(/\s+/g, " ").trim();
+    .replace(/(ส่งฟรี|พร้อมส่ง|ของแท้|ลดราคา|ราคาถูก|แถมฟรี|flash\s*sale|(?:สินค้า)?ขายดี(?:ที่สุด)?|อันดับ\s*(?:1|หนึ่ง)(?!\d)|no\.?\s*1(?!\d)|best\s*seller)/gi, " ").replace(/\s+/g, " ").trim();
   if (plain.length <= 48) return plain;
   const cut = plain.slice(0, 48), space = cut.lastIndexOf(" ");
   return (space > 20 ? cut.slice(0, space) : cut).trim();

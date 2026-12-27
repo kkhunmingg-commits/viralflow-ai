@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.51";
+export const EXTENSION_VERSION = "1.11.52";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -2447,6 +2447,7 @@ function shopeeAffiliatePage() {
     const shown = el => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden";
     for (const box of all(".ant-modal-wrap, .ant-modal, [role='dialog'], .shopee-popup, .shopee-modal").filter(shown)) {
       if (all("textarea, input", box).some(el => /^https:\/\/s\.shopee\.co\.th\//.test(String(el.value || "")))) continue; // the link window
+      if (/s\.shopee\.co\.th\/|คัดลอกลิงก์|Copy\s*link/i.test(text(box))) continue; // the link window, its link shown as text
       const x = box.querySelector(".ant-modal-close, [aria-label='Close'], [aria-label='close'], .shopee-popup__close-btn, .close-btn");
       const later = x || all("button, a, [role='button']", box).find(b => LATER.test(text(b)));
       if (!later) continue;
@@ -2516,7 +2517,19 @@ function shopeeAffiliatePage() {
       gettingLink = true;
       get.click();
       let link = null;
-      for (let i = 0; i < 25 && !link; i++) { await wait(600); link = all(".ant-modal textarea, .ant-modal input, [role='dialog'] textarea").map(el => el.value).find(v => /^https:\/\/s\.shopee\.co\.th\/[A-Za-z0-9_-]+$/.test(String(v || "").trim())) || null; }
+      // 27 Dec ("UI: no link" twice in one evening): the link may sit in the dialog's text or an input of another kind, and
+      // the dialog can take longer than 15 s; a pop-up over it is closed and the button pressed once more.
+      const SHORT = /https:\/\/s\.shopee\.co\.th\/[A-Za-z0-9_-]+/;
+      const readLink = () => {
+        const boxes = all(".ant-modal, [role='dialog'], .ant-drawer, [class*='modal'], [class*='Modal']");
+        const fromFields = boxes.flatMap(box => all("textarea, input", box)).map(el => String(el.value || "").trim()).find(v => SHORT.test(v));
+        const fromText = boxes.map(box => (text(box).match(SHORT) || [])[0]).find(Boolean);
+        return (fromFields || fromText || "").match(SHORT)?.[0] || null;
+      };
+      for (let i = 0; i < 40 && !link; i++) {
+        await wait(600); link = readLink();
+        if (!link && i === 20) { closePopups(); await wait(400); if (document.contains(get)) get.click(); }
+      }
       if (!link) return done({ ok: false, error: "UI: no link" });
       const { id, title, price, sold, rate, image } = best.item;
       return done({ ok: true, match: { itemId: id, title, price, sold, rate, image, link: link.trim(), score: Math.round(best.s.total * 100),

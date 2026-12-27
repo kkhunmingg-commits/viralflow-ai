@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { claimStateFile, readStateFile, saveStateFile } from "@/features/flow-farm/service";
-import { createProductClip, furnitureNeedsSize, postProductClipToTikTok, reviewProductClip } from "@/features/product-links/service";
+import { createProductClip, furnitureNeedsSize, uiRetry, postProductClipToTikTok, reviewProductClip } from "@/features/product-links/service";
 import type { ClipLength, ShotSeconds } from "@/features/product-links/script";
 import { factsFromTitle } from "@/features/tiktok-shop/items";
 import { SOCIAL_PLATFORMS, type SocialPlatform } from "@/features/social-publish/config";
@@ -219,11 +219,14 @@ export async function replaceFailedClip(admin: SupabaseClient, owner: string, fi
   if (!plan || plan.id !== mark.plan || !planRunning(plan)) return null;
   const replaces = (mark.replaces ?? 0) + 1;
   if (replaces > MAX_REPLACEMENTS) return `เปลี่ยนสินค้าให้บัญชีนี้ครบ ${MAX_REPLACEMENTS} ครั้งแล้วยังโพสต์ไม่ได้ ข้ามที่นี้ในรอบนี้`;
+  // 27 Dec: when this clip's Shopee post did not go out (held with it, or never made), the replacement posts to Shopee too.
+  const shopeePosted = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("clip_id", finalClipId).eq("platform", "shopee").in("status", ["QUEUED", "RUNNING", "POSTED"]);
+  const shopeeToo = (mark.replaces ? !!mark.shopeeToo : true) && !shopeePosted.error && (shopeePosted.count ?? 0) === 0;
   const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
   const todo = ranking.filter(p => needsClip(p) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category));
   for (const pick of todo.slice(0, 3)) {
     try {
-      await makeRotationClip(admin, owner, plan, row.tiktok_account_id, pick.product, { plan: plan.id, round: mark.round, slot: mark.slot, replaces }, now);
+      await makeRotationClip(admin, owner, plan, row.tiktok_account_id, pick.product, { plan: plan.id, round: mark.round, slot: mark.slot, replaces, ...(shopeeToo ? { shopeeToo } : {}) }, now);
       return `ทำคลิปสินค้าใหม่ให้บัญชีเดิมแทนแล้ว (${pick.product.title.slice(0, 40)})`;
     } catch { /* next product */ }
   }
@@ -286,15 +289,34 @@ async function accountShowcases(admin: SupabaseClient, owner: string, accounts: 
 }
 
 /** Passes the clip without review and posts it on its own account (Chrome: TikTok Studio; phone: that TikTok account). */
+/** 27 Dec: clips held by hand before they post (Tpartner Maxxie: its script names it "อันดับ 1"). */
+const HOLD_CLIPS = ["15a1e3ef", "31151ba0"];
+/** 27 Dec: MAONO DM40's clip shows another microphone than its photo. */
+const HOLD_LOOK_CLIPS = ["31151ba0"];
+
 async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan, clip: RotationClip, now: Date, sent: Array<{ at: string; socials: string[] }>, slow: SocialPlan | null) {
   // 27 Dec: a Shopee-only make-up is posted only once Shopee Affiliate has found its product (the regular lookup takes
   // made clips first); Shopee not having it ends the make-up, unposted, so it is never one more skipped post.
   if (clip.rotation.shopeeOnly) {
     const row = (await admin.from("product_link_clips").select("shopee:script->shopee,tried:script->shopeeTry").eq("owner_id", owner).eq("id", clip.id).maybeSingle()).data as
-      { shopee: { link?: string } | null; tried: { at?: string; error?: string } | null } | null;
+      { shopee: { link?: string } | null; tried: { at?: string; error?: string; uiTries?: number } | null } | null;
     if (!row?.shopee?.link) {
-      const gaveUp = !!row?.tried?.error || (!!row?.tried?.at && now.getTime() - Date.parse(row.tried.at) > 2 * 3_600_000);
+      const gaveUp = (!!row?.tried?.error && !uiRetry(row.tried)) || (!!row?.tried?.at && now.getTime() - Date.parse(row.tried.at) > 2 * 3_600_000);
       if (gaveUp) await markClip(admin, owner, clip.id, { handedAt: now.toISOString(), socials: [], error: "Shopee Affiliate ไม่มีสินค้านี้ คลิปชดเชยไม่ได้โพสต์" }, true).catch(() => {});
+      return;
+    }
+  }
+  // 27 Dec (a suitcase's script said "อันดับ 1" as the product's name): such a clip is never posted; the account gets a
+  // new clip in its place.
+  {
+    const made = (await admin.from("product_link_clips").select("final_clip_id,name:script->>shortName").eq("owner_id", owner).eq("id", clip.id).maybeSingle()).data as
+      { final_clip_id: string | null; name: string | null } | null;
+    const { salesClaimName } = await import("@/features/product-links/script");
+    if (HOLD_CLIPS.some(p => clip.id.startsWith(p) || made?.final_clip_id?.startsWith(p)) || salesClaimName(made?.name ?? "")) {
+      const looks = HOLD_LOOK_CLIPS.some(p => clip.id.startsWith(p) || made?.final_clip_id?.startsWith(p));
+      const error = looks ? "ระงับไว้: สินค้าในคลิปรูปทรงไม่ตรงรูปสินค้า ทำคลิปใหม่แทน" : "ระงับไว้: สคริปต์เรียกสินค้าด้วยคำขาย (เช่น อันดับ 1) ไม่ใช่ชื่อสินค้า ทำคลิปใหม่แทน";
+      if (!(await markClip(admin, owner, clip.id, { handedAt: now.toISOString(), socials: [], error }, true))) return;
+      if (made?.final_clip_id && !clip.rotation.shopeeOnly) await replaceFailedClip(admin, owner, made.final_clip_id, now).catch(() => null);
       return;
     }
   }
