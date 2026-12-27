@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { modelNameClash } from "./shopee-match";
+import { modelCodesOf, modelNameClash } from "./shopee-match";
 
 const ONKE = (m: string) => `【ONKE】รองเท้าวิ่งกีฬาเอาท์ดอร์อเนกประสงค์ ${m}｜แบรนด์เยอรมัน โปรโมชั่นร้านใหม่｜ยูนิเซ็กส์｜ผ้าตาข่ายระบายอากาศ｜นุ่มสบาย กันลื่น｜เหมาะสำหรับฟิตเนส พักผ่อน และเดินป่าD`;
 const TWO = "KULTHIRA รุ่น Cotton Two tone ชุดเครื่องนอน คอตตอน หนานุ่มฟู ห่มอุ่น รุ่นขายดี!! Bestseller";
@@ -64,4 +64,11 @@ describe("28 Dec: short model codes count, ratings and versions do not", () => {
     ["ANKER Soundcore Space 2 หูฟังครอบหู", "Soundcore Space 2 by Anker หูฟังครอบหู ANC", false],
   ];
   it.each(pairs)("%s / %s clash: %s", (a, b, clash) => expect(modelNameClash(a, b)).toBe(clash));
+});
+
+describe("28 Dec: spec numbers are not models", () => {
+  it("reads 570 CVIA and 1300 ANSI as specs", () => {
+    expect(modelCodesOf("Lenovo Xiaoxin 100P โปรเจคเตอร์ 570 CVIA (1300 ANSI) Wifi6 1080P")).toEqual(["100p"]);
+    expect(modelNameClash("Lenovo Xiaoxin 100P โปรเจคเตอร์ 570 CVIA (1300 ANSI) Wifi6", "Lenovo Xiaoxin 100P โปรเจคเตอร์")).toBe(false);
+  });
 });

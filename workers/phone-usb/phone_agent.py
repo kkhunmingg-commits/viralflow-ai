@@ -1324,6 +1324,7 @@ def _brand_whole(title: str) -> str:
 # 28 Dec 03:46 (usmile P10 pinned as Y1S: "P10" was too short to count, "IPX7" was taken as the model): ratings,
 # versions, resolutions and amounts are never a model; the web's shopee-match.ts modelCodesOf reads names the same way.
 _SPEC = re.compile(r"(?<![A-Za-z0-9])(ipx?\s*-?\d+|wi-?\s?fi\s*-?\d|bluetooth\s*v?\d(\.\d)?|bt\s*v?\d(\.\d)?|v\d\.\d|\d+\s*\+\s*\d+\s*gb"
+                   r"|\d[\d,.]*\s*(cvia|ansi|lumens?|lm|lux|nits?|dpi|fps|ppi|db|cc)"
                    r"|(usb|type|gen|ddr|lte|hdmi|mp)\s*-?\d+|(pd|qc)\s*\d(\.\d)?|(480|720|1080|1440|2160)p|[2-8]k|[345]g)(?![A-Za-z0-9])", re.I)
 _UNIT_TAIL = r"(w|v|mah|wh|gb|tb|mb|hz|khz|mm|cm|m|km|kg|g|l|ml|k|h|x|s|d|in|inch|pcs|pc|th|nd|rd|st|db|lm|mp|kw|btu|rpm|a|ah|ft|oz|lb)"
 
@@ -1554,7 +1555,7 @@ def model_codes(title: str) -> set:
     """27 Dec (straightener 9920 pinned as 9928): a name's model numbers, never a size, unit, amount, price or year, and
     never shop boilerplate ("มอก. 1985-2549", "CODE 1")."""
     import unicodedata
-    t = _BOILER.sub(" ", unicodedata.normalize("NFKC", title or "")).lower()
+    t = _SPEC.sub(" ", _BOILER.sub(" ", unicodedata.normalize("NFKC", title or ""))).lower()
     t = re.sub(r"฿\s*[\d,]+", " ", t)
     out = set()
     for m in _CODE.finditer(t):
@@ -1567,7 +1568,7 @@ def model_codes(title: str) -> set:
 
 def _alnum_codes(title: str) -> set:
     """Letter-and-digit model codes, hyphens dropped ("ZNPAC-12A" -> "znpac12a", "WF-253RNACL01")."""
-    t = _BOILER.sub(" ", title or "")
+    t = _SPEC.sub(" ", _BOILER.sub(" ", title or ""))
     return {re.sub(r"[^a-z0-9]", "", m.lower()) for m in re.findall(r"[A-Za-z][A-Za-z0-9-]*\d[A-Za-z0-9-]*", t) if len(re.sub(r"[^A-Za-z0-9]", "", m)) >= 5}
 
 
@@ -1580,6 +1581,11 @@ def pin_confirmed(title: str, shown: str) -> str:
     for another model, else "unsure". Proof: the same model name or number, the clip's own name, or (when neither name
     states any model) the same brand worded almost the same."""
     if name_says(title, shown) == "other":
+        return "wrong"
+    # 28 Dec (usmile P10 called right for Y1S): the model list every check uses (_models_of): a lettered code of the clip
+    # that the shown name lacks while it names another is another model.
+    la, lb = {_code_key(c) for c in _models_of(title)}, {_code_key(c) for c in _models_of(shown)}
+    if la and lb and la - lb:
         return "wrong"
     # 27 Dec (KULTHIRA ผ้าแพร 3D 600 เส้นด้าย matched to "… Forest … 500 เส้นด้าย"): another thread count is another product.
     thread = lambda t: (re.search(r"(\d{3,4})\s*เส้นด้าย", t or "") or [None, ""])[1]

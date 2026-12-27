@@ -64,7 +64,7 @@ const threads = (t: string) => /(\d{3,4})\s*เส้นด้าย/.exec(t.nor
 /** Model numbers and letter-digit codes ("9928", "jm13", "e29"), not sizes, watts, years, "CODE 1" or "มอก." numbers. */
 /** 28 Dec (usmile P10 pinned as Y1S: "P10" was too short to count and "IPX7" was taken as the model): ratings, versions,
  * resolutions and amounts are never a model. */
-const SPEC_NOT_MODEL = /\bip[x]?\s*-?\d+\b|\bwi-?\s?fi\s*-?\d\b|\bbluetooth\s*v?\d(\.\d)?\b|\bbt\s*v?\d(\.\d)?\b|\bv\d\.\d\b|\b\d+\s*\+\s*\d+\s*gb\b|\b(usb|type|gen|ddr|lte|hdmi|mp)\s*-?\d+\b|\b(480|720|1080|1440|2160)p\b|\b[2-8]k\b|\b[345]g\b/g;
+const SPEC_NOT_MODEL = /\bip[x]?\s*-?\d+\b|\bwi-?\s?fi\s*-?\d\b|\bbluetooth\s*v?\d(\.\d)?\b|\bbt\s*v?\d(\.\d)?\b|\bv\d\.\d\b|\b\d+\s*\+\s*\d+\s*gb\b|\b\d[\d,.]*\s*(cvia|ansi|lumens?|lm|lux|nits?|dpi|fps|ppi|db|cc)\b|\b(usb|type|gen|ddr|lte|hdmi|mp)\s*-?\d+\b|\b(480|720|1080|1440|2160)p\b|\b[2-8]k\b|\b[345]g\b/g;
 export function modelCodesOf(title: string) {
   const text = title.normalize("NFKC").toLowerCase().replace(/มอก\.?\s*[\d-]+|\bcode\s*\d+\b|รับประกัน\s*\d+\s*ปี/g, " ").replace(SPEC_NOT_MODEL, " ");
   const out = new Set<string>();
