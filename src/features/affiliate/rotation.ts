@@ -330,9 +330,9 @@ async function accountShowcases(admin: SupabaseClient, owner: string, accounts: 
 
 /** Passes the clip without review and posts it on its own account (Chrome: TikTok Studio; phone: that TikTok account). */
 /** 27 Dec: clips held by hand before they post (Tpartner Maxxie: its script names it "อันดับ 1"). */
-const HOLD_CLIPS = ["15a1e3ef", "31151ba0", "a91a929f", "9240458a", "d7e59e48", "87a20709", "49d9994f", "ec475c94", "477b04f0", "399e8e90"];
+const HOLD_CLIPS = ["15a1e3ef", "31151ba0", "a91a929f", "9240458a", "d7e59e48", "87a20709", "49d9994f", "ec475c94", "477b04f0", "399e8e90", "a0a1a847"];
 /** 27 Dec: MAONO DM40's clip shows another microphone than its photo. */
-const HOLD_LOOK_CLIPS = ["31151ba0", "a91a929f", "9240458a", "d7e59e48", "87a20709", "49d9994f", "ec475c94", "477b04f0", "399e8e90"];
+const HOLD_LOOK_CLIPS = ["31151ba0", "a91a929f", "9240458a", "d7e59e48", "87a20709", "49d9994f", "ec475c94", "477b04f0", "399e8e90", "a0a1a847"];
 
 async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan, clip: RotationClip, now: Date, sent: Array<{ at: string; socials: string[] }>, slow: SocialPlan | null) {
   // 27 Dec (coordinator, after two wrong clips went out within a minute of being ready): a ready clip waits
@@ -358,10 +358,12 @@ async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan,
     const made = (await admin.from("product_link_clips").select("final_clip_id,name:script->>shortName").eq("owner_id", owner).eq("id", clip.id).maybeSingle()).data as
       { final_clip_id: string | null; name: string | null } | null;
     const { salesClaimName } = await import("@/features/product-links/script");
-    if (HOLD_CLIPS.some(p => clip.id.startsWith(p) || made?.final_clip_id?.startsWith(p)) || salesClaimName(made?.name ?? "")) {
+    const byData = !!clip.rotation.hold && !!clip.rotation.holdWhy;
+    if (byData || HOLD_CLIPS.some(p => clip.id.startsWith(p) || made?.final_clip_id?.startsWith(p)) || salesClaimName(made?.name ?? "")) {
       const looks = HOLD_LOOK_CLIPS.some(p => clip.id.startsWith(p) || made?.final_clip_id?.startsWith(p));
-      const error = looks ? "ระงับไว้: สินค้าในคลิปรูปทรงไม่ตรงรูปสินค้า ทำคลิปใหม่แทน" : "ระงับไว้: สคริปต์เรียกสินค้าด้วยคำขาย (เช่น อันดับ 1) ไม่ใช่ชื่อสินค้า ทำคลิปใหม่แทน";
+      const error = byData ? `ระงับไว้: ${clip.rotation.holdWhy}`.slice(0, 200) : looks ? "ระงับไว้: สินค้าในคลิปรูปทรงไม่ตรงรูปสินค้า ทำคลิปใหม่แทน" : "ระงับไว้: สคริปต์เรียกสินค้าด้วยคำขาย (เช่น อันดับ 1) ไม่ใช่ชื่อสินค้า ทำคลิปใหม่แทน";
       if (!(await markClip(admin, owner, clip.id, { handedAt: now.toISOString(), socials: [], error }, true))) return;
+      if (byData && clip.rotation.holdReplace === false) return;
       if (made?.final_clip_id && !clip.rotation.shopeeOnly) await replaceFailedClip(admin, owner, made.final_clip_id, now).catch(() => null);
       // 27 Dec (Merach's Shopee-only clip showed another shape): a held make-up gets one more make-up, never a third.
       if (clip.rotation.shopeeOnly) {

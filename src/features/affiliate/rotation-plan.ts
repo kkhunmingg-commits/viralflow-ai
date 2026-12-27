@@ -50,8 +50,8 @@ export interface RotationPlan {
 export const HAND_OUT_WAIT_MIN = 15;
 
 /** Whether a ready clip is still inside its look-first wait (or held by hand). */
-export function handOutWaiting(plan: Pick<RotationPlan, "handOutWaitMin">, mark: Pick<RotationMark, "readyAt" | "hold">, now: Date) {
-  if (mark.hold) return true;
+export function handOutWaiting(plan: Pick<RotationPlan, "handOutWaitMin">, mark: Pick<RotationMark, "readyAt" | "hold" | "holdWhy">, now: Date) {
+  if (mark.hold && !mark.holdWhy) return true;
   const wait = Math.max(0, plan.handOutWaitMin ?? HAND_OUT_WAIT_MIN) * 60_000;
   return wait > 0 && (!mark.readyAt || now.getTime() - Date.parse(mark.readyAt) < wait);
 }
@@ -66,6 +66,9 @@ export interface RotationMark { plan: string; round: number; slot: number; hande
   readyAt?: string;
   /** 27 Dec: set by hand (script->rotation->hold = true) to keep a ready clip from being handed out, without a deploy. */
   hold?: boolean;
+  /** 27 Dec: with holdWhy, a hold set in the data (no deploy) skips the clip at hand-out with this reason ("ระงับไว้: …")
+   * and, unless holdReplace is false, makes the account a new clip, as the hold lists in the code do. */
+  holdWhy?: string; holdReplace?: boolean;
   /** 25 Dec: made after the last round to bring this account up to the same number of posts (see shortAccounts). */
   topup?: boolean;
   /** The places besides TikTok this clip was sent to (for the daily caps). */
