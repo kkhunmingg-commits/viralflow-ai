@@ -52,3 +52,16 @@ describe("27 Dec: TikTok to Shopee match, the phone thread's checked pairs", () 
     expect(WRONG.filter(([, a, b]) => !modelNameClash(a, b)).map(([id]) => id)).toEqual([]);
   });
 });
+
+describe("28 Dec: short model codes count, ratings and versions do not", () => {
+  const pairs: [string, string, boolean][] = [
+    ["แปรงสีฟันไฟฟ้า usmile P10 Electric กันน้ำ IPX7", "[✨แบตอึดสุด 365 วัน] usmile Y1S แปรงสีฟันไฟฟ้า กันน้ำ IPX7", true],
+    ["Lenovo Xiaoxin 100P โปรเจคเตอร์ Wifi6 1080P", "Lenovo Xiaoxin 100 โปรเจคเตอร์ 1080P", true],
+    ["Lenovo Xiaoxin 100P โปรเจคเตอร์ Wifi6 1080P", "Lenovo L6 โปรเจคเตอร์ 1080P", true],
+    ["Lenovo Xiaoxin 100P โปรเจคเตอร์ Wifi6 1080P", "Lenovo Xiaoxin 100P โปรเจคเตอร์ 4K", false],
+    ["Jeep EW140 Pro หูฟังบลูทูธ 5.3", "Jeep EW119 หูฟังบลูทูธ 5.3", true],
+    ["ANKER Soundcore Liberty 5 หูฟังไร้สาย", "ANKER Soundcore Liberty 5 Pro หูฟังไร้สาย", true],
+    ["ANKER Soundcore Space 2 หูฟังครอบหู", "Soundcore Space 2 by Anker หูฟังครอบหู ANC", false],
+  ];
+  it.each(pairs)("%s / %s clash: %s", (a, b, clash) => expect(modelNameClash(a, b)).toBe(clash));
+});

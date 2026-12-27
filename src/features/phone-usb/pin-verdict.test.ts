@@ -23,3 +23,11 @@ describe("pin verdict on the names the phone read (27 Dec review)", () => {
     ["Century 15 is Century 15", ONKE("Century รุ่นที่ 15"), ONKE("Century รุ่นที่ 15 ยูนิเซ็กส์"), "right"],
   ])("%s", (_, title, shown, want) => expect(pinVerdict(title, shown)).toBe(want));
 });
+
+describe("28 Dec: short model codes in the pin check", () => {
+  it.each([
+    ["แปรงสีฟันไฟฟ้า usmile P10 Electric กันน้ำ IPX7", "[✨แบตอึดสุด 365 วัน] usmile Y1S แปรงสีฟันไฟฟ้า", "wrong"],
+    ["ANKER Soundcore Liberty 5 หูฟังไร้สาย", "ANKER Soundcore Liberty 5 Pro หูฟังไร้สาย", "wrong"],
+    ["Jeep EW140 Pro หูฟังบลูทูธ", "Jeep EW119 หูฟังบลูทูธ", "wrong"],
+  ])("%s / %s", (title, shown, want) => expect(pinVerdict(title, shown)).toBe(want));
+});

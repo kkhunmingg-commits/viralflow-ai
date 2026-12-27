@@ -24,12 +24,12 @@ export type ShopeeMatch = z.infer<typeof shopeeMatchSchema> & { at: string };
  * was matched to Shopee "KULTHIRA รุ่น Cotton Two tone … รุ่นขายดี!! Bestseller": same brand, same shop words, another
  * model. When both names say which model ("รุ่น X", not "รุ่นที่ 15" or "รุ่นขายดี"), the model must be the same.
  */
-const NOT_MODEL = /^(ที่|ขายดี|ใหม่|ล่าสุด|ยอดนิยม|พิเศษ|อัพเกรด|อัปเกรด|ฮิต|hot|top|best)/i;
+const NOT_A_MODEL = /^(ที่|ขายดี|ใหม่|ล่าสุด|ยอดนิยม|พิเศษ|อัพเกรด|อัปเกรด|ฮิต|hot|top|best)/i;
 export function modelName(title: string) {
   const text = title.normalize("NFC").toLowerCase();
   for (const m of text.matchAll(/รุ่น\s*([^\s|｜,，/()【】\[\]!]+)/g)) {
     const word = m[1].replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
-    if (word.length >= 3 && !NOT_MODEL.test(word)) return word;
+    if (word.length >= 3 && !NOT_A_MODEL.test(word)) return word;
   }
   return null;
 }
@@ -56,19 +56,23 @@ export function modelPhrase(title: string) {
   const text = title.normalize("NFC").toLowerCase();
   for (const m of text.matchAll(/รุ่น\s*([a-z0-9][a-z0-9.+-]*(?:\s+[a-z0-9][a-z0-9.+-]*)*)/g)) {
     const words = m[1].split(/\s+/).filter(w => !/^(collection|series|edition|bestseller)$/.test(w) && !/^\d+%?$/.test(w));
-    if (words.length && !NOT_MODEL.test(words[0])) return words.join(" ");
+    if (words.length && !NOT_A_MODEL.test(words[0])) return words.join(" ");
   }
   return null;
 }
 const threads = (t: string) => /(\d{3,4})\s*เส้นด้าย/.exec(t.normalize("NFKC"))?.[1] ?? "";
 /** Model numbers and letter-digit codes ("9928", "jm13", "e29"), not sizes, watts, years, "CODE 1" or "มอก." numbers. */
+/** 28 Dec (usmile P10 pinned as Y1S: "P10" was too short to count and "IPX7" was taken as the model): ratings, versions,
+ * resolutions and amounts are never a model. */
+const SPEC_NOT_MODEL = /\bip[x]?\s*-?\d+\b|\bwi-?\s?fi\s*-?\d\b|\bbluetooth\s*v?\d(\.\d)?\b|\bbt\s*v?\d(\.\d)?\b|\bv\d\.\d\b|\b\d+\s*\+\s*\d+\s*gb\b|\b(usb|type|gen|ddr|lte|hdmi|mp)\s*-?\d+\b|\b(480|720|1080|1440|2160)p\b|\b[2-8]k\b|\b[345]g\b/g;
 export function modelCodesOf(title: string) {
-  const text = title.normalize("NFKC").toLowerCase().replace(/มอก\.?\s*[\d-]+|\bcode\s*\d+\b|รับประกัน\s*\d+\s*ปี/g, " ");
+  const text = title.normalize("NFKC").toLowerCase().replace(/มอก\.?\s*[\d-]+|\bcode\s*\d+\b|รับประกัน\s*\d+\s*ปี/g, " ").replace(SPEC_NOT_MODEL, " ");
   const out = new Set<string>();
-  for (const m of text.matchAll(/(?<![\p{L}\p{N}.,])([a-z]{0,5}-?\d{2,6}[a-z]{0,3})(?![\p{N}.,])\s*(%|w\b|mah|นิ้ว|inch|mm|cm|ml|g\b|kg|บาท|฿|ปี|ชิ้น|เส้น|วัตต์|ลิตร|l\b|gb|tb|mbps|rpm|hz|v\b|btu|ซอง|แผ่น|ฟังก์ชั่น|ฟังก์ชัน|ขั้นตอน|ดาว|เมตร|m\b|x\d)?/gu)) {
+  for (const m of text.matchAll(/(?<![\p{L}\p{N}.,])([a-z]{0,5}-?\d{1,6}[a-z]{0,3})(?![\p{N}.,a-z])\s*(%|w\b|mah|นิ้ว|วัน|เดือน|ชั่วโมง|ชม|นาที|inch|mm|cm|ml|g\b|kg|บาท|฿|ปี|ชิ้น|เส้น|วัตต์|ลิตร|l\b|gb|tb|mbps|rpm|hz|v\b|btu|ซอง|แผ่น|ฟังก์ชั่น|ฟังก์ชัน|ขั้นตอน|ดาว|เมตร|m\b|x\d)?/gu)) {
     const code = m[1].replace("-", "");
-    if (m[2] || /^(19|20)\d{2}$/.test(code) || /^\d+(w|v|l|g|mm|cm|ml|kg|btu|mah|gb|tb|hz|d|k|p|in|pcs)$/.test(code)) continue;
-    if (/^\d{2}$/.test(code)) continue; // "20", "26": sizes and counts
+    if (m[2] || /^(19|20)\d{2}$/.test(code) || /^\d+(w|v|l|g|mm|cm|ml|kg|btu|mah|gb|tb|hz|d|k|in|pcs|h|m|x|s|th|st|nd|rd)$/.test(code)) continue;
+    // 28 Dec: a short code counts only with a letter before its digits ("P10", "L6", "Y1S", "E29"); bare numbers need 3+ digits.
+    if (/^\d{1,2}$/.test(code) || /^[a-z]+\d$/.test(code) && code.length < 2) continue;
     out.add(code);
   }
   return [...out];
@@ -102,8 +106,22 @@ export function nameLikeness(a: string, b: string) {
  * จักรยานออกกำลังกาย … Spin Bike" both sides); "RIFOAM เครื่องสั่น…" vs "… Vibration Plate 150W", or two Twisting Boards
  * worded differently, are not. Tested on the phone thread's pairs: right ones 0.83 and up, wrong ones 0.75 and below. */
 export const SAME_NAME_MIN = 0.8;
+/** 28 Dec ("Liberty 5" is not "Liberty 5 Pro"): the tier words right after each number or code of a name. */
+function tiersOf(title: string) {
+  const out = new Map<string, Set<string>>();
+  for (const m of title.normalize("NFKC").toLowerCase().matchAll(/(?<![\p{L}\p{N}.,])([a-z]*\d+[a-z]*)(?![\p{N}.,])(?:\s*(pro|max|plus|ultra|lite|neo|air)(?![a-z]))?/gu))
+    if (!/^\d+(w|v|mah|gb|tb|hz|mm|cm|kg|g|l|ml|k|p)$/.test(m[1])) out.set(m[1], (out.get(m[1]) ?? new Set<string>()).add(m[2] ?? ""));
+  return out;
+}
+export function tierClash(a: string, b: string) {
+  const ta = tiersOf(a), tb = tiersOf(b);
+  // A name that lists both ("E29 / E29 Ultra") fits either; clash only when the two share no tier for that number.
+  return [...ta].some(([n, t]) => tb.has(n) && ![...t].some(x => tb.get(n)!.has(x)));
+}
+
 export function modelNameClash(tiktokTitle: string, shopeeTitle: string) {
   if (nameUnprovable(tiktokTitle)) return true;
+  if (tierClash(tiktokTitle, shopeeTitle)) return true;
   if (!modelPhrase(tiktokTitle) && !modelName(tiktokTitle) && !modelCodesOf(tiktokTitle).length && !lineNames(tiktokTitle).some(w => new RegExp(`(?<![a-z])${w}(?![a-z])`).test(shopeeTitle.normalize("NFKC").toLowerCase()))
     && nameLikeness(tiktokTitle, shopeeTitle) < SAME_NAME_MIN) return true;
   const ka = bagKinds(tiktokTitle), kb = bagKinds(shopeeTitle);
@@ -111,7 +129,9 @@ export function modelNameClash(tiktokTitle: string, shopeeTitle: string) {
   const ta = threads(tiktokTitle), tb = threads(shopeeTitle);
   if (ta && tb && ta !== tb) return true;
   const ca = modelCodesOf(tiktokTitle), cb = modelCodesOf(shopeeTitle);
-  const sameCode = ca.some(x => cb.some(y => x === y || (Math.min(x.length, y.length) >= 3 && (x.startsWith(y) || y.startsWith(x)))));
+  // 28 Dec: codes must be the same code ("100p" is not "100"); a clip code the Shopee name lacks, while it states another, clashes.
+  const sameCode = ca.some(x => cb.includes(x));
+  if (ca.length && cb.length && ca.some(x => !cb.includes(x))) return true;
   // 27 Dec (straightener "เครื่องหนีบร้อยล้าน" matched to "… 9928"): the Shopee name says a model the clip's name does not.
   if (cb.length && !sameCode && (ca.length || !modelPhrase(tiktokTitle))) return true;
   const pa = modelPhrase(tiktokTitle) ?? modelName(tiktokTitle), pb = modelPhrase(shopeeTitle) ?? modelName(shopeeTitle);

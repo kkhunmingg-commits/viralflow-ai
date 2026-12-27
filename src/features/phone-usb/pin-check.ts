@@ -1,3 +1,4 @@
+import { modelCodesOf, tierClash } from "@/features/product-links/shopee-match";
 /**
  * 26 Dec (Lucky: "ต้องทำระบบตรวจสอบใหม่ให้ดีกว่านี้ไม่ใช่มานั่งตรวจเองทุกวัน"): what the phone really tagged on a Shopee
  * post, read from its screen, decides whether the post is right; the web's own match never counts as proof.
@@ -117,6 +118,12 @@ export function modelsSay(title: string, shown: string): "same" | "other" | "unk
 /** "right" only when the shown name positively states the clip's model; "wrong" for another model; else "unknown". */
 export function pinVerdict(title: string, shown: string): "right" | "wrong" | "unknown" {
   if (!shown.trim()) return "unknown";
+  // 28 Dec (usmile P10 tagged as Y1S): the web's model reading: short codes count, ratings and versions do not; a code of
+  // the clip that the shown name lacks while it states another, or another tier ("Liberty 5 Pro"), is another model.
+  // Bare numbers ("3026" / "3027") still decide nothing here (a strip can cut or misread them).
+  const lettered = (t: string) => modelCodesOf(t).filter(c => /[a-z]/.test(c));
+  const ca = lettered(title), cb = lettered(shown);
+  if ((ca.length && cb.length && ca.some(c => !cb.includes(c))) || tierClash(title, shown)) return "wrong";
   const says = modelsSay(title, shown);
   return says === "same" ? "right" : says === "other" ? "wrong" : "unknown";
 }

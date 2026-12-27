@@ -1321,10 +1321,50 @@ def _brand_whole(title: str) -> str:
     return first
 
 
+# 28 Dec 03:46 (usmile P10 pinned as Y1S: "P10" was too short to count, "IPX7" was taken as the model): ratings,
+# versions, resolutions and amounts are never a model; the web's shopee-match.ts modelCodesOf reads names the same way.
+_SPEC = re.compile(r"(?<![A-Za-z0-9])(ipx?\s*-?\d+|wi-?\s?fi\s*-?\d|bluetooth\s*v?\d(\.\d)?|bt\s*v?\d(\.\d)?|v\d\.\d|\d+\s*\+\s*\d+\s*gb"
+                   r"|(usb|type|gen|ddr|lte|hdmi|mp)\s*-?\d+|(pd|qc)\s*\d(\.\d)?|(480|720|1080|1440|2160)p|[2-8]k|[345]g)(?![A-Za-z0-9])", re.I)
+_UNIT_TAIL = r"(w|v|mah|wh|gb|tb|mb|hz|khz|mm|cm|m|km|kg|g|l|ml|k|h|x|s|d|in|inch|pcs|pc|th|nd|rd|st|db|lm|mp|kw|btu|rpm|a|ah|ft|oz|lb)"
+
+
 def _models_of(title: str) -> list[str]:
-    """Model codes: letters and digits together with at least 4 signs ("CS10P", "CP2200"), not sizes or watts ("120W")."""
-    return [w for w in _latin_words(title) if len(w) >= 4 and re.search(r"[A-Za-z]", w) and re.search(r"\d", w)
-            and not re.fullmatch(r"[\d.]+[A-Za-z]{1,4}(/[A-Za-z])?|[\d.]+-(inch|in|point|way|pack|piece|pcs|step|speed)(-\d+)?|\d+x\d+[a-z]*|\d+-in-\d+", w, re.I)]
+    """Model codes, in the order named: letters and digits together ("CS10P", "CP2200", "WF-253RNACL01"), short ones too
+    with a letter before the digits ("P10", "L6", "Y1S", "E29") or a letter after 2-4 digits ("100P"); never sizes, watts,
+    ratings, versions or resolutions ("120W", "IPX7", "Wi-Fi 6", "1080P", "4K", "2+32GB")."""
+    t = _SPEC.sub(" ", title or "")
+    out = []
+    for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9.+-]*", t):
+        w = w.strip(".+-")
+        if not (re.search(r"[A-Za-z]", w) and re.search(r"\d", w)):
+            continue
+        if re.fullmatch(r"[\d.]+" + _UNIT_TAIL + r"(/[A-Za-z])?|[\d.]+-(inch|in|point|way|pack|piece|pcs|step|speed)(-\d+)?|\d+x\d+[a-z]*|\d+-?in-?\d+", w, re.I):
+            continue
+        if len(w) >= 4 or re.fullmatch(r"[A-Za-z]{1,3}\d{1,3}[A-Za-z]{0,2}|\d{2,4}[A-Za-z]{1,2}", w):
+            if w not in out:
+                out.append(w)
+    return out
+
+
+def _code_key(code: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", code.lower())
+
+
+def saved_item_fits(product: dict, shown: str) -> bool:
+    """28 Dec (coordinator, after usmile Y1S was pinned for P10): the item tagged must be the item the web saved itself:
+    its name practically the saved one (allowing for a cut-off end), the same tier, and every model code of the clip and
+    of the saved name in it. No saved item: nothing fits."""
+    saved = product.get("shopeeTitle") or ""
+    title = product.get("title") or product.get("query") or ""
+    if not saved or not shown:
+        return False
+    keys = {_code_key(w) for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9.+-]*", _SPEC.sub(" ", shown))}
+    if any(_code_key(c) not in keys for c in _models_of(saved) + _models_of(title)):
+        return False
+    if tier_off(saved, shown) or tier_off(title, shown):
+        return False
+    mine, theirs = _grams(saved), _grams(shown)
+    return len(mine & theirs) / max(1, len(theirs)) >= 0.8
 
 
 def _line_of(title: str, brand: str) -> str:
@@ -1644,8 +1684,9 @@ def shopee_same_product(product: dict, shown: str, price: float | None, high: fl
     if ratio is not None and ratio < 0.6:
         return 0.0
     mine, theirs = {m.lower() for m in _models_of(title)}, {m.lower() for m in _models_of(shown)}
-    same_model = any(x.startswith(y) or y.startswith(x) for x in mine for y in theirs)
-    if mine and theirs and not same_model:
+    # 28 Dec: the same code, not one that starts like it ("100P" is not "100", "EW140" is not "EW119").
+    same_model = bool({_code_key(x) for x in mine} & {_code_key(y) for y in theirs})
+    if mine and theirs and {_code_key(x) for x in mine} - {_code_key(y) for y in theirs}:
         return 0.0  # another model
     brand = _brand_of(title).lower()
     if brand and brand not in shown.lower():
@@ -1711,6 +1752,8 @@ def shopee_choose(product: dict, rows: list[dict], photo, shot, unsure: dict):
     """The row that is surely the clip's product. 26 Dec 13:36: a LUKA suitcase "Denver" was tagged as the "Victor", because
     neither name says the model and the wrong one was worded more alike. A row that only shares brand and kind now counts
     when its picture is the product's own photo; else it is kept in "unsure"."""
+    if product.get("shopeeTitle") and not product.get("testProducts"):
+        rows = [r for r in rows if saved_item_fits(product, r["title"])]  # 28 Dec: only the saved item itself
     scored = sorted(((shopee_same_product(product, r["title"], r["price"], r.get("high")), -i, r) for i, r in enumerate(rows)), key=lambda x: x[:2], reverse=True)
     scored = [x for x in scored if x[0] > 0]
     if scored and scored[0][0] >= 3:
@@ -1869,6 +1912,8 @@ def shopee_check_picked(d, row: dict, product: dict, fail) -> None:
             if bag_kinds(title) and bag_kinds(shown) and not (bag_kinds(title) & bag_kinds(shown)):
                 says = "wrong"
             print(f"PINNED: {shown[:200]}", flush=True)
+            if product.get("shopeeTitle") and not saved_item_fits(product, shown):
+                says = "wrong"  # 28 Dec: not the saved item (another model code, another tier, or another name)
             if says == "wrong":
                 fail("prod-wrong", f"ค้น Shopee แล้วสินค้าที่เพิ่มเป็นคนละรุ่นกับคลิป จึงไม่โพสต์ (ได้ '{shown[:40]}')")
             # 27 Dec: only a pin proven to be the clip's model is posted; "can't tell" is not posted (another clip goes).

@@ -141,7 +141,7 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   }
   const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job));
   const deletingFirst = <T extends { product: PhoneJobProduct | null }>(list: T[]) => [...list.filter(j => j.product?.deleteVideo || j.product?.deleteTikTok), ...list.filter(j => !(j.product?.deleteVideo || j.product?.deleteTikTok))];
-  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (agentRev >= 158 || !["tiktok", "shopee"].includes(job.platform)) && (!job.product?.deleteTikTok || agentRev >= (job.product.deleteTikTok.rowTap ? 157 : 152)) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= 156)))).slice(0, 3);
+  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (agentRev >= (job.platform === "shopee" ? 159 : 158) || !["tiktok", "shopee"].includes(job.platform)) && (!job.product?.deleteTikTok || agentRev >= (job.product.deleteTikTok.rowTap ? 157 : 152)) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= 156)))).slice(0, 3);
   await addLateShopee(admin, owner, jobs);
   await freshCaptions(admin, owner, jobs).catch(() => {});
   // Product clips are already kept on the PC (D:\ViralFlowAI\clip-library): the worker uses that copy instead of downloading.
@@ -422,6 +422,9 @@ async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: Shope
  * words and the basket words (or no basket at all), and the post's age. TikTok runs look-only first (look: true).
  */
 const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; rowTap?: boolean; reach?: number; newer?: number; gone?: boolean; why?: string; exact?: boolean }> = [
+  // 28 Dec 03:46 (job ef3d1c62): the usmile P10 clip went out with the Y1S basket ("_models_of" ignored "P10"); deleted
+  // and replaced by Lucky's standing rule. First in the list: it sits near the top of the profile.
+  { job: "ef3d1c62", onVideo: ["usmile Y1S"], has: ["usmile P10"] },
   // 22:44: the table is no longer on the profile (deleted by hand, or held back by TikTok): its place counts as empty.
   { job: "ac443851", gone: true },
   // Found by the look-only run (first video, basket "Tpartner กระเป๋าเดินทาง"): deleted with exactly these words.
