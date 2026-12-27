@@ -3595,7 +3595,7 @@ def cmd_tiktok_delete(_: list[str]) -> None:
     passed, opened = tiktok_grid_walk(d, w, h, tiles, first, last, look_at)
     if look:
         d.press("home")
-        print(f"TTDELETE: look {len(hits)} {','.join(str(i + 1) for i in hits)}", flush=True)
+        print(f"TTDELETE: look {len(hits)} {','.join(str(i) for i in hits)}", flush=True)
         log(f"TikTok delete (look only): {len(hits)} post(s) match, nothing deleted"); return
     # 28 Dec (19d97f6e: ลบ was tapped, the post still showed 2 minutes later): a try after that opens TikTok afresh
     # (open_profile stops the app first) and looks first: the post no longer among a full set of newest videos is
@@ -3609,6 +3609,10 @@ def cmd_tiktok_delete(_: list[str]) -> None:
             log("TikTok delete: after a fresh start every newest video was read and none is the post; nothing tapped"); return
         print("TTDELETE: unsure", flush=True)
         fail("unsure", "เปิดแอปใหม่แล้วอ่านคลิปล่าสุดได้ไม่ครบ หรือเจอแคปชันตรงแต่อ่านแถบสินค้าไม่ได้ จึงไม่แน่ใจและไม่กดอะไร")
+    # 28 Dec (7e21a58b): a walk that stopped short of the post's place never counts as "gone" or as a deletion.
+    if not passed and not hits:
+        print("TTDELETE: unsure", flush=True)
+        fail("notreached", f"เลื่อนดูโพสต์ไปไม่ถึงตำแหน่งที่ {target} (เปิดได้ถึงที่ {max(opened or [first - 1])}) จึงไม่ลบ")
     if len(hits) != 1:
         fail("count", f"เจอโพสต์ที่ตรงทุกข้อ {len(hits)} โพสต์ (ต้องเป็น 1 พอดี) จึงไม่ลบ")
     # The same walk again, from a fresh profile, to the one post that fitted: opened and checked once more, and left open.
@@ -3757,10 +3761,24 @@ def cmd_tiktok_delete(_: list[str]) -> None:
     went_past, _ = tiktok_grid_walk(d, w, h, tiles, first, last, after)
     gone = not still and went_past  # not seen, and the walk went past its place
     d.press("home")
-    print(f"TTDELETE: {'done' if gone else 'still'}", flush=True)
-    if not gone:
+    print(f"TTDELETE: {'done' if gone else 'still' if still else 'unsure'}", flush=True)
+    if still:
         sys.exit("กดลบแล้วแต่ยังเห็นโพสต์อยู่ในโปรไฟล์")
+    if not gone:
+        sys.exit("กดลบแล้ว แต่เช็กซ้ำเลื่อนดูไปไม่ถึงตำแหน่งเดิม จึงยังไม่รู้ว่าลบแล้วหรือยัง")
     log("TikTok: the wrong post was deleted")
+
+
+def _picture_bits(img, box: tuple) -> int:
+    """A 16x16 average hash of part of a screen, to tell whether the player moved on."""
+    bits = 0
+    try:
+        px = list(img.crop(box).convert("L").resize((16, 16)).getdata()); mean = sum(px) / len(px)
+        for v in px:
+            bits = (bits << 1) | (v > mean)
+    except Exception:
+        pass
+    return bits
 
 
 def tiktok_grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit) -> tuple:
@@ -3782,14 +3800,28 @@ def tiktok_grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit) 
     at, opened = 0, []
     def words():
         return "|".join(t for n in _nodes(d.dump_hierarchy()) for t in (n["text"], n["desc"]) if t)
+    def picture():
+        return _picture_bits(d.screenshot(), (int(w * 0.1), int(h * 0.15), int(w * 0.75), int(h * 0.7)))
+    def moved(was):
+        return words() != was[0] or bin(picture() ^ was[1]).count("1") > 20
     for place in range(first, last + 1):
         while at < skip + place - 1:
-            before = words()
-            # Above the caption (which a check may have unfolded), so the swipe moves the player, not the text.
-            d.swipe(w * 0.5, h * 0.42, w * 0.5, h * 0.06, duration=0.25); time.sleep(random.uniform(2.5, 3.5))
-            if words() == before:
-                time.sleep(3)
-            if words() == before:  # the last post: nothing further down
+            was = (words(), picture())
+            # 28 Dec 06:42 (7e21a58b: the short quick swipe from 42 % to 6 % did not move on): a longer, slower swipe in
+            # the middle of the video, left of the right-hand buttons and above the caption and basket strip.
+            d.swipe(w * 0.4, h * 0.72, w * 0.4, h * 0.25, duration=0.35); time.sleep(random.uniform(2.5, 3.5))
+            if not moved(was):
+                time.sleep(3)  # a slow load
+            if not moved(was):
+                # A popup or panel may hold the player: close it, then swipe once more another way.
+                for nd in _nodes(d.dump_hierarchy()):
+                    if (nd["text"] or nd["desc"]) in ("ปิด", "Close", "ไม่ใช่ตอนนี้", "Not now", "ข้าม", "Skip"):
+                        d.click((nd["box"][0] + nd["box"][2]) // 2, (nd["box"][1] + nd["box"][3]) // 2); time.sleep(2); break
+                d.swipe(w * 0.3, h * 0.65, w * 0.3, h * 0.15, duration=0.6); time.sleep(random.uniform(3.5, 4.5))
+            snap(d, f"tt-walk-{skip + at + 2}")
+            if not moved(was):  # neither the words nor the picture changed: the walk ends here, short of its place
+                snap(d, f"tt-walk-stuck-{place}", picture=True)
+                log(f"TikTok walk: no next post after {at + 1} (wanted {skip + place}); not reached")
                 d.press("back"); time.sleep(2)
                 return False, opened
             at += 1

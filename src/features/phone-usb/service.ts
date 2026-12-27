@@ -193,7 +193,7 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   }
   const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job));
   const deletingFirst = <T extends { product: PhoneJobProduct | null }>(list: T[]) => [...list.filter(j => j.product?.deleteVideo || j.product?.deleteTikTok), ...list.filter(j => !(j.product?.deleteVideo || j.product?.deleteTikTok))];
-  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (agentRev >= (job.platform === "shopee" ? 159 : 161) || !["tiktok", "shopee"].includes(job.platform)) && (!(job.product?.deleteTikTok || job.product?.checkPost) || agentRev >= 164) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= (job.product?.checkVideo ? 162 : 156))))).slice(0, 3);
+  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (agentRev >= (job.platform === "shopee" ? 159 : 161) || !["tiktok", "shopee"].includes(job.platform)) && (!(job.product?.deleteTikTok || job.product?.checkPost) || agentRev >= 165) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= (job.product?.checkVideo ? 162 : 156))))).slice(0, 3);
   await addLateShopee(admin, owner, jobs);
   await freshCaptions(admin, owner, jobs).catch(() => {});
   await freshCounts(admin, owner, jobs).catch(() => {});
@@ -476,7 +476,7 @@ async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: Shope
  * delete, one deletion at a time. The phone deletes only when exactly one video shows the caption's phrases, the extra
  * words and the basket words (or no basket at all), and the post's age. TikTok runs look-only first (look: true).
  */
-const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; rowTap?: boolean; reach?: number; newer?: number; gone?: boolean; why?: string; exact?: boolean; when?: (p: PhoneJobProduct | null) => boolean }> = [
+const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; rowTap?: boolean; walkProved?: boolean; reach?: number; newer?: number; gone?: boolean; why?: string; exact?: boolean; when?: (p: PhoneJobProduct | null) => boolean }> = [
   // 28 Dec 03:46 (job ef3d1c62): the usmile P10 clip went out with the Y1S basket ("_models_of" ignored "P10"); deleted
   // and replaced by Lucky's standing rule. First in the list: it sits near the top of the profile.
   { job: "ef3d1c62", onVideo: ["usmile Y1S"], has: ["usmile P10"] },
@@ -493,7 +493,7 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   // 28 Dec 03:15 (17d265f9 stopped at a two-button "ลบ"/"ยกเลิก" sheet, nothing tapped): a fifth go, which accepts that
   // form too (rev 157). 28 Dec 06:20 (d04e9ba7: the post was 7th, below the first screen): a sixth go on rev 164, which
   // walks the account's posts in the player; the last one for this post.
-  { job: "5a4c9bc5", afterMenu: true, maxGoes: 6, rowTap: true, onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
+  { job: "5a4c9bc5", afterMenu: true, maxGoes: 7, rowTap: true, walkProved: true, onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
   // 27 Dec (the phone thread): look-only reads of the baskets of two posts whose Shopee or TikTok item may be another model.
   // 28 Dec 01:56 (3d906aaf stopped at the 18th video, still on "1 วันที่แล้ว"; the post went up 25 Dec 20:31): a Shopee
   // look-only run (checkVideo: nothing is deleted) that goes 60 videos down and needs the caption's own first line, as
@@ -553,6 +553,15 @@ async function queueListedDeletions(admin: SupabaseClient, owner: string, afterP
     // A deletion that waits for a menu-only run: only once that run saw ลบ on this post's menu.
     if (entry.afterMenu && !mine.some(t => t.menu === "true" && t.status === "DRY_RUN_OK" && t.note?.includes("เห็นปุ่มลบ") && !t.note.includes("ไม่เห็นปุ่มลบ"))) continue;
     if (goes.length >= (entry.maxGoes ?? 2) || goes.some(t => t.status !== "FAILED")) continue;
+    // 28 Dec (coordinator): ลบ tapped and the post still there (or not seen again for sure) ends the tries for that post.
+    if (goes.some(t => t.created_at >= "2026-12-27T23:00:00Z" && t.note?.startsWith("กดลบแล้ว"))) continue;
+    // 28 Dec 06:42 (7e21a58b: the first swipe walk stopped at the first post, nothing tapped; a seventh go, so that run
+    // uses none): only after a TikTok look on rev 165 walked to its place and found its post.
+    if (entry.walkProved) {
+      const looks = (await admin.from("phone_post_jobs").select("id,note").eq("owner_id", owner).eq("platform", "tiktok").eq("status", "DRY_RUN_OK")
+        .gte("finished_at", "2026-12-28T00:05:00Z").limit(50)).data as { id: string; note: string | null }[] | null;
+      if (!looks?.some(j => !j.id.startsWith("6f090ac0") && /โพสต์ขึ้นโปรไฟล์แล้ว|เจอที่ตรงทุกข้อ [1-9]/.test(j.note ?? ""))) continue;
+    }
     // 28 Dec: where the post should be on its Shopee list (1 = newest): its own account's later posts that are still up.
     const at = original.platform === "shopee" ? 1 + (originals ?? []).filter(o => o.platform === "shopee" && o.account === original.account && o.finished_at > original.finished_at && !o.product?.deleted).length : 0;
     // 28 Dec (coordinator): other TikTok deletions wait until the suitcase's row tap has deleted a post.
