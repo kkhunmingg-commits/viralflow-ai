@@ -3321,26 +3321,45 @@ def cmd_tiktok_delete(_: list[str]) -> None:
         fail("menu", "หาปุ่มเมนูของโพสต์ไม่เจอ จึงไม่ลบ")
     menu.click(); time.sleep(random.uniform(2.5, 4))
     snap(d, "tt-del-sheet", picture=True)
-    if want.get("menuOnly"):  # 27 Dec: this run proves the menu opens and shows ลบ; nothing is pressed in it
-        seen = [t for t in ("ลบ", "Delete") if d(text=t).exists or d(description=t).exists]
-        d.press("back"); time.sleep(1.5); d.press("back"); time.sleep(1.5); d.press("home")
-        print(f"TTDELETE: menu {'delete-shown' if seen else 'no-delete'}", flush=True)
-        log(f"TikTok delete (menu only): menu opened, delete button {'seen' if seen else 'not seen'}, nothing deleted"); return
     delete = None
-    for _ in range(2):
-        for t in ("ลบ", "Delete"):
+    # 28 Dec 00:36 (dumps 9591/9592): the "ส่งไปยัง" sheet's bottom row holds the post's own actions (การวิเคราะห์,
+    # ดาวน์โหลด, ปักหมุด…) and runs off the right edge; ลบ is further along it. Only that row is swiped, found by its
+    # labels; the rows above send the video to people and apps and are never touched.
+    def own_row_y():
+        for t in ("การวิเคราะห์", "ดาวน์โหลด", "ปักหมุด", "แคสต์", "Analytics", "Download", "Pin"):
             for sel in (d(text=t), d(description=t)):
                 if sel.exists:
+                    b = sel[0].info["bounds"]
+                    return (b["top"] + b["bottom"]) // 2
+        return None
+    for turn in range(5):
+        for t in ("ลบ", "Delete"):
+            for sel in (d(text=t), d(description=t)):
+                if sel.exists and sel[0].info["bounds"]["top"] > h * 0.6:  # only the own-actions row at the bottom
                     delete = sel[0]; break
             if delete is not None:
                 break
-        if delete is not None:
+        if delete is not None or turn == 4:
             break
-        d.swipe(w * 0.8, h * 0.85, w * 0.2, h * 0.85, duration=0.3); time.sleep(1.5)  # the sheet's row scrolls sideways
+        y = own_row_y()
+        if y is None or y < h * 0.6:
+            break  # the own-actions row is not there: nothing else on this sheet is swiped
+        d.swipe(w * 0.88, y, w * 0.14, y, duration=0.35); time.sleep(1.5)
+        snap(d, f"tt-del-row{turn + 1}", picture=True)
+    if want.get("menuOnly"):  # 27 Dec: this run proves the menu opens and shows ลบ; nothing is pressed in it
+        seen = [delete] if delete is not None else []
+        d.press("back"); time.sleep(1.5); d.press("back"); time.sleep(1.5); d.press("home")
+        print(f"TTDELETE: menu {'delete-shown' if seen else 'no-delete'}", flush=True)
+        log(f"TikTok delete (menu only): menu opened, delete button {'seen' if seen else 'not seen'}, nothing deleted"); return
     if delete is None:
         fail("delete", "หาปุ่มลบในเมนูไม่เจอ จึงไม่ลบ")
     delete.click(); time.sleep(random.uniform(2, 3))
     snap(d, "tt-del-confirm", picture=True)
+    # The confirmation must be about deleting this post ("ลบวิดีโอนี้…", "Delete this video?"); anything else stops it.
+    about = " ".join(_screen_texts(d))
+    if not re.search(r"ลบ(วิดีโอ|โพสต์|คลิป)|ต้องการลบ|delete (this )?(video|post)", about, re.I):
+        d.press("back"); time.sleep(1); d.press("back")
+        fail("confirm-what", "หน้ายืนยันไม่ได้ถามเรื่องลบโพสต์นี้ จึงไม่ลบ")
     ok = None
     for t in ("ลบ", "Delete", "ยืนยัน", "Confirm"):
         sel = d(text=t, className="android.widget.Button")
