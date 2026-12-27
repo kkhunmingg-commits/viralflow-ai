@@ -63,7 +63,7 @@ export interface PhoneJobProduct { tiktokId?: string; tiktokUrl?: string; title?
   /** 26 Dec: the name the phone read on its screen (never the web's match), and whether it is the clip's product. */
   pinnedTitle?: string; pinCheck?: "right" | "wrong" | "unknown" | "deleted"; pinCheckedAt?: string; basketMisses?: number; inUse?: number;
   /** A look-only check or a deletion of the post made by job checkOf. */
-  checkOf?: string; checkVideo?: { has: string[]; hasNot: string[]; basket: string }; deleteVideo?: { has: string[]; hasNot: string[]; onVideo: string[]; postedAt?: string; allowDays?: boolean; noBasket?: boolean; reach?: number };
+  checkOf?: string; checkVideo?: { has: string[]; hasNot: string[]; basket: string; reach?: number }; deleteVideo?: { has: string[]; hasNot: string[]; onVideo: string[]; postedAt?: string; allowDays?: boolean; noBasket?: boolean; reach?: number };
   /** 27 Dec: delete one wrong TikTok post (phone agent rev 146): its caption phrases and basket words; look = only find it. */
   deleteTikTok?: { has: string[]; basket: string[]; newer?: number; look?: boolean; menuOnly?: boolean; menuRun?: number }; deleted?: boolean;
   /** 26 Dec: a TikTok post seen on its profile ("up"), not yet ("pending") or still missing after two looks; checkPost is the look-only job. */

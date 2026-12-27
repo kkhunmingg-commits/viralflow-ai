@@ -130,6 +130,15 @@ export function brandOf(title: string) {
  * Two phrases of the caption's first line that the posted video's page shows (Shopee shows the caption whole in its
  * comment panel): the phone opens videos until one shows both, so it looks at that clip and no other.
  */
+/** 28 Dec: the caption's first line (hashtags and signs dropped, cut between words, at most 40 letters): a phrase only
+ * that post carries, for a look or deletion whose brand words fit other posts of the same shop too. */
+export function captionLine(caption: string) {
+  const line = caption.split("\n").map(l => l.replace(/#\S+/g, " ").replace(/[^\p{L}\p{M}\p{N}\s'.]/gu, " ").replace(/\s+/g, " ").trim()).find(l => [...l].length >= 8) ?? "";
+  if ([...line].length <= 40) return line;
+  const cut = line.slice(0, 40).replace(/\s+\S*$/, "");
+  return [...cut].length >= 8 ? cut : "";
+}
+
 export function checkPhrases(caption: string) {
   const lines = caption.split("\n").filter(l => l.trim() && !l.trim().startsWith("#"))
     .map(l => l.replace(/#\S+/g, " ").replace(/[^\p{L}\p{M}\p{N}\s'.]/gu, " "));

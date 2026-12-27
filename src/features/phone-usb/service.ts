@@ -421,7 +421,7 @@ async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: Shope
  * delete, one deletion at a time. The phone deletes only when exactly one video shows the caption's phrases, the extra
  * words and the basket words (or no basket at all), and the post's age. TikTok runs look-only first (look: true).
  */
-const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; reach?: number; newer?: number; gone?: boolean; why?: string }> = [
+const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; reach?: number; newer?: number; gone?: boolean; why?: string; exact?: boolean }> = [
   // 22:44: the table is no longer on the profile (deleted by hand, or held back by TikTok): its place counts as empty.
   { job: "ac443851", gone: true },
   // Found by the look-only run (first video, basket "Tpartner กระเป๋าเดินทาง"): deleted with exactly these words.
@@ -432,7 +432,11 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   // 28 Dec 01:27: the real run stopped safely at TikTok's own "ลบ" sheet (two rows); rev 151 presses only its red ลบ row.
   { job: "5a4c9bc5", afterMenu: true, maxGoes: 3, onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
   // 27 Dec (the phone thread): look-only reads of the baskets of two posts whose Shopee or TikTok item may be another model.
-  { job: "6eede449", look: true, newer: 8 },
+  // 28 Dec 01:56 (3d906aaf stopped at the 18th video, still on "1 วันที่แล้ว"; the post went up 25 Dec 20:31): a Shopee
+  // look-only run (checkVideo: nothing is deleted) that goes 60 videos down and needs the caption's own first line, as
+  // "KULTHIRA" and "สินค้า" fit other KULTHIRA posts too. It reports the basket strip; posted before 27 Dec, so a wrong
+  // strip is only flagged, never deleted by itself.
+  { job: "6eede449", look: true, exact: true, reach: 60 },
   // Deleted on 26 Dec by the phone (jobs 3fb0e0bf at 04:49 and b0165041 at 23:03); their rows still said POSTED.
   { job: "c1038dc6", gone: true, why: "ลบโพสต์นี้แล้วเมื่อ 26 ธ.ค. 04:49 (งาน 3fb0e0bf)" },
   { job: "e286ec8a", gone: true, why: "ลบโพสต์นี้แล้วเมื่อ 26 ธ.ค. 23:03 (งาน b0165041)" },
@@ -444,7 +448,8 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   { job: "67ffbd35", onVideo: ["Cotton Two tone"], reach: 45 },
   { job: "35ff0b7c", onVideo: ["Gehoo รุ่นที่ 11"] },
   { job: "fe36365d", onVideo: ["RIFOAM จักรยานออกกำลังกาย"], reach: 45 },
-  { job: "80dab13b", noBasket: true, has: ["Century", "แบรนด์เยอรมัน"] },
+  // 28 Dec: no strip to tell it by, so its caption's own first line is required too.
+  { job: "80dab13b", noBasket: true, exact: true, has: ["Century", "แบรนด์เยอรมัน"] },
 ];
 const LISTED_UNTIL = Date.parse("2026-12-29T17:00:00Z");
 
@@ -455,27 +460,31 @@ async function queueListedDeletions(admin: SupabaseClient, owner: string, afterP
   const open = (await admin.from("phone_post_jobs").select("id,product").eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]).limit(100)).data as { id: string; product: PhoneJobProduct | null }[] | null;
   if (!open || open.some(j => j.product?.deleteVideo || j.product?.deleteTikTok) || (open.length && !afterPost)) return;
   const busy = open.length > 0;
-  const tried = (await admin.from("phone_post_jobs").select("status,checkOf:product->>checkOf,look:product->deleteTikTok->>look,menu:product->deleteTikTok->>menuOnly,menuRun:product->deleteTikTok->>menuRun,note").eq("owner_id", owner)
-    .or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null").gte("created_at", "2026-12-27T15:00:00Z").limit(100)).data as { status: string; checkOf: string | null; look: string | null; menu: string | null; menuRun: string | null; note: string | null }[] | null;
+  const tried = (await admin.from("phone_post_jobs").select("status,checkOf:product->>checkOf,look:product->deleteTikTok->>look,menu:product->deleteTikTok->>menuOnly,menuRun:product->deleteTikTok->>menuRun,seen:product->>checkVideo,note").eq("owner_id", owner)
+    .or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null,product->checkVideo.not.is.null").gte("created_at", "2026-12-27T15:00:00Z").limit(100)).data as { status: string; checkOf: string | null; look: string | null; menu: string | null; menuRun: string | null; seen: string | null; note: string | null }[] | null;
   if (!tried) return;
   const originals = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,product,finished_at,status").eq("owner_id", owner).eq("status", "POSTED")
     .gte("finished_at", "2026-12-24T00:00:00Z").in("platform", ["shopee", "tiktok"]).limit(2000)).data as Array<{ id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null; finished_at: string; status: string }> | null;
-  const { checkPhrases } = await import("./pin-check");
+  const { brandOf, captionLine, checkPhrases } = await import("./pin-check");
   for (const entry of LISTED_DELETIONS) {
     const original = (originals ?? []).find(o => o.id.startsWith(entry.job));
     if (!original || original.product?.deleted) continue;
     if (entry.gone) { await markDeleted(admin, owner, original.id, entry.why ?? "โพสต์นี้ไม่อยู่ในโปรไฟล์แล้ว (เห็นตอน 22:44) นับเป็นที่ว่าง ทำคลิปใหม่ลงแทน"); continue; }
     const mine = tried.filter(t => t.checkOf === original.id);
     // Two goes each (a look-only TikTok run counts separately from its deletion); then a failure is left for a person to read.
-    const kind = (t: { look: string | null; menu: string | null; menuRun: string | null }) => t.look === "true" ? "look" : t.menu === "true" ? `menu${t.menuRun ?? ""}` : "delete";
+    const kind = (t: { look: string | null; menu: string | null; menuRun: string | null; seen: string | null }) => t.look === "true" || t.seen ? "look" : t.menu === "true" ? `menu${t.menuRun ?? ""}` : "delete";
     const goes = mine.filter(t => kind(t) === (entry.look ? "look" : entry.menuOnly ? `menu${entry.menuRun ?? ""}` : "delete"));
     // A deletion that waits for a menu-only run: only once that run saw ลบ on this post's menu.
     if (entry.afterMenu && !mine.some(t => t.menu === "true" && t.status === "DRY_RUN_OK" && t.note?.includes("เห็นปุ่มลบ") && !t.note.includes("ไม่เห็นปุ่มลบ"))) continue;
     if (goes.length >= (entry.maxGoes ?? 2) || goes.some(t => t.status !== "FAILED")) continue;
     if (busy && entry.reach) continue;
-    const has = entry.only ?? [...checkPhrases(original.caption), ...(entry.has ?? [])];
+    const line = entry.exact ? captionLine(original.caption) : "";
+    if (entry.exact && !line) continue;
+    const has = entry.only ?? [...(line ? [line] : []), ...checkPhrases(original.caption), ...(entry.has ?? [])];
     if (has.length < 2) continue;
-    const product: PhoneJobProduct = original.platform === "tiktok"
+    const product: PhoneJobProduct = original.platform === "shopee" && entry.look
+      ? { title: original.product?.title, checkOf: original.id, checkVideo: { has, hasNot: entry.hasNot ?? [], basket: brandOf(original.product?.title ?? ""), ...(entry.reach ? { reach: entry.reach } : {}) } }
+      : original.platform === "tiktok"
       ? { title: original.product?.title, checkOf: original.id, deleteTikTok: { has, basket: entry.onVideo ?? [], look: entry.look, ...(entry.menuOnly ? { menuOnly: true, ...(entry.menuRun ? { menuRun: entry.menuRun } : {}) } : {}), newer: entry.newer ?? 6 } }
       : { title: original.product?.title, checkOf: original.id, deleteVideo: { has, hasNot: entry.hasNot ?? [], onVideo: entry.onVideo ?? [], postedAt: original.finished_at, allowDays: true, ...(entry.noBasket ? { noBasket: true } : {}), ...(entry.reach ? { reach: entry.reach } : {}) } };
     check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: original.clip_id, platform: original.platform, account: original.account, caption: original.caption, live: false, product }), "phone_job_not_saved");
