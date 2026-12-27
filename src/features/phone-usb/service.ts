@@ -83,36 +83,15 @@ async function freshCaptions(admin: SupabaseClient, owner: string, jobs: Array<{
 }
 /** 28 Dec 04:10 (1f0cd8bf, Jeep EW119): rev 158-160 refused TikTok's own caption box (a keyboard key was taken for the
  * focused element). Posts failed only by that bug are queued once more, once a fixed agent asks, and do not count. */
-let focusRequeuedAt = 0;
-const FOCUS_REQUEUED = "ระบบตรวจช่องพิมพ์ผิดเอง ไม่นับเป็นครั้งที่ลอง ส่งโพสต์นี้ใหม่แล้ว";
-async function requeueFocusFailures(admin: SupabaseClient, owner: string) {
-  // 28 Dec 04:28 (Jeep was not queued again): read the failed posts of the night and pick them here, by the error
-  // or by the known job, so a note another step rewrote still finds it; done once, marked on the failed row.
-  const rows = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,note").eq("owner_id", owner).eq("status", "FAILED")
-    .in("platform", ["tiktok", "shopee"]).gte("created_at", "2026-12-27T18:00:00Z").limit(200)).data as
-    { id: string; clip_id: string; platform: string; account: string; caption: string; note: string | null }[] | null;
-  const failed = (rows ?? []).filter(j => !j.note?.includes(FOCUS_REQUEUED) && !j.note?.includes("ส่งใหม่ไม่ได้")
-    && (j.id.startsWith("1f0cd8bf") || /ช่องที่จะพิมพ์ไม่ได้อยู่ในโฟกัส \(android/.test(j.note ?? "")));
-  for (const job of failed) {
-    const again = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("clip_id", job.clip_id)
-      .eq("platform", job.platform).eq("account", job.account).in("status", ["QUEUED", "RUNNING", "POSTED"]);
-    if (again.error) continue;
-    let why = FOCUS_REQUEUED;
-    if ((again.count ?? 0) === 0) {
-      const error = await queuePhoneJob(admin, owner, { clipId: job.clip_id, target: `${job.platform}:${job.account}`, caption: job.caption }).then(() => "", (e: unknown) => e instanceof Error ? e.message : String(e));
-      if (error) why = `ส่งใหม่ไม่ได้ (${error.slice(0, 60)})`;
-    }
-    await admin.from("phone_post_jobs").update({ note: `${why} · ${job.note ?? ""}`.slice(0, 300) }).eq("owner_id", owner).eq("id", job.id);
-  }
-}
+/** The note a failed post gets once its finished clip was posted again as a spare (rotation.ts useSpareClip). */
+export const FOCUS_REQUEUED = "ระบบตรวจช่องพิมพ์ผิดเอง ไม่นับเป็นครั้งที่ลอง ส่งโพสต์นี้ใหม่แล้ว";
 
 export async function workerPhoneState(admin: SupabaseClient, owner: string, agentRev = 0) {
   const devices = check(await admin.from("phone_devices").select("serial,accounts,connected,updated_at").eq("owner_id", owner), "phones_unavailable") as
     { serial: string; accounts: PhoneAccounts; connected: boolean; updated_at: string }[];
   if (!devices.length) return null;
-  if (agentRev >= 161 && Date.now() - focusRequeuedAt > 10 * 60_000 && Date.now() < Date.parse("2026-12-29T00:00:00Z")) {
-    focusRequeuedAt = Date.now(); await requeueFocusFailures(admin, owner).catch(() => {});
-  }
+  // 28 Dec 04:30 (coordinator): no automatic retry; a level-up clip already fills such a place. The finished clip is a
+  // spare instead (rotation.ts useSpareClip), used before a new product is made for that account.
   // 22 Dec: a post the computer stopped half way (restart) stayed "RUNNING" for hours. A post takes ~10 minutes: after
   // 40 it is closed as failed, with a note to check TikTok (it may have gone out, so it is not posted again by itself).
   await admin.from("phone_post_jobs").update({ status: "FAILED", note: "ค้างเพราะคอมรีสตาร์ตระหว่างโพสต์ เช็กในแอปว่าโพสต์ไปแล้วหรือยัง ถ้ายังให้สั่งใหม่", finished_at: new Date().toISOString(), updated_at: new Date().toISOString() })

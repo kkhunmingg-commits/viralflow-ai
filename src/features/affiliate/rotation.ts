@@ -136,6 +136,7 @@ async function topUpAccounts(admin: SupabaseClient, owner: string, plan: Rotatio
   for (const account of todo) {
     // One tick only, and one try per 15 minutes for the same clip.
     if (!(await claimStateFile(admin, `owner/${owner}/rotation-locks/${plan.id}-topup-${account.slot}-${account.topups}-${Math.floor(now.getTime() / 900_000)}.json`, { at: now.toISOString() }))) continue;
+    if (await useSpareClip(admin, owner, account.accountId).catch(() => false)) continue; // 28 Dec: a finished spare first
     const held: Set<string> | null = products ? null : await heldProducts(admin, owner, plan.id);
     products ??= preferSafeShapes((await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[])).filter(p => needsClip(p) && !held!.has(p.product.product_id) && !furnitureNeedsSize(p.product.title, p.product.category)));
     for (let tries = 0; tries < 3 && products.length; tries++) {
@@ -230,6 +231,33 @@ async function makeRotationClip(admin: SupabaseClient, owner: string, plan: Rota
   await admin.from("product_link_clips").update({ script: { ...clip.script, ...shopee, rotation } }).eq("owner_id", owner).eq("id", clip.id);
 }
 
+/**
+ * 28 Dec (coordinator: Jeep EW119's clip was finished, its TikTok post failed only because rev 158-160 refused TikTok's
+ * caption box): such a clip is a spare for its own account. When that account needs a clip (a top-up, or a held or
+ * failed clip's replacement), the spare is posted first instead of making a new product. Once.
+ */
+export async function useSpareClip(admin: SupabaseClient, owner: string, accountId: string) {
+  if (Date.now() > Date.parse("2026-12-30T00:00:00Z")) return false;
+  const { FOCUS_REQUEUED, queuePhoneJob } = await import("@/features/phone-usb/service");
+  const failed = (await admin.from("phone_post_jobs").select("id,clip_id,account,caption,note").eq("owner_id", owner).eq("status", "FAILED").eq("platform", "tiktok")
+    .like("note", "%ช่องที่จะพิมพ์ไม่ได้อยู่ในโฟกัส (android%").gte("created_at", "2026-12-27T18:00:00Z").limit(20)).data as
+    { id: string; clip_id: string; account: string; caption: string; note: string }[] | null;
+  for (const job of (failed ?? []).filter(j => !j.note.includes(FOCUS_REQUEUED) && !j.note.includes("ส่งใหม่ไม่ได้"))) {
+    const clip = (await admin.from("product_link_clips").select("id").eq("owner_id", owner).eq("final_clip_id", job.clip_id).eq("tiktok_account_id", accountId).limit(1)).data;
+    if (!clip?.length) continue;
+    const again = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("clip_id", job.clip_id)
+      .eq("platform", "tiktok").eq("account", job.account).in("status", ["QUEUED", "RUNNING", "POSTED"]);
+    if (again.error) return false;
+    if ((again.count ?? 0) === 0) {
+      const error = await queuePhoneJob(admin, owner, { clipId: job.clip_id, target: `tiktok:${job.account}`, caption: job.caption }).then(() => "", (e: unknown) => e instanceof Error ? e.message : String(e));
+      await admin.from("phone_post_jobs").update({ note: `${error ? `ส่งใหม่ไม่ได้ (${error.slice(0, 60)})` : FOCUS_REQUEUED} · ${job.note}`.slice(0, 300) }).eq("owner_id", owner).eq("id", job.id);
+      if (error) continue;
+    }
+    return true;
+  }
+  return false;
+}
+
 /** At most this many new products for one account's place in a round, so a showcase that refuses everything cannot loop all day. */
 export const MAX_REPLACEMENTS = 2;
 /** The note of a clip held because our own pick doubled a product already in the run. */
@@ -252,6 +280,7 @@ export async function replaceFailedClip(admin: SupabaseClient, owner: string, fi
   // 27 Dec: when this clip's Shopee post did not go out (held with it, or never made), the replacement posts to Shopee too.
   const shopeePosted = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("clip_id", finalClipId).eq("platform", "shopee").in("status", ["QUEUED", "RUNNING", "POSTED"]);
   const shopeeToo = (mark.replaces ? !!mark.shopeeToo : true) && !shopeePosted.error && (shopeePosted.count ?? 0) === 0;
+  if (await useSpareClip(admin, owner, row.tiktok_account_id).catch(() => false)) return "โพสต์คลิปที่ทำเสร็จแล้วของบัญชีนี้แทน (คลิปที่โพสต์ไม่ผ่านเพราะระบบตรวจช่องพิมพ์ผิดเอง)";
   const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
   const taken = await takenProducts(admin, owner, plan.id, now);
   const todo = preferSafeShapes(ranking.filter(p => needsClip(p) && !taken.has(p.product.product_id) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category)));
