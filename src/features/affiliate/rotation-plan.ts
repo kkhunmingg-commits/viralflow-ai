@@ -163,7 +163,8 @@ export function shortAccounts(plan: RotationPlan, clips: TopupClip[], jobs: Topu
         || (!own.length && recent(clip.rotation.handedAt) && !clip.rotation.error)
         || (!clip.rotation.handedAt && !clip.rotation.error && !DEAD.has(clip.status) && !["PUBLISHED", "CANCELLED"].includes(clip.status));
       // Marked posted by the owner by hand.
-      if (open) { count++; waiting = true; } else if (clip.status === "PUBLISHED") count++;
+      // 28 Dec (rosierachel._'s table f7a2500a): a clip marked published whose TikTok post was deleted does not count either.
+      if (open) { count++; waiting = true; } else if (clip.status === "PUBLISHED" && !own.some(job => job.deleted === "true")) count++;
     }
     if (count < plan.rounds) short.push({ accountId, slot, missing: plan.rounds - count, topups: mine.filter(c => c.rotation.topup).length });
   }

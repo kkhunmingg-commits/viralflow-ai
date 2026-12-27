@@ -111,18 +111,22 @@ async function freshCounts(admin: SupabaseClient, owner: string, jobs: Array<{ p
   }
 }
 
-/** 28 Dec: KULTHIRA Two tone (c1fe5697) was looked for one video short; a "missing" from that look is taken back. */
+/** 28 Dec: KULTHIRA Two tone (c1fe5697) was looked for one video short; a "missing" from that look is taken back.
+ * dc376306 (lunarissie, "ไม่ขึ้นโปรไฟล์" after two looks counted at queue time) gets one fresh look with the fixed count. */
+const SHORT_LOOKS: Record<string, number> = { c1fe5697: 0, dc376306: 1 };
 let twoToneCleared = false;
 async function clearShortLook(admin: SupabaseClient, owner: string) {
   const rows = (await admin.from("phone_post_jobs").select("id,product,note").eq("owner_id", owner).eq("platform", "tiktok").eq("status", "POSTED")
-    .gte("finished_at", "2026-12-27T20:00:00Z").lte("finished_at", "2026-12-27T21:30:00Z").limit(100)).data as { id: string; product: PhoneJobProduct | null; note: string | null }[] | null;
-  const row = rows?.find(r => r.id.startsWith("c1fe5697"));
-  if (!row || (row.product as { shortLookCleared?: boolean } | null)?.shortLookCleared) return;
-  if (!/^⚠️ ไม่ขึ้นโปรไฟล์/.test(row.note ?? "") && !["missing", "pending"].includes(row.product?.postCheck ?? "")) return;
+    .gte("finished_at", "2026-12-27T15:00:00Z").lte("finished_at", "2026-12-27T23:00:00Z").limit(300)).data as { id: string; product: PhoneJobProduct | null; note: string | null }[] | null;
+  for (const [prefix, looks] of Object.entries(SHORT_LOOKS)) {
+  const row = rows?.find(r => r.id.startsWith(prefix));
+  if (!row || (row.product as { shortLookCleared?: boolean } | null)?.shortLookCleared) continue;
+  if (!/^⚠️ ไม่ขึ้นโปรไฟล์/.test(row.note ?? "") && !["missing", "pending"].includes(row.product?.postCheck ?? "")) continue;
   const note = (row.note ?? "").replace(/^⚠️ ไม่ขึ้นโปรไฟล์[^·]*·\s*/, "");
   const { postCheck, postLooks, ...rest } = row.product ?? {};
   void postLooks;
-  await admin.from("phone_post_jobs").update({ product: { ...rest, ...(postCheck === "up" ? { postCheck } : {}), postLooks: 0, shortLookCleared: true }, note }).eq("owner_id", owner).eq("id", row.id);
+  await admin.from("phone_post_jobs").update({ product: { ...rest, ...(postCheck === "up" ? { postCheck } : {}), postLooks: looks, postFar: 0, postCheckedAt: undefined, shortLookCleared: true }, note }).eq("owner_id", owner).eq("id", row.id);
+  }
 }
 
 export async function workerPhoneState(admin: SupabaseClient, owner: string, agentRev = 0) {

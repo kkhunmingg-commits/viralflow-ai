@@ -121,6 +121,10 @@ describe("shortAccounts (every account posts the same number)", () => {
   const clip = (id: string, account: string, extra: object = {}, status = "APPROVED") => ({ id, status, tiktok_account_id: account, final_clip_id: `f-${id}`, rotation: { plan: "p", round: 0, slot: 0, handedAt: old, ...extra } });
   const job = (id: string, status: string, updated_at = old) => ({ clip_id: `f-${id}`, status, updated_at });
   const clips = [clip("1", "a"), clip("2", "a"), clip("3", "b"), clip("4", "b")];
+  it("28 Dec: a published clip whose only TikTok post was deleted does not count", () => {
+    const jobs = [job("1", "POSTED"), job("2", "POSTED"), job("3", "POSTED"), { ...job("4", "POSTED"), deleted: "true" }];
+    expect(shortAccounts(run, [...clips.slice(0, 3), clip("4", "b", {}, "PUBLISHED")], jobs, now).short).toEqual([{ accountId: "b", slot: 1, missing: 1, topups: 0 }]);
+  });
   it("is done when both accounts posted every clip", () => {
     expect(shortAccounts(run, clips, ["1", "2", "3", "4"].map(id => job(id, "POSTED")), now)).toEqual({ waiting: false, short: [] });
   });

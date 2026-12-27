@@ -116,7 +116,9 @@ export async function tickRotation(admin: SupabaseClient, owner: string, now = n
 /** Makes a clip of a new product for each account that is short (see shortAccounts). True while the run is not done yet. */
 async function topUpAccounts(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date) {
   // nextRoundAt = when a next round would have been due; past the window the run ends as it is.
-  if (now.getTime() > Date.parse(plan.nextRoundAt) + TOPUP_WINDOW_MS) return false;
+  // 28 Dec (rosierachel._ is one short after its table post was found deleted, and the suitcase may follow): this run's
+  // top-ups stay open until 13:00 Bangkok on 28 Dec.
+  if (now.getTime() > Math.max(Date.parse(plan.nextRoundAt) + TOPUP_WINDOW_MS, Date.parse("2026-12-28T06:00:00Z"))) return false;
   const made = await admin.from("product_link_clips").select("id,status,tiktok_account_id,final_clip_id,rotation:script->rotation").eq("owner_id", owner).eq("script->rotation->>plan", plan.id).limit(1000);
   if (made.error) return true; // unknown: try again at the next tick, never make clips blindly
   const clips = made.data as unknown as TopupClip[], ids = clips.map(c => c.final_clip_id).filter((id): id is string => !!id), jobs: TopupJob[] = [];
@@ -126,6 +128,9 @@ async function topUpAccounts(admin: SupabaseClient, owner: string, plan: Rotatio
     jobs.push(...(part.data as TopupJob[]));
   }
   const { waiting, short } = shortAccounts(plan, clips, jobs, now);
+  // 28 Dec (coordinator): once every TikTok account is level, the run's empty Shopee places with tries left are made up,
+  // one at a time, only with products confirmed on Shopee ahead.
+  if (!short.length && !waiting) return await fillShopeePlaces(admin, owner, plan, now).catch(() => false);
   // 28 Dec: a short account's finished spare goes first, also once its top-ups are used up (it costs no new clip).
   let spared = false;
   for (const account of short) if (await useSpareClip(admin, owner, account.accountId).catch(() => false)) spared = true;
@@ -302,7 +307,26 @@ export async function replaceFailedClip(admin: SupabaseClient, owner: string, fi
  * could not tell which item it is) and no ready clip could take its place. One new clip of the next product is made
  * for Shopee only: it never posts on TikTok, and if it is skipped too, nothing more is made for that place.
  */
-export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, skipped: { jobId: string; clipId: string; account: string }, now = new Date(), deleted = false) {
+/** 28 Dec: the run's Shopee places still empty with tries left (phone jobs or their clips, by id prefix). */
+const EMPTY_SHOPEE = ["7169ac6f", "65aa7dff", "8aab8bef", "be7e0014"];
+async function fillShopeePlaces(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date) {
+  if (now.getTime() > Date.parse("2026-12-28T12:00:00Z")) return false;
+  // One at a time: a Shopee-only clip of this run still being made or waiting to post holds the next one back.
+  const open = (await admin.from("product_link_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("script->rotation->>plan", plan.id)
+    .not("script->rotation->shopeeOnly", "is", null).is("script->rotation->>error", null).in("status", ["PRODUCING", "ASSEMBLING", "REVIEW", "APPROVED"]).is("script->rotation->>handedAt", null));
+  if (open.error || (open.count ?? 0) > 0) return true;
+  const jobs = (await admin.from("phone_post_jobs").select("id,clip_id,account,status").eq("owner_id", owner).eq("platform", "shopee").in("status", ["CANCELLED", "FAILED"])
+    .gte("created_at", "2026-12-27T05:00:00Z").limit(500)).data as { id: string; clip_id: string; account: string; status: string }[] | null;
+  for (const prefix of EMPTY_SHOPEE) {
+    const job = (jobs ?? []).find(j => j.id.startsWith(prefix) || j.clip_id.startsWith(prefix));
+    if (!job) continue;
+    const made = await makeShopeeMakeup(admin, owner, { jobId: job.id, clipId: job.clip_id, account: job.account }, now, false, true).catch(() => null);
+    if (made) return true;
+  }
+  return false;
+}
+
+export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, skipped: { jobId: string; clipId: string; account: string }, now = new Date(), deleted = false, confirmedOnly = false) {
   const row = (await admin.from("product_link_clips").select("tiktok_account_id,external_id,rotation:script->rotation")
     .eq("owner_id", owner).eq("final_clip_id", skipped.clipId).limit(1).maybeSingle()).data as { tiktok_account_id: string; external_id: string | null; rotation: RotationMark | null } | null;
   const plan = await readRotation(admin, owner).catch(() => null);
@@ -322,7 +346,8 @@ export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, ski
   const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
   const precheck = await readPrecheckFor(admin, owner, plan);
   const taken = await takenProducts(admin, owner, plan.id, now);
-  const todo = preferOnShopee(preferSafeShapes(ranking.filter(p => needsClip(p) && !taken.has(p.product.product_id) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category))), precheck, now.getTime());
+  const todo = preferOnShopee(preferSafeShapes(ranking.filter(p => needsClip(p) && !taken.has(p.product.product_id) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category)
+    && (!confirmedOnly || !!confirmedMatch(precheck, p.product.product_id, now.getTime())))), precheck, now.getTime());
   for (const pick of todo.slice(0, 3)) {
     try {
       await makeRotationClip(admin, owner, plan, row.tiktok_account_id, pick.product, { plan: plan.id, round: mark.round, slot: mark.slot, shopeeOnly: { forJob: skipped.jobId, account: skipped.account } }, now, precheck);
