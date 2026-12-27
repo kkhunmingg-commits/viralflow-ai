@@ -307,7 +307,8 @@ async function phoneBusy(admin: SupabaseClient, owner: string) {
     admin.from("phone_devices").select("accounts,connected").eq("owner_id", owner), import("@/features/phone-usb/contracts")]);
   const devices = (phones.data ?? []) as Parameters<typeof onUnpluggedPhone>[1];
   // 26 Dec: look-only checks of earlier posts (profile, basket) are not posts waiting and never hold a round back.
-  const look = (p: Record<string, unknown> | null) => Boolean(p && (p.checkPost || p.checkVideo || p.deleteVideo));
+  // 28 Dec: nor do TikTok deletions (a queued one would hold the next round back while it waits its turn).
+  const look = (p: Record<string, unknown> | null) => Boolean(p && (p.checkPost || p.checkVideo || p.deleteVideo || p.deleteTikTok));
   return ((waiting.data ?? []) as { platform: string; account: string; product: Record<string, unknown> | null }[])
     .filter(job => !look(job.product) && !onUnpluggedPhone(job, devices)).length > 2;
 }
@@ -338,19 +339,8 @@ async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan,
   // 27 Dec (coordinator, after two wrong clips went out within a minute of being ready): a ready clip waits
   // HAND_OUT_WAIT_MIN minutes, so it can be looked at and held (script->rotation->hold) before it is handed out.
   if (handOutWaiting(plan, clip.rotation, now)) {
-    if (!clip.rotation.readyAt && !clip.rotation.hold) await markClip(admin, owner, clip.id, { readyAt: now.toISOString() }, true).catch(() => {});
+    if (!clip.rotation.readyAt) await markClip(admin, owner, clip.id, { readyAt: now.toISOString() }, true).catch(() => {});
     return;
-  }
-  // 27 Dec: a Shopee-only make-up is posted only once Shopee Affiliate has found its product (the regular lookup takes
-  // made clips first); Shopee not having it ends the make-up, unposted, so it is never one more skipped post.
-  if (clip.rotation.shopeeOnly) {
-    const row = (await admin.from("product_link_clips").select("shopee:script->shopee,tried:script->shopeeTry").eq("owner_id", owner).eq("id", clip.id).maybeSingle()).data as
-      { shopee: { link?: string } | null; tried: { at?: string; error?: string; uiTries?: number } | null } | null;
-    if (!row?.shopee?.link) {
-      const gaveUp = (!!row?.tried?.error && !uiRetry(row.tried)) || (!!row?.tried?.at && now.getTime() - Date.parse(row.tried.at) > 2 * 3_600_000);
-      if (gaveUp) await markClip(admin, owner, clip.id, { handedAt: now.toISOString(), socials: [], error: "Shopee Affiliate ไม่มีสินค้านี้ คลิปชดเชยไม่ได้โพสต์" }, true).catch(() => {});
-      return;
-    }
   }
   // 27 Dec (a suitcase's script said "อันดับ 1" as the product's name): such a clip is never posted; the account gets a
   // new clip in its place.
@@ -370,6 +360,18 @@ async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan,
         const job = (await admin.from("phone_post_jobs").select("clip_id").eq("owner_id", owner).eq("id", clip.rotation.shopeeOnly.forJob).maybeSingle()).data as { clip_id: string } | null;
         if (job) await makeShopeeMakeup(admin, owner, { jobId: clip.rotation.shopeeOnly.forJob, clipId: job.clip_id, account: clip.rotation.shopeeOnly.account }, now).catch(() => null);
       }
+      return;
+    }
+  }
+  // 28 Dec: after the hold check, so a held make-up is replaced even when Shopee has not found its item yet.
+  // 27 Dec: a Shopee-only make-up is posted only once Shopee Affiliate has found its product (the regular lookup takes
+  // made clips first); Shopee not having it ends the make-up, unposted, so it is never one more skipped post.
+  if (clip.rotation.shopeeOnly) {
+    const row = (await admin.from("product_link_clips").select("shopee:script->shopee,tried:script->shopeeTry").eq("owner_id", owner).eq("id", clip.id).maybeSingle()).data as
+      { shopee: { link?: string } | null; tried: { at?: string; error?: string; uiTries?: number } | null } | null;
+    if (!row?.shopee?.link) {
+      const gaveUp = (!!row?.tried?.error && !uiRetry(row.tried)) || (!!row?.tried?.at && now.getTime() - Date.parse(row.tried.at) > 2 * 3_600_000);
+      if (gaveUp) await markClip(admin, owner, clip.id, { handedAt: now.toISOString(), socials: [], error: "Shopee Affiliate ไม่มีสินค้านี้ คลิปชดเชยไม่ได้โพสต์" }, true).catch(() => {});
       return;
     }
   }

@@ -52,6 +52,8 @@ export const HAND_OUT_WAIT_MIN = 15;
 /** Whether a ready clip is still inside its look-first wait (or held by hand). */
 export function handOutWaiting(plan: Pick<RotationPlan, "handOutWaitMin">, mark: Pick<RotationMark, "readyAt" | "hold" | "holdWhy">, now: Date) {
   if (mark.hold && !mark.holdWhy) return true;
+  // 28 Dec (three clips held before they were ready never got a replacement): a hold with its reason is dealt with at once.
+  if (mark.hold && mark.holdWhy) return false;
   const wait = Math.max(0, plan.handOutWaitMin ?? HAND_OUT_WAIT_MIN) * 60_000;
   return wait > 0 && (!mark.readyAt || now.getTime() - Date.parse(mark.readyAt) < wait);
 }
