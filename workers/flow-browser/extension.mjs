@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.47";
+export const EXTENSION_VERSION = "1.11.48";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -2415,6 +2415,26 @@ function shopeeAffiliatePage() {
         sold: text(card.querySelector(".ItemCardSold__wrap")).slice(0, 40), rate, image };
     }).filter(item => item.id && item.title);
   }
+  /**
+   * 27 Dec (Lucky: "ต่อไปนี้ถ้ามี pop up ไหนบังการทำงานให้ปิดทิ้งให้หมด", a "ตรวจสอบข้อมูลโซเชียลมีเดีย" pop-up over the
+   * page): close every pop-up that is not the link window, only by its X or a "later / skip / close" button. Nothing is
+   * ever confirmed, filled in or submitted. Returns the text of what was closed (for the job's record).
+   */
+  const LATER = /^(ภายหลัง|ไว้ทีหลัง|ไว้ภายหลัง|ไว้คราวหน้า|ไม่ใช่ตอนนี้|ข้าม|ปิด|ยกเลิก|ไม่ ขอบคุณ|ไม่เป็นไร|เข้าใจแล้ว|รับทราบ|Later|Remind me later|Not now|Skip|Close|Cancel|No thanks|Got it|OK)$/i;
+  function closePopups() {
+    const closed = [];
+    const shown = el => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden";
+    for (const box of all(".ant-modal-wrap, .ant-modal, [role='dialog'], .shopee-popup, .shopee-modal").filter(shown)) {
+      if (all("textarea, input", box).some(el => /^https:\/\/s\.shopee\.co\.th\//.test(String(el.value || "")))) continue; // the link window
+      const x = box.querySelector(".ant-modal-close, [aria-label='Close'], [aria-label='close'], .shopee-popup__close-btn, .close-btn");
+      const later = x || all("button, a, [role='button']", box).find(b => LATER.test(text(b)));
+      if (!later) continue;
+      closed.push(text(box).slice(0, 80)); later.click();
+    }
+    return closed;
+  }
+  let gettingLink = false; // the link window opens after "get link": it is never closed while the link is awaited
+  setInterval(() => { try { if (!gettingLink) closePopups(); } catch { /* the page changed */ } }, 2000);
   (async () => {
     let task = null;
     for (let i = 0; i < 4 && !task; i++) { task = (await send({ type: "vf-saff-task" })).task || null; if (!task) await wait(1200); }
@@ -2471,6 +2491,8 @@ function shopeeAffiliatePage() {
       if (!best) return done({ ok: false, error: "NO_MATCH", seen: list.length, paying: list.filter(item => item.rate > 0).length });
       const get = best.item.card.querySelector(".AffiliateItemCard__getlinkBtn") || all("button", best.item.card).find(b => /เอา\s*ลิงก์|Get\s*link/i.test(text(b)));
       if (!get) return done({ ok: false, error: "UI: no get-link button" });
+      closePopups(); await wait(500);
+      gettingLink = true;
       get.click();
       let link = null;
       for (let i = 0; i < 25 && !link; i++) { await wait(600); link = all(".ant-modal textarea, .ant-modal input, [role='dialog'] textarea").map(el => el.value).find(v => /^https:\/\/s\.shopee\.co\.th\/[A-Za-z0-9_-]+$/.test(String(v || "").trim())) || null; }
