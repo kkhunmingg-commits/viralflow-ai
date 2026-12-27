@@ -141,7 +141,7 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   }
   const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job));
   const deletingFirst = <T extends { product: PhoneJobProduct | null }>(list: T[]) => [...list.filter(j => j.product?.deleteVideo || j.product?.deleteTikTok), ...list.filter(j => !(j.product?.deleteVideo || j.product?.deleteTikTok))];
-  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (!job.product?.deleteTikTok || agentRev >= (job.product.deleteTikTok.rowTap ? 155 : 152)) && (!job.product?.deleteVideo?.reach || agentRev >= 148)))).slice(0, 3);
+  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (!job.product?.deleteTikTok || agentRev >= (job.product.deleteTikTok.rowTap ? 155 : 152)) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= 156)))).slice(0, 3);
   await addLateShopee(admin, owner, jobs);
   await freshCaptions(admin, owner, jobs).catch(() => {});
   // Product clips are already kept on the PC (D:\ViralFlowAI\clip-library): the worker uses that copy instead of downloading.
@@ -460,11 +460,18 @@ async function queueListedDeletions(admin: SupabaseClient, owner: string, afterP
   // 27 Dec: one deletion at a time, queued after a finished post (it then goes first, see workerPhoneState) or when the
   // phone has nothing to do; a long one (an old Shopee post far down the list) only when nothing waits.
   const open = (await admin.from("phone_post_jobs").select("id,product").eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]).limit(100)).data as { id: string; product: PhoneJobProduct | null }[] | null;
-  if (!open || open.some(j => j.product?.deleteVideo || j.product?.deleteTikTok) || (open.length && !afterPost)) return;
+  if (!open || open.some(j => j.product?.deleteVideo || j.product?.deleteTikTok || j.product?.checkVideo) || (open.length && !afterPost)) return;
   const busy = open.length > 0;
-  const tried = (await admin.from("phone_post_jobs").select("status,checkOf:product->>checkOf,look:product->deleteTikTok->>look,menu:product->deleteTikTok->>menuOnly,menuRun:product->deleteTikTok->>menuRun,seen:product->>checkVideo,note").eq("owner_id", owner)
-    .or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null,product->checkVideo.not.is.null").gte("created_at", "2026-12-27T15:00:00Z").limit(100)).data as { status: string; checkOf: string | null; look: string | null; menu: string | null; menuRun: string | null; seen: string | null; note: string | null }[] | null;
+  const tried = (await admin.from("phone_post_jobs").select("status,checkOf:product->>checkOf,look:product->deleteTikTok->>look,menu:product->deleteTikTok->>menuOnly,menuRun:product->deleteTikTok->>menuRun,seen:product->>checkVideo,note,created_at").eq("owner_id", owner)
+    .or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null,product->checkVideo.not.is.null").gte("created_at", "2026-12-27T15:00:00Z").limit(100)).data as { status: string; checkOf: string | null; look: string | null; menu: string | null; menuRun: string | null; seen: string | null; note: string | null; created_at: string }[] | null;
   if (!tried) return;
+  // 28 Dec (coordinator: a look held the phone 16 minutes while nine posts waited): while posts wait, one short look or
+  // deletion only after every third post finished since the last one.
+  if (busy) {
+    const last = tried.map(t => t.created_at).sort().at(-1) ?? "2026-12-27T15:00:00Z";
+    const posted = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("status", "POSTED").gt("finished_at", last);
+    if (posted.error || (posted.count ?? 0) < 3) return;
+  }
   const originals = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,product,finished_at,status").eq("owner_id", owner).eq("status", "POSTED")
     .gte("finished_at", "2026-12-24T00:00:00Z").in("platform", ["shopee", "tiktok"]).limit(2000)).data as Array<{ id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null; finished_at: string; status: string }> | null;
   const { brandOf, captionLine, checkPhrases } = await import("./pin-check");
@@ -479,7 +486,8 @@ async function queueListedDeletions(admin: SupabaseClient, owner: string, afterP
     // A deletion that waits for a menu-only run: only once that run saw ลบ on this post's menu.
     if (entry.afterMenu && !mine.some(t => t.menu === "true" && t.status === "DRY_RUN_OK" && t.note?.includes("เห็นปุ่มลบ") && !t.note.includes("ไม่เห็นปุ่มลบ"))) continue;
     if (goes.length >= (entry.maxGoes ?? 2) || goes.some(t => t.status !== "FAILED")) continue;
-    if (busy && entry.reach) continue;
+    // 28 Dec: where the post should be on its Shopee list (1 = newest): its own account's later posts that are still up.
+    const at = original.platform === "shopee" ? 1 + (originals ?? []).filter(o => o.platform === "shopee" && o.account === original.account && o.finished_at > original.finished_at && !o.product?.deleted).length : 0;
     // 28 Dec (coordinator): other TikTok deletions wait until the suitcase's row tap has deleted a post.
     if (original.platform === "tiktok" && !entry.look && !entry.menuOnly && !entry.job.startsWith("5a4c9bc5")
       && !tried.some(t => t.status === "DRY_RUN_OK" && t.checkOf?.startsWith("5a4c9bc5") && kind(t) === "delete")) continue;
@@ -488,10 +496,10 @@ async function queueListedDeletions(admin: SupabaseClient, owner: string, afterP
     const has = entry.only ?? [...(line ? [line] : []), ...checkPhrases(original.caption), ...(entry.has ?? [])];
     if (has.length < 2) continue;
     const product: PhoneJobProduct = original.platform === "shopee" && entry.look
-      ? { title: original.product?.title, checkOf: original.id, checkVideo: { has, hasNot: entry.hasNot ?? [], basket: brandOf(original.product?.title ?? ""), ...(entry.reach ? { reach: entry.reach } : {}) } }
+      ? { title: original.product?.title, checkOf: original.id, checkVideo: { has, hasNot: entry.hasNot ?? [], basket: brandOf(original.product?.title ?? ""), at } }
       : original.platform === "tiktok"
       ? { title: original.product?.title, checkOf: original.id, deleteTikTok: { has, basket: entry.onVideo ?? [], look: entry.look, ...(entry.menuOnly ? { menuOnly: true, ...(entry.menuRun ? { menuRun: entry.menuRun } : {}) } : {}), ...(entry.rowTap ? { rowTap: true, checkFirst: true } : {}), newer: entry.newer ?? 6 } }
-      : { title: original.product?.title, checkOf: original.id, deleteVideo: { has, hasNot: entry.hasNot ?? [], onVideo: entry.onVideo ?? [], postedAt: original.finished_at, allowDays: true, ...(entry.noBasket ? { noBasket: true } : {}), ...(entry.reach ? { reach: entry.reach } : {}) } };
+      : { title: original.product?.title, checkOf: original.id, deleteVideo: { has, hasNot: entry.hasNot ?? [], onVideo: entry.onVideo ?? [], postedAt: original.finished_at, allowDays: true, ...(entry.noBasket ? { noBasket: true } : {}), at, ...(entry.reach ? { reach: entry.reach } : {}) } };
     check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: original.clip_id, platform: original.platform, account: original.account, caption: original.caption, live: false, product }), "phone_job_not_saved");
     return; // one at a time
   }

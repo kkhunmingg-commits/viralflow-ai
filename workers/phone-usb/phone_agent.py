@@ -3103,8 +3103,18 @@ def cmd_shopee_delete(_: list[str]) -> None:
             return False
         return bool(want.get("postedAt")) and shown_age_matches(words, want["postedAt"], bool(want.get("allowDays")))
 
+    def close_sheet() -> bool:
+        """28 Dec (b6bc8aa2, 36th video: the comment sheet stayed open and back did nothing): its X closes it."""
+        for n in _nodes(d.dump_hierarchy()):
+            label = (n["desc"] or n["text"] or "").strip().lower()
+            if n["tap"] and label in ("ปิด", "close", "x", "×", "✕") and n["box"][1] > h * 0.3:
+                d.click((n["box"][0] + n["box"][2]) // 2, (n["box"][1] + n["box"][3]) // 2); time.sleep(2); return True
+        return False
+
     def to_list() -> bool:
-        for _ in range(3):
+        for k in range(4):
+            if k == 2:
+                close_sheet()
             d.press("back"); time.sleep(random.uniform(3, 4))
             if len(tiles()) >= min(3, len(grid)):
                 return True
@@ -3121,12 +3131,22 @@ def cmd_shopee_delete(_: list[str]) -> None:
     found, page_no, spot, opened, start, slid, last = False, 0, 0, 0, time.time(), 0.0, -9e9
     # 27 Dec: an older post (31st, 33rd newest) can be named a longer reach.
     most, limit = int(want.get("reach") or 24), (15 if int(want.get("reach") or 24) > 24 else 8) * 60
+    # 28 Dec (coordinator): a job that says where the post should be ("at", 1 = newest, from the posts' order) scrolls
+    # past the videos before it without opening them, opens from about 3 before, at most 8, within 5 minutes.
+    target = int(want.get("at") or 0)
+    skip = max(0, target - 4) if target else 0
+    if target:
+        most, limit = 8, 5 * 60
+    passed = 0
     while not found and opened < most and time.time() - start < limit:
         done = last
         for spot, box in enumerate(grid):
             if box[1] + slid <= done + 0.17 * w:  # this row was opened before the list moved
                 continue
             last = max(last, box[1] + slid)
+            passed += 1
+            if passed <= skip:
+                continue
             if open_and_read(opened, box, "sd-2-video"):
                 found = True; break
             opened += 1
