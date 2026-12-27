@@ -1199,6 +1199,18 @@ def _brand_of(title: str) -> str:
     return next((w for w in _latin_words(title) if not any(c.isdigit() for c in w) and w.lower() not in _COMMON_WORDS), "")
 
 
+def _brand_whole(title: str) -> str:
+    """27 Dec (HAN RIVER air fryer searched as "HAN", found motorbike hand guards): a two-word brand in capitals stays
+    whole ("HAN RIVER", "CAMEL CROWN", "VIVA LIFE", "AGE FREE")."""
+    first = _brand_of(title)
+    if not first:
+        return ""
+    m = re.search(r"(?<![A-Za-z0-9])" + re.escape(first) + r"\s+([A-Za-z]{3,})(?![A-Za-z0-9])", title or "")
+    if m and first.isupper() and m.group(1).isupper() and (m.group(1).lower() not in _COMMON_WORDS or m.group(1) == "FREE"):
+        return f"{first} {m.group(1)}"
+    return first
+
+
 def _models_of(title: str) -> list[str]:
     """Model codes: letters and digits together with at least 4 signs ("CS10P", "CP2200"), not sizes or watts ("120W")."""
     return [w for w in _latin_words(title) if len(w) >= 4 and re.search(r"[A-Za-z]", w) and re.search(r"\d", w)
@@ -1212,15 +1224,14 @@ def shopee_searches(product: dict) -> list[str]:
     full = product.get("title") or main
     words = main.split()
     head = main if len(main) <= 60 else (main[:60].rsplit(" ", 1)[0] or main[:60])
-    brand, models = _brand_of(full), _models_of(full)
+    brand, models = _brand_whole(full), _models_of(full)
     out = [head]
     if brand and models:
         out.append(f"{brand} {models[0]}")
-    if brand:  # "RIFOAM เครื่องสั่น": the brand with what it is, then the brand alone
+    if brand:  # "RIFOAM เครื่องสั่น": the brand with what it is (27 Dec: never the brand alone, it finds other products)
         out.append(f"{brand} {_machine_of(full) or _kind_of(full)[:14]}".strip())
         phrases = [w for w in re.findall(r"[\u0E00-\u0E7F]{8,}", full) if w not in main]
         out += [f"{brand} {w}" for w in phrases[:1]]
-        out.append(brand)
     else:
         out += [" ".join(words[:n]) for n in (3, 2) if len(words) > n]
         # 27 Dec (Lucky: a shorter search when the name is long): "เครื่องเขย่าออกกำลังกายทั้งตัว" found nothing as one
@@ -1743,6 +1754,10 @@ def shopee_add_product(d, product: dict, fail) -> None:
     query = product.get("shopeeTitle") or product.get("query") or product.get("title")
     if not query:
         return
+    # 27 Dec (Lucky: "หาสินค้ามาไม่ตรง"; RIFOAM vibration plate posted with the RIFOAM bike, found by name on the phone):
+    # a Shopee post goes out only for the item the web confirmed for this clip; without one nothing is searched or posted.
+    if not product.get("shopeeTitle") and not product.get("testProducts"):
+        fail("sp-no-match", "ค้น Shopee แล้วยังไม่มีสินค้าที่ยืนยันว่าเป็นตัวเดียวกับคลิป จึงไม่โพสต์ Shopee (TikTok ยังโพสต์ตามปกติ)")
     snap(d, "sp-prod-0-post")
     # 16 Dec (seen on the phone): the tappable part is the "แตะเพื่อเพิ่มสินค้า ›" row, not the "เพิ่มสินค้า" title.
     row = d(resourceIdMatches=".*ll_add_product_symbol")
@@ -3293,10 +3308,24 @@ def cmd_tiktok_delete(_: list[str]) -> None:
                 menu = sel[0]; break
         if menu is not None:
             break
+    # 27 Dec 23:49 (dumps of this phone): the own video's "•••"/share button is described "แชร์วิดีโอ แชร์ N ครั้ง".
+    if menu is None:
+        for t in ("แชร์วิดีโอ", "Share video", "ตัวเลือก", "Options"):
+            sel = d(descriptionStartsWith=t)
+            for k in range(sel.count if sel.exists else 0):
+                if sel[k].info["bounds"]["left"] > w * 0.75:
+                    menu = sel[k]; break
+            if menu is not None:
+                break
     if menu is None:
         fail("menu", "หาปุ่มเมนูของโพสต์ไม่เจอ จึงไม่ลบ")
     menu.click(); time.sleep(random.uniform(2.5, 4))
     snap(d, "tt-del-sheet", picture=True)
+    if want.get("menuOnly"):  # 27 Dec: this run proves the menu opens and shows ลบ; nothing is pressed in it
+        seen = [t for t in ("ลบ", "Delete") if d(text=t).exists or d(description=t).exists]
+        d.press("back"); time.sleep(1.5); d.press("back"); time.sleep(1.5); d.press("home")
+        print(f"TTDELETE: menu {'delete-shown' if seen else 'no-delete'}", flush=True)
+        log(f"TikTok delete (menu only): menu opened, delete button {'seen' if seen else 'not seen'}, nothing deleted"); return
     delete = None
     for _ in range(2):
         for t in ("ลบ", "Delete"):
@@ -4318,6 +4347,8 @@ def cmd_web_run(_: list[str]) -> None:
             if tt_delete and said["TTDELETE"].startswith("look"):
                 n, at = (said["TTDELETE"].split() + ["", "", ""])[1:3]
                 report("DRY_RUN_OK", f"เปิดดูโพสต์ที่จะลบแล้ว (แค่ดู ยังไม่ลบ) · เจอที่ตรงทุกข้อ {n} โพสต์ (คลิปที่ {at or '-'}) ดูภาพ tt-del-look")
+            elif tt_delete and said["TTDELETE"].startswith("menu"):
+                report("DRY_RUN_OK", "เปิดเมนูโพสต์ที่จะลบแล้ว (แค่เปิดเมนู ยังไม่ลบ) · " + ("เห็นปุ่มลบ" if "delete-shown" in said["TTDELETE"] else "ไม่เห็นปุ่มลบในเมนู"))
             elif tt_delete:
                 report("DRY_RUN_OK", "ลบโพสต์ TikTok ที่ผิดแล้ว เช็กซ้ำไม่เจอโพสต์นั้นแล้ว (งานนี้ไม่ได้โพสต์อะไร)" if said["TTDELETE"] == "done" else "กดลบแล้วแต่ยังเห็นโพสต์อยู่")
             elif tt_check:

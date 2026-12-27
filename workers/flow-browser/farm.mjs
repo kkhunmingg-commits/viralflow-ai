@@ -192,7 +192,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 // with a touch of farm.mjs, e.g. EXTENSION_REV below).
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
-export const PHONE_AGENT_REV = 148; // 27 Dec: deletions match whole phrases, reach older Shopee posts (up to 45, 15 min); look-alike note only for the clip's own brand
+export const PHONE_AGENT_REV = 149; // 27 Dec: a Shopee post only for the item the web confirmed, two-word brands searched whole, the TikTok delete menu found by "แชร์วิดีโอ" (menu-only run); before: deletions match whole phrases, reach older Shopee posts (up to 45, 15 min); look-alike note only for the clip's own brand
 export const EXTENSION_REV = 54; // 27 Dec: extension 1.11.54 (posting checks may also go to the owner's PC through Tailscale Funnel)
 export function workerVersion(files) {
   const hash = createHash("sha256");

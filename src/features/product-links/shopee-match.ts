@@ -47,14 +47,58 @@ export function bagKinds(title: string) {
   const t = title.normalize("NFKC");
   return /กระเป๋า|bag|backpack|wallet|luggage|suitcase/i.test(t) ? BAG_KINDS.filter(([, re]) => re.test(t)).map(([kind]) => kind) : [];
 }
-/** True when both names name a model and the two models differ (one may be the other with letters added: "ZN" / "ZNU"),
- * or both say a kind of bag and the kinds differ. */
+/**
+ * 27 Dec (Lucky: "หาสินค้ามาไม่ตรง"; KULTHIRA "รุ่น Cotton" / "รุ่น Soft sweet Collection" matched to "รุ่น Cotton Two tone" /
+ * "รุ่น Mellow Line Collection"): the whole model phrase after "รุ่น", every Latin word of it ("cotton two tone"), not only
+ * its first word. "Collection" and shop words are left out. Null when the name says no model this way.
+ */
+export function modelPhrase(title: string) {
+  const text = title.normalize("NFC").toLowerCase();
+  for (const m of text.matchAll(/รุ่น\s*([a-z0-9][a-z0-9.+-]*(?:\s+[a-z0-9][a-z0-9.+-]*)*)/g)) {
+    const words = m[1].split(/\s+/).filter(w => !/^(collection|series|edition|bestseller)$/.test(w) && !/^\d+%?$/.test(w));
+    if (words.length && !NOT_MODEL.test(words[0])) return words.join(" ");
+  }
+  return null;
+}
+const threads = (t: string) => /(\d{3,4})\s*เส้นด้าย/.exec(t.normalize("NFKC"))?.[1] ?? "";
+/** Model numbers and letter-digit codes ("9928", "jm13", "e29"), not sizes, watts, years, "CODE 1" or "มอก." numbers. */
+export function modelCodesOf(title: string) {
+  const text = title.normalize("NFKC").toLowerCase().replace(/มอก\.?\s*[\d-]+|\bcode\s*\d+\b|รับประกัน\s*\d+\s*ปี/g, " ");
+  const out = new Set<string>();
+  for (const m of text.matchAll(/(?<![\p{L}\p{N}.,])([a-z]{0,5}-?\d{2,6}[a-z]{0,3})(?![\p{N}.,])\s*(%|w\b|mah|นิ้ว|inch|mm|cm|ml|g\b|kg|บาท|฿|ปี|ชิ้น|เส้น|วัตต์|ลิตร|l\b|gb|tb|mbps|rpm|hz|v\b|btu|ซอง|แผ่น|ฟังก์ชั่น|ฟังก์ชัน|ขั้นตอน|ดาว|เมตร|m\b|x\d)?/gu)) {
+    const code = m[1].replace("-", "");
+    if (m[2] || /^(19|20)\d{2}$/.test(code) || /^\d+(w|v|l|g|mm|cm|ml|kg|btu|mah|gb|tb|hz|d|k|p|in|pcs)$/.test(code)) continue;
+    if (/^\d{2}$/.test(code)) continue; // "20", "26": sizes and counts
+    out.add(code);
+  }
+  return [...out];
+}
+/** True when both names name a model and the two models differ (one may be the other with letters added: "ZN" / "ZNU",
+ * but "cotton" is not "cotton two tone"), another thread count, another model number, a model number only the Shopee
+ * name has, or both say a kind of bag and the kinds differ. */
+const PLAIN_LATIN = /^(usb|led|lcd|pc|pp|tsa|lock|type|bluetooth|wifi|wireless|portable|digital|electric|auto|smart|mini|pro|max|plus|new|set|hot|sale|free|premium|original|official|black|white|pink|blue|baggage|luggage|cod)$/i;
+/** 27 Dec (an unbranded rain shower, a USB suitcase): a name with no brand and no model number cannot prove which
+ * product a Shopee listing is; any shop sells "ฝักบัวอาบน้ำเรนชาวเวอร์". Such a match is never used. */
+export function nameUnprovable(title: string) {
+  const latin = (title.normalize("NFKC").match(/[A-Za-z][A-Za-z0-9-]{2,}/g) ?? []).filter(w => !PLAIN_LATIN.test(w) && !/^(pc|pp|abs)\d+$/i.test(w));
+  return !latin.length && !modelCodesOf(title).length;
+}
 export function modelNameClash(tiktokTitle: string, shopeeTitle: string) {
+  if (nameUnprovable(tiktokTitle)) return true;
   const ka = bagKinds(tiktokTitle), kb = bagKinds(shopeeTitle);
   if (ka.length && kb.length && !ka.some(k => kb.includes(k))) return true;
-  const a = modelName(tiktokTitle), b = modelName(shopeeTitle);
-  if (!a || !b) return false;
-  return !(a.startsWith(b) || b.startsWith(a));
+  const ta = threads(tiktokTitle), tb = threads(shopeeTitle);
+  if (ta && tb && ta !== tb) return true;
+  const ca = modelCodesOf(tiktokTitle), cb = modelCodesOf(shopeeTitle);
+  const sameCode = ca.some(x => cb.some(y => x === y || (Math.min(x.length, y.length) >= 3 && (x.startsWith(y) || y.startsWith(x)))));
+  // 27 Dec (straightener "เครื่องหนีบร้อยล้าน" matched to "… 9928"): the Shopee name says a model the clip's name does not.
+  if (cb.length && !sameCode && (ca.length || !modelPhrase(tiktokTitle))) return true;
+  const pa = modelPhrase(tiktokTitle) ?? modelName(tiktokTitle), pb = modelPhrase(shopeeTitle) ?? modelName(shopeeTitle);
+  if (!pa || !pb) return false;
+  if (pa === pb) return false;
+  if (sameCode) return false;
+  const one = (p: string) => !p.includes(" ");
+  return !(one(pa) && one(pb) && (pa.startsWith(pb) || pb.startsWith(pa)));
 }
 
 /** What to type in Shopee's search: the start of the product name without brackets, emoji or promo words. */
