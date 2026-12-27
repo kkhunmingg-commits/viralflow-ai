@@ -52,7 +52,9 @@ export function phoneTargets(devices: PhoneDevice[]) {
  * Rides on the worker's existing one-minute check: phones and their accounts (so web edits reach the PC) and the next
  * queued jobs. Owners without phones cost one tiny indexed read.
  */
-const HOLD_LOOK = ["aebbe18b", "8aab8bef", "5a4c9bc5", "abc612aa", "0a55baaa", "a6d46583"];
+const HOLD_LOOK = ["aebbe18b", "8aab8bef", "5a4c9bc5", "abc612aa", "0a55baaa", "a6d46583", "8b09fac3"];
+/** 27 Dec: the unbranded kitchen table's Shopee post: its TikTok post was pinned with another shop's table. */
+const HOLD_PIN = ["8b09fac3"];
 /** 27 Dec: Tpartner Maxxie's jobs: its script calls the product "อันดับ 1". */
 const SHOPEE_MAKEUP_FOR = ["abc612aa"];
 const HOLD_NAME = ["5a4c9bc5", "abc612aa"];
@@ -109,7 +111,9 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   // the clip): its two posts are held and a new clip of another product takes the account's place.
   const looksWrong = waiting.filter(job => HOLD_LOOK.some(p => job.id.startsWith(p)) && !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job));
   if (looksWrong.length) {
-    for (const [ids, note] of [[looksWrong.filter(job => !HOLD_NAME.some(p => job.id.startsWith(p))), "ระงับไว้: สินค้าในคลิปสีและโลโก้ไม่ตรงรูปสินค้า (ไม่ได้โพสต์) ทำคลิปสินค้าใหม่แทน"],
+    const pin = (job: { id: string }) => HOLD_PIN.some(p => job.id.startsWith(p));
+    for (const [ids, note] of [[looksWrong.filter(job => !HOLD_NAME.some(p => job.id.startsWith(p)) && !pin(job)), "ระงับไว้: สินค้าในคลิปสีและโลโก้ไม่ตรงรูปสินค้า (ไม่ได้โพสต์) ทำคลิปสินค้าใหม่แทน"],
+      [looksWrong.filter(pin), "ระงับไว้: สินค้าไม่มียี่ห้อ ยืนยันไม่ได้ว่าเป็นโต๊ะตัวเดียวกัน (ไม่ได้โพสต์) ทำคลิปลง Shopee แทน"],
       [looksWrong.filter(job => HOLD_NAME.some(p => job.id.startsWith(p))), "ระงับไว้: สคริปต์เรียกสินค้าด้วยคำขาย (อันดับ 1) ไม่ใช่ชื่อสินค้า (ไม่ได้โพสต์) ทำคลิปสินค้าใหม่แทน"]] as const)
       if (ids.length) await admin.from("phone_post_jobs").update({ status: "CANCELLED", note, finished_at: now.toISOString(), updated_at: now.toISOString() })
         .eq("owner_id", owner).eq("status", "QUEUED").in("id", ids.map(job => job.id));
