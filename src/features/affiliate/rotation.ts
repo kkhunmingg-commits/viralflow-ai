@@ -218,6 +218,31 @@ export async function replaceFailedClip(admin: SupabaseClient, owner: string, fi
   return "หาสินค้าใหม่มาทำแทนไม่ได้";
 }
 
+/**
+ * 27 Dec (Lucky: "ถ้าไม่ตรงหาชิ้นใหม่ลงเลย"): a Shopee post was skipped (Shopee does not sell that product, or the phone
+ * could not tell which item it is) and no ready clip could take its place. One new clip of the next product is made
+ * for Shopee only: it never posts on TikTok, and if it is skipped too, nothing more is made for that place.
+ */
+export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, skipped: { jobId: string; clipId: string; account: string }, now = new Date()) {
+  const row = (await admin.from("product_link_clips").select("tiktok_account_id,external_id,rotation:script->rotation")
+    .eq("owner_id", owner).eq("final_clip_id", skipped.clipId).maybeSingle()).data as { tiktok_account_id: string; external_id: string | null; rotation: RotationMark | null } | null;
+  const mark = row?.rotation;
+  if (!row || !mark || mark.shopeeOnly) return null; // not a run's clip, or itself a make-up: no make-up of a make-up
+  const plan = await readRotation(admin, owner).catch(() => null);
+  if (!plan || plan.id !== mark.plan || !planRunning(plan) || plan.device !== "PHONE") return null;
+  const made = await admin.from("product_link_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("script->rotation->shopeeOnly->>forJob", skipped.jobId);
+  if ((made.count ?? 0) > 0) return null; // one make-up per skipped post
+  const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
+  const todo = ranking.filter(p => needsClip(p) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category));
+  for (const pick of todo.slice(0, 3)) {
+    try {
+      await makeRotationClip(admin, owner, plan, row.tiktok_account_id, pick.product, { plan: plan.id, round: mark.round, slot: mark.slot, shopeeOnly: { forJob: skipped.jobId, account: skipped.account } }, now);
+      return pick.product.title.slice(0, 60);
+    } catch { /* next product */ }
+  }
+  return null;
+}
+
 /** More than two posts still waiting on the phone. */
 async function phoneBusy(admin: SupabaseClient, owner: string) {
   // 25 Dec: posts for a phone that is not plugged in, while another one is, do not hold back new rounds.
@@ -249,8 +274,9 @@ async function accountShowcases(admin: SupabaseClient, owner: string, accounts: 
 
 /** Passes the clip without review and posts it on its own account (Chrome: TikTok Studio; phone: that TikTok account). */
 async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan, clip: RotationClip, now: Date, sent: Array<{ at: string; socials: string[] }>, slow: SocialPlan | null) {
-  const main = socialsFor(plan, clip.rotation, sent, now);
-  const socials = [...main, ...slowSocialsFor(slow, plan.device, clip.rotation, sent, now).filter(s => !main.includes(s))];
+  const main = clip.rotation.shopeeOnly ? [] : socialsFor(plan, clip.rotation, sent, now);
+  const socials = clip.rotation.shopeeOnly ? [`shopee:${clip.rotation.shopeeOnly.account}`]
+    : [...main, ...slowSocialsFor(slow, plan.device, clip.rotation, sent, now).filter(s => !main.includes(s))];
   if (!(await markClip(admin, owner, clip.id, { handedAt: now.toISOString(), socials }, true))) return; // another tick has it
   if (socials.length) sent.push({ at: now.toISOString(), socials });
   try {
@@ -261,8 +287,8 @@ async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan,
         admin.from("tiktok_accounts").select("username,display_name").eq("owner_id", owner).eq("id", clip.tiktok_account_id).maybeSingle(),
         phone.listPhones(admin, owner)]);
       const names = [handle((account.data as { username: string | null } | null)?.username), handle((account.data as { display_name: string | null } | null)?.display_name)].filter(Boolean);
-      const target = phone.phoneTargets(devices).find(t => t.platform === "tiktok" && names.includes(handle(t.account)));
-      if (!target) throw new Error(`ในมือถือยังไม่มีบัญชี TikTok @${names[0] ?? "?"}`);
+      const target = clip.rotation.shopeeOnly ? null : phone.phoneTargets(devices).find(t => t.platform === "tiktok" && names.includes(handle(t.account)));
+      if (!target && !clip.rotation.shopeeOnly) throw new Error(`ในมือถือยังไม่มีบัญชี TikTok @${names[0] ?? "?"}`);
       const final = (await admin.from("product_link_clips").select("final_clip_id,script->>caption").eq("owner_id", owner).eq("id", clip.id).maybeSingle()).data as { final_clip_id: string | null; caption: string | null } | null;
       if (!final?.final_clip_id) throw new Error("ไม่พบไฟล์คลิป");
       // 25 Dec: a clip was handed off twice five minutes apart (its "handed" mark had been overwritten) and queued again for
@@ -270,7 +296,7 @@ async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan,
       const before = await admin.from("phone_post_jobs").select("platform,account").eq("owner_id", owner).eq("clip_id", final.final_clip_id).neq("status", "CANCELLED").limit(50);
       if (before.error) throw new Error("phone_jobs_unavailable");
       const has = new Set(((before.data ?? []) as { platform: string; account: string }[]).map(j => `${j.platform}:${j.account}`));
-      for (const value of [target.value, ...socials].filter(v => !has.has(v))) await phone.queuePhoneJob(admin, owner, { clipId: final.final_clip_id, target: value, caption: final.caption ?? "" });
+      for (const value of [...(target ? [target.value] : []), ...socials].filter(v => !has.has(v))) await phone.queuePhoneJob(admin, owner, { clipId: final.final_clip_id, target: value, caption: final.caption ?? "" });
     } else {
       await postProductClipToTikTok(admin, owner, clip.id, socials.filter((s): s is SocialPlatform => (SOCIAL_PLATFORMS as string[]).includes(s)), now);
     }

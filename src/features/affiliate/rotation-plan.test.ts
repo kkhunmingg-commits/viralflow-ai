@@ -136,3 +136,18 @@ describe("shortAccounts (every account posts the same number)", () => {
     expect(shortAccounts(run, [...clips.slice(0, 3), clip("4", "b", { handedAt: undefined, topup: true }, "PRODUCING")], jobs, now)).toEqual({ waiting: true, short: [] });
   });
 });
+
+describe("Shopee-only make-up clips (27 Dec)", () => {
+  const now = new Date("2026-12-25T12:00:00Z"), old = "2026-12-25T10:00:00Z";
+  const run = { id: "p", accounts: ["a"], rounds: 1, roundsStarted: 1 } as unknown as RotationPlan;
+  it("never counts as the account's TikTok post", () => {
+    const clips = [{ id: "1", status: "APPROVED", tiktok_account_id: "a", final_clip_id: "f-1", rotation: { plan: "p", round: 0, slot: 0, handedAt: old } },
+      { id: "2", status: "APPROVED", tiktok_account_id: "a", final_clip_id: "f-2", rotation: { plan: "p", round: 0, slot: 0, handedAt: old, shopeeOnly: { forJob: "j", account: "s" } } }];
+    expect(shortAccounts(run, clips, [{ clip_id: "f-2", status: "POSTED", updated_at: old }], now).short).toEqual([{ accountId: "a", slot: 0, missing: 1, topups: 0 }]);
+  });
+  it("does not hold the later clips while it is being made", () => {
+    const mk = (id: string, round: number, status: string, extra: object = {}) => ({ id, status, tiktok_account_id: "a", title: id, published_at: null, error: null, rotation: { plan: "p", round, slot: 0, ...extra } }) as RotationClip;
+    const plan = { id: "p", accounts: ["a"] } as unknown as RotationPlan;
+    expect(clipsToPost(plan, [mk("m", 0, "PRODUCING", { shopeeOnly: { forJob: "j", account: "s" } }), mk("n", 1, "APPROVED")]).map(c => c.id)).toEqual(["n"]);
+  });
+});

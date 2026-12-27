@@ -50,7 +50,10 @@ export interface RotationMark { plan: string; round: number; slot: number; hande
   /** 25 Dec: made after the last round to bring this account up to the same number of posts (see shortAccounts). */
   topup?: boolean;
   /** The places besides TikTok this clip was sent to (for the daily caps). */
-  socials?: string[] }
+  socials?: string[];
+  /** 27 Dec (Lucky: "ถ้าไม่ตรงหาชิ้นใหม่ลงเลย"): made only for Shopee, in place of a Shopee post that was skipped (the phone job's
+   * id and the Shopee account); it never goes to TikTok and never gets a make-up of its own. */
+  shopeeOnly?: { forJob: string; account: string } }
 
 export interface RotationClip { id: string; status: string; tiktok_account_id: string; title: string; rotation: RotationMark; published_at: string | null; error: string | null;
   posts?: Array<{ platform: string; status: string; error?: string | null }> }
@@ -100,7 +103,7 @@ export function clipsToPost(plan: RotationPlan, clips: RotationClip[]) {
     if (settled(clip)) continue;
     if (clip.status === "REVIEW" || clip.status === "APPROVED") { out.push(clip); continue; }
     // 25 Dec: a clip that makes up for a failed one does not hold the later rounds; it goes when it is ready.
-    if (clip.rotation.replaces) continue;
+    if (clip.rotation.replaces || clip.rotation.shopeeOnly) continue;
     break; // still making (PRODUCING / ASSEMBLING): wait for it
   }
   return out;
@@ -124,7 +127,7 @@ export function shortAccounts(plan: RotationPlan, clips: TopupClip[], jobs: Topu
   let waiting = false;
   const short: { accountId: string; slot: number; missing: number; topups: number }[] = [];
   for (const [slot, accountId] of plan.accounts.entries()) {
-    const mine = clips.filter(c => c.rotation.plan === plan.id && c.tiktok_account_id === accountId);
+    const mine = clips.filter(c => c.rotation.plan === plan.id && c.tiktok_account_id === accountId && !c.rotation.shopeeOnly); // Shopee-only clips post no TikTok
     let count = 0;
     for (const clip of mine) {
       const own = jobs.filter(job => job.clip_id === clip.final_clip_id);

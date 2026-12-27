@@ -201,7 +201,10 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
       // 26 Dec (Lucky: "ถ้าไม่ตรงหาชิ้นใหม่ลงเลย"): Shopee gets another clip whose product it does sell, instead of one post fewer.
       if (skipped[0].live) {
         const instead = await substituteShopee(admin, owner, skipped[0]).catch(() => null);
-        await admin.from("phone_post_jobs").update({ note: `${instead ? `ลง Shopee ด้วยคลิปอื่นแทน: ${instead}` : "ไม่มีคลิปอื่นที่ Shopee มีสินค้าให้ลงแทน"} · ข้าม Shopee: ไม่มีสินค้าตัวนี้ใน Shopee · ${input.note}`.slice(0, 299) })
+        // 27 Dec: no ready clip to take its place: one new clip is made for Shopee only (never for a make-up itself).
+        const makeup = instead ? null : await import("@/features/affiliate/rotation")
+          .then(m => m.makeShopeeMakeup(admin, owner, { jobId: input.jobId, clipId: skipped[0].clip_id, account: skipped[0].account })).catch(() => null);
+        await admin.from("phone_post_jobs").update({ note: `${instead ? `ลง Shopee ด้วยคลิปอื่นแทน: ${instead}` : makeup ? `ทำคลิปใหม่ลง Shopee แทน: ${makeup}` : "ไม่มีคลิปอื่นที่ Shopee มีสินค้าให้ลงแทน"} · ข้าม Shopee: ไม่มีสินค้าตัวนี้ใน Shopee · ${input.note}`.slice(0, 299) })
           .eq("owner_id", owner).eq("id", input.jobId);
       }
       return { ok: true };
