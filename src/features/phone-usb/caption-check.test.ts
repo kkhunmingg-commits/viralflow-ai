@@ -1,0 +1,11 @@
+import { describe, expect, it } from "vitest";
+import { captionKindClash } from "./caption-check";
+
+describe("a caption that sells another kind of product is held (27 Dec)", () => {
+  it("RIFOAM exercise bike with a blender caption", () => {
+    expect(captionKindClash("RIFOAM เครื่องปั่นจักรยาน Spinning Bike ออกกำลังกาย", "เครื่องปั่น RIFOAM 🥤 สายทำน้ำผลไม้และสมูทตี้ ต้องมี #เครื่องครัว #สมูทตี้")).toBe(true);
+    expect(captionKindClash("RIFOAM เครื่องปั่นจักรยาน Spinning Bike ออกกำลังกาย", "RIFOAM จักรยานปั่นในบ้าน ออกกำลังกายสบาย #ฟิตเนส")).toBe(false);
+    expect(captionKindClash("PLAYBOY นาฬิกาผู้ชาย 3026", "PLAYBOY นาฬิกาสุดหล่อ กันน้ำ #นาฬิกา")).toBe(false);
+    expect(captionKindClash("Zinney ZNPAC-12A", "Zinney ของมันต้องมี")).toBe(false);
+  });
+});

@@ -66,7 +66,12 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   const now = new Date(), old = waiting.filter(job => leftFromEarlierDay(job.created_at, now));
   if (old.length) await admin.from("phone_post_jobs").update({ status: "CANCELLED", note: "งานค้างจากวันก่อน ระบบเคลียร์ทิ้งให้", finished_at: now.toISOString(), updated_at: now.toISOString() })
     .eq("owner_id", owner).eq("status", "QUEUED").in("id", old.map(job => job.id));
-  const queued = waiting.filter(job => !old.includes(job));
+  // 27 Dec: a caption that sells another kind of product than the clip's name is held (cancelled with a note), never posted.
+  const { captionKindClash } = await import("./caption-check");
+  const wrong = waiting.filter(job => !old.includes(job) && captionKindClash(job.product?.title ?? "", job.caption ?? ""));
+  if (wrong.length) await admin.from("phone_post_jobs").update({ status: "CANCELLED", note: "ระงับไว้: แคปชันพูดถึงสินค้าคนละประเภทกับคลิป (ไม่ได้โพสต์)", finished_at: now.toISOString(), updated_at: now.toISOString() })
+    .eq("owner_id", owner).eq("status", "QUEUED").in("id", wrong.map(job => job.id));
+  const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job));
   const jobs = (await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev))).slice(0, 3);
   await addLateShopee(admin, owner, jobs);
   // Product clips are already kept on the PC (D:\ViralFlowAI\clip-library): the worker uses that copy instead of downloading.
