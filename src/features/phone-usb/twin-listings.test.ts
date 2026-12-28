@@ -32,11 +32,11 @@ describe("28 Dec 17:40: a shop's other listings of the same name", () => {
       phone_post_jobs: jobs, product_link_clips: [], flow_clips: [],
       tiktok_shop_products: [show("1734379662168589659", jobs[0].product.title), show("1729640062232791387", "Q RUSS [แบรนด์คิวรัสส์] กาแฟคิวรัสส์ กาแฟปรุงสำเร็จชนิดผง 3in1")] });
     const { workerPhoneState } = await import("./service");
-    expect((await workerPhoneState(db, owner, 174))?.jobs).toEqual([]);
+    expect((await workerPhoneState(db, owner, 175))?.jobs).toEqual([]);
     const p = jobs[0].product as { twins?: string[]; minRev?: number; query?: string; twinsAt?: string };
     expect(p.twins).toHaveLength(1);
-    expect(p.minRev).toBe(175);
+    expect(p.minRev).toBe(176);
     expect(p.query).toBe("LIVE Q RUSS กาแฟคิวรัสส์");
-    expect((await workerPhoneState(db, owner, 175))?.jobs.map(j => j.id)).toEqual(["qruss"]);
+    expect((await workerPhoneState(db, owner, 176))?.jobs.map(j => j.id)).toEqual(["qruss"]);
   });
 });
