@@ -18,9 +18,19 @@ export function shapeRisk(title: string, category?: string | null): 0 | 1 | 2 {
  * get only bedding and earphones. */
 const MOVE_BACK = [0, 4, 12] as const;
 
-/** The ranking with risky shapes moved back (stable; a later preferOnShopee keeps this order inside its tiers). */
+/** 28 Dec 09:01 (COCOCHIC003 chain bag 825b1bd8: a clean photo of one bag, and Meta drew a quilted bag with a luxury
+ * brand's interlocking clasp; a luxury logo can bring a counterfeit report): little-known bags in shapes luxury houses
+ * are known for (chain shoulder bags, quilted bags) are never picked. */
+const LUXURY_SHAPE = /โซ่|chain|ควิลท์|quilt|ข้าวหลามตัด|diamond|บุนวม|คาเวียร์|caviar|ลายตาราง|lambskin|หนังแกะ/i;
+export function luxuryLookalike(title: string, category?: string | null) {
+  const text = `${title} ${category ?? ""}`.normalize("NFKC");
+  return /กระเป๋า|\bbags?\b|handbag|clutch|คลัทช์/i.test(text) && LUXURY_SHAPE.test(text);
+}
+
+/** The ranking with risky shapes moved back (stable; a later preferOnShopee keeps this order inside its tiers), and
+ * luxury look-alike bags left out (every pick goes through here). */
 export function preferSafeShapes<T extends { product: { title: string; category?: string | null } }>(todo: T[]): T[] {
-  return todo.map((p, i) => ({ p, k: i + MOVE_BACK[shapeRisk(p.product.title, p.product.category)] + i / 1e6 }))
+  return todo.filter(p => !luxuryLookalike(p.product.title, p.product.category)).map((p, i) => ({ p, k: i + MOVE_BACK[shapeRisk(p.product.title, p.product.category)] + i / 1e6 }))
     .sort((a, b) => a.k - b.k).map(x => x.p);
 }
 

@@ -165,9 +165,15 @@ export function modelNameClash(tiktokTitle: string, shopeeTitle: string) {
 export function shopeeQuery(title: string) {
   const plain = title.replace(/[\[【(（][^\]】)）]{0,40}[\]】)）]/g, " ").replace(/[^\p{L}\p{M}\p{N}.+\- ]+/gu, " ")
     .replace(/(ส่งฟรี|พร้อมส่ง(?:ในไทย|จากไทย)?|ส่งจากไทย|ส่งไว|ส่งด่วน|ของแท้|ลดราคา|ราคาถูก|แถมฟรี|flash\s*sale|(?:สินค้า)?ขายดี(?:ที่สุด)?|อันดับ\s*(?:1|หนึ่ง)(?!\d)|no\.?\s*1(?!\d)|best\s*seller)/gi, " ").replace(/\s+/g, " ").trim();
-  if (plain.length <= 48) return plain;
-  const cut = plain.slice(0, 48), space = cut.lastIndexOf(" ");
-  return (space > 20 ? cut.slice(0, space) : cut).trim();
+  const cut = plain.length <= 48 ? plain : plain.slice(0, 48), space = cut.lastIndexOf(" ");
+  let query = (plain.length <= 48 || space <= 20 ? cut : cut.slice(0, space)).trim();
+  // 28 Dec 09:01 (PLAYBOY watch 3535: no match in 77 items): the brand of a "【BRAND】" name and the model numbers stay in
+  // the search even when the brackets or the 48-letter cut took them out.
+  const low = query.toLowerCase();
+  const brand = /^[\[【(（]\s*([A-Za-z][A-Za-z0-9&.' -]{1,24}?)\s*[\]】)）]/.exec(title.trim())?.[1];
+  if (brand && !/ส่ง|sale|official|ของแท้/i.test(brand) && !low.includes(brand.toLowerCase())) query = `${brand} ${query}`;
+  for (const code of modelCodesOf(title).slice(0, 2)) if (!query.toLowerCase().replace(/[-\s]/g, "").includes(code)) query = `${query} ${code.toUpperCase()}`;
+  return query.trim();
 }
 
 const TIKTOK_ONLY = /ตะกร้า|TikTok\s*Shop/i;

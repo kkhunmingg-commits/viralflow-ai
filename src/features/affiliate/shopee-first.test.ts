@@ -56,9 +56,27 @@ describe("28 Dec: a Shopee make-up only for a product Shopee is known to have", 
   it("with no confirmed product makes nothing, looks further down the ranking and writes why", async () => {
     const { admin, jobs } = world(false);
     const { tickRotation } = await import("./rotation");
-    await tickRotation(admin, owner, new Date("2026-12-28T01:45:00Z"));
+    await tickRotation(admin, owner, new Date("2026-12-28T01:55:00Z"));
     expect(made).toEqual([]);
     expect(JSON.parse(files.get(`owner/${owner}/shopee-precheck.json`)!).deeper).toBeTruthy();
-    expect(String(jobs[1].note)).toMatch(/เติมที่ว่างไม่ได้: ไม่มีสินค้าที่ยืนยันว่ามีใน Shopee/);
+    expect(String(jobs[1].note)).toMatch(/เติมที่ว่างไม่ได้: สินค้าที่ยืนยันใน Shopee และยังว่าง 0 ชิ้น/);
+  });
+});
+
+describe("28 Dec: luxury look-alike bags and the Shopee search words", () => {
+  it("never picks a chain or quilted bag, in any round", async () => {
+    const { preferSafeShapes, luxuryLookalike } = await import("./shape-risk");
+    expect(luxuryLookalike("COCOCHIC003 กระเป๋าสะพายข้าง สายโซ่ หนังนิ่ม")).toBe(true);
+    expect(luxuryLookalike("กระเป๋าถือ ลายข้าวหลามตัด quilted")).toBe(true);
+    expect(luxuryLookalike("กระเป๋าเดินทาง Tpartner 24 นิ้ว")).toBe(false);
+    expect(luxuryLookalike("สร้อยคอโซ่ สแตนเลส")).toBe(false);
+    const list = [{ product: { title: "COCOCHIC003 กระเป๋าโซ่" } }, { product: { title: "หูฟัง Jeep EW119" } }];
+    expect(preferSafeShapes(list).map(p => p.product.title)).toEqual(["หูฟัง Jeep EW119"]);
+  });
+  it("keeps the bracketed brand and the model number in the search", async () => {
+    const { shopeeQuery } = await import("@/features/product-links/shopee-match");
+    const q = shopeeQuery("【PLAYBOY】นาฬิกาข้อมือผู้ชาย สายสแตนเลส กันน้ำ หน้าปัดใหญ่ ดีไซน์หรู รุ่นใหม่ล่าสุด 3535");
+    expect(q).toMatch(/^PLAYBOY /);
+    expect(q).toMatch(/3535/);
   });
 });

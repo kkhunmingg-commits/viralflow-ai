@@ -331,8 +331,19 @@ export async function replaceFailedClip(admin: SupabaseClient, owner: string, fi
  */
 /** 28 Dec: the run's Shopee places still empty with tries left (phone jobs or their clips, by id prefix). */
 const EMPTY_SHOPEE = ["7169ac6f", "65aa7dff", "8aab8bef", "be7e0014"];
+/** 28 Dec 09:01 (Vercel's CPU over the free 4 h): the places are gone through at most every 5 minutes per server copy. */
+const FILL_EVERY_MS = 5 * 60_000;
+const lastFill = new Map<string, { at: number; open: boolean }>();
 async function fillShopeePlaces(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date) {
   if (now.getTime() > Date.parse("2026-12-28T12:00:00Z")) return false;
+  const last = lastFill.get(plan.id);
+  if (last && now.getTime() - last.at < FILL_EVERY_MS) return last.open;
+  const open = await fillShopeePlacesNow(admin, owner, plan, now);
+  lastFill.set(plan.id, { at: now.getTime(), open });
+  return open;
+}
+
+async function fillShopeePlacesNow(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date) {
   // One at a time: a Shopee-only clip of this run still being made holds the next one back.
   // 28 Dec: one being made at Meta at a time; a finished one only waiting for its Shopee match holds nothing back.
   const making = (await admin.from("product_link_clips").select("id,created_at").eq("owner_id", owner).eq("script->rotation->>plan", plan.id)
@@ -340,34 +351,53 @@ async function fillShopeePlaces(admin: SupabaseClient, owner: string, plan: Rota
   if (making.error) return true;
   // 28 Dec 08:48 (PLAYBOY 8553a4f3 got a second take by itself): one made for over 60 minutes is left alone, but no
   // longer holds the next place back.
-  const busy = ((making.data ?? []) as { id: string; created_at: string }[]).some(row => now.getTime() - Date.parse(row.created_at) < 60 * 60_000);
+  const busy = ((making.data ?? []) as { id: string; created_at: string }[]).find(row => now.getTime() - Date.parse(row.created_at) < 60 * 60_000);
   await lookLlamitoAgain(admin, owner, now).catch(() => {});
-  if (busy) return true;
   // 28 Dec 08:43 (coordinator: Llamito's and CAMEL's places had one try each and no retry): every Shopee place of this
   // run that is still empty: the four EMPTY_SHOPEE, each place a make-up was made for, and each deleted post whose
   // replacement found nothing. makeShopeeMakeup keeps the per-place limits and takes only confirmed products.
   const [skips, madeFor, unfilled] = await Promise.all([
     admin.from("phone_post_jobs").select("id,clip_id,account,note,product").eq("owner_id", owner).eq("platform", "shopee").in("status", ["CANCELLED", "FAILED"]).gte("created_at", "2026-12-27T05:00:00Z").limit(500),
-    admin.from("product_link_clips").select("forJob:script->rotation->shopeeOnly->>forJob").eq("owner_id", owner).eq("script->rotation->>plan", plan.id).not("script->rotation->shopeeOnly", "is", null).limit(100),
+    admin.from("product_link_clips").select("forJob:script->rotation->shopeeOnly->>forJob,status,held:script->rotation->>error").eq("owner_id", owner).eq("script->rotation->>plan", plan.id).not("script->rotation->shopeeOnly", "is", null).limit(100),
     admin.from("phone_post_jobs").select("checkOf:product->>checkOf,note").eq("owner_id", owner).eq("platform", "shopee").eq("status", "DRY_RUN_OK").not("product->deleteVideo", "is", null)
       .like("note", "%ไม่มีคลิปอื่นให้ลงแทน%").gte("created_at", "2026-12-27T15:00:00Z").limit(50)]);
   type Place = { id: string; clip_id: string; account: string; note: string | null; product: { deleted?: boolean } | null };
-  const ids = new Set<string>([...((madeFor.data ?? []) as { forJob: string | null }[]).map(r => r.forJob), ...((unfilled.data ?? []) as { checkOf: string | null }[]).map(r => r.checkOf)].filter((x): x is string => !!x));
-  const places: Place[] = ((skips.data ?? []) as Place[]).filter(j => EMPTY_SHOPEE.some(p => j.id.startsWith(p) || j.clip_id.startsWith(p)));
-  if (ids.size) places.push(...((await admin.from("phone_post_jobs").select("id,clip_id,account,note,product").eq("owner_id", owner).in("id", [...ids]).limit(100)).data ?? []) as Place[]);
-  const seen = new Set<string>();
+  const makeups = (madeFor.data ?? []) as { forJob: string | null; status: string; held: string | null }[];
+  // A place whose make-up is live (being made, waiting for its match or posted) is filled already.
+  const filled = new Set(makeups.filter(m => !["FAILED", "REJECTED"].includes(m.status) && !m.held).map(m => m.forJob));
+  const ids = new Set<string>([...makeups.map(r => r.forJob), ...((unfilled.data ?? []) as { checkOf: string | null }[]).map(r => r.checkOf)].filter((x): x is string => !!x && !filled.has(x)));
+  const all: Place[] = ((skips.data ?? []) as Place[]).filter(j => EMPTY_SHOPEE.some(p => j.id.startsWith(p) || j.clip_id.startsWith(p)) && !filled.has(j.id));
+  if (ids.size) all.push(...((await admin.from("phone_post_jobs").select("id,clip_id,account,note,product").eq("owner_id", owner).in("id", [...ids]).limit(100)).data ?? []) as Place[]);
+  const places = all.filter((j, i) => all.findIndex(x => x.id === j.id) === i);
+  if (!places.length) return false;
+  const note = async (job: Place, reason: string) => {
+    const why = `เติมที่ว่างไม่ได้: ${reason}`, before = job.note ?? "";
+    if (!before.includes(why)) await admin.from("phone_post_jobs").update({ note: `${before.replace(/ · เติมที่ว่างไม่ได้: .*$/, "")} · ${why}`.slice(0, 299) }).eq("owner_id", owner).eq("id", job.id);
+  };
+  // 28 Dec 09:01 (coordinator: no make-up and no reason at 09:02): how many products are confirmed on Shopee and free,
+  // read once, written on every empty place with what it waits for.
+  const free = await freeConfirmed(admin, owner, plan, now);
+  const count = `สินค้าที่ยืนยันใน Shopee และยังว่าง ${free} ชิ้น`;
+  if (busy) { for (const job of places) await note(job, `รอคลิปชดเชย ${busy.id.slice(0, 8)} ที่ Meta กำลังทำให้เสร็จก่อน · ${count}`); return true; }
+  if (!free) {
+    await (await import("./shopee-precheck")).askDeeperPrecheck(admin, owner, now).catch(() => {});
+    for (const job of places) await note(job, `${count} (ค้นสินค้าถัดไปอีก 10 ชิ้นอยู่)`);
+    return false;
+  }
   for (const job of places) {
-    if (seen.has(job.id)) continue;
-    seen.add(job.id);
     const made = await makeShopeeMakeup(admin, owner, { jobId: job.id, clipId: job.clip_id, account: job.account }, now, !!job.product?.deleted, true)
       .catch((e: unknown) => { makeupWhy = `error: ${e instanceof Error ? e.message : String(e)}`; return null; });
     if (made) return true;
-    // The place stays empty for now, with the reason written on its job (once per reason).
-    const why = `เติมที่ว่างไม่ได้: ${makeupWhy || "ไม่ทราบสาเหตุ"}`;
-    const note = job.note ?? "";
-    if (!note.includes(why)) await admin.from("phone_post_jobs").update({ note: `${note.replace(/ · เติมที่ว่างไม่ได้: .*$/, "")} · ${why}`.slice(0, 299) }).eq("owner_id", owner).eq("id", job.id);
+    await note(job, `${makeupWhy || "ไม่ทราบสาเหตุ"} · ${count}`);
   }
   return false;
+}
+
+/** Products a make-up could take now: confirmed on Shopee ahead, free in this run, and not a kind a make-up passes over. */
+async function freeConfirmed(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date) {
+  const [ranking, precheck, taken] = await Promise.all([affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]), readPrecheckFor(admin, owner, plan), takenProducts(admin, owner, plan.id, now)]);
+  return preferSafeShapes(ranking.filter(p => needsClip(p) && !taken.has(p.product.product_id) && !furnitureNeedsSize(p.product.title, p.product.category) && !manyVariants(p.product.title)))
+    .filter(p => !!confirmedMatch(precheck, p.product.product_id, now.getTime())).length;
 }
 
 /** 28 Dec 08:43 (coordinator): Llamito b9082675 was most likely refused by the Thai-units bug (ffd35d7); its finished,
