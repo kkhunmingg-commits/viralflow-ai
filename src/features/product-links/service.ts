@@ -15,7 +15,8 @@ import { factCandidates } from "./source";
 import { factsFromTitle } from "@/features/tiktok-shop/items";
 import { accountCustomPresenter, accountPresenter } from "./presenter-choice";
 import { defaultPresenterFor, PRESENTERS, presenterIndexOk, swapPresenterText } from "./presenters";
-import { furnitureDimensions, isFurniture, productCaption, writeProductClip, type ClipLength, type Offer, type PostSchedule, type ProductClipScript, type ShotSeconds } from "./script";
+import { isReelsClip, furnitureDimensions, isFurniture, productCaption, writeProductClip, type ClipLength, type Offer, type PostSchedule, type ProductClipScript, type ShotSeconds } from "./script";
+import { failedTake, retryWait, simplePrompt } from "./retry";
 import { shopeeSocialText, type ShopeeMatch } from "./shopee-match";
 import { buildProductSubtitles } from "./subtitles";
 
@@ -392,6 +393,9 @@ async function produceStep(admin: SupabaseClient, owner: string, job: ProductCli
   const byId = new Map(clips.map(c => [c.id, c]));
   const ids = [...job.shot_clip_ids], attempts = [...job.shot_attempts];
   let changed = false;
+  // 28 Dec: the 60 s clip's own retry rules (retry.ts).
+  const reels = isReelsClip(job.length_seconds, job.script.shotSeconds ?? 8);
+  const usedUp = (i: number) => byId.get(job.shot_clip_ids[i])?.status === "FAILED" && (job.shot_attempts[i] ?? 1) >= MAX_SHOT_ATTEMPTS;
   for (const [i, id] of ids.entries()) {
     const clip = byId.get(id);
     if (clip && ["QUEUED", "GENERATING", "READY"].includes(clip.status)) continue;
@@ -399,14 +403,19 @@ async function produceStep(admin: SupabaseClient, owner: string, job: ProductCli
     const noCredit = clip?.status === "SKIPPED_NO_CREDIT";
     if (noCredit && bangkokDate(clip.updated_at) === bangkokDate(now)) continue;
     // A failed take waits 10 minutes before the next try, so Flow never sees the same shot started again and again.
-    if (clip && !noCredit && now.getTime() - Date.parse(clip.updated_at) < SHOT_RETRY_WAIT_MS) continue;
+    if (clip && !noCredit && now.getTime() - Date.parse(clip.updated_at) < retryWait(reels, clip.error, SHOT_RETRY_WAIT_MS)) continue;
     // Failed, out of credits, or the row is gone: make this take again, up to MAX_SHOT_ATTEMPTS.
-    if (!noCredit && (attempts[i] ?? 1) >= MAX_SHOT_ATTEMPTS) {
+    const verdict = noCredit ? "AGAIN" : failedTake({ reels, tries: attempts[i] ?? 1, max: MAX_SHOT_ATTEMPTS,
+      othersUsedUp: ids.some((_, k) => k !== i && usedUp(k)), othersPending: ids.some((other, k) => k !== i && byId.get(other)?.status !== "READY") });
+    if (verdict === "WAIT") continue;
+    if (verdict === "GIVE_UP") {
       await save(admin, owner, job.id, { status: "FAILED", error: `ช็อต ${i + 1} สร้างไม่สำเร็จ ${attempts[i]} ครั้ง (${clip?.error ?? clip?.status ?? "ไม่พบ"})`.slice(0, 480), updated_at: now.toISOString() });
       return;
     }
     const next = crypto.randomUUID();
-    check(await admin.from("flow_clips").insert(shotRow(owner, job.tiktok_account_id, job.id, job.script, i, next, job.image_paths)), "flow_clips_not_queued");
+    const row = shotRow(owner, job.tiktok_account_id, job.id, job.script, i, next, job.image_paths);
+    if (reels && !noCredit) row.prompt = simplePrompt(row.prompt);
+    check(await admin.from("flow_clips").insert(row), "flow_clips_not_queued");
     ids[i] = next; attempts[i] = (attempts[i] ?? 1) + (noCredit ? 0 : 1); changed = true;
   }
   if (changed) return save(admin, owner, job.id, { shot_clip_ids: ids, shot_attempts: attempts, error: null, updated_at: now.toISOString() });

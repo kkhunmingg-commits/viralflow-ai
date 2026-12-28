@@ -11,7 +11,8 @@ import { affiliateBoard, MAX_PER_RUN, needsClip, REST_DAYS, type RankedProduct, 
 import { CLOUD_LIMIT_BYTES, CLOUD_LOCAL_BYTES, CLOUD_STOP_BYTES, storageUsedBytes } from "@/features/affiliate/library";
 import { listProductClips, MAX_SHOT_ATTEMPTS, SHOT_RETRY_WAIT_MS, tickProductClips, type ProductClipView } from "@/features/product-links/service";
 import { shotNote } from "@/features/product-links/shot-note";
-import { lengthsFor, scenesLabel, SHOT_SECONDS } from "@/features/product-links/script";
+import { retryWait } from "@/features/product-links/retry";
+import { isReelsClip, lengthsFor, scenesLabel, SHOT_SECONDS } from "@/features/product-links/script";
 import { socialReadiness } from "@/features/social-publish/config";
 import { discountPct } from "@/features/tiktok-shop/best-picks";
 import { fmtCount } from "@/features/tiktok-shop/items";
@@ -308,7 +309,8 @@ function Progress({ job }: { job: ProductClipView }) {
     <p className="aff-meta">{job.length_seconds} วิ{total ? ` · ซีนเสร็จ ${done}/${total}` : ""}
       {total > 0 && job.status === "PRODUCING" && <> · {job.script.shots.map((s, i) => <span key={i} className={job.shots[i]?.status === "READY" ? "aff-scene ok" : "aff-scene"}>{s.roleTh}</span>)}</>}</p>
     {job.status === "PRODUCING" && total > 0 && <ul className="aff-waits">{job.script.shots.map((s, i) => {
-      const note = shotNote(job.shots[i], job.shot_attempts[i] ?? 1, MAX_SHOT_ATTEMPTS, SHOT_RETRY_WAIT_MS);
+      const note = shotNote(job.shots[i], job.shot_attempts[i] ?? 1, Math.max(MAX_SHOT_ATTEMPTS, job.shot_attempts[i] ?? 1),
+        retryWait(isReelsClip(job.length_seconds, job.script.shotSeconds ?? 8), job.shots[i]?.error, SHOT_RETRY_WAIT_MS));
       return note ? <li key={i}><b>{s.roleTh}</b> {note}</li> : null;
     })}</ul>}
     {job.error && <p className="aff-warn">{job.error}</p>}
