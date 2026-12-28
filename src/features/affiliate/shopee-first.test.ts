@@ -1,0 +1,64 @@
+import { describe, expect, it, vi } from "vitest";
+vi.mock("server-only", () => ({}));
+import { fakeDb, type Row } from "@/test/fake-db";
+
+// 28 Dec 08:43: no Shopee make-up posted all morning (two had no Shopee match, two were held, one timed out at Meta).
+const files = new Map<string, string>();
+vi.mock("@/features/flow-farm/service", () => ({
+  readStateFile: async (_: unknown, path: string) => (files.has(path) ? JSON.parse(files.get(path)!) : null),
+  saveStateFile: async (_: unknown, path: string, value: unknown) => { files.set(path, JSON.stringify(value)); },
+  claimStateFile: async (_: unknown, path: string, value: unknown) => (files.has(path) ? false : (files.set(path, JSON.stringify(value)), true)),
+}));
+const made: string[] = [];
+vi.mock("@/features/product-links/service", () => ({
+  createProductClip: async (_a: unknown, _o: unknown, input: { externalId: string }) => { made.push(input.externalId); return { id: `new-${made.length}`, script: {} }; },
+  furnitureNeedsSize: () => false, uiRetry: () => false, postProductClipToTikTok: async () => null, reviewProductClip: async () => null,
+}));
+vi.mock("./auto", () => ({
+  affiliateRanking: async () => [{ product: { id: "p1", product_id: "cocoa-2", title: "ผงโกโก้ 250 กรัม", product_url: "https://x", image_url: null, category: "" } }],
+  needsClip: () => true,
+}));
+vi.mock("./library", () => ({ CLOUD_STOP_BYTES: 1e12, storageUsedBytes: async () => 0 }));
+vi.mock("@/features/phone-usb/service", () => ({ FOCUS_REQUEUED: "x", queuePhoneJob: async () => null, tiktokMissing: async () => new Map(), tiktokFound: async () => new Map() }));
+
+const owner = "00000000-0000-4000-8000-000000000004", planId = "86afc539-0000-4000-8000-000000000002", rosie = "acc-rosie";
+function world(confirmed: boolean) {
+  made.length = 0; files.clear();
+  files.set(`owner/${owner}/affiliate-rotation.json`, JSON.stringify({ id: planId, accounts: [rosie], rounds: 1, roundsStarted: 1, gapHours: 1, lengthSeconds: 15, shotSeconds: 5,
+    device: "PHONE", socials: ["shopee:shop1"], startedAt: "2026-12-27T10:00:00Z", nextRoundAt: "2026-12-27T22:00:00Z" }));
+  if (confirmed) files.set(`owner/${owner}/shopee-precheck.json`, JSON.stringify({ items: { "cocoa-2": { at: "2026-12-28T01:00:00Z", ok: true, match: { itemId: "123456", title: "ผงโกโก้ 250 กรัม", link: "https://s.shopee.co.th/abcd" } } } }));
+  const clips: Row[] = [
+    // The round's own clip, posted on TikTok; its Shopee post was skipped (job skip-1).
+    { id: "orig-row", owner_id: owner, status: "PUBLISHED", tiktok_account_id: rosie, final_clip_id: "orig", external_id: "cocoa-1", script: { rotation: { plan: planId, round: 0, slot: 0, handedAt: "2026-12-27T12:00:00Z" } } },
+    // Llamito-like: its one make-up ended unposted (Shopee had no match).
+    { id: "mk1-row", owner_id: owner, status: "APPROVED", tiktok_account_id: rosie, final_clip_id: "mk1", external_id: "cocoa-0", created_at: "2026-12-28T00:00:00Z",
+      script: { rotation: { plan: planId, round: 0, slot: 0, shopeeOnly: { forJob: "skip-1", account: "shop1" }, handedAt: "2026-12-28T00:51:00Z", error: "Shopee Affiliate ไม่มีสินค้านี้ คลิปชดเชยไม่ได้โพสต์" } } },
+    // PLAYBOY-like: made for 70 minutes, never finished.
+    { id: "8553a4f3-row", owner_id: owner, status: "PRODUCING", tiktok_account_id: rosie, final_clip_id: null, external_id: "watch", created_at: "2026-12-28T00:30:00Z", shot_clip_ids: [],
+      script: { rotation: { plan: planId, round: 0, slot: 0, shopeeOnly: { forJob: "skip-2", account: "shop1" } } } },
+  ];
+  const jobs: Row[] = [
+    { id: "orig-post", owner_id: owner, clip_id: "orig", platform: "tiktok", account: rosie, status: "POSTED", created_at: "2026-12-27T12:00:00Z", updated_at: "2026-12-27T12:10:00Z", product: {} },
+    { id: "skip-1", owner_id: owner, clip_id: "orig", platform: "shopee", account: "shop1", status: "CANCELLED", created_at: "2026-12-27T12:00:00Z", finished_at: "2026-12-27T12:10:00Z", note: "ข้าม Shopee: ไม่มีสินค้าตัวนี้", product: {} },
+  ];
+  return { admin: fakeDb({ product_link_clips: clips, phone_post_jobs: jobs, phone_devices: [{ id: "phone", owner_id: owner, connected: true }], tiktok_shop_products: [] }), clips, jobs };
+}
+
+describe("28 Dec: a Shopee make-up only for a product Shopee is known to have", () => {
+  it("retries a place whose one make-up ended unposted, with the confirmed product, and closes a clip stuck at Meta", async () => {
+    const { admin, clips } = world(true);
+    const { tickRotation } = await import("./rotation");
+    await tickRotation(admin, owner, new Date("2026-12-28T01:45:00Z"));
+    expect(made).toEqual(["cocoa-2"]);
+    expect(((clips[2].script as { rotation: { error?: string } }).rotation.error ?? "")).toMatch(/นานเกิน 60 นาที/);
+  });
+
+  it("with no confirmed product makes nothing, looks further down the ranking and writes why", async () => {
+    const { admin, jobs } = world(false);
+    const { tickRotation } = await import("./rotation");
+    await tickRotation(admin, owner, new Date("2026-12-28T01:45:00Z"));
+    expect(made).toEqual([]);
+    expect(JSON.parse(files.get(`owner/${owner}/shopee-precheck.json`)!).deeper).toBeTruthy();
+    expect(String(jobs[1].note)).toMatch(/เติมที่ว่างไม่ได้: ไม่มีสินค้าที่ยืนยันว่ามีใน Shopee/);
+  });
+});

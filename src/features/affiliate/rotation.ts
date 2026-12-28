@@ -148,7 +148,9 @@ async function topUpAccounts(admin: SupabaseClient, owner: string, plan: Rotatio
   const lookWaits = !!pending.error || (pending.count ?? 0) > 0;
   // 28 Dec (coordinator): once every TikTok account is level, the run's empty Shopee places with tries left are made up,
   // one at a time, only with products confirmed on Shopee ahead.
-  if (!short.length && !waiting) return (await fillShopeePlaces(admin, owner, plan, now).catch(() => false)) || lookWaits;
+  // 28 Dec 08:43: the Shopee places are filled also while a TikTok top-up is being made (one Shopee-only clip at Meta at a time).
+  const shopeeOpen = await fillShopeePlaces(admin, owner, plan, now).catch(() => false);
+  if (!short.length && !waiting) return shopeeOpen || lookWaits;
   // 28 Dec: a short account's finished spare goes first, also once its top-ups are used up (it costs no new clip).
   let spared = false;
   for (const account of short) if (await useSpareClip(admin, owner, account.accountId).catch(() => false)) spared = true;
@@ -331,25 +333,60 @@ export async function replaceFailedClip(admin: SupabaseClient, owner: string, fi
 const EMPTY_SHOPEE = ["7169ac6f", "65aa7dff", "8aab8bef", "be7e0014"];
 async function fillShopeePlaces(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date) {
   if (now.getTime() > Date.parse("2026-12-28T12:00:00Z")) return false;
-  // One at a time: a Shopee-only clip of this run still being made or waiting to post holds the next one back.
+  // One at a time: a Shopee-only clip of this run still being made holds the next one back.
   // 28 Dec: one being made at Meta at a time; a finished one only waiting for its Shopee match holds nothing back.
-  const open = (await admin.from("product_link_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("script->rotation->>plan", plan.id)
-    .not("script->rotation->shopeeOnly", "is", null).is("script->rotation->>error", null).in("status", ["PRODUCING", "ASSEMBLING"]).is("script->rotation->>handedAt", null));
-  if (open.error || (open.count ?? 0) > 0) return true;
-  const jobs = (await admin.from("phone_post_jobs").select("id,clip_id,account,status,note").eq("owner_id", owner).eq("platform", "shopee").in("status", ["CANCELLED", "FAILED"])
-    .gte("created_at", "2026-12-27T05:00:00Z").limit(500)).data as { id: string; clip_id: string; account: string; status: string }[] | null;
-  for (const prefix of EMPTY_SHOPEE) {
-    const job = (jobs ?? []).find(j => j.id.startsWith(prefix) || j.clip_id.startsWith(prefix));
-    if (!job) { console.log(`fillShopeePlaces ${prefix}: no FAILED/CANCELLED Shopee job since 27 Dec 05:00`); continue; }
-    const made = await makeShopeeMakeup(admin, owner, { jobId: job.id, clipId: job.clip_id, account: job.account }, now, false, true).catch((e: unknown) => { makeupWhy = `error: ${e instanceof Error ? e.message : String(e)}`; return null; });
+  // 28 Dec 08:43 (PLAYBOY 8553a4f3: META_TIMEOUT at 08:35, still PRODUCING): one made for over 60 minutes is closed, unposted.
+  const making = (await admin.from("product_link_clips").select("id,created_at,shot_clip_ids").eq("owner_id", owner).eq("script->rotation->>plan", plan.id)
+    .not("script->rotation->shopeeOnly", "is", null).is("script->rotation->>error", null).in("status", ["PRODUCING", "ASSEMBLING"]).is("script->rotation->>handedAt", null).limit(20));
+  if (making.error) return true;
+  let busy = false;
+  for (const row of (making.data ?? []) as { id: string; created_at: string; shot_clip_ids: string[] | null }[]) {
+    if (now.getTime() - Date.parse(row.created_at) < 60 * 60_000) { busy = true; continue; }
+    await markClip(admin, owner, row.id, { handedAt: now.toISOString(), socials: [], error: "ระงับไว้: ทำคลิปที่ Meta นานเกิน 60 นาที (Meta ไม่ตอบ) ไม่ได้โพสต์" }, true).catch(() => false);
+    if (row.shot_clip_ids?.length) await admin.from("flow_clips").update({ status: "DISCARDED", lease_until: null, updated_at: now.toISOString() })
+      .eq("owner_id", owner).in("id", row.shot_clip_ids).in("status", ["QUEUED", "GENERATING"]);
+  }
+  await lookLlamitoAgain(admin, owner, now).catch(() => {});
+  if (busy) return true;
+  // 28 Dec 08:43 (coordinator: Llamito's and CAMEL's places had one try each and no retry): every Shopee place of this
+  // run that is still empty: the four EMPTY_SHOPEE, each place a make-up was made for, and each deleted post whose
+  // replacement found nothing. makeShopeeMakeup keeps the per-place limits and takes only confirmed products.
+  const [skips, madeFor, unfilled] = await Promise.all([
+    admin.from("phone_post_jobs").select("id,clip_id,account,note,product").eq("owner_id", owner).eq("platform", "shopee").in("status", ["CANCELLED", "FAILED"]).gte("created_at", "2026-12-27T05:00:00Z").limit(500),
+    admin.from("product_link_clips").select("forJob:script->rotation->shopeeOnly->>forJob").eq("owner_id", owner).eq("script->rotation->>plan", plan.id).not("script->rotation->shopeeOnly", "is", null).limit(100),
+    admin.from("phone_post_jobs").select("checkOf:product->>checkOf,note").eq("owner_id", owner).eq("platform", "shopee").eq("status", "DRY_RUN_OK").not("product->deleteVideo", "is", null)
+      .like("note", "%ไม่มีคลิปอื่นให้ลงแทน%").gte("created_at", "2026-12-27T15:00:00Z").limit(50)]);
+  type Place = { id: string; clip_id: string; account: string; note: string | null; product: { deleted?: boolean } | null };
+  const ids = new Set<string>([...((madeFor.data ?? []) as { forJob: string | null }[]).map(r => r.forJob), ...((unfilled.data ?? []) as { checkOf: string | null }[]).map(r => r.checkOf)].filter((x): x is string => !!x));
+  const places: Place[] = ((skips.data ?? []) as Place[]).filter(j => EMPTY_SHOPEE.some(p => j.id.startsWith(p) || j.clip_id.startsWith(p)));
+  if (ids.size) places.push(...((await admin.from("phone_post_jobs").select("id,clip_id,account,note,product").eq("owner_id", owner).in("id", [...ids]).limit(100)).data ?? []) as Place[]);
+  const seen = new Set<string>();
+  for (const job of places) {
+    if (seen.has(job.id)) continue;
+    seen.add(job.id);
+    const made = await makeShopeeMakeup(admin, owner, { jobId: job.id, clipId: job.clip_id, account: job.account }, now, !!job.product?.deleted, true)
+      .catch((e: unknown) => { makeupWhy = `error: ${e instanceof Error ? e.message : String(e)}`; return null; });
     if (made) return true;
-    // 28 Dec (coordinator): the place stays empty, with the reason written on the skipped job (once per reason).
+    // The place stays empty for now, with the reason written on its job (once per reason).
     const why = `เติมที่ว่างไม่ได้: ${makeupWhy || "ไม่ทราบสาเหตุ"}`;
-    console.log(`fillShopeePlaces ${prefix}: ${why}`);
-    const note = (job as { note?: string | null }).note ?? "";
+    const note = job.note ?? "";
     if (!note.includes(why)) await admin.from("phone_post_jobs").update({ note: `${note.replace(/ · เติมที่ว่างไม่ได้: .*$/, "")} · ${why}`.slice(0, 299) }).eq("owner_id", owner).eq("id", job.id);
   }
   return false;
+}
+
+/** 28 Dec 08:43 (coordinator): Llamito b9082675 was most likely refused by the Thai-units bug (ffd35d7); its finished,
+ * checked clip is looked up on Shopee once more and, if found, posts in its own place. Once. */
+async function lookLlamitoAgain(admin: SupabaseClient, owner: string, now: Date) {
+  const row = (await admin.from("product_link_clips").select("id,script").eq("owner_id", owner).like("id", "b9082675%").limit(1).maybeSingle()).data as
+    { id: string; script: Record<string, unknown> & { rotation?: RotationMark & { lookedAgain?: string } } } | null;
+  const r = row?.script.rotation;
+  if (!row || !r?.shopeeOnly || r.lookedAgain || !r.error?.startsWith("Shopee Affiliate ไม่มีสินค้านี้")) return;
+  const { shopeeTry: _try, ...rest } = row.script;
+  void _try;
+  const { error: _e, handedAt: _h, ...mark } = r;
+  void _e; void _h;
+  await admin.from("product_link_clips").update({ script: { ...rest, rotation: { ...mark, readyAt: now.toISOString(), lookedAgain: now.toISOString() } } }).eq("owner_id", owner).eq("id", row.id);
 }
 
 /** 28 Dec (coordinator): why the last makeShopeeMakeup made nothing, for the notes. */
@@ -357,7 +394,7 @@ let makeupWhy = "";
 export const lastMakeupWhy = () => makeupWhy;
 const no = (why: string) => { makeupWhy = why; return null; };
 
-export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, skipped: { jobId: string; clipId: string; account: string }, now = new Date(), deleted = false, confirmedOnly = false) {
+export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, skipped: { jobId: string; clipId: string; account: string }, now = new Date(), deleted = false, confirmedOnly = true) {
   makeupWhy = "";
   const row = (await admin.from("product_link_clips").select("tiktok_account_id,external_id,rotation:script->rotation")
     .eq("owner_id", owner).eq("final_clip_id", skipped.clipId).limit(1).maybeSingle()).data as { tiktok_account_id: string; external_id: string | null; rotation: RotationMark | null } | null;
@@ -383,6 +420,9 @@ export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, ski
   const taken = await takenProducts(admin, owner, plan.id, now);
   const todo = preferOnShopee(preferSafeShapes(ranking.filter(p => needsClip(p) && !taken.has(p.product.product_id) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category)
     && (!confirmedOnly || !!confirmedMatch(precheck, p.product.product_id, now.getTime())))), precheck, now.getTime());
+  // 28 Dec 08:43 (Lucky's rule, 27 Dec: find the same product on Shopee first, then give it to Meta): with none confirmed
+  // yet, the regular lookup goes further down the ranking for a while.
+  if (!todo.length && confirmedOnly) await (await import("./shopee-precheck")).askDeeperPrecheck(admin, owner, now).catch(() => {});
   if (!todo.length) return no(confirmedOnly ? `ไม่มีสินค้าที่ยืนยันว่ามีใน Shopee แล้ว (สินค้าที่ยังไม่มีคลิป ${ranking.filter(p => needsClip(p)).length} ชิ้น)` : "ไม่มีสินค้าที่ยังไม่มีคลิป");
   let last = "";
   for (const pick of todo.slice(0, 3)) {
@@ -410,7 +450,7 @@ async function retryFailedMakeups(admin: SupabaseClient, owner: string, planId: 
     const late = planId.startsWith("86afc539") && now.getTime() < Date.parse("2026-12-28T06:00:00Z")
       && (job?.deleted === "true" || EMPTY_SHOPEE.some(p => forJob.startsWith(p) || job?.clip_id.startsWith(p)));
     if (job && job.finished_at && (late || now.getTime() - Date.parse(job.finished_at) < 2 * 3_600_000))
-      await makeShopeeMakeup(admin, owner, { jobId: forJob, clipId: job.clip_id, account: job.account }, now, job.deleted === "true", late);
+      await makeShopeeMakeup(admin, owner, { jobId: forJob, clipId: job.clip_id, account: job.account }, now, job.deleted === "true", true);
   }
 }
 

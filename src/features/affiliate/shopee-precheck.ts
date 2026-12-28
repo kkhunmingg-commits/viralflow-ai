@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readStateFile, saveStateFile } from "@/features/flow-farm/service";
-import { nextToCheck, pruneItems, PRECHECK_IDLE_MS, PRECHECK_PENDING_MS, type Precheck } from "./shopee-precheck-plan";
+import { nextToCheck, pruneItems, PRECHECK_AHEAD, PRECHECK_DEEPER, PRECHECK_IDLE_MS, PRECHECK_PENDING_MS, type Precheck } from "./shopee-precheck-plan";
 
 const path = (owner: string) => {
   if (!/^[0-9a-f-]{36}$/i.test(owner)) throw new Error("INVALID_OWNER");
@@ -19,12 +19,13 @@ export async function claimPrecheck(admin: SupabaseClient, owner: string, now = 
   if (!planRunning(plan) || plan.device !== "PHONE" || !plan.socials.some(s => s.startsWith("shopee"))) return null;
   const state: Precheck = (await readPrecheck(admin, owner)) ?? { items: {} };
   if (state.pending && now.getTime() - Date.parse(state.pending.at) < PRECHECK_PENDING_MS) return null;
-  if (state.idleUntil && Date.parse(state.idleUntil) > now.getTime()) return null;
+  const deeper = !!state.deeper && Date.parse(state.deeper) > now.getTime();
+  if (!deeper && state.idleUntil && Date.parse(state.idleUntil) > now.getTime()) return null;
   const { affiliateRanking, needsClip } = await import("./auto");
   const { furnitureNeedsSize } = await import("@/features/product-links/service");
   const ranking = await affiliateRanking(admin, owner, now);
   const todo = ranking.filter(p => needsClip(p) && !furnitureNeedsSize(p.product.title, p.product.category));
-  const next = nextToCheck(todo, state, now.getTime());
+  const next = nextToCheck(todo, state, now.getTime(), deeper ? PRECHECK_AHEAD + PRECHECK_DEEPER : PRECHECK_AHEAD);
   if (!next) {
     await saveStateFile(admin, path(owner), { ...state, pending: undefined, idleUntil: new Date(now.getTime() + PRECHECK_IDLE_MS).toISOString() }, "precheck_not_saved");
     return null;
@@ -46,6 +47,14 @@ export async function reportPrecheck(admin: SupabaseClient, owner: string, id: s
   const item = parsed?.success && !why ? { at: now.toISOString(), ok: true, match: parsed.data }
     : { at: now.toISOString(), ok: false, error: (why ? "SHOPEE_OTHER_MODEL" : String(result.error ?? "BAD_MATCH")).slice(0, 80),
       ...(why && parsed?.success ? { refused: { title: parsed.data.title.slice(0, 200), price: parsed.data.price, itemId: parsed.data.itemId, why: why.slice(0, 120) } } : {}) };
-  await saveStateFile(admin, path(owner), { items: pruneItems({ ...state.items, [state.pending.productId]: item }) }, "precheck_not_saved");
+  await saveStateFile(admin, path(owner), { items: pruneItems({ ...state.items, [state.pending.productId]: item }), ...(state.deeper ? { deeper: state.deeper } : {}) }, "precheck_not_saved");
   return item.ok;
+}
+
+/** 28 Dec: a Shopee place waits for a confirmed product: for 30 minutes the lookup also checks the next PRECHECK_DEEPER
+ * ranked products, one at a time at its normal pace. */
+export async function askDeeperPrecheck(admin: SupabaseClient, owner: string, now = new Date()) {
+  const state: Precheck = (await readPrecheck(admin, owner)) ?? { items: {} };
+  if (state.deeper && Date.parse(state.deeper) > now.getTime() + 20 * 60_000) return;
+  await saveStateFile(admin, path(owner), { ...state, idleUntil: undefined, deeper: new Date(now.getTime() + 30 * 60_000).toISOString() }, "precheck_not_saved");
 }

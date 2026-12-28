@@ -6,7 +6,9 @@
  */
 export interface PrecheckMatch { itemId: string; title: string; link: string; [key: string]: unknown }
 export interface PrecheckItem { at: string; ok: boolean; match?: PrecheckMatch; error?: string }
-export interface Precheck { pending?: { id: string; productId: string; title: string; at: string }; idleUntil?: string; items: Record<string, PrecheckItem> }
+export interface Precheck { pending?: { id: string; productId: string; title: string; at: string }; idleUntil?: string; deeper?: string; items: Record<string, PrecheckItem> }
+/** 28 Dec: how many more ranked products are looked up while a Shopee place waits for a confirmed one. */
+export const PRECHECK_DEEPER = 10;
 
 /** How many of the products a round would take next are confirmed ahead. */
 export const PRECHECK_AHEAD = 6;
@@ -23,8 +25,8 @@ export function precheckFresh(item: PrecheckItem | undefined, now: number) {
 }
 
 /** The first of the next products with no fresh answer, or null. */
-export function nextToCheck<T extends { product: { product_id: string } }>(todo: T[], state: Precheck, now: number): T | null {
-  return todo.slice(0, PRECHECK_AHEAD).find(p => !precheckFresh(state.items[p.product.product_id], now)) ?? null;
+export function nextToCheck<T extends { product: { product_id: string } }>(todo: T[], state: Precheck, now: number, ahead = PRECHECK_AHEAD): T | null {
+  return todo.slice(0, ahead).find(p => !precheckFresh(state.items[p.product.product_id], now)) ?? null;
 }
 
 /** Shopee-confirmed products first, then not looked up yet, then ones Shopee did not have; rank order within each. */
