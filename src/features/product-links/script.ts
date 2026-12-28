@@ -5,7 +5,7 @@ import { claimIssues } from "@/features/creative/claims";
 import { ACTIONS, SETS, type HandAction, type SetStyle } from "@/features/creative/flow-native";
 import { checkProductTruth } from "@/features/compliance/compliance";
 import { PLATFORM_LABEL, type ProductPlatform } from "./link";
-import { productUse } from "./reels-uses";
+import { formPoint, productUse } from "./reels-uses";
 import { ROOMS, roomFor, roomPose, roomSpot, roomSpots, type Room, type RoomId } from "./scene-match";
 
 /**
@@ -207,9 +207,13 @@ export const tryUseShown = (title: string, second = false) => second ? productUs
  * something true from the title: what the product is and its pack size ("เป็นผงโกโก้ ขนาด 250 กรัม"), then the kind's point.
  */
 export function titlePoint(title: string) {
+  const form = formPoint(title);
+  if (form) return form;
   const use = productUse(title);
   const noun = use.noun || productNoun(title);
-  const amount = /(\d+(?:\.\d+)?)\s*(กรัม|กิโลกรัม|มล\.?|มิลลิลิตร|ลิตร|ml|g|kg|l)(?![a-z])/i.exec(title);
+  const found = /(\d+(?:\.\d+)?)\s*(กรัม|กิโลกรัม|มล\.?|มิลลิลิตร|ลิตร|ml|g|kg|l)(?![a-z])/i.exec(title);
+  // "1.5/1.8 ลิตร" lists options: no one size is said.
+  const amount = found && !/\/\s*$/.test(title.slice(0, found.index)) ? found : null;
   const unit = amount ? ({ g: "กรัม", kg: "กิโลกรัม", ml: "มล.", l: "ลิตร" } as Record<string, string>)[amount[2].toLowerCase()] ?? amount[2] : "";
   return [noun ? `เป็น${noun}` : "", amount ? `ขนาด ${amount[1]} ${unit}` : "", use.point ?? ""].filter(Boolean).join(" ");
 }

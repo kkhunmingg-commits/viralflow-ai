@@ -68,6 +68,13 @@ describe("60-second Reels clip (28 Dec)", () => {
     const w = writeProductClip({ ...base, title: "Worshi Angel The Healing facial mask Hyaluron มาส์กหน้า", facts: ["มาส์กหน้า"], lengthSeconds: 60 });
     expect(w.shots[1].narration).not.toMatch(/The(?: |$)|Healing/);
   });
+  it("says a true strength from the kind or the title when the listing has no detail", () => {
+    const point = (t: string) => writeProductClip({ ...base, title: t, facts: [], lengthSeconds: 60 }).shots[4].narration;
+    expect(point("CareAngela มาส์กหน้าไฮโดรเจล 5 แผ่น/กล่อง")).toContain("แผ่นแยกซอง");
+    expect(point("เสื้อโปโลผู้หญิงแขนสั้น คอเดนิม")).toContain("กางเกงยีนส์");
+    expect(point("HAN RIVER หม้อทอดไร้น้ำมัน 5L")).toContain("ขนาด 5 ลิตร ทำเมนูกินกันทั้งครอบครัวได้");
+    expect(point("CAMEL หม้อหุงข้าว 1.5/1.8 ลิตร")).not.toMatch(/1\.8 ลิตร/); // options: no one size is said
+  });
   it("keeps the shorter clips as they were", () => {
     const s = writeProductClip({ ...base, title, facts, lengthSeconds: 30, offer: { price: 590, originalPrice: 990 } });
     expect(s.shots).toHaveLength(3);

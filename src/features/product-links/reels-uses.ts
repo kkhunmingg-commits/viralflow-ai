@@ -312,3 +312,38 @@ export function productUse(title: string, category?: string | null, fullTitle?: 
   // The short name first (no shop talk); a name too short to tell falls back to the whole title.
   return PRODUCT_USES.find(u => u.re.test(text)) ?? (fullTitle && fullTitle !== title ? productUse(fullTitle, category) : NEUTRAL_USE);
 }
+
+/**
+ * 28 Dec (coordinator: "เป็นแผ่นมาส์กหน้า" / "เป็นเสื้อ" are not strengths): when the listing gives no detail, the standout
+ * scene says something true that follows from the kind of product or its title alone: its form, or the size the title gives.
+ * Never an effect on the body, never a claim the title does not carry.
+ */
+const amountOf = (title: string, unit: RegExp) => {
+  const m = new RegExp(`(\\d+(?:[.,]\\d+)?)\\s*(?:${unit.source})(?![a-z])`, "i").exec(title);
+  // "1.5/1.8 ลิตร" lists options: no one size is said.
+  if (!m || /\/\s*$/.test(title.slice(0, m.index)) || /\d\s*\/\s*$/.test(title.slice(0, m.index))) return null;
+  return Number(m[1].replace(",", ""));
+};
+export function formPoint(title: string): string | null {
+  const t = title;
+  const litres = amountOf(t, /ลิตร|l|liter|litre/), ml = amountOf(t, /มล\.?|มิลลิลิตร|ml/), grams = amountOf(t, /กรัม|g/), kg = amountOf(t, /กก\.?|กิโลกรัม|kg/), mah = amountOf(t, /mah/);
+  if (/มาส์กหน้า|แผ่นมาส์ก|sheet\s*mask|hydrogel|ไฮโดรเจล|มาร์กหน้า/i.test(t)) return "เป็นแผ่นแยกซอง หยิบติดกระเป๋าไปได้สะดวก";
+  if (/mask\s*stick|มาส์กสติ๊ก/i.test(t)) return "เป็นแบบแท่ง เปิดฝาแล้วทาได้เลย";
+  if (/ลิป|lip/i.test(t)) return "แท่งเล็ก ใส่กระเป๋าพกไปได้";
+  if (/น้ำหอม(?!รถ|ในรถ)|perfume|parfum/i.test(t) && ml !== null && ml <= 35) return `ขวดเล็ก ${ml} มล. ใส่กระเป๋าพกไปได้`;
+  if (/โปโล|polo/i.test(t)) return "ทรงคอปก ใส่คู่กับกางเกงยีนส์หรือกางเกงขายาวก็ได้";
+  if (/เดรส|dress/i.test(t)) return "ชุดเดียวจบ ใส่ไปเที่ยวหรือไปคาเฟ่ก็ได้";
+  if (/ชุดเซ็ท|ชุดเซ็ต|set\s*\d*\s*ชิ้น|2\s*ชิ้น/i.test(t) && /เสื้อ|กางเกง/.test(t)) return "มาเป็นเซ็ต ใส่ทั้งชุดได้เลย ไม่ต้องหาชิ้นอื่นมาจับคู่";
+  if (/เสื้อ|shirt/i.test(t)) return "ใส่คู่กับกางเกงยีนส์ตัวโปรดได้เลย";
+  if (/กางเกง|pants|jeans/i.test(t)) return "ใส่คู่กับเสื้อยืดตัวโปรดได้เลย";
+  if (/power\s*bank|พาวเวอร์แบงค์|แบตสำรอง/i.test(t) && mah) return `ความจุ ${mah} mAh พกติดกระเป๋าไว้ได้`;
+  if (/หม้อทอด|air\s*fryer|หม้อ|เตาอบ|oven/i.test(t) && litres !== null && litres >= 4) return `ขนาด ${litres} ลิตร ทำเมนูกินกันทั้งครอบครัวได้`;
+  if (/หม้อหุงข้าว|rice\s*cooker/i.test(t) && litres !== null && litres >= 1) return `ขนาด ${litres} ลิตร หุงกินกันได้หลายคน`;
+  if (/หม้อหุงข้าว|rice\s*cooker/i.test(t) && /\d\s*\/\s*\d/.test(t)) return "มีให้เลือกหลายขนาด เลือกตามจำนวนคนในบ้านได้";
+  if (/ขวดน้ำ|กระบอกน้ำ|แก้วเก็บ|tumbler|bottle/i.test(t) && ml !== null) return `ขนาด ${ml} มล. มีน้ำติดตัวไปได้ทั้งวัน`;
+  if (/อาหารแมว|อาหารหมา|อาหารสุนัข|cat\s*food|dog\s*food/i.test(t) && kg !== null && kg >= 2) return `ถุงใหญ่ ${kg} กก. ไม่ต้องซื้อบ่อย`;
+  if (/น้ำพริก|ซอส|sauce|เครื่องปรุง/i.test(t) && grams !== null && grams >= 200) return `ขนาด ${grams} กรัม กินได้หลายมื้อเลย`;
+  if (/นาฬิกา|watch/i.test(t) && !/ปลุก|ตั้งโต๊ะ|หัวเตียง/.test(t)) return "ใส่ได้เข้ากับหลายชุด";
+  if (/กระเป๋า(?!เดินทาง|สตางค์)|backpack|\bbag\b|tote/i.test(t)) return "พกไปไหนก็ได้ ใส่ของจำเป็นได้";
+  return null;
+}
