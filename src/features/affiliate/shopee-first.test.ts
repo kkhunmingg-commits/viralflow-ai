@@ -262,3 +262,55 @@ describe("28 Dec 16:12: a make-up held for a wrong-brand match is not a used try
     expect(made.length).toBe(made0 + 1);
   });
 });
+
+describe("28 Dec 16:55: the running run's waiting Shopee places", () => {
+  const newPlan = "d4041848-0000-4000-8000-000000000004";
+  function running(confirmed: boolean) {
+    made.length = 0; files.clear();
+    files.set(`owner/${owner}/affiliate-rotation.json`, JSON.stringify({ id: newPlan, accounts: [rosie], rounds: 10, roundsStarted: 3, gapHours: 1, lengthSeconds: 10, shotSeconds: 5,
+      device: "PHONE", socials: ["shopee:shop1"], startedAt: "2026-12-28T07:38:36Z", nextRoundAt: "2026-12-28T23:00:00Z" }));
+    files.set(`owner/${owner}/shopee-precheck.json`, JSON.stringify({ items: confirmed ? { "cocoa-2": { at: "2026-12-28T09:00:00Z", ok: true, match: { itemId: "123456", title: "ผงโกโก้ 250 กรัม", link: "https://s.shopee.co.th/abcd" } } } : {} }));
+    const clips: Row[] = [
+      { id: "tp-row", owner_id: owner, status: "PUBLISHED", tiktok_account_id: rosie, final_clip_id: "tp", external_id: "timephoria", created_at: "2026-12-28T08:00:00Z",
+        script: { rotation: { plan: newPlan, round: 1, slot: 0, handedAt: "2026-12-28T08:30:00Z" } } },
+    ];
+    const jobs: Row[] = [
+      // TIME PHORIA's Shopee post, skipped as a twin of an earlier post; no confirmed product was free then.
+      { id: "twin-place", owner_id: owner, clip_id: "tp", platform: "shopee", account: "shop1", status: "CANCELLED", created_at: "2026-12-28T08:30:00Z", finished_at: "2026-12-28T08:30:00Z",
+        note: "ข้าม Shopee: สินค้าเดียวกันลง Shopee บัญชีนี้แล้วใน 3 วัน (งาน 11111111)", product: { twinOf: "11111111-x" } },
+      // A post of the run still waits on the phone: main work.
+      { id: "round-post", owner_id: owner, clip_id: "fan", platform: "tiktok", account: rosie, status: "QUEUED", created_at: "2026-12-28T09:40:00Z", product: {} },
+    ];
+    return { admin: fakeDb({ product_link_clips: clips, phone_post_jobs: jobs, phone_devices: [{ id: "phone", owner_id: owner, connected: true }], tiktok_shop_products: [] }), clips, jobs };
+  }
+
+  it("keeps the search ahead going while posts wait, and fills a twin's place in the gap once a product is confirmed", async () => {
+    const { admin, jobs } = running(false);
+    const { tickRotation } = await import("./rotation");
+    await tickRotation(admin, owner, new Date("2026-12-28T13:00:00Z"));
+    expect(made).toEqual([]);
+    expect(JSON.parse(files.get(`owner/${owner}/shopee-precheck.json`)!).deeper).toBeTruthy();
+    // A product is confirmed, but a post still waits: nothing is made.
+    files.set(`owner/${owner}/shopee-precheck.json`, JSON.stringify({ items: { "cocoa-2": { at: "2026-12-28T13:02:00Z", ok: true, match: { itemId: "123456", title: "ผงโกโก้ 250 กรัม", link: "https://s.shopee.co.th/abcd" } } } }));
+    await tickRotation(admin, owner, new Date("2026-12-28T13:06:00Z"));
+    expect(made).toEqual([]);
+    expect(String(jobs[0].note)).toContain("รอช่วงว่างระหว่างคลิปของรอบ");
+    // The post went out: the gap fills the place.
+    jobs[1].status = "POSTED";
+    await tickRotation(admin, owner, new Date("2026-12-28T13:12:00Z"));
+    expect(made).toEqual(["cocoa-2"]);
+  });
+
+  it("marks a place a make-up could not fill, so a later pass comes back to it", async () => {
+    const { admin, jobs } = running(false);
+    jobs[0] = { ...jobs[0], id: "held-place", note: "ระงับไว้", product: {} };
+    jobs[1].status = "POSTED";
+    const { makeShopeeMakeup } = await import("./rotation");
+    expect(await makeShopeeMakeup(admin, owner, { jobId: "held-place", clipId: "tp", account: "shop1" }, new Date("2026-12-28T14:00:00Z"))).toBeNull();
+    expect((jobs[0].product as { placeWaits?: string }).placeWaits).toBe("2026-12-28T14:00:00.000Z");
+    files.set(`owner/${owner}/shopee-precheck.json`, JSON.stringify({ items: { "cocoa-2": { at: "2026-12-28T14:02:00Z", ok: true, match: { itemId: "123456", title: "ผงโกโก้ 250 กรัม", link: "https://s.shopee.co.th/abcd" } } } }));
+    const { tickRotation } = await import("./rotation");
+    await tickRotation(admin, owner, new Date("2026-12-28T14:20:00Z"));
+    expect(made).toEqual(["cocoa-2"]);
+  });
+});

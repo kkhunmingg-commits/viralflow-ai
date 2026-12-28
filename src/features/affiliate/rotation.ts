@@ -96,6 +96,9 @@ export async function tickRotation(admin: SupabaseClient, owner: string, now = n
     await savePlan(admin, owner, plan);
   }
   if (!planRunning(plan)) return;
+  // 28 Dec 14:49 (run d4041848 took over from 86afc539 while QUEENBERRY's Shopee post waited for its deletion): a Shopee
+  // place whose wrong post was deleted is filled from the running run whatever round it is in (see fillDeletedPlaces).
+  if (plan.device === "PHONE") await fillDeletedPlaces(admin, owner, plan, now, roundDue(plan, now)).catch(e => console.error("[rotation] deleted places", e));
   // 20 Dec 20:48 (Lucky): the showcase is read again before each round (no hourly read), so the round picks from fresh products.
   if (roundDue(plan, new Date(now.getTime() + 10 * 60_000))) {
     const step = roundStep(plan, now, await lastShowcaseRead(admin, owner));
@@ -106,10 +109,6 @@ export async function tickRotation(admin: SupabaseClient, owner: string, now = n
     if (step === "START" && !(plan.device === "PHONE" && await phoneBusy(admin, owner))) await startRound(admin, owner, plan, now);
   }
   if (plan.device === "PHONE") await retryFailedMakeups(admin, owner, plan.id, now).catch(() => {});
-  // 28 Dec 14:49 (run d4041848 took over from 86afc539 while QUEENBERRY's Shopee post waited for its deletion): a Shopee
-  // place whose wrong post was deleted is filled from the running run whatever round it is in, and whichever run the
-  // post was made in. Places that were only left empty are not (the old run's ended with it).
-  if (plan.device === "PHONE") await fillDeletedPlaces(admin, owner, plan, now).catch(e => console.error("[rotation] deleted places", e));
   const deletionOpen = plan.device === "PHONE" && await replaceDeletedTikTok(admin, owner, plan, now).catch(e => { console.error("[rotation] deletion replacement", e); return true; });
   await stopMaking(admin, owner, plan.id, now).catch(() => {});
   await replaceLate(admin, owner, plan.id, now).catch(() => {});
@@ -428,8 +427,10 @@ const EMPTY_SHOPEE = ["7169ac6f", "65aa7dff", "8aab8bef", "be7e0014"];
 /** 28 Dec 09:01 (Vercel's CPU over the free 4 h): the places are gone through at most every 5 minutes per server copy. */
 const FILL_EVERY_MS = 5 * 60_000;
 const lastFill = new Map<string, { at: number; open: boolean }>();
+const FULL_PASS_UNTIL = Date.parse("2026-12-28T12:00:00Z");
+const fullPassDue = (plan: RotationPlan, now: Date) => plan.roundsStarted >= plan.rounds && !roundDue(plan, now) && now.getTime() <= FULL_PASS_UNTIL;
 async function fillShopeePlaces(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date) {
-  if (now.getTime() > Date.parse("2026-12-28T12:00:00Z")) return false;
+  if (now.getTime() > FULL_PASS_UNTIL) return false;
   const last = lastFill.get(plan.id);
   if (last && now.getTime() - last.at < FILL_EVERY_MS) return last.open;
   const open = await fillShopeePlacesNow(admin, owner, plan, now);
@@ -437,17 +438,26 @@ async function fillShopeePlaces(admin: SupabaseClient, owner: string, plan: Rota
   return open;
 }
 
-/** The deleted Shopee places only (see tickRotation), every 5 minutes at most. */
-async function fillDeletedPlaces(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date) {
+/**
+ * The running run's own Shopee places (see tickRotation), every 5 minutes at most: deleted posts, places skipped as a
+ * twin, places whose make-up ended unposted, and places where a make-up found no confirmed product (product.placeWaits).
+ * 28 Dec 16:55 (coordinator: TIME PHORIA's and the bike's places had no product, and the search ahead had stopped while
+ * posts kept the phone busy): while main work goes on nothing is made, but the search ahead is kept going for them; a
+ * clip is made only between the run's own clips. At a round's start (gap = true) the pass is not held back by the 5
+ * minutes, so the one gap between rounds is not missed.
+ */
+async function fillDeletedPlaces(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date, gap = false) {
+  // Once the rounds are all started, the full pass (fillShopeePlaces, from topUpAccounts) goes over these places too.
+  if (fullPassDue(plan, now)) return false;
   const key = `${plan.id}:deleted`, last = lastFill.get(key);
-  if (last && now.getTime() - last.at < FILL_EVERY_MS) return last.open;
-  if (!(await mainWorkIdle(admin, owner, plan.id))) return true;
-  const open = await fillShopeePlacesNow(admin, owner, plan, now, true);
+  if (last && now.getTime() - last.at < FILL_EVERY_MS && !(gap && last.open)) return last.open;
+  const idle = await mainWorkIdle(admin, owner, plan.id);
+  const open = await fillShopeePlacesNow(admin, owner, plan, now, true, idle);
   lastFill.set(key, { at: now.getTime(), open });
   return open;
 }
 
-async function fillShopeePlacesNow(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date, deletedOnly = false) {
+async function fillShopeePlacesNow(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date, deletedOnly = false, make = true) {
   // 28 Dec 13:59 (TIME PHORIA's second post waited: no phone job reported while only held looks were queued): the listed
   // posts to go once more (POST_AGAIN) are queued from this pass too, every 5 minutes at most, once each.
   if (!deletedOnly) await (await import("@/features/phone-usb/service")).postAgainOnce(admin, owner).catch(e => console.error("[rotation] post again", e));
@@ -463,12 +473,15 @@ async function fillShopeePlacesNow(admin: SupabaseClient, owner: string, plan: R
   // 28 Dec 08:43 (coordinator: Llamito's and CAMEL's places had one try each and no retry): every Shopee place of this
   // run that is still empty: the four EMPTY_SHOPEE, each place a make-up was made for, and each deleted post whose
   // replacement found nothing. makeShopeeMakeup keeps the per-place limits and takes only confirmed products.
-  const [skips, madeFor, unfilled] = await Promise.all([
+  const [skips, madeFor, unfilled, waits] = await Promise.all([
     admin.from("phone_post_jobs").select("id,clip_id,account,note,product").eq("owner_id", owner).eq("platform", "shopee").in("status", ["CANCELLED", "FAILED"]).gte("created_at", "2026-12-27T05:00:00Z").limit(500),
     admin.from("product_link_clips").select(MAKEUP_COLUMNS).eq("owner_id", owner).eq("script->rotation->>plan", plan.id).not("script->rotation->shopeeOnly", "is", null).limit(100),
     admin.from("phone_post_jobs").select("checkOf:product->>checkOf,note").eq("owner_id", owner).eq("platform", "shopee").eq("status", "DRY_RUN_OK").not("product->deleteVideo", "is", null)
-      .like("note", "%ไม่มีคลิปอื่นให้ลงแทน%").gte("created_at", "2026-12-27T15:00:00Z").limit(50)]);
-  type Place = { id: string; clip_id: string; account: string; note: string | null; product: { deleted?: boolean } | null };
+      .like("note", "%ไม่มีคลิปอื่นให้ลงแทน%").gte("created_at", "2026-12-27T15:00:00Z").limit(50),
+    // 28 Dec 16:55: this run's places skipped as a twin, or left waiting for a confirmed product.
+    admin.from("phone_post_jobs").select("id,clip_id,account,note,product").eq("owner_id", owner).eq("platform", "shopee").in("status", ["CANCELLED", "FAILED"])
+      .gte("created_at", plan.startedAt).or("product->twinOf.not.is.null,product->placeWaits.not.is.null").limit(100)]);
+  type Place = { id: string; clip_id: string; account: string; note: string | null; product: { deleted?: boolean; twinOf?: string; placeWaits?: string } | null };
   const makeups = (madeFor.data ?? []) as unknown as Makeup[];
   // A place whose make-up is live (being made, waiting for its match or posted) is filled already.
   const gone = await makeupsGone(admin, owner, makeups, now);
@@ -476,7 +489,11 @@ async function fillShopeePlacesNow(admin: SupabaseClient, owner: string, plan: R
   const ids = new Set<string>([...makeups.map(r => r.forJob), ...((unfilled.data ?? []) as { checkOf: string | null }[]).map(r => r.checkOf)].filter((x): x is string => !!x && !filled.has(x)));
   const all: Place[] = ((skips.data ?? []) as Place[]).filter(j => EMPTY_SHOPEE.some(p => j.id.startsWith(p) || j.clip_id.startsWith(p)) && !filled.has(j.id));
   if (ids.size) all.push(...((await admin.from("phone_post_jobs").select("id,clip_id,account,note,product").eq("owner_id", owner).in("id", [...ids]).limit(100)).data ?? []) as Place[]);
-  const places = all.filter((j, i) => all.findIndex(x => x.id === j.id) === i && (!deletedOnly || !!j.product?.deleted));
+  all.push(...((waits.data ?? []) as Place[]).filter(j => !filled.has(j.id)));
+  // The running run's own places: a deleted post's, a twin's, one left waiting, or one this run made a make-up for.
+  const runs = new Set(makeups.map(m => m.forJob));
+  const places = all.filter((j, i) => all.findIndex(x => x.id === j.id) === i
+    && (!deletedOnly || !!j.product?.deleted || !!j.product?.twinOf || !!j.product?.placeWaits || runs.has(j.id)));
   if (!places.length) return false;
   // 28 Dec 09:21 (the reasons were cut off at the end of full notes): the reason goes first, in place of the old one,
   // and is written only when it changed.
@@ -499,6 +516,7 @@ async function fillShopeePlacesNow(admin: SupabaseClient, owner: string, plan: R
   // 28 Dec 12:52 (coordinator: the search ahead was idle until 13:30 while nine places waited and one product was free):
   // the deeper search, which also ends an idle period, whenever fewer products are free than places are open.
   if (free < places.length) await (await import("./shopee-precheck")).askDeeperPrecheck(admin, owner, now).catch(() => {});
+  if (!make) { for (const job of places) await note(job, `รอช่วงว่างระหว่างคลิปของรอบ (ค้นสินค้าใน Shopee ล่วงหน้าไว้) · ${count}`); return true; }
   if (busy) { for (const job of places) await note(job, `รอคลิปชดเชย ${busy.id.slice(0, 8)} ที่ Meta กำลังทำให้เสร็จก่อน · ${count}`); return true; }
   if (!free) {
     const failed = lastMakeFailure(now);
@@ -637,6 +655,7 @@ export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, ski
   // 28 Dec 08:43 (Lucky's rule, 27 Dec: find the same product on Shopee first, then give it to Meta): with none confirmed
   // yet, the regular lookup goes further down the ranking for a while.
   if (!todo.length && confirmedOnly) await (await import("./shopee-precheck")).askDeeperPrecheck(admin, owner, now).catch(() => {});
+  if (!todo.length) await placeWaits(admin, owner, skipped.jobId, now);
   if (!todo.length) return no(confirmedOnly ? "ไม่มีสินค้าที่ยืนยันว่ามีใน Shopee แล้วที่ยังว่าง" : "ไม่มีสินค้าที่ยังไม่มีคลิป");
   let last = "";
   for (const pick of todo.slice(0, 3)) {
@@ -645,7 +664,15 @@ export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, ski
       return pick.product.title.slice(0, 60);
     } catch (e) { last = e instanceof Error ? e.message : String(e); /* next product */ }
   }
+  await placeWaits(admin, owner, skipped.jobId, now);
   return no(`ทำคลิปไม่สำเร็จ ${Math.min(3, todo.length)} ชิ้น (${last.slice(0, 60)})`);
+}
+
+/** 28 Dec 16:55: a place a make-up could not fill now is marked once, so the run's later passes come back to it. */
+async function placeWaits(admin: SupabaseClient, owner: string, jobId: string, now: Date) {
+  const row = (await admin.from("phone_post_jobs").select("status,product").eq("owner_id", owner).eq("id", jobId).maybeSingle()).data as { status: string; product: Record<string, unknown> | null } | null;
+  if (!row || row.product?.placeWaits || !["CANCELLED", "FAILED"].includes(row.status)) return;
+  await admin.from("phone_post_jobs").update({ product: { ...(row.product ?? {}), placeWaits: now.toISOString() } }).eq("owner_id", owner).eq("id", jobId);
 }
 
 /** 27 Dec: a Shopee-only make-up that failed (META_TIMEOUT) in the last 6 hours is made once more (see makeShopeeMakeup). */
