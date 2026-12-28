@@ -1,4 +1,4 @@
-import { isMachineOrVessel } from "@/features/creative/made-for";
+import { isMachineOrVessel, thaiText } from "@/features/creative/made-for";
 import { categoryPlaybook, type AdFormat, type CategoryFamily } from "@/features/creative/category-insight";
 import { shoppingMoment, trendFormatsFor, type TrendFormat } from "@/features/creative/trend-playbook";
 import type { ShopeeMatch } from "./shopee-match";
@@ -1208,7 +1208,8 @@ export function productCaption(input: { title: string; facts: string[]; family: 
   return { caption: lines.filter(Boolean).join("\n").slice(0, 2000), hashtags: tags };
 }
 
-export function writeProductClip(input: ScriptInput): ProductClipScript {
+export function writeProductClip(given: ScriptInput): ProductClipScript {
+  const input = { ...given, title: thaiText(given.title) };
   const family = categoryPlaybook("", input.title).family;
   const seed = hash(input.title) + (input.variant ?? 0);
   // 21 Dec (Lucky): the place comes from what the product is (a washing machine in the bathroom, cookware in the kitchen).

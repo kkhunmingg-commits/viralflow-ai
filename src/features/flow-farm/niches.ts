@@ -1,3 +1,4 @@
+import { DOG } from "@/features/creative/made-for";
 /**
  * Channel niches (หมวดของช่อง). A warm-up account first rotates across all of them; once one clearly brings more views,
  * engagement and follows, the channel focuses on it, and when it starts selling, products are picked to match it
@@ -14,7 +15,7 @@ export interface Niche {
 }
 export const NICHES: Record<NicheKey, Niche> = {
   PETS: { label: "สัตว์น่ารัก", series: ["แมวทำงาน", "หมาดราม่า"],
-    products: /pet|สัตว์เลี้ยง|แมว|หมา|สุนัข|dog|cat|อาหารสัตว์|ทราย|litter|ปลอกคอ|collar/i, productLabel: "ของใช้และอาหารสัตว์เลี้ยง" },
+    products: new RegExp(`\\bpets?\\b|สัตว์เลี้ยง|แมว|${DOG}|สุนัข|\\bdogs?\\b|\\bcats?\\b|อาหารสัตว์|ทราย|litter|ปลอกคอ|collar`, "i"), productLabel: "ของใช้และอาหารสัตว์เลี้ยง" },
   FOOD: { label: "อาหาร", series: ["ครัวจิ๋ว", "สตรีทฟู้ดไทย"],
     products: /food|snack|ขนม|อาหาร|เครื่องดื่ม|drink|coffee|กาแฟ|ชา|tea|kitchen|ครัว|cook|หม้อ|กระทะ/i, productLabel: "อาหาร ขนม และของใช้ในครัว" },
   COMEDY: { label: "ตลก", series: ["ผลไม้ปากแจ๋ว", "ครัวป่วน"], products: null, productLabel: "สินค้าทั่วไปที่ขายดี" },
