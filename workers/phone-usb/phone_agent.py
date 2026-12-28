@@ -1678,10 +1678,12 @@ def shopee_searches(product: dict) -> list[str]:
     models = _search_models(main) or _search_models(full)
     line = _search_line(main, brand) or _search_line(full, brand) if brand else ""
     out = []
-    if brand and line:
-        out.append(f"{brand} {line}")
+    # 28 Dec 15:55 (the phone thread: "Lyo Hair", "JisuLife handheld", "Hanky House" alone found broader lists): with a model
+    # code, the brand with it goes before the brand with a line word.
     if brand and models:
         out.append(f"{brand} {models[0]}")
+    if brand and line:
+        out.append(f"{brand} {line}")
     out.append(head)
     if brand:  # "RIFOAM เครื่องสั่น": the brand with what it is (27 Dec: never the brand alone, it finds other products)
         # The whole Thai word that says what it is, never a piece of one ("เครื่องดูดฝ").
