@@ -10,6 +10,7 @@ import { CLOUD_STOP_BYTES, storageUsedBytes } from "./library";
 import { firstFit } from "./showcase-fit";
 import { confirmedMatch, preferOnShopee, type Precheck } from "./shopee-precheck-plan";
 import { manyVariants, preferSafeShapes } from "./shape-risk";
+import { lineIndex } from "./product-line";
 
 const USE_SHOWCASE_MEMORY = false;
 import { clipsToPost, handle, handOutWaiting, nextRoundTime, planRunning, PULL_WAIT_MS, roundDue, roundStep, slowSocialsFor, socialPlanFromMain, socialPlanRunning, socialsFor, MAX_TOPUPS, shortAccounts, TOPUP_JOB_COLUMNS, TOPUP_WINDOW_MS, type TopupClip, type TopupJob, type RotationClip, type RotationMark, type RotationPlan, type SocialPlan } from "./rotation-plan";
@@ -426,9 +427,27 @@ async function fillShopeePlacesNow(admin: SupabaseClient, owner: string, plan: R
 
 /** Products a make-up could take now: confirmed on Shopee ahead, free in this run, and not a kind a make-up passes over. */
 async function freeConfirmed(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date) {
-  const [ranking, precheck, taken] = await Promise.all([affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]), readPrecheckFor(admin, owner, plan), takenProducts(admin, owner, plan.id, now)]);
-  return preferSafeShapes(ranking.filter(p => needsClip(p) && !taken.has(p.product.product_id) && !furnitureNeedsSize(p.product.title, p.product.category) && !manyVariants(p.product.title)))
-    .filter(p => !!confirmedMatch(precheck, p.product.product_id, now.getTime())).length;
+  return (await confirmedCandidates(admin, owner, plan, now)).todo.length;
+}
+
+/** 28 Dec 11:14 (coordinator: VILILY and Hanky House were confirmed, then fell out of the top 30, so no make-up started):
+ * a make-up starts from every product confirmed on Shopee ahead that is in the showcase, sellable and not resting, top 30
+ * or not; free in this run (and not another listing of a product line in it); shapes first, then the usual ranking. The
+ * free count in the notes is the length of the same list. */
+export async function confirmedCandidates(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date, except?: string | null) {
+  const precheck = await readPrecheckFor(admin, owner, plan);
+  const ok = (id: string) => !!confirmedMatch(precheck, id, now.getTime());
+  const [ranking, taken, lines] = await Promise.all([affiliateRanking(admin, owner, now, ok).catch(() => [] as RankedProduct[]), takenProducts(admin, owner, plan.id, now), takenLines(admin, owner, plan.id)]);
+  const todo = preferOnShopee(preferSafeShapes(ranking.filter(p => ok(p.product.product_id) && needsClip(p) && !taken.has(p.product.product_id) && p.product.product_id !== except
+    && !furnitureNeedsSize(p.product.title, p.product.category) && !manyVariants(p.product.title) && !lines(p.product.title).length)), precheck, now.getTime());
+  return { todo, precheck };
+}
+
+/** The product lines of the clips live in this run (made, being made or waiting). */
+async function takenLines(admin: SupabaseClient, owner: string, planId: string) {
+  const rows = (await admin.from("product_link_clips").select("title,external_id").eq("owner_id", owner).eq("script->rotation->>plan", planId)
+    .in("status", ["PRODUCING", "ASSEMBLING", "REVIEW", "APPROVED", "PUBLISHING", "PUBLISHED"]).is("script->rotation->>error", null).limit(300)).data as { title: string | null; external_id: string | null }[] | null;
+  return lineIndex((rows ?? []).map(r => ({ title: r.title, value: r.external_id })));
 }
 
 /** 28 Dec 08:43 (coordinator): Llamito b9082675 was most likely refused by the Thai-units bug (ffd35d7); 09:21: PLAYBOY
@@ -478,17 +497,17 @@ export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, ski
   if (!made) return no("อ่านคลิปเติมเดิมไม่ได้");
   if (made.some(m => !["FAILED", "REJECTED"].includes(m.status) && !m.held)) return no("มีคลิปเติมของที่นี้อยู่แล้ว");
   if (made.filter(m => !ours(m)).length >= 2 || made.length >= 4) return no(`ลองเติมครบแล้ว (${made.length} ครั้ง)`);
-  const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
-  const precheck = await readPrecheckFor(admin, owner, plan);
-  const taken = await takenProducts(admin, owner, plan.id, now);
   // 28 Dec 08:48: a make-up passes over listings whose name says several colours or styles (their one photo shows them all).
-  const todo = preferOnShopee(preferSafeShapes(ranking.filter(p => needsClip(p) && !taken.has(p.product.product_id) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category)
-    && !manyVariants(p.product.title)
-    && (!confirmedOnly || !!confirmedMatch(precheck, p.product.product_id, now.getTime())))), precheck, now.getTime());
+  // 28 Dec 11:14: confirmed products come from the whole showcase (confirmedCandidates), not only the top 30.
+  const { todo, precheck } = confirmedOnly ? await confirmedCandidates(admin, owner, plan, now, row.external_id) : await (async () => {
+    const [ranking, pre, taken] = await Promise.all([affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]), readPrecheckFor(admin, owner, plan), takenProducts(admin, owner, plan.id, now)]);
+    return { precheck: pre, todo: preferOnShopee(preferSafeShapes(ranking.filter(p => needsClip(p) && !taken.has(p.product.product_id) && p.product.product_id !== row.external_id
+      && !furnitureNeedsSize(p.product.title, p.product.category) && !manyVariants(p.product.title))), pre, now.getTime()) };
+  })();
   // 28 Dec 08:43 (Lucky's rule, 27 Dec: find the same product on Shopee first, then give it to Meta): with none confirmed
   // yet, the regular lookup goes further down the ranking for a while.
   if (!todo.length && confirmedOnly) await (await import("./shopee-precheck")).askDeeperPrecheck(admin, owner, now).catch(() => {});
-  if (!todo.length) return no(confirmedOnly ? `ไม่มีสินค้าที่ยืนยันว่ามีใน Shopee แล้ว (สินค้าที่ยังไม่มีคลิป ${ranking.filter(p => needsClip(p)).length} ชิ้น)` : "ไม่มีสินค้าที่ยังไม่มีคลิป");
+  if (!todo.length) return no(confirmedOnly ? "ไม่มีสินค้าที่ยืนยันว่ามีใน Shopee แล้วที่ยังว่าง" : "ไม่มีสินค้าที่ยังไม่มีคลิป");
   let last = "";
   for (const pick of todo.slice(0, 3)) {
     try {

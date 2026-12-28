@@ -6,6 +6,7 @@ import { factsFromTitle } from "@/features/tiktok-shop/items";
 import { createProductClip, furnitureNeedsSize, queueTikTokSizeLookup, TIKTOK_SIZE_LOOKUP } from "@/features/product-links/service";
 import { scenesFor, type ClipLength, type ShotSeconds } from "@/features/product-links/script";
 import { daySeed, riskyKind, spreadKinds } from "./variety";
+import { lineIndex } from "./product-line";
 
 /**
  * 9 Dec (Lucky): the one-button affiliate flow. "เริ่ม" ranks the products that pay the owner a commission (TikTok Shop
@@ -32,7 +33,7 @@ export const restKey = (title: string | null | undefined) => { const key = Strin
 export interface RestingProduct { id: string; title: string; backAt: string }
 
 /** The ranking without the products that rest, plus the resting ones (soonest back first). */
-export async function affiliateBoard(admin: SupabaseClient, owner: string, now = new Date()): Promise<{ ranking: RankedProduct[]; resting: RestingProduct[] }> {
+export async function affiliateBoard(admin: SupabaseClient, owner: string, now = new Date(), only?: (productId: string) => boolean): Promise<{ ranking: RankedProduct[]; resting: RestingProduct[] }> {
   const products = await sellableShowcase(admin, owner, { light: true, now: now.getTime() });
   const since = new Date(now.getTime() - REST_DAYS * 86_400_000).toISOString();
   const passed = await admin.from("product_link_clips").select("id,external_id,title,reviewed_at").eq("owner_id", owner).in("status", PASSED).gte("reviewed_at", since).limit(2000);
@@ -56,7 +57,11 @@ export async function affiliateBoard(admin: SupabaseClient, owner: string, now =
   const fails = new Map<string, string[]>();
   for (const f of failed ?? []) fails.set(f.external_id, [...(fails.get(f.external_id) ?? []), f.updated_at]);
   for (const [id, times] of fails) if (times.length >= 3 && !byProduct.has(id)) byProduct.set(id, times.sort().at(-1)!);
-  const passedAt = (p: { clip_id: string | null; product_id: string; title?: string | null }) => (p.clip_id ? byClip.get(p.clip_id) : undefined) ?? byProduct.get(p.product_id) ?? byTitle.get(restKey(p.title));
+  // 28 Dec 11:14: another listing of the same product line (another scent or flavour) rests too.
+  const lines = lineIndex([...rows.map(r => ({ title: r.title, value: r.reviewed_at })),
+    ...((phone.data ?? []) as Array<{ product: { title?: string } | null; created_at: string }>).map(j => ({ title: j.product?.title, value: j.created_at }))]);
+  const lineAt = (title: string | null | undefined) => lines(title).sort().at(-1);
+  const passedAt = (p: { clip_id: string | null; product_id: string; title?: string | null }) => (p.clip_id ? byClip.get(p.clip_id) : undefined) ?? byProduct.get(p.product_id) ?? byTitle.get(restKey(p.title)) ?? lineAt(p.title);
   const resting = products.filter(p => passedAt(p)).map(p => ({ id: p.id, title: p.title, backAt: new Date(Date.parse(passedAt(p)!) + REST_DAYS * 86_400_000).toISOString() }))
     .sort((a, b) => a.backAt.localeCompare(b.backAt));
   // 15 Dec 21:15 (Lucky): quality first (reviews, discount, sales, stock), then commission (see sellScore).
@@ -64,7 +69,11 @@ export async function affiliateBoard(admin: SupabaseClient, owner: string, now =
   // 27 Dec 22:30 (Lucky): the RIFOAM vibration machine is never posted again.
   const NEVER = /RIFOAM.*(เครื่องสั่น|สั่น|vibration)|(เครื่องสั่น|vibration).*RIFOAM/i;
   const open = products.filter(p => !passedAt(p) && !NEVER.test(p.title ?? "")), safe = open.filter(p => !riskyKind(p.title));
-  const spread = spreadKinds(chooseMostSellable(safe.length >= RANK_SIZE ? safe : open, RANK_SIZE * 8, { seed: daySeed(now) }), RANK_SIZE)
+  // 28 Dec 11:14 (coordinator: VILILY and Hanky House were confirmed on Shopee, then fell out of the top 30): with only,
+  // every product it lets through is ranked, in the usual order, not just the top 30.
+  const base = (safe.length >= RANK_SIZE ? safe : open).filter(p => !only || only(p.product_id));
+  const size = only ? Math.max(1, base.length) : RANK_SIZE;
+  const spread = spreadKinds(chooseMostSellable(base, only ? size : RANK_SIZE * 8, { seed: daySeed(now) }), size)
     .map(p => ({ ...p, reason: p.reason.replace(" · ของใช้ซื้อซ้ำ (เดาจากชื่อ)", "") }));
   const linked = new Map((await fillShowcaseLinks(admin, owner, spread.map(p => p.product))).map(p => [p.id, p]));
   const picks = spread.map(p => ({ ...p, product: linked.get(p.product.id) ?? p.product }));
@@ -76,8 +85,8 @@ export async function affiliateBoard(admin: SupabaseClient, owner: string, now =
   return { ranking: picks.map((p, i) => ({ ...p, rank: i + 1, clipStatus: clipStatus(p.product.clip_id) })), resting };
 }
 
-export async function affiliateRanking(admin: SupabaseClient, owner: string, now = new Date()): Promise<RankedProduct[]> {
-  return (await affiliateBoard(admin, owner, now)).ranking;
+export async function affiliateRanking(admin: SupabaseClient, owner: string, now = new Date(), only?: (productId: string) => boolean): Promise<RankedProduct[]> {
+  return (await affiliateBoard(admin, owner, now, only)).ranking;
 }
 
 export const needsClip = (p: RankedProduct) => !p.clipStatus || RETRY_STATUSES.has(p.clipStatus);
