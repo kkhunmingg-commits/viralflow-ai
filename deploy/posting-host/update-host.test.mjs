@@ -4,8 +4,8 @@ import { headFrom, mayTry, oldBuilds, problem } from "./update-host.mjs";
 
 const SHA = "a".repeat(40);
 test("only the production branch's commit counts", () => {
-  assert.equal(headFrom(`${SHA}\trefs/heads/claude/project-thread-s1uqs1-web\n`), SHA);
-  assert.equal(headFrom(`${SHA}\trefs/heads/claude/project-thread-s1uqs1-web-2\n`), "");
+  assert.equal(headFrom(`${SHA}\trefs/heads/claude/pc-live\n`), SHA);
+  assert.equal(headFrom(`${SHA}\trefs/heads/claude/pc-live-2\n`), "");
   assert.equal(headFrom(""), "");
 });
 test("the live build and the newest other good one stay; folders not named after a commit are never touched", () => {

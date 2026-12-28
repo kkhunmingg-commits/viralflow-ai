@@ -65,6 +65,7 @@ function config() {
  * answer (asleep for more than 90 s, down, gone) sends the calls back to the site itself for 10 minutes.
  */
 let postHost = "", postHostDownUntil = 0;
+const RETRY_MS = Number(process.env.VF_HOST_RETRY_MS || 5000);
 export function setPostHost(value) {
   let next = "";
   try { const url = new URL(String(value || "")); if (url.protocol === "https:" && !url.username && url.pathname === "/") next = url.origin; } catch { /* none */ }
@@ -77,10 +78,12 @@ export const POST_HOST_FILE = "https://raw.githubusercontent.com/kkhunmingg-comm
 export async function postHostFromFile(fetchImpl = fetch) {
   try {
     const response = await fetchImpl(POST_HOST_FILE, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
-    const body = response.ok ? await response.json() : null;
+    if (!response.ok) return null;
+    const body = await response.json();
     return typeof body?.postHost === "string" && POST_HOST_PATTERN.test(body.postHost) ? body.postHost : "";
-  } catch { return ""; }
+  } catch { return null; } // not read: nothing changes. "" means the file names no host, so everything goes back to the site
 }
+export const updateBase = portal => postHost || portal;
 export const apiBase = portal => postHost && Date.now() > postHostDownUntil ? postHost : portal;
 
 /** Talks to ViralFlow's /api/flow-worker endpoints with the worker token. */
@@ -95,7 +98,10 @@ export function portalApi({ portal, token }, fetchImpl = fetch) {
     const base = apiBase(portal);
     let response = null;
     if (base !== portal) {
+      const sentAt = Date.now();
       response = await send(base).catch(() => null);
+      // 28 Dec: the host swaps in a new version in about a second; a quick "not there" is asked once more.
+      if ((!response || response.status === 502) && Date.now() - sentAt < 10_000) { await new Promise(done => setTimeout(done, RETRY_MS)); response = await send(base).catch(() => null); }
       // 27 Dec: a host that does not know this computer's token (401/403) also sends the calls back to the site.
       if (!response || response.status >= 500 || response.status === 401 || response.status === 403) { postHostDownUntil = Date.now() + 10 * 60_000; stamp(`โฮสต์งานโพสต์ไม่ตอบ (${response?.status ?? "ไม่มีสัญญาณ"}) ใช้เว็บหลัก 10 นาที`); response = null; }
     }
@@ -217,10 +223,12 @@ async function selfUpdate(settings, current) {
   // 27 Dec: the posting host can also be named in a file on GitHub, which wins, so computers find it (and keep updating
   // from it) even while the site itself is paused.
   const fromFile = await postHostFromFile();
-  if (fromFile) setPostHost(fromFile);
+  if (fromFile !== null) setPostHost(fromFile);
   const path = `/api/flow-worker/worker-files${missing ? "" : `?have=${encodeURIComponent(current)}`}`, auth = { headers: { authorization: `Bearer ${settings.token}` } };
-  let response = await fetch(`${settings.portal}${path}`, auth).catch(() => null);
-  if (!response?.ok && postHost) response = await fetch(`${postHost}${path}`, { ...auth, signal: AbortSignal.timeout(90_000) }).catch(() => null);
+  // 28 Dec: the posting host (the owner's PC) gets fixes first and Vercel only once or twice a day, so updates come from
+  // the host. While it is off this computer keeps what it has: the site's older copy would take it back a version.
+  let response = await fetch(`${updateBase(settings.portal)}${path}`, { ...auth, signal: AbortSignal.timeout(90_000) }).catch(() => null);
+  if (!response?.ok && postHost && missing) response = await fetch(`${settings.portal}${path}`, auth).catch(() => null);
   if (!response?.ok) return false;
   const bundle = await response.json().catch(() => null);
   if (!fromFile && bundle && "postHost" in bundle) setPostHost(bundle.postHost ?? "");

@@ -4663,8 +4663,11 @@ def web_call(action: str, body: dict | None = None) -> dict:
     # 28 Dec: the posting host (the owner's PC) can go down in the middle of a job; the same call then goes to the site
     # itself, like the worker's own calls (farm.mjs), so a finished post is never left unreported.
     fallback = os.environ.get("VF_PORTAL_FALLBACK", "")
-    bases = [portal] + ([fallback] if fallback and fallback != portal else [])
+    # The host swaps in a new version in about a second, so it is asked twice before the site.
+    bases = [portal, portal, fallback] if fallback and fallback != portal else [portal]
     for i, base in enumerate(bases):
+        if i == 1:
+            time.sleep(5)
         req = urllib.request.Request(f"{base}/api/flow-worker/{action}", method="POST" if body is not None else "GET",
                                      data=json.dumps(body).encode() if body is not None else None,
                                      headers={"authorization": f"Bearer {token}", "content-type": "application/json",
@@ -4676,7 +4679,7 @@ def web_call(action: str, body: dict | None = None) -> dict:
             code = getattr(e, "code", None)  # an answer such as 409 is final; no answer, 5xx, 401 and 403 are not
             if i == len(bases) - 1 or (code is not None and code < 500 and code not in (401, 403)):
                 raise
-            log(f"web: {action} got no answer from the posting host ({code or type(e).__name__}), using the site")
+            log(f"web: {action} got no answer from the posting host ({code or type(e).__name__}), {'asking again' if i == 0 else 'using the site'}")
     return {}
 
 

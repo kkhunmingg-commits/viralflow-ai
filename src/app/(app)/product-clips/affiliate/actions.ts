@@ -160,7 +160,7 @@ export async function startRotationAction(formData: FormData) {
   await startRotation(admin, owner, { accounts, rounds: parsed.data.rounds, gapHours: parsed.data.gapHours, lengthSeconds, shotSeconds, device: device === "PHONE" ? "PHONE" : "PC",
     socials, socialsEveryClip: parsed.data.socialsEveryClip, socialCaps: parsed.data.socialCaps });
   // The first round starts now, after the answer (making the clips takes a few seconds per product).
-  after(() => tickRotation(admin, owner).catch(error => console.error("[affiliate] rotation start failed", error)));
+  after(() => import("@/lib/pc-ticks").then(async m => { if (!(await m.tickedOnPc(owner))) await tickRotation(admin, owner); }).catch(error => console.error("[affiliate] rotation start failed", error)));
   done(`เริ่มโพสต์ออโต้แล้ว ${accounts.length} บัญชี × ${parsed.data.rounds} รอบ = ${accounts.length * parsed.data.rounds} คลิป · ทุก ${parsed.data.gapHours} ชั่วโมง · อ่านสินค้าล่าสุดจากโชว์เคสก่อน แล้วเริ่มรอบแรก`);
 }
 

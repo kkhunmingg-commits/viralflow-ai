@@ -7,6 +7,16 @@ clips) then run there too.
 
 **Since 28 Dec 2026 the host is the owner's own PC** (Render asked for a payment card); see "On the owner's PC" below.
 
+## Branches
+
+- `claude/pc-live`: every fix goes here. The PC takes it by itself within minutes, and all computers' workers and phone
+  agents update from the PC. Vercel does not build it (`vercel.json`), so a push costs nothing there.
+- `claude/project-thread-s1uqs1-web`: what Vercel runs (web pages, sign-in, the fallback). Once or twice a day it is moved
+  up to `claude/pc-live`: `git push origin origin/claude/pc-live:claude/project-thread-s1uqs1-web`. Nothing is pushed to
+  it alone, except `host.json`, which the computers read from this branch.
+- Move Vercel up at once when a change touches a web page, or changes how saved runs, clips or phone jobs are read: while
+  the PC is off, Vercel's older copy does the round work.
+
 ## On the owner's PC
 
 - Public address `https://luck.tail831301.ts.net` (Tailscale Funnel, free plan), only `/api/flow-worker` and
@@ -14,8 +24,8 @@ clips) then run there too.
 - `D:\vf-host`: runner, `post.env` (secrets, never in the repo), `current.txt` (the live build folder), logs. The logon
   task "ViralFlow Post Host" starts it; it needs someone signed in to Windows.
 - `D:\vf-builds\<commit>`: one permanent folder per build. Never move or rename one: pnpm's links are full paths.
-- `update-host.mjs` (task "ViralFlow Post Host Update", every 5 minutes) builds, tests and swaps in each new commit of the
-  production branch, and goes back to the old one when the new one fails. The task runs the copy in `D:\vf-host`; that
+- `update-host.mjs` (task "ViralFlow Post Host Update", every 5 minutes) builds, tests and swaps in each new commit of
+  `claude/pc-live`, and goes back to the old one when the new one fails. The task runs the copy in `D:\vf-host`; that
   copy does not update itself. What it did is in `D:\vf-host\update.log`.
 - `drain.mjs` (loaded by `start-post.cmd` with `node --import file:///D:/vf-host/drain.mjs`) lets the old copy finish before
   a swap: after 5 seconds without requests or database calls (or 5 minutes at most) it takes no new requests, finishes the

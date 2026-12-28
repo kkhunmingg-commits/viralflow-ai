@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { apiBase, portalApi, setPostHost } from "./farm.mjs";
+process.env.VF_HOST_RETRY_MS = "10";
+const { apiBase, portalApi, setPostHost, updateBase } = await import("./farm.mjs");
 
 const PORTAL = "https://viralflow-ai-ivory.vercel.app", HOST = "https://viralflow-post.onrender.com";
 const ok = body => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
@@ -44,7 +45,7 @@ test("the GitHub file names the posting host; anything but a Render https origin
   assert.equal(await postHostFromFile(file({ postHost: "" })), "");
   assert.equal(await postHostFromFile(file({ postHost: "https://luck.tail1234.ts.net" })), "https://luck.tail1234.ts.net");
   assert.equal(await postHostFromFile(file({ postHost: "https://evil.example.com" })), "");
-  assert.equal(await postHostFromFile(async () => { throw new Error("offline"); }), "");
+  assert.equal(await postHostFromFile(async () => { throw new Error("offline"); }), null); // not read: nothing changes
 });
 
 test("a host that refuses the token (401) or never answers sends calls back to the site", async () => {
@@ -53,8 +54,20 @@ test("a host that refuses the token (401) or never answers sends calls back to t
     const seen = [];
     const api = portalApi({ portal: PORTAL, token: "t".repeat(40) }, async url => { seen.push(url); return url.startsWith(HOST) ? answer() : ok({ accounts: [] }); });
     await api.accounts();
-    assert.deepEqual(seen, [`${HOST}/api/flow-worker/accounts`, `${PORTAL}/api/flow-worker/accounts`]);
+    assert.deepEqual([...new Set(seen)], [`${HOST}/api/flow-worker/accounts`, `${PORTAL}/api/flow-worker/accounts`]);
     assert.equal(apiBase(PORTAL), PORTAL);
+    // Updates never come from the site's older copy while a host is named, even one that is off.
+    assert.equal(updateBase(PORTAL), HOST);
     setPostHost("");
+    assert.equal(updateBase(PORTAL), PORTAL);
   }
+});
+test("a host that is swapping in a new version (502 for a second) is asked again and keeps the calls", async () => {
+  setPostHost(HOST);
+  const seen = [];
+  const api = portalApi({ portal: PORTAL, token: "t".repeat(40) }, async url => { seen.push(url); return seen.length === 1 ? new Response("", { status: 502 }) : ok({ accounts: [] }); });
+  await api.accounts();
+  assert.deepEqual(seen, [`${HOST}/api/flow-worker/accounts`, `${HOST}/api/flow-worker/accounts`]);
+  assert.equal(apiBase(PORTAL), HOST);
+  setPostHost("");
 });

@@ -346,6 +346,7 @@ async function save(admin: SupabaseClient, owner: string, id: string, patch: Rec
 }
 
 export async function tickProductClips(admin: SupabaseClient, owner: string, now = new Date()) {
+  if (await import("@/lib/pc-ticks").then(m => m.tickedOnPc(owner))) return { jobs: 0 };
   await runDueSchedules(admin, owner, now).catch(error => console.error("[product-clips] schedules failed", error));
   // 20 Dec (Lucky): the auto-post run over several TikTok accounts (affiliate/rotation.ts).
   await import("@/features/affiliate/rotation").then(m => m.tickRotation(admin, owner, now)).catch(error => console.error("[product-clips] rotation failed", error));

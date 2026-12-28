@@ -11,7 +11,8 @@ import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 
 const REPO = "https://github.com/kkhunmingg-commits/viralflow-ai";
-const BRANCH = "claude/project-thread-s1uqs1-web";
+/** Fixes go here first; Vercel builds only claude/project-thread-s1uqs1-web (see README.md, "Branches"). */
+const BRANCH = "claude/pc-live";
 const HOST = "D:\\vf-host", BUILDS = "D:\\vf-builds", CACHE = "D:\\vf-post-cache";
 const LIVE = "http://127.0.0.1:3999", TEST = "http://127.0.0.1:4000";
 const PNPM = "pnpm@11.19.0", TASK = "ViralFlow Post Host";
@@ -55,7 +56,7 @@ function build(head, secrets) {
     VF_STANDALONE: "1", APP_ENV: "production", APP_URL: secrets.APP_URL, NEXT_PUBLIC_SUPABASE_URL: secrets.NEXT_PUBLIC_SUPABASE_URL,
     NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: secrets.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, NEXT_TELEMETRY_DISABLED: "1" };
   delete env.NODE_OPTIONS;
-  run("git", ["clone", "--quiet", "--depth", "30", "--branch", BRANCH, REPO, dir], { env });
+  run("git", ["clone", "--quiet", "-c", "core.autocrlf=false", "--depth", "30", "--branch", BRANCH, REPO, dir], { env });
   run("git", ["checkout", "--quiet", head], { cwd: dir, env });
   // Next only loads proxy.ts beside src/app; without it the posting-only copy would serve the web pages.
   if (!existsSync(join(dir, "src", "proxy.ts"))) copyFileSync(join(dir, "proxy.ts"), join(dir, "src", "proxy.ts"));

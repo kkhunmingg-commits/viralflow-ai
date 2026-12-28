@@ -50,6 +50,12 @@ export async function GET(request: Request, context: { params: Promise<{ action:
     if (new URL(request.url).searchParams.get("have") === bundleCache.body.version) return reply({ version: bundleCache.body.version, postHost });
     return reply({ ...bundleCache.body, postHost });
   }
+  if (action === "tick") {
+    // 28 Dec: Vercel hands the round work to the owner's PC (lib/pc-ticks.ts), which may run newer rules.
+    if (process.env.VF_POSTING_ONLY !== "1") return reply({ ticked: false });
+    after(() => import("@/features/product-links/service").then(m => m.tickProductClips(createAdminClient(), auth.owner)).catch(() => {}));
+    return reply({ ticked: true });
+  }
   if (action === "product-lookups") {
     // Product pages Shopee/Lazada would not show the server: the worker opens them in its own Chrome.
     const { claimProductLookups } = await import("@/features/product-links/service");
