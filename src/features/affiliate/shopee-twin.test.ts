@@ -33,4 +33,18 @@ describe("28 Dec 15:52: the same gloss twice on one Shopee account", () => {
     expect(await shopeeTwin(fakeDb({ phone_post_jobs: [posted({ created_at: "2026-12-24T07:16:00Z" })] }), owner, "shop1", ROUND_NAME, null, now)).toBeNull();
     expect(await shopeeTwin(fakeDb({ phone_post_jobs: [posted()] }), owner, "shop1", "TIME PHORIA - Eclipse Spark 3D Lip Gloss 4ML", "777", now)).toBeNull();
   });
+
+  it("catches the real names from the TikTok title alone (no Shopee item yet)", async () => {
+    const now49 = "TIME PHORIA - Lunara Frost 3D Lip Gloss 4ML | Hyper-Shine Color, 3D Plump มอบริมฝีปากฉ่ำวาว อวบอิ่มดูมีมิติ นุ่มลื่น ชุ่มชื้น";
+    const fcd = "【HOT】TIME PHORIA - Lunara Frost 3D Lip Gloss 4ML | เงาสวยจัด 3D เติมเต็มริมฝีปาก ชุ่มชื้น 24 ชม. เนื้อเจลนุ่ม สดชื่น เย็นสบาย";
+    const saved = "Time Phoria Lunara Frost 3D Lip Gloss 4ml ไทม์ฟอเรีย ลูนาร่า ฟรอสต์ 3ดี ลิป กลอส found & found";
+    const { shopeeTwin } = await import("./rotation");
+    const now = new Date("2026-12-28T09:00:00Z");
+    const row = posted({ product: { title: fcd, tiktokId: "1732724216683660769", shopeeItemId: "43083825935", shopeeTitle: saved } });
+    expect(await shopeeTwin(fakeDb({ phone_post_jobs: [row] }), owner, "shop1", now49, null, now)).toMatch(/^028efc81/);
+    // Only the saved Shopee name on the earlier post (its TikTok title unknown): still caught.
+    const bare = posted({ product: { shopeeItemId: "43083825935", shopeeTitle: saved } });
+    expect(await shopeeTwin(fakeDb({ phone_post_jobs: [bare] }), owner, "shop1", now49, null, now)).toMatch(/^028efc81/);
+    expect(lineIndex([{ title: fcd, value: 1 }, { title: saved, value: 2 }])(now49)).toEqual([1, 2]);
+  });
 });
