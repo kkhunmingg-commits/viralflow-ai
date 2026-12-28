@@ -64,5 +64,33 @@ def test_create_tapped_again():
     assert ok and phone.spot_taps == 1  # not readable: the usual spot, as before
 
 
+class CaptionPage:
+    """The caption page stays until the add-product row was tapped `deaf` more times."""
+    def __init__(self, deaf):
+        self.deaf, self.taps = deaf, 0
+
+    def __call__(self, **kw):
+        page = self
+
+        class Sel:
+            @property
+            def exists(self):
+                return page.taps < page.deaf
+
+            def click(self):
+                page.taps += 1
+        return Sel()
+
+
+def test_add_product_row_tapped_again():
+    # 28 Dec 23:00 (a9d4bcc4): the product page never opened.
+    pa.time.sleep = lambda s: None
+    for deaf, opens in [(0, True), (1, True), (3, True), (4, False)]:
+        page = CaptionPage(deaf)
+        pa.tap_exact_once = lambda d, texts, page=page: (setattr(page, "taps", page.taps + 1) or True)
+        assert pa.shopee_products_opened(page) is opens, deaf
+        assert page.taps == min(deaf, 3)
+
+
 if __name__ == "__main__":
-    test_create_tapped_again(); print("create ok")
+    test_create_tapped_again(); test_add_product_row_tapped_again(); print("create ok")

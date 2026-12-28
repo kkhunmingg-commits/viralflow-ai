@@ -2379,6 +2379,25 @@ def shopee_pick(d, product: dict, fail) -> None:
     fail("sp-prod-2-none", f"ค้น Shopee {len(shopee_searches(product))} แบบแล้วไม่เจอสินค้าตัวเดียวกัน" + (f" (ที่เจอ: {near})" if near else " (ไม่มีผลเลย)"))
 
 
+def shopee_products_opened(d) -> bool:
+    """28 Dec 23:00 (Deerma T30W XT a9d4bcc4, dumps 12157-12160: the caption page with "แตะเพื่อเพิ่มสินค้า" still on it):
+    the tap on the add-product row did not take. While the caption page is still there, the row is tapped by its own
+    name again, up to three times, before the post stops."""
+    for again in range(4):
+        if not d(resourceIdMatches=".*et_caption").exists:
+            return True
+        if again == 3:
+            return False
+        if not tap_exact_once(d, ["แตะเพื่อเพิ่มสินค้า", "Add products", "Add product"]):
+            row = d(resourceIdMatches=".*ll_add_product_symbol")
+            if not row.exists:
+                return False
+            row.click()
+        log(f"Shopee: add-product page not open, row tapped again ({again + 1})")
+        time.sleep(random.uniform(4, 6))
+    return False
+
+
 def shopee_add_product(d, product: dict, fail) -> None:
     """16 Dec (Lucky): tag the Shopee product on the Shopee Video post (search by its Shopee name, else the TikTok name)."""
     query = product.get("shopeeTitle") or product.get("query") or product.get("title")
@@ -2396,7 +2415,7 @@ def shopee_add_product(d, product: dict, fail) -> None:
     elif not tap_exact(d, ["แตะเพื่อเพิ่มสินค้า", "Add products", "Add product"], timeout=8):
         fail("prod-add", "หาปุ่มเพิ่มสินค้าไม่เจอ")
     time.sleep(random.uniform(4, 6)); snap(d, "sp-prod-1", picture=True)
-    if d(resourceIdMatches=".*et_caption").exists:
+    if not shopee_products_opened(d):
         fail("prod-open", "กดเพิ่มสินค้าแล้วหน้าเลือกสินค้าไม่เปิด")
     if product.get("testProducts"):  # 26 Dec: search check only. Nothing is added and nothing is posted.
         out, started = [], time.time()

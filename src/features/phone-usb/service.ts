@@ -594,12 +594,13 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
 const GUARD_STOPS = ["ช่องที่จะพิมพ์ไม่ได้อยู่ในโฟกัส", "แถบข้อความเด้งทับหน้าจอไม่หายไป", "มีหน้าแชทเปิดขึ้นมาโดยไม่ได้ตั้งใจ"];
 export const guardStop = (note: string | null | undefined) => !!note && GUARD_STOPS.some(g => note.includes(g));
 /** 28 Dec 22:35 (ce660bd9 perfume 83b443f1, 5da44b34 FUNFOOX: "หาปุ่มคลังภาพไม่เจอ", nothing posted): a Shopee post
- * that stopped before its clip was picked goes once more with the same clip (the phone taps create again from rev 179). */
-const SHOPEE_EARLY_STOPS = ["หาแท็บ Live & Video ไม่เจอ", "หาปุ่มคลังภาพไม่เจอ", "เลือกวิดีโอไม่ได้"];
+ * that stopped before its clip was picked (or before its product page opened) goes once more with the same clip (the phone taps create again from rev 179). */
+// 28 Dec 23:00 (Deerma T30W XT a9d4bcc4): the product page never opened; nothing was posted either.
+const SHOPEE_EARLY_STOPS = ["หาแท็บ Live & Video ไม่เจอ", "หาปุ่มคลังภาพไม่เจอ", "เลือกวิดีโอไม่ได้", "กดเพิ่มสินค้าแล้วหน้าเลือกสินค้าไม่เปิด"];
 export const shopeeEarlyStop = (note: string | null | undefined) => !!note && SHOPEE_EARLY_STOPS.some(g => note.includes(g));
 const SHOPEE_CREATE_REV = 179;
 /** Stopped before posting: the same clip goes once more on the same account, as it was (not counted as a try). */
-const GUARD_AGAIN_NOW = ["9c0cddb1", "ce660bd9", "5da44b34"];
+const GUARD_AGAIN_NOW = ["9c0cddb1", "ce660bd9", "5da44b34", "a9d4bcc4"];
 /** 28 Dec 16:05 (ff93a834, ปิ๊งปิ๊ง on lunarissie: the right product refused, its name box read too short): its third try
  * fed0be5f goes once more if it fails the same way before rev 173 is live, for an agent on 173 or later. */
 const PROD_AGAIN_NOW = ["fed0be5f"];
