@@ -80,3 +80,23 @@ describe("28 Dec: luxury look-alike bags and the Shopee search words", () => {
     expect(q).toMatch(/3535/);
   });
 });
+
+describe("28 Dec 09:21: reopened once, and two lookups before a make-up is closed", () => {
+  it("reopens Llamito and PLAYBOY by their uuid ids, and keeps a make-up after one miss", async () => {
+    const { admin, clips } = world(true);
+    const closed = (id: string): Row => ({ id, owner_id: owner, status: "APPROVED", tiktok_account_id: rosie, final_clip_id: `${id}-final`, external_id: id, created_at: "2026-12-28T00:00:00Z",
+      script: { shopeeTry: { at: "2026-12-28T01:00:00Z", error: "NO_MATCH", lookups: 1 }, rotation: { plan: planId, round: 0, slot: 0, shopeeOnly: { forJob: "skip-1", account: "shop1" }, handedAt: "2026-12-28T01:30:00Z", error: "Shopee Affiliate ไม่มีสินค้านี้ คลิปชดเชยไม่ได้โพสต์" } } });
+    clips.push(closed("b9082675-3cc5-4f05-a455-1beaf92b4e7c"), closed("8553a4f3-1111-4000-8000-000000000000"));
+    // A make-up after its first miss, ready 20 minutes.
+    clips.push({ id: "aaaa0000-1111-4000-8000-000000000000", owner_id: owner, status: "APPROVED", tiktok_account_id: rosie, final_clip_id: "aaaa-final", external_id: "x", created_at: "2026-12-28T01:30:00Z",
+      script: { shopeeTry: { at: "2026-12-28T02:00:00Z", error: "NO_MATCH", lookups: 1 }, rotation: { plan: planId, round: 0, slot: 0, shopeeOnly: { forJob: "skip-3", account: "shop1" }, readyAt: "2026-12-28T01:55:00Z" } } });
+    const { tickRotation } = await import("./rotation");
+    await tickRotation(admin, owner, new Date("2026-12-28T02:15:00Z"));
+    const mark = (i: number) => (clips[i].script as { rotation: Record<string, unknown>; shopeeTry?: unknown });
+    expect(mark(3).rotation.error).toBeUndefined();
+    expect(mark(3).rotation.lookedAgain).toBeTruthy();
+    expect(mark(3).shopeeTry).toBeUndefined();
+    expect(mark(4).rotation.lookedAgain).toBeTruthy();
+    expect(mark(5).rotation.error).toBeUndefined();
+  });
+});

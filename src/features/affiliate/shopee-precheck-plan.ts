@@ -6,7 +6,7 @@
  */
 export interface PrecheckMatch { itemId: string; title: string; link: string; [key: string]: unknown }
 export interface PrecheckItem { at: string; ok: boolean; match?: PrecheckMatch; error?: string }
-export interface Precheck { pending?: { id: string; productId: string; title: string; at: string }; idleUntil?: string; deeper?: string; items: Record<string, PrecheckItem> }
+export interface Precheck { pending?: { id: string; productId: string; title: string; at: string; query?: string }; idleUntil?: string; deeper?: string; items: Record<string, PrecheckItem> }
 /** 28 Dec: how many more ranked products are looked up while a Shopee place waits for a confirmed one. */
 export const PRECHECK_DEEPER = 10;
 

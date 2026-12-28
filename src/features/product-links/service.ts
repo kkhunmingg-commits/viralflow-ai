@@ -872,18 +872,29 @@ async function runDueSchedules(admin: SupabaseClient, owner: string, now: Date) 
  * one made TikTok clip with no Shopee link and looks it up in Shopee Affiliate in the background. A clip is handed out
  * once per 12 hours (a lookup that found nothing waits before it is tried again).
  */
+let aheadTurn = false;
 export async function claimShopeeLookup(admin: SupabaseClient, owner: string, now = new Date()) {
   const rows = ((await admin.from("product_link_clips").select("id,title,external_id,script").eq("owner_id", owner).eq("platform", "TIKTOK")
     .in("status", ["REVIEW", "APPROVED", "PUBLISHED"]).is("script->shopee", null)
     .gte("created_at", new Date(now.getTime() - 30 * 86_400_000).toISOString()).order("created_at", { ascending: false }).limit(20)).data ?? []) as
-    Array<{ id: string; title: string; external_id: string | null; script: Record<string, unknown> & { shopeeTry?: { at?: string; error?: string; uiTries?: number }; rotation?: { handedAt?: string } } }>;
-  const next = rows.find(r => !r.script.shopeeTry?.at || now.getTime() - Date.parse(r.script.shopeeTry.at) > (uiRetry(r.script.shopeeTry) ? 10 * 60_000 : 12 * 3_600_000));
+    Array<{ id: string; title: string; external_id: string | null; script: Record<string, unknown> & { shopeeTry?: { at?: string; error?: string; uiTries?: number; lookups?: number }; rotation?: { handedAt?: string; hold?: unknown; error?: string; shopeeOnly?: unknown } } }>;
+  // 28 Dec 09:21 (coordinator: three closed clips came due every 10 minutes and took every turn): a held or closed clip
+  // is never looked up. A Shopee-only make-up's second lookup comes 10 minutes after its first miss, not 12 hours.
+  const wait = (r: (typeof rows)[number]) => uiRetry(r.script.shopeeTry) || (r.script.rotation?.shopeeOnly && (r.script.shopeeTry?.lookups ?? 0) < 2) ? 10 * 60_000 : 12 * 3_600_000;
+  const next = rows.find(r => !r.script.rotation?.hold && !r.script.rotation?.error && (!r.script.shopeeTry?.at || now.getTime() - Date.parse(r.script.shopeeTry.at) > wait(r)));
+  const precheck = await import("@/features/affiliate/shopee-precheck");
   // 27 Dec: with no made clip to look up, the same lookup confirms the next ranked products ahead (see shopee-precheck-plan.ts).
-  if (!next) return (await import("@/features/affiliate/shopee-precheck")).claimPrecheck(admin, owner, now).catch(() => null);
-  if (!(await saveScript(admin, owner, next.id, next.script, { script: { ...next.script, shopeeTry: { at: now.toISOString() } } }))) return null; // changed meanwhile: the next check takes it
-  const price = next.external_id ? ((await admin.from("tiktok_shop_products").select("price").eq("owner_id", owner).eq("product_id", next.external_id).maybeSingle()).data as { price: number | null } | null)?.price ?? null : null;
+  // 28 Dec: while Shopee places wait for a confirmed product, every second turn goes to the search ahead.
+  if (!next || (aheadTurn = !aheadTurn) && await precheck.deeperWanted(admin, owner, now).catch(() => false)) {
+    const ahead = await precheck.claimPrecheck(admin, owner, now).catch(() => null);
+    if (ahead || !next) return ahead;
+  }
   const { shopeeQuery } = await import("./shopee-match");
-  return { job: next.id, query: shopeeQuery(next.title), title: next.title, price: price === null ? null : Number(price) };
+  const query = shopeeQuery(next.title);
+  // 28 Dec: the earlier answer is kept (lookups, uiTries); only the time and the search words are new.
+  if (!(await saveScript(admin, owner, next.id, next.script, { script: { ...next.script, shopeeTry: { ...(next.script.shopeeTry ?? {}), at: now.toISOString(), query } } }))) return null; // changed meanwhile: the next check takes it
+  const price = next.external_id ? ((await admin.from("tiktok_shop_products").select("price").eq("owner_id", owner).eq("product_id", next.external_id).maybeSingle()).data as { price: number | null } | null)?.price ?? null : null;
+  return { job: next.id, query, title: next.title, price: price === null ? null : Number(price) };
 }
 
 /** Times a lookup whose page failed ("UI: …", not "Shopee has no such product") is tried again, 10 minutes apart. */
@@ -906,11 +917,12 @@ export async function reportShopeeLookup(admin: SupabaseClient, owner: string, i
   // 28 Dec (Llamito b9082675: refused with nothing kept): the refused item and the rule that refused it.
   const refused = error === "SHOPEE_OTHER_MODEL" && parsed?.success
     ? { title: parsed.data.title.slice(0, 200), price: parsed.data.price, itemId: parsed.data.itemId, why: ((await import("./shopee-match")).modelClashWhy(job.title, parsed.data.title) ?? "").slice(0, 120) } : null;
-  const before = (job.script as { shopeeTry?: { error?: string; uiTries?: number } }).shopeeTry;
+  const before = (job.script as { shopeeTry?: { error?: string; uiTries?: number; query?: string } }).shopeeTry;
   const uiTries = error.startsWith("UI:") ? (before?.error?.startsWith("UI:") ? (before.uiTries ?? 1) + 1 : 1) : undefined;
-  await saveScript(admin, owner, id, job.script, { script: { ...job.script, shopeeTry: { at: now.toISOString(), error: error.slice(0, 80), seen: result.seen ?? null, paying: result.paying ?? null, ...(uiTries ? { uiTries } : {}), ...(refused ? { refused } : {}),
+  await saveScript(admin, owner, id, job.script, { script: { ...job.script, shopeeTry: { at: now.toISOString(), ...(before?.query ? { query: before.query } : {}), error: error.slice(0, 80), seen: result.seen ?? null, paying: result.paying ?? null, ...(uiTries ? { uiTries } : {}), ...(refused ? { refused } : {}),
     // 28 Dec: how many lookups have ended without a match (a Shopee-only make-up stops after two).
-    lookups: ((before as { lookups?: number } | undefined)?.lookups ?? 0) + 1 } } });
+    // A page that broke ("UI: …") is not a finished lookup.
+    lookups: ((before as { lookups?: number } | undefined)?.lookups ?? 0) + (error.startsWith("UI:") ? 0 : 1) } } });
   return false;
 }
 

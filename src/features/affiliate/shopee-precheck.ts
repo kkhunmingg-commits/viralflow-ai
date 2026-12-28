@@ -31,9 +31,10 @@ export async function claimPrecheck(admin: SupabaseClient, owner: string, now = 
     return null;
   }
   const p = next.product;
-  await saveStateFile(admin, path(owner), { ...state, idleUntil: undefined, pending: { id: p.id, productId: p.product_id, title: p.title.slice(0, 300), at: now.toISOString() } }, "precheck_not_saved");
   const { shopeeQuery } = await import("@/features/product-links/shopee-match");
-  return { job: p.id, query: shopeeQuery(p.title), title: p.title, price: p.price === null || p.price === undefined ? null : Number(p.price) };
+  const query = shopeeQuery(p.title);
+  await saveStateFile(admin, path(owner), { ...state, idleUntil: undefined, pending: { id: p.id, productId: p.product_id, title: p.title.slice(0, 300), at: now.toISOString(), query } }, "precheck_not_saved");
+  return { job: p.id, query, title: p.title, price: p.price === null || p.price === undefined ? null : Number(p.price) };
 }
 
 /** The lookup's answer for a product confirmed ahead; false when the id is not the pending one. */
@@ -44,8 +45,9 @@ export async function reportPrecheck(admin: SupabaseClient, owner: string, id: s
   const parsed = result.ok ? shopeeMatchSchema.safeParse(result.match) : null;
   const why = parsed?.success ? modelClashWhy(state.pending.title, parsed.data.title) : null;
   // 28 Dec: a refused item is kept with the rule that refused it, so it can be read later.
-  const item = parsed?.success && !why ? { at: now.toISOString(), ok: true, match: parsed.data }
-    : { at: now.toISOString(), ok: false, error: (why ? "SHOPEE_OTHER_MODEL" : String(result.error ?? "BAD_MATCH")).slice(0, 80),
+  const query = (state.pending as { query?: string }).query;
+  const item = parsed?.success && !why ? { at: now.toISOString(), ok: true, match: parsed.data, ...(query ? { query } : {}) }
+    : { at: now.toISOString(), ok: false, ...(query ? { query } : {}), error: (why ? "SHOPEE_OTHER_MODEL" : String(result.error ?? "BAD_MATCH")).slice(0, 80),
       ...(why && parsed?.success ? { refused: { title: parsed.data.title.slice(0, 200), price: parsed.data.price, itemId: parsed.data.itemId, why: why.slice(0, 120) } } : {}) };
   await saveStateFile(admin, path(owner), { items: pruneItems({ ...state.items, [state.pending.productId]: item }), ...(state.deeper ? { deeper: state.deeper } : {}) }, "precheck_not_saved");
   return item.ok;
@@ -57,4 +59,10 @@ export async function askDeeperPrecheck(admin: SupabaseClient, owner: string, no
   const state: Precheck = (await readPrecheck(admin, owner)) ?? { items: {} };
   if (state.deeper && Date.parse(state.deeper) > now.getTime() + 20 * 60_000) return;
   await saveStateFile(admin, path(owner), { ...state, idleUntil: undefined, deeper: new Date(now.getTime() + 30 * 60_000).toISOString() }, "precheck_not_saved");
+}
+
+/** True while a Shopee place waits for a confirmed product (askDeeperPrecheck). */
+export async function deeperWanted(admin: SupabaseClient, owner: string, now = new Date()) {
+  const state = await readPrecheck(admin, owner);
+  return !!state?.deeper && Date.parse(state.deeper) > now.getTime();
 }
