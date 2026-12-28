@@ -436,7 +436,9 @@ export async function failClip(admin: SupabaseClient, owner: string, input: { cl
   let repeated = false;
   if (input.notStarted && !quiet) {
     const row = await admin.from("flow_clips").select("error").eq("owner_id", owner).eq("id", input.clipId).maybeSingle();
-    repeated = (row.data as { error: string | null } | null)?.error === `ยังไม่ได้สร้าง: ${input.reason}`.slice(0, 300);
+    const before = (row.data as { error: string | null } | null)?.error;
+    // 28 Dec: "no video" may come with Meta's own sentence, different each time: the code alone is compared.
+    repeated = input.reason.startsWith("META_NO_VIDEO") ? !!before?.startsWith("ยังไม่ได้สร้าง: META_NO_VIDEO") : before === `ยังไม่ได้สร้าง: ${input.reason}`.slice(0, 300);
   }
   const patch = input.notStarted && !repeated
     // Back in the queue, but the reason stays visible until the clip is made (the worker log is on another computer).

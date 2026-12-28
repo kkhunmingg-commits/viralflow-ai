@@ -10,7 +10,25 @@ export const clipEngineLabels: Record<ClipEngine, string> = {
   META: "Meta AI อย่างเดียว (ส่วนขยาย Chrome · ไม่จำกัดเมื่อสมัครสมาชิก)",
   BOTH: "ใช้ทั้งสองอย่างพร้อมกัน (เร็วขึ้น)",
 };
-export interface MetaLogin { state: "READY" | "FAILED"; note: string | null; checkedAt: string }
+export interface MetaLogin { state: "READY" | "FAILED"; note: string | null; checkedAt: string; until?: string; streak?: number }
+
+/** 16 Dec: a pause lasts one hour, unless it says when it ends (`until`). */
+export const META_RETRY_MS = 60 * 60_000;
+export const META_SHORT_RETRY_MS = 5 * 60_000;
+export const metaPauseEnds = (login: MetaLogin | null | undefined) =>
+  login?.state === "FAILED" ? (login.until ? Date.parse(login.until) : Date.parse(login.checkedAt) + META_RETRY_MS) : null;
+
+/**
+ * 28 Dec (one "can't create video" answer stopped an account that had made 6 takes minutes before for an hour): the
+ * first such answer from an account that made a video lately waits 5 minutes; the second in a row, or an account with
+ * no recent video, waits the full hour. A finished video ends the row (clearMetaPause).
+ */
+export function noVideoPause(previous: MetaLogin | null | undefined, madeLately: boolean, now = new Date()) {
+  const inARow = previous?.state === "FAILED" && /^META_NO_VIDEO/.test(previous.note ?? "") && now.getTime() - Date.parse(previous.checkedAt) < 3 * 60 * 60_000;
+  const streak = (inARow ? previous.streak ?? 1 : 0) + 1;
+  const short = streak === 1 && madeLately;
+  return { streak, short, until: new Date(now.getTime() + (short ? META_SHORT_RETRY_MS : META_RETRY_MS)).toISOString() };
+}
 
 /** What the extension reports about a Meta AI clip (POST /api/social-post/browser with "meta"). */
 export const metaReportSchema = z.discriminatedUnion("action", [

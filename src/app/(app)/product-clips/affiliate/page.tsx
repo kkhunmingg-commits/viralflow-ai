@@ -12,6 +12,9 @@ import { CLOUD_LIMIT_BYTES, CLOUD_LOCAL_BYTES, CLOUD_STOP_BYTES, storageUsedByte
 import { listProductClips, MAX_SHOT_ATTEMPTS, SHOT_RETRY_WAIT_MS, tickProductClips, type ProductClipView } from "@/features/product-links/service";
 import { shotNote } from "@/features/product-links/shot-note";
 import { retryWait } from "@/features/product-links/retry";
+import { clipEngineAction } from "../../post/clip-engine-actions";
+import { flowErrorLabel } from "@/features/flow-farm/contracts";
+import { metaPauseEnds, type MetaLogin } from "@/features/flow-farm/meta-ai-contracts";
 import { isReelsClip, lengthsFor, scenesLabel, SHOT_SECONDS } from "@/features/product-links/script";
 import { socialReadiness } from "@/features/social-publish/config";
 import { discountPct } from "@/features/tiktok-shop/best-picks";
@@ -237,7 +240,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
           </div>
         </section>
         <h3 className="aff-sub">กำลังทำคลิป ({working.length})</h3>
-        {working.length ? <div className="aff-progress-list">{working.map(job => <Progress key={job.id} job={job} />)}</div>
+        {working.length ? <div className="aff-progress-list">{working.map(job => <Progress key={job.id} job={job} metaLogin={engineState.engine === "GOOGLE" ? null : engineState.metaLogin} />)}</div>
           : <Empty icon="🎬" text="ยังไม่มีคลิปที่กำลังทำ กด ▶ เริ่ม ด้านบน" />}
       </div>
 
@@ -298,10 +301,13 @@ function ProductCard({ r }: { r: RankedProduct }) {
   </li>;
 }
 
-function Progress({ job }: { job: ProductClipView }) {
+function Progress({ job, metaLogin }: { job: ProductClipView; metaLogin: MetaLogin | null }) {
   const total = job.script.shots?.length ?? 0;
   const done = job.shots.filter(s => s?.status === "READY").length;
   const pct = job.status === "ASSEMBLING" ? 95 : job.status === "PUBLISHING" ? 100 : total ? Math.round((done / total) * 90) : 5;
+  const resumes = metaPauseEnds(metaLogin);
+  // eslint-disable-next-line react-hooks/purity
+  const paused = job.status === "PRODUCING" && done < total && resumes !== null && resumes > Date.now();
   return <article className="aff-progress">
     <div className="aff-progress-head"><strong>{job.script.shortName ?? job.title}</strong>
       <span className="aff-chip work">{job.script.lookup ? "กำลังดึงข้อมูลสินค้า" : STATUS_TH[job.status]}</span></div>
@@ -313,6 +319,9 @@ function Progress({ job }: { job: ProductClipView }) {
         retryWait(isReelsClip(job.length_seconds, job.script.shotSeconds ?? 8), job.shots[i]?.error, SHOT_RETRY_WAIT_MS));
       return note ? <li key={i}><b>{s.roleTh}</b> {note}</li> : null;
     })}</ul>}
+    {paused && <form action={clipEngineAction} className="aff-warn"><input type="hidden" name="back" value={BACK} />
+      Meta AI พักไว้: {flowErrorLabel(metaLogin?.note) ?? "ล็อกอินไม่สำเร็จ"} จะลองใหม่เวลา {new Date(resumes).toLocaleTimeString("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" })} น.{" "}
+      <button className="aff-link" type="submit" name="retry" value="1">{/^META_LOGIN/.test(metaLogin?.note ?? "") ? "ล็อกอิน meta.ai แล้ว ลองใหม่" : "ลองใหม่เลย"}</button></form>}
     {job.error && <p className="aff-warn">{job.error}</p>}
     {job.status === "PRODUCING" && <form action={deleteProductClipAction}><input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
       <button className="aff-link danger" type="submit">ยกเลิก</button></form>}

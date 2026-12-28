@@ -25,6 +25,7 @@ describe("Meta AI clip maker (9 Dec)", () => {
   });
   it("explains Meta AI failures in Thai before the Google ones", () => {
     expect(flowErrorLabel("META_LOGIN")).toMatch(/Meta AI/);
-    expect(flowErrorLabel("META_NO_VIDEO")).toMatch(/สมัครสมาชิก/);
+    expect(flowErrorLabel("META_NO_VIDEO")).not.toMatch(/สมัครสมาชิก/);
+    expect(flowErrorLabel("รอลองใหม่: META_NO_VIDEO")).toBe(flowErrorLabel("META_NO_VIDEO"));
   });
 });

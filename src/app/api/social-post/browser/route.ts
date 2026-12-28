@@ -117,11 +117,15 @@ async function metaReport(owner: string, input: unknown) {
       after(() => import("@/features/ai-live/presenter-service").then(m => m.tickPresenters(admin, owner)).catch(() => {}));
       return NextResponse.json({ ok: true, ...done }, { headers: noStore });
     }
+    const noVideo = /^META_NO_VIDEO/.test(report.reason);
+    const before = noVideo ? ((await admin.from("flow_clips").select("error").eq("owner_id", owner).eq("id", report.clipId).maybeSingle()).data as { error: string | null } | null)?.error ?? null : null;
     await farm.failClip(admin, owner, { clipId: report.clipId, reason: report.reason, notStarted: report.notStarted });
+    // Before the ticks below read the queue.
+    if (noVideo) await meta.pauseForNoVideo(admin, owner, report.clipId, report.reason, before);
     if (!secondaryPaused()) after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, owner)).catch(() => {}));
     after(() => import("@/features/product-links/service").then(m => m.tickProductClips(admin, owner)).catch(() => {}));
-    // Signed out of Meta AI, or the account cannot make videos yet: stop claiming until the owner presses "ลองใหม่".
-    if (/^META_(LOGIN|NO_VIDEO)/.test(report.reason)) await meta.setMetaLogin(admin, owner, { state: "FAILED", note: report.reason });
+    // Signed out of Meta AI: stop claiming until the owner presses "ลองใหม่" (or an hour passes).
+    if (/^META_LOGIN/.test(report.reason)) await meta.setMetaLogin(admin, owner, { state: "FAILED", note: report.reason });
     return NextResponse.json({ ok: true }, { headers: noStore });
   } catch (error) {
     const code = error instanceof Error ? error.message : "server_error";
