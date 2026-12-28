@@ -1,4 +1,4 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "git": { "deploymentEnabled": { "claude/pc-live": false } }
+  "git": { "deploymentEnabled": { "claude/pc-live": false, "claude/parked-after-run": false } }
 }
