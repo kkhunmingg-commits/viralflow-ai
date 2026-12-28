@@ -54,7 +54,7 @@ const head = (title: string) => (title ?? "").normalize("NFC").replace(/\s+/g, "
 /** Product ids whose name's first 30 letters another listing shares while it is another product, size, count or model
  * (or the shared start is only a promotion in front of another product). */
 export function boxTwinClashes(products: { product_id: string; title: string | null }[]) {
-  const byHead = new Map<string, { id: string; key: string }[]>();
+  const byHead = new Map<string, { id: string; title: string }[]>();
   for (const p of products) {
     const h = head(p.title ?? "");
     if (h.length < 30) continue; // a whole name fits the box: the box tells it apart
