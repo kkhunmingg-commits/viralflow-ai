@@ -10,11 +10,13 @@ vi.mock("@/features/flow-farm/service", () => ({
   claimStateFile: async (_: unknown, path: string, value: unknown) => (files.has(path) ? false : (files.set(path, JSON.stringify(value)), true)),
 }));
 const made: string[] = [];
+const sink: { rows?: Row[] } = {};
 const failing = { left: 0 };
 vi.mock("@/features/product-links/service", () => ({
   createProductClip: async (_a: unknown, _o: unknown, input: { externalId: string }) => {
     if (failing.left > 0) { failing.left--; throw new Error("NO_USABLE_IMAGE"); }
-    made.push(input.externalId); return { id: `new-${made.length}`, script: {} }; },
+    made.push(input.externalId); sink.rows?.push({ id: `new-${made.length}`, owner_id: "00000000-0000-4000-8000-000000000004", status: "PRODUCING", external_id: input.externalId, created_at: new Date().toISOString(), script: {} });
+    return { id: `new-${made.length}`, script: {} }; },
   furnitureNeedsSize: () => false, uiRetry: () => false, postProductClipToTikTok: async () => null, reviewProductClip: async () => null,
 }));
 vi.mock("./auto", () => ({
@@ -208,5 +210,39 @@ describe("28 Dec 13:59: the place pass also queues the listed posts to go once m
     expect(postAgain).toHaveBeenCalledTimes(1);
     await tickRotation(admin, owner, new Date("2026-12-28T09:06:00Z"));
     expect(postAgain).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("28 Dec 14:54: a deleted Shopee post of the old run gets its place filled by the new run, between its clips", () => {
+  it("waits while the new run's own clip is made, then fills the place once", async () => {
+    made.length = 0; files.clear();
+    const newPlan = "d4041848-0000-4000-8000-000000000003";
+    files.set(`owner/${owner}/affiliate-rotation.json`, JSON.stringify({ id: newPlan, accounts: [rosie], rounds: 10, roundsStarted: 1, gapHours: 1, lengthSeconds: 10, shotSeconds: 5,
+      device: "PHONE", socials: ["shopee:shop1"], startedAt: "2026-12-28T07:38:36Z", nextRoundAt: "2026-12-28T13:00:00Z" }));
+    files.set(`owner/${owner}/shopee-precheck.json`, JSON.stringify({ items: { "cocoa-2": { at: "2026-12-28T07:00:00Z", ok: true, match: { itemId: "123456", title: "ผงโกโก้ 250 กรัม", link: "https://s.shopee.co.th/abcd" } } } }));
+    const clips: Row[] = [
+      { id: "qb-row", owner_id: owner, status: "PUBLISHED", tiktok_account_id: rosie, final_clip_id: "qb", external_id: "queenberry", created_at: "2026-12-28T06:00:00Z",
+        script: { rotation: { plan: planId, round: 0, slot: 0, shopeeOnly: { forJob: "a35136c7-x", account: "shop1" }, handedAt: "2026-12-28T06:30:00Z" } } },
+      { id: "round-row", owner_id: owner, status: "PRODUCING", tiktok_account_id: rosie, final_clip_id: null, external_id: "fan", created_at: "2026-12-28T10:20:00Z", shot_clip_ids: [],
+        script: { rotation: { plan: newPlan, round: 0, slot: 0 } } },
+    ];
+    const jobs: Row[] = [
+      { id: "fa3c62cb-x", owner_id: owner, clip_id: "qb", platform: "shopee", account: "shop1", status: "POSTED", created_at: "2026-12-28T06:30:00Z", updated_at: "2026-12-28T07:29:00Z", product: { deleted: true } },
+      { id: "del-qb", owner_id: owner, clip_id: "qb", platform: "shopee", account: "shop1", status: "DRY_RUN_OK", created_at: "2026-12-28T07:50:00Z", updated_at: "2026-12-28T07:55:00Z",
+        note: "ลบคลิปที่ปักผิดแล้ว · ไม่มีคลิปอื่นให้ลงแทน (x)", product: { checkOf: "fa3c62cb-x", deleteVideo: {}, followUp: "2026-12-28T07:55:00Z" } },
+    ];
+    const admin = fakeDb({ product_link_clips: clips, phone_post_jobs: jobs, phone_devices: [{ id: "phone", owner_id: owner, connected: true }], tiktok_shop_products: [] });
+    sink.rows = clips;
+    const { tickRotation } = await import("./rotation");
+    await tickRotation(admin, owner, new Date("2026-12-28T10:30:00Z"));
+    expect(made).toEqual([]);
+    clips[1].status = "PUBLISHED";
+    await tickRotation(admin, owner, new Date("2026-12-28T10:36:00Z"));
+    expect(made).toEqual(["cocoa-2"]);
+    const mk = clips.find(c => (c.script as { rotation?: { shopeeOnly?: { forJob: string } } }).rotation?.shopeeOnly?.forJob === "fa3c62cb-x");
+    expect((mk?.script as { rotation: { plan: string } }).rotation.plan).toBe(newPlan);
+    await tickRotation(admin, owner, new Date("2026-12-28T10:42:00Z"));
+    expect(made).toEqual(["cocoa-2"]);
+    sink.rows = undefined;
   });
 });

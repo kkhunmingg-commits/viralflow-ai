@@ -106,6 +106,10 @@ export async function tickRotation(admin: SupabaseClient, owner: string, now = n
     if (step === "START" && !(plan.device === "PHONE" && await phoneBusy(admin, owner))) await startRound(admin, owner, plan, now);
   }
   if (plan.device === "PHONE") await retryFailedMakeups(admin, owner, plan.id, now).catch(() => {});
+  // 28 Dec 14:49 (run d4041848 took over from 86afc539 while QUEENBERRY's Shopee post waited for its deletion): a Shopee
+  // place whose wrong post was deleted is filled from the running run whatever round it is in, and whichever run the
+  // post was made in. Places that were only left empty are not (the old run's ended with it).
+  if (plan.device === "PHONE") await fillDeletedPlaces(admin, owner, plan, now).catch(e => console.error("[rotation] deleted places", e));
   const deletionOpen = plan.device === "PHONE" && await replaceDeletedTikTok(admin, owner, plan, now).catch(e => { console.error("[rotation] deletion replacement", e); return true; });
   await stopMaking(admin, owner, plan.id, now).catch(() => {});
   await replaceLate(admin, owner, plan.id, now).catch(() => {});
@@ -169,6 +173,7 @@ export async function replaceDeletedTikTok(admin: SupabaseClient, owner: string,
     if (!(await claimStateFile(admin, `owner/${owner}/rotation-locks/${plan.id}-deleted-${original.id}-${Math.floor(now.getTime() / 900_000)}.json`, { at: now.toISOString() }))) continue;
     const phones = await admin.from("phone_devices").select("id").eq("owner_id", owner).eq("connected", true).limit(1);
     if (!phones.data?.length) continue;
+    if (!(await mainWorkIdle(admin, owner, plan.id))) continue; // between the run's own clips only
     const used = await storageUsedBytes(admin).catch(() => null);
     if (used !== null && used > CLOUD_STOP_BYTES) continue;
     const [held, taken] = await Promise.all([heldProducts(admin, owner, plan.id), takenProducts(admin, owner, plan.id, now)]);
@@ -432,10 +437,20 @@ async function fillShopeePlaces(admin: SupabaseClient, owner: string, plan: Rota
   return open;
 }
 
-async function fillShopeePlacesNow(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date) {
+/** The deleted Shopee places only (see tickRotation), every 5 minutes at most. */
+async function fillDeletedPlaces(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date) {
+  const key = `${plan.id}:deleted`, last = lastFill.get(key);
+  if (last && now.getTime() - last.at < FILL_EVERY_MS) return last.open;
+  if (!(await mainWorkIdle(admin, owner, plan.id))) return true;
+  const open = await fillShopeePlacesNow(admin, owner, plan, now, true);
+  lastFill.set(key, { at: now.getTime(), open });
+  return open;
+}
+
+async function fillShopeePlacesNow(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date, deletedOnly = false) {
   // 28 Dec 13:59 (TIME PHORIA's second post waited: no phone job reported while only held looks were queued): the listed
   // posts to go once more (POST_AGAIN) are queued from this pass too, every 5 minutes at most, once each.
-  await (await import("@/features/phone-usb/service")).postAgainOnce(admin, owner).catch(e => console.error("[rotation] post again", e));
+  if (!deletedOnly) await (await import("@/features/phone-usb/service")).postAgainOnce(admin, owner).catch(e => console.error("[rotation] post again", e));
   // One at a time: a Shopee-only clip of this run still being made holds the next one back.
   // 28 Dec: one being made at Meta at a time; a finished one only waiting for its Shopee match holds nothing back.
   const making = (await admin.from("product_link_clips").select("id,created_at").eq("owner_id", owner).eq("script->rotation->>plan", plan.id)
@@ -444,7 +459,7 @@ async function fillShopeePlacesNow(admin: SupabaseClient, owner: string, plan: R
   // 28 Dec 08:48 (PLAYBOY 8553a4f3 got a second take by itself): one made for over 60 minutes is left alone, but no
   // longer holds the next place back.
   const busy = ((making.data ?? []) as { id: string; created_at: string }[]).find(row => now.getTime() - Date.parse(row.created_at) < 60 * 60_000);
-  await lookAgain(admin, owner, plan, now).catch(e => console.error("[rotation] lookAgain", e));
+  if (!deletedOnly) await lookAgain(admin, owner, plan, now).catch(e => console.error("[rotation] lookAgain", e));
   // 28 Dec 08:43 (coordinator: Llamito's and CAMEL's places had one try each and no retry): every Shopee place of this
   // run that is still empty: the four EMPTY_SHOPEE, each place a make-up was made for, and each deleted post whose
   // replacement found nothing. makeShopeeMakeup keeps the per-place limits and takes only confirmed products.
@@ -461,7 +476,7 @@ async function fillShopeePlacesNow(admin: SupabaseClient, owner: string, plan: R
   const ids = new Set<string>([...makeups.map(r => r.forJob), ...((unfilled.data ?? []) as { checkOf: string | null }[]).map(r => r.checkOf)].filter((x): x is string => !!x && !filled.has(x)));
   const all: Place[] = ((skips.data ?? []) as Place[]).filter(j => EMPTY_SHOPEE.some(p => j.id.startsWith(p) || j.clip_id.startsWith(p)) && !filled.has(j.id));
   if (ids.size) all.push(...((await admin.from("phone_post_jobs").select("id,clip_id,account,note,product").eq("owner_id", owner).in("id", [...ids]).limit(100)).data ?? []) as Place[]);
-  const places = all.filter((j, i) => all.findIndex(x => x.id === j.id) === i);
+  const places = all.filter((j, i) => all.findIndex(x => x.id === j.id) === i && (!deletedOnly || !!j.product?.deleted));
   if (!places.length) return false;
   // 28 Dec 09:21 (the reasons were cut off at the end of full notes): the reason goes first, in place of the old one,
   // and is written only when it changed.
@@ -682,6 +697,19 @@ async function stopMaking(admin: SupabaseClient, owner: string, planId: string, 
 }
 
 /** More than two posts still waiting on the phone. */
+/** 28 Dec 14:54 (Lucky: "อย่าไปยุ่งกับงานหลักที่ทำอยู่"): a replacement for a deleted post is made only between the
+ * run's own clips: none of the run's clips is being made (a make-up or replacement aside) and no post waits on the phone. */
+async function mainWorkIdle(admin: SupabaseClient, owner: string, planId: string) {
+  const [making, waiting] = await Promise.all([
+    admin.from("product_link_clips").select("id,extra:script->rotation->shopeeOnly,forDeleted:script->rotation->>forDeleted").eq("owner_id", owner).eq("script->rotation->>plan", planId)
+      .in("status", ["PRODUCING", "ASSEMBLING"]).is("script->rotation->>error", null).limit(50),
+    admin.from("phone_post_jobs").select("product").eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]).limit(50)]);
+  if (making.error || waiting.error) return false;
+  const look = (p: Record<string, unknown> | null) => Boolean(p && (p.checkPost || p.checkVideo || p.deleteVideo || p.deleteTikTok));
+  return !((making.data ?? []) as { extra: unknown; forDeleted: string | null }[]).some(c => !c.extra && !c.forDeleted)
+    && !((waiting.data ?? []) as { product: Record<string, unknown> | null }[]).some(j => !look(j.product));
+}
+
 async function phoneBusy(admin: SupabaseClient, owner: string) {
   // 25 Dec: posts for a phone that is not plugged in, while another one is, do not hold back new rounds.
   const [waiting, phones, { onUnpluggedPhone }] = await Promise.all([
