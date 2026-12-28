@@ -1474,6 +1474,18 @@ def twin_verdict(title: str, shown: str, twins) -> str:
     return "twin-ok" if agree else "twin-bad"
 
 
+def name_box_passes(title: str, t: str, shared=False) -> bool:
+    """The name screen's text `t` proves the clip's product (before the twin check): titles_match, and pin_confirmed
+    "right", the clip's own title cut short (own_cut), or the raw cut (raw_cut). A "wrong" wins, unless the clip's own
+    full name starts with exactly the box's text (28 Dec 18:10: the 30-letter cut splits "AWH1501" to "AWH150" or drops
+    "15000PA", and 55 right products were refused)."""
+    own_cut = len(_norm_title(t)) >= 18 and _norm_title(title).startswith(_norm_title(t).rstrip("…."))
+    box = _raw(t).rstrip("…. ")
+    exact = len(box) >= 12 and _raw(title).startswith(box)
+    verdict = pin_confirmed(title, t)
+    return titles_match(title, t) and (verdict != "wrong" or exact) and (verdict == "right" or own_cut or raw_cut(title, t, shared))
+
+
 def verify_tiktok_product(d, title: str, fail, shared=False, twins=None, accept_twin=False) -> bool:
     """22 Dec (Lucky: wrong baskets on several posts of the multi-account run): each account has its own showcase, and
     when the clip's product was not in the posting account's showcase, the shorter fallback searches found another
@@ -1494,9 +1506,10 @@ def verify_tiktok_product(d, title: str, fail, shared=False, twins=None, accept_
         # 27 Dec (another shop's table was accepted by its words): the same proof as Shopee's pin check, never words alone.
         # 27 Dec (PLAYBOY 3076: TikTok's name box holds only the first 30 letters, before "รุ่น 3076"): the box's text being
         # the clip's own title cut short is the clip's product too; another shop's look-alike never starts the same way.
-        own_cut = lambda t: len(_norm_title(t)) >= 18 and _norm_title(title).startswith(_norm_title(t).rstrip("…."))
-        # 28 Dec 18:00 (SOZE MS-3647BT took MS-3648BT by its cut name): a "wrong" from pin_confirmed always wins.
-        passed = [t for t in texts if titles_match(title, t) and pin_confirmed(title, t) != "wrong" and (pin_confirmed(title, t) == "right" or own_cut(t) or raw_cut(title, t, shared))]
+        # 28 Dec 18:00 (SOZE MS-3647BT took MS-3648BT by its cut name): a "wrong" from pin_confirmed wins, unless the
+        # clip's own full name starts with exactly the box's text (18:10: the 30-letter cut splits "AWH1501" to "AWH150"
+        # or drops "15000PA", and 55 right products were refused). The twin check below still runs.
+        passed = [t for t in texts if name_box_passes(title, t, shared)]
         if passed:
             # 28 Dec 17:40: a shop's other listing of the same name (another size or pack, or the same one) is told apart.
             # A label naming only the clip's own listing (a longer one that shows the size) settles it.

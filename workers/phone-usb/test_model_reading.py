@@ -103,6 +103,15 @@ def test_shop_twin_listings_real():
         if pa._box_starts(other, cut(other)) and not pa._box_starts(own, cut(other)):
             assert pa.twin_verdict(own, cut(other), [other]) == "twin-bad", other
     assert pa.pin_confirmed("[พร้อมส่ง][SOZE] [COD] MS-3647BT ลำโพงบลูทูธ", "[พร้อมส่ง][SOZE] [COD] MS-3648BT ลำโพง") == "wrong"
+    # 18:10: the box is the clip's own name cut inside a code ("AWH150" of "AWH1501"): pin_confirmed says wrong, the box
+    # still starts the clip's own name exactly (verify_tiktok_product lets that through; the twin check still runs).
+    for own in ["Philips เครื่องฟอกอากาศ AWH1501 สีขาว ฟอกอากาศ", "HAN RIVER เครื่องดูดฝุ่น ไร้สาย 18000Pa แรงดูด", "Deerma DX700S เครื่องดูดฝุ่น 15000PA พลังสูง",
+                "Wanbo X5 Pro โปรเจคเตอร์ 1080P Android TV", "[HOT] ANKER Soundcore R50i NC หูฟังไร้สาย"]:
+        assert pa.name_box_passes(own, pa._raw(own)[:30]), own
+        assert pa.name_box_passes(own, pa._raw(own)[:30] + "…"), own
+    soze = "[พร้อมส่ง][SOZE] [COD] MS-3647BT ลำโพงบลูทูธ"
+    assert not pa.name_box_passes(soze, "[พร้อมส่ง][SOZE] [COD] MS-3648BT ลำโพง")
+    assert not pa.name_box_passes(soze, pa._raw("[พร้อมส่ง][SOZE] [COD] MS-3648BT ลำโพง")[:30])
     # A count of 1 is what a name without a count means (KATHY LIP DUO); the same name twice is the same product.
     assert pa.same_product_listing("KATHY LIP DUO ลิปดูโอ้ เนื้อแมท 1ชิ้น", "KATHY LIP DUO ลิปดูโอ้ เนื้อแมท")
     assert pa.same_product_listing("ANKER Soundcore Liberty 5 หูฟังไร้สาย", "ANKER Soundcore Liberty 5 หูฟังไร้สาย")
