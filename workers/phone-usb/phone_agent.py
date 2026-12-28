@@ -1592,7 +1592,7 @@ def name_says(title: str, shown: str) -> str:
 
 
 _BOILER = re.compile(r"มอก\.?\s*[\d-]+|รับประกัน\S*|สำหรับมืออาชีพ|มืออาชีพ|\bcode\s*\d+\b|ของแท้|ส่งฟรี|พร้อมส่ง|ขายดี", re.I)
-_CODE = re.compile(r"(?<![^\W_])([a-z]{0,4}\d{3,6}[a-z]{0,3})(?![\d.,])\s*(%|w\b|mah|นิ้ว|inch|mm|cm|ml|g\b|kg|บาท|฿|ปี|ชิ้น|เส้น|วัตต์|ลิตร|l\b|gb|tb|mbps|rpm|hz|v\b|btu|ซอง|แผ่น|เม็ด|ม\.)?", re.I)
+_CODE = re.compile(r"(?<![^\W_])([a-z]{0,4}\d{3,6}[a-z]{0,3})(?![\d.,])\s*(%|w\b|mah|นิ้ว|inch|mm|cm|ml|g\b|kg|บาท|฿|ปี|ชิ้น|เส้น|วัตต์|ลิตร|l\b|gb|tb|mbps|rpm|hz|v\b|btu|ซอง|แผ่น|เม็ด|กิโลกรัม|กิโล|กรัม|กก|มิลลิลิตร|มล|แคปซูล|ขวด|กล่อง|ถุง|แพ็ค|ม\.)?", re.I)
 
 
 def model_codes(title: str) -> set:

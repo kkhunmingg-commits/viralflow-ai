@@ -68,7 +68,7 @@ const SPEC_NOT_MODEL = /\bip[x]?\s*-?\d+\b|\bwi-?\s?fi\s*-?\d\b|\bbluetooth\s*v?
 export function modelCodesOf(title: string) {
   const text = title.normalize("NFKC").toLowerCase().replace(/มอก\.?\s*[\d-]+|\bcode\s*\d+\b|รับประกัน\s*\d+\s*ปี/g, " ").replace(SPEC_NOT_MODEL, " ");
   const out = new Set<string>();
-  for (const m of text.matchAll(/(?<![\p{L}\p{N}.,])([a-z]{0,5}-?\d{1,6}[a-z]{0,3})(?![\p{N}.,a-z])\s*(%|w\b|mah|นิ้ว|วัน|เดือน|ชั่วโมง|ชม|นาที|inch|mm|cm|ml|g\b|kg|บาท|฿|ปี|ชิ้น|เส้น|วัตต์|ลิตร|l\b|gb|tb|mbps|rpm|hz|v\b|btu|ซอง|แผ่น|ฟังก์ชั่น|ฟังก์ชัน|ขั้นตอน|ดาว|เมตร|m\b|x\d)?/gu)) {
+  for (const m of text.matchAll(/(?<![\p{L}\p{N}.,])([a-z]{0,5}-?\d{1,6}[a-z]{0,3})(?![\p{N}.,a-z])\s*(%|w\b|mah|นิ้ว|วัน|เดือน|ชั่วโมง|ชม|นาที|inch|mm|cm|ml|g\b|kg|บาท|฿|ปี|ชิ้น|เส้น|วัตต์|ลิตร|l\b|gb|tb|mbps|rpm|hz|v\b|btu|ซอง|แผ่น|ฟังก์ชั่น|ฟังก์ชัน|กิโลกรัม|กิโล|กรัม|กก|มิลลิลิตร|มล|เม็ด|แคปซูล|ขวด|กล่อง|ถุง|แพ็ค|ขั้นตอน|ดาว|เมตร|m\b|x\d)?/gu)) {
     const code = m[1].replace("-", "");
     if (m[2] || /^(19|20)\d{2}$/.test(code) || /^\d+(w|v|l|g|mm|cm|ml|kg|btu|mah|gb|tb|hz|d|k|in|pcs|h|m|x|s|th|st|nd|rd)$/.test(code)) continue;
     // 28 Dec: a short code counts only with a letter before its digits ("P10", "L6", "Y1S", "E29"); bare numbers need 3+ digits.
@@ -93,7 +93,19 @@ export function lineNames(title: string) {
   const t = title.normalize("NFKC").toLowerCase();
   return [...new Set([...t.matchAll(/([a-z][a-z-]{2,})(?=\s*(?:collection|series|edition)\b|\s*รุ่นที่\s*\d|\s+\d{1,2}(?![\d.,]))/g)].map(m => m[1]))];
 }
-const plain = (t: string) => t.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+// 28 Dec (Llamito cacao 250 g: "250 กรัม" on one side, "250g" on the other): an amount reads the same in either language.
+const AMOUNT_UNITS: Array<[RegExp, string]> = [[/กิโลกรัม|กก\.?/g, "kg"], [/กรัม/g, "g"], [/มิลลิลิตร|มล\.?/g, "ml"], [/ลิตร/g, "l"]];
+const sameUnits = (t: string) => AMOUNT_UNITS.reduce((x, [re, unit]) => x.replace(re, unit), t.normalize("NFKC").toLowerCase());
+const plain = (t: string) => sameUnits(t).replace(/[^\p{L}\p{N}]+/gu, "");
+/** 28 Dec: the amounts a name states ("250g", "1.5 l"), in g / ml. */
+export function amountsOf(title: string) {
+  const out = new Set<string>();
+  for (const m of sameUnits(title).matchAll(/(?<![\p{L}\p{N}.,])(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l)(?![a-z])/gu)) {
+    const n = Number(m[1].replace(",", ".")) * (m[2] === "kg" || m[2] === "l" ? 1000 : 1);
+    out.add(`${n}${m[2] === "kg" || m[2] === "g" ? "g" : "ml"}`);
+  }
+  return [...out];
+}
 /** How much of the shorter name's letter triples the other has (1 = one name contains the other). */
 export function nameLikeness(a: string, b: string) {
   const grams = (t: string) => { const n = plain(t), g = new Set<string>(); for (let i = 0; i + 3 <= n.length; i++) g.add(n.slice(i, i + 3)); return g; };
@@ -119,27 +131,34 @@ export function tierClash(a: string, b: string) {
   return [...ta].some(([n, t]) => tb.has(n) && ![...t].some(x => tb.get(n)!.has(x)));
 }
 
-export function modelNameClash(tiktokTitle: string, shopeeTitle: string) {
-  if (nameUnprovable(tiktokTitle)) return true;
-  if (tierClash(tiktokTitle, shopeeTitle)) return true;
+/** Why a Shopee name is not this clip's product (null: no clash). The reason is kept with a refused lookup. */
+export function modelClashWhy(tiktokTitle: string, shopeeTitle: string): string | null {
+  if (nameUnprovable(tiktokTitle)) return "no brand or model in the clip name";
+  if (tierClash(tiktokTitle, shopeeTitle)) return "another tier (pro/max/ultra...)";
+  // 28 Dec: a name with no model code: both state an amount and none is the same (250 g is not 500 g).
+  const aa = amountsOf(tiktokTitle), ab = amountsOf(shopeeTitle);
+  if (!modelCodesOf(tiktokTitle).length && aa.length && ab.length && !aa.some(x => ab.includes(x))) return `another amount (${aa.join("/")} vs ${ab.join("/")})`;
   if (!modelPhrase(tiktokTitle) && !modelName(tiktokTitle) && !modelCodesOf(tiktokTitle).length && !lineNames(tiktokTitle).some(w => new RegExp(`(?<![a-z])${w}(?![a-z])`).test(shopeeTitle.normalize("NFKC").toLowerCase()))
-    && nameLikeness(tiktokTitle, shopeeTitle) < SAME_NAME_MIN) return true;
+    && nameLikeness(tiktokTitle, shopeeTitle) < SAME_NAME_MIN) return `no model: names too unlike (${nameLikeness(tiktokTitle, shopeeTitle).toFixed(2)} < ${SAME_NAME_MIN})`;
   const ka = bagKinds(tiktokTitle), kb = bagKinds(shopeeTitle);
-  if (ka.length && kb.length && !ka.some(k => kb.includes(k))) return true;
+  if (ka.length && kb.length && !ka.some(k => kb.includes(k))) return "another kind of bag";
   const ta = threads(tiktokTitle), tb = threads(shopeeTitle);
-  if (ta && tb && ta !== tb) return true;
+  if (ta && tb && ta !== tb) return "another thread count";
   const ca = modelCodesOf(tiktokTitle), cb = modelCodesOf(shopeeTitle);
   // 28 Dec: codes must be the same code ("100p" is not "100"); a clip code the Shopee name lacks, while it states another, clashes.
   const sameCode = ca.some(x => cb.includes(x));
-  if (ca.length && cb.length && ca.some(x => !cb.includes(x))) return true;
+  if (ca.length && cb.length && ca.some(x => !cb.includes(x))) return `another model code (${ca.join("/")} vs ${cb.join("/")})`;
   // 27 Dec (straightener "เครื่องหนีบร้อยล้าน" matched to "… 9928"): the Shopee name says a model the clip's name does not.
-  if (cb.length && !sameCode && (ca.length || !modelPhrase(tiktokTitle))) return true;
+  if (cb.length && !sameCode && (ca.length || !modelPhrase(tiktokTitle))) return `Shopee name states a model the clip does not (${cb.join("/")})`;
   const pa = modelPhrase(tiktokTitle) ?? modelName(tiktokTitle), pb = modelPhrase(shopeeTitle) ?? modelName(shopeeTitle);
-  if (!pa || !pb) return false;
-  if (pa === pb) return false;
-  if (sameCode) return false;
+  if (!pa || !pb) return null;
+  if (pa === pb) return null;
+  if (sameCode) return null;
   const one = (p: string) => !p.includes(" ");
-  return !(one(pa) && one(pb) && (pa.startsWith(pb) || pb.startsWith(pa)));
+  return one(pa) && one(pb) && (pa.startsWith(pb) || pb.startsWith(pa)) ? null : `another model name (${pa} vs ${pb})`;
+}
+export function modelNameClash(tiktokTitle: string, shopeeTitle: string) {
+  return modelClashWhy(tiktokTitle, shopeeTitle) !== null;
 }
 
 /** What to type in Shopee's search: the start of the product name without brackets, emoji or promo words. */

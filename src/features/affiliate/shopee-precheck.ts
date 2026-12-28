@@ -39,11 +39,13 @@ export async function claimPrecheck(admin: SupabaseClient, owner: string, now = 
 export async function reportPrecheck(admin: SupabaseClient, owner: string, id: string, result: { ok?: boolean; error?: string; match?: unknown }, now = new Date()) {
   const state = await readPrecheck(admin, owner);
   if (!state?.pending || state.pending.id !== id) return null;
-  const { shopeeMatchSchema, modelNameClash } = await import("@/features/product-links/shopee-match");
+  const { shopeeMatchSchema, modelClashWhy } = await import("@/features/product-links/shopee-match");
   const parsed = result.ok ? shopeeMatchSchema.safeParse(result.match) : null;
-  const clash = parsed?.success ? modelNameClash(state.pending.title, parsed.data.title) : false;
-  const item = parsed?.success && !clash ? { at: now.toISOString(), ok: true, match: parsed.data }
-    : { at: now.toISOString(), ok: false, error: (clash ? "SHOPEE_OTHER_MODEL" : String(result.error ?? "BAD_MATCH")).slice(0, 80) };
+  const why = parsed?.success ? modelClashWhy(state.pending.title, parsed.data.title) : null;
+  // 28 Dec: a refused item is kept with the rule that refused it, so it can be read later.
+  const item = parsed?.success && !why ? { at: now.toISOString(), ok: true, match: parsed.data }
+    : { at: now.toISOString(), ok: false, error: (why ? "SHOPEE_OTHER_MODEL" : String(result.error ?? "BAD_MATCH")).slice(0, 80),
+      ...(why && parsed?.success ? { refused: { title: parsed.data.title.slice(0, 200), price: parsed.data.price, itemId: parsed.data.itemId, why: why.slice(0, 120) } } : {}) };
   await saveStateFile(admin, path(owner), { items: pruneItems({ ...state.items, [state.pending.productId]: item }) }, "precheck_not_saved");
   return item.ok;
 }

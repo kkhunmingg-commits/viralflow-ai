@@ -12,13 +12,19 @@ def test_pin_confirmed_pairs():
     assert pa.pin_confirmed("แปรงสีฟันไฟฟ้า usmile P10 Electric กันน้ำ IPX7", "[✨แบตอึดสุด 365 วัน] usmile Y1S แปรงสีฟันไฟฟ้า") == "wrong"
 
 
+def test_thai_amount_is_not_a_model():
+    # 28 Dec (Llamito cacao 250 g): "250 กรัม" is an amount, like "250g".
+    assert pa.model_codes("Llamito ผงคาเคาออร์แกนิค 250 กรัม") == set()
+    assert pa.pin_confirmed("Llamito Organic Cacao Powder 250g ผงคาเคาออร์แกนิค", "Llamito ผงคาเคาออร์แกนิค 250 กรัม") == "right"
+
+
 def test_models_of():
     assert pa._models_of("Lenovo Xiaoxin 100P 570 CVIA 1300 ANSI Wifi6 1080P 4K 2+32GB") == ["100P"]
     assert pa._models_of("usmile P10 IPX7 BT5.3 PD3.0 QC3.0") == ["P10"]
 
 
 if __name__ == "__main__":
-    test_pin_confirmed_pairs(); test_models_of(); print("ok")
+    test_pin_confirmed_pairs(); test_models_of(); test_thai_amount_is_not_a_model(); print("ok")
 
 
 def _xml(*nodes):

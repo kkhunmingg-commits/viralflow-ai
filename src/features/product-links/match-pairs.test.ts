@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { modelCodesOf, modelNameClash } from "./shopee-match";
+import { modelClashWhy, modelCodesOf, modelNameClash } from "./shopee-match";
 
 const ONKE = (m: string) => `【ONKE】รองเท้าวิ่งกีฬาเอาท์ดอร์อเนกประสงค์ ${m}｜แบรนด์เยอรมัน โปรโมชั่นร้านใหม่｜ยูนิเซ็กส์｜ผ้าตาข่ายระบายอากาศ｜นุ่มสบาย กันลื่น｜เหมาะสำหรับฟิตเนส พักผ่อน และเดินป่าD`;
 const TWO = "KULTHIRA รุ่น Cotton Two tone ชุดเครื่องนอน คอตตอน หนานุ่มฟู ห่มอุ่น รุ่นขายดี!! Bestseller";
@@ -71,4 +71,18 @@ describe("28 Dec: spec numbers are not models", () => {
     expect(modelCodesOf("Lenovo Xiaoxin 100P โปรเจคเตอร์ 570 CVIA (1300 ANSI) Wifi6 1080P")).toEqual(["100p"]);
     expect(modelNameClash("Lenovo Xiaoxin 100P โปรเจคเตอร์ 570 CVIA (1300 ANSI) Wifi6", "Lenovo Xiaoxin 100P โปรเจคเตอร์")).toBe(false);
   });
+});
+
+describe("28 Dec: a product with no model code (Llamito cacao 250 g)", () => {
+  // Written like shop names (not the stored titles, which were not kept): the same brand, kind and amount match,
+  // another amount or another kind does not.
+  const clip = "Llamito Organic Cacao Powder 250g ผงคาเคาออร์แกนิค";
+  const pairs: [string, boolean][] = [
+    ["Llamito ผงคาเคาออร์แกนิค 250g Organic Cacao Powder", false],
+    ["Llamito Organic Cacao Powder ผงคาเคาออร์แกนิค 250 กรัม", false],
+    ["Llamito ผงคาเคาออร์แกนิค 500 กรัม Organic Cacao Powder", true],
+    ["Llamito Organic Cacao Nibs 250g", true],
+  ];
+  it.each(pairs)("%s clash: %s", (shopee, clash) => expect(modelNameClash(clip, shopee)).toBe(clash));
+  it("says why", () => expect(modelClashWhy(clip, "Llamito ผงคาเคาออร์แกนิค 500 กรัม")).toMatch(/another amount/));
 });
