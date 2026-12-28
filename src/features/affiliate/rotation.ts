@@ -433,6 +433,9 @@ async function fillShopeePlaces(admin: SupabaseClient, owner: string, plan: Rota
 }
 
 async function fillShopeePlacesNow(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date) {
+  // 28 Dec 13:59 (TIME PHORIA's second post waited: no phone job reported while only held looks were queued): the listed
+  // posts to go once more (POST_AGAIN) are queued from this pass too, every 5 minutes at most, once each.
+  await (await import("@/features/phone-usb/service")).postAgainOnce(admin, owner).catch(e => console.error("[rotation] post again", e));
   // One at a time: a Shopee-only clip of this run still being made holds the next one back.
   // 28 Dec: one being made at Meta at a time; a finished one only waiting for its Shopee match holds nothing back.
   const making = (await admin.from("product_link_clips").select("id,created_at").eq("owner_id", owner).eq("script->rotation->>plan", plan.id)

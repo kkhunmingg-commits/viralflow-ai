@@ -22,7 +22,8 @@ vi.mock("./auto", () => ({
   needsClip: () => true,
 }));
 vi.mock("./library", () => ({ CLOUD_STOP_BYTES: 1e12, storageUsedBytes: async () => 0 }));
-vi.mock("@/features/phone-usb/service", () => ({ FOCUS_REQUEUED: "x", queuePhoneJob: async () => null, tiktokMissing: async () => new Map(), tiktokFound: async () => new Map() }));
+const postAgain = vi.fn(async () => {});
+vi.mock("@/features/phone-usb/service", () => ({ FOCUS_REQUEUED: "x", queuePhoneJob: async () => null, tiktokMissing: async () => new Map(), tiktokFound: async () => new Map(), postAgainOnce: postAgain }));
 
 const owner = "00000000-0000-4000-8000-000000000004", planId = "86afc539-0000-4000-8000-000000000002", rosie = "acc-rosie";
 function world(confirmed: boolean) {
@@ -194,5 +195,18 @@ describe("28 Dec 12:52: the deeper search while fewer products are free than pla
     const state = JSON.parse(files.get(`owner/${owner}/shopee-precheck.json`)!);
     expect(state.deeper).toBeUndefined();
     expect(state.idleUntil).toBe("2026-12-28T09:30:00Z");
+  });
+});
+
+describe("28 Dec 13:59: the place pass also queues the listed posts to go once more", () => {
+  it("calls postAgainOnce with the pass, at most every 5 minutes", async () => {
+    const { admin } = world(true);
+    const { tickRotation } = await import("./rotation");
+    postAgain.mockClear();
+    await tickRotation(admin, owner, new Date("2026-12-28T09:00:00Z"));
+    await tickRotation(admin, owner, new Date("2026-12-28T09:02:00Z"));
+    expect(postAgain).toHaveBeenCalledTimes(1);
+    await tickRotation(admin, owner, new Date("2026-12-28T09:06:00Z"));
+    expect(postAgain).toHaveBeenCalledTimes(2);
   });
 });
