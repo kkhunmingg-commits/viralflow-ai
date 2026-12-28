@@ -537,7 +537,7 @@ export async function confirmedCandidates(admin: SupabaseClient, owner: string, 
 }
 
 /** The product lines of the clips live in this run (made, being made or waiting). */
-async function takenLines(admin: SupabaseClient, owner: string, planId: string) {
+export async function takenLines(admin: SupabaseClient, owner: string, planId: string) {
   const rows = (await admin.from("product_link_clips").select("title,external_id").eq("owner_id", owner).eq("script->rotation->>plan", planId)
     .in("status", ["PRODUCING", "ASSEMBLING", "REVIEW", "APPROVED", "PUBLISHING", "PUBLISHED"]).is("script->rotation->>error", null).limit(300)).data as { title: string | null; external_id: string | null }[] | null;
   return lineIndex((rows ?? []).map(r => ({ title: r.title, value: r.external_id })));

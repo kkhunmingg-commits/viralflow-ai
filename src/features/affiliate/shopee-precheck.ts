@@ -25,13 +25,26 @@ export async function claimPrecheck(admin: SupabaseClient, owner: string, now = 
   if (!deeper && state.idleUntil && Date.parse(state.idleUntil) > now.getTime()) return null;
   const { affiliateRanking, needsClip } = await import("./auto");
   const { furnitureNeedsSize } = await import("@/features/product-links/service");
-  const ranking = await affiliateRanking(admin, owner, now);
+  // 28 Dec 16:22: while places wait, past the top 30: the next 120 showcase products with no fresh answer (resting and
+  // intimate ones are left out by the board), in the usual order.
+  const { precheckFresh } = await import("./shopee-precheck-plan");
+  let room = 120;
+  const ranking = deeper
+    ? await affiliateRanking(admin, owner, now, id => !precheckFresh(state.items[id], now.getTime()) && room-- > 0)
+    : await affiliateRanking(admin, owner, now);
   // 28 Dec 09:39 (a turn went to the held Navis backpack): only products a pick could still take: free in this run (not
   // taken or held), not several colours, not a luxury look-alike.
-  const { takenProducts } = await import("./rotation");
+  const { takenProducts, takenLines } = await import("./rotation");
   const { manyVariants, preferSafeShapes } = await import("./shape-risk");
-  const taken = await takenProducts(admin, owner, plan.id, now).catch(() => new Set<string>());
-  const todo = preferSafeShapes(ranking.filter(p => needsClip(p) && !furnitureNeedsSize(p.product.title, p.product.category) && !taken.has(p.product.product_id) && !manyVariants(p.product.title)));
+  const [taken, lines] = await Promise.all([takenProducts(admin, owner, plan.id, now).catch(() => new Set<string>()), takenLines(admin, owner, plan.id).catch(() => () => [] as unknown[])]);
+  // 28 Dec 16:22 (coordinator: 27 of 69 confirmed, all used or resting; 2 of the last 8 searches confirmed): a search goes
+  // only to a product a make-up could take once confirmed: a name the match can prove (a brand or a model; one with
+  // neither is always refused), not of a line already in this run; names with a brand and a model or line name first.
+  const { nameUnprovable, brandOfTitle, modelCodesOf, lineNames } = await import("@/features/product-links/shopee-match");
+  const clear = (t: string) => !!brandOfTitle(t) && (modelCodesOf(t).length > 0 || lineNames(t).length > 0) ? 0 : 1;
+  const todo = preferSafeShapes(ranking.filter(p => needsClip(p) && !furnitureNeedsSize(p.product.title, p.product.category) && !taken.has(p.product.product_id) && !manyVariants(p.product.title)
+    && !nameUnprovable(p.product.title) && !lines(p.product.title).length))
+    .map((p, i) => ({ p, i, c: clear(p.product.title) })).sort((a, b) => a.c - b.c || a.i - b.i).map(x => x.p);
   // 28 Dec 10:20 (coordinator): VILILY, Madame Fin and Q RUSS were looked up ahead with the old words (filler, a page
   // error); each is due once more with the new ones.
   for (const p of todo) {
@@ -44,7 +57,8 @@ export async function claimPrecheck(admin: SupabaseClient, owner: string, now = 
   const { itemRefused, REFUSED_ITEMS } = await import("@/features/product-links/shopee-match");
   for (const [id, item] of Object.entries(state.items)) if (item.ok && item.match && itemRefused(item.match.itemId))
     state.items[id] = { at: item.at, ok: false, error: "SHOPEE_OTHER_MODEL", refused: { title: item.match.title.slice(0, 200), price: item.match.price, itemId: item.match.itemId, why: REFUSED_ITEMS[item.match.itemId], ...(item.match.image ? { image: item.match.image } : {}) } } as typeof item;
-  const next = nextToCheck(todo, state, now.getTime(), deeper ? PRECHECK_AHEAD + PRECHECK_DEEPER : PRECHECK_AHEAD);
+  // 28 Dec 16:22: while places wait, the search goes on down the whole list of such products (one at a time, same pace).
+  const next = nextToCheck(todo, state, now.getTime(), deeper ? Math.max(PRECHECK_AHEAD + PRECHECK_DEEPER, todo.length) : PRECHECK_AHEAD);
   if (!next) {
     await saveStateFile(admin, path(owner), { ...state, pending: undefined, idleUntil: new Date(now.getTime() + PRECHECK_IDLE_MS).toISOString() }, "precheck_not_saved");
     return null;
