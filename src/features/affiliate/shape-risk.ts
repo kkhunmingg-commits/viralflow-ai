@@ -23,3 +23,13 @@ export function preferSafeShapes<T extends { product: { title: string; category?
   return todo.map((p, i) => ({ p, k: i + MOVE_BACK[shapeRisk(p.product.title, p.product.category)] + i / 1e6 }))
     .sort((a, b) => a.k - b.k).map(x => x.p);
 }
+
+/** 28 Dec 08:48 (CAMEL, Dr.flash, Tpartner Navis: three make-ups in a row held, each listing's one photo showing several
+ * colours in an advert-style picture, so Meta drew a generic product): names that say the listing comes in several
+ * colours or styles. Only a hint from the name; the photo itself cannot be read here. */
+const COLOURS = /ดำ|ขาว|เทา|ชมพู|ฟ้า|น้ำเงิน|กรม|แดง|เขียว|ครีม|น้ำตาล|ม่วง|เหลือง|ส้ม|เบจ|กากี|black|white|gr[ae]y|pink|blue|navy|red|green|beige|brown|purple|yellow|orange|khaki/gi;
+export function manyVariants(title: string) {
+  const t = title.normalize("NFKC").replace(/\u0e4d\u0e32/g, "\u0e33"); // NFKC splits ำ (ดำ) in two
+  if (/\d+\s*สี|หลายสี|คละสี|เลือกสี|สีให้เลือก|มีให้เลือก|หลายแบบ|หลายลาย|\d+\s*(แบบ|ลาย)(?!\p{L})|\d+\s*colou?rs?\b|multi-?colou?r|color options/iu.test(t)) return true;
+  return new Set((t.match(COLOURS) ?? []).map(c => c.toLowerCase())).size >= 3;
+}

@@ -9,7 +9,7 @@ import { affiliateRanking, needsClip, type RankedProduct } from "./auto";
 import { CLOUD_STOP_BYTES, storageUsedBytes } from "./library";
 import { firstFit } from "./showcase-fit";
 import { confirmedMatch, preferOnShopee, type Precheck } from "./shopee-precheck-plan";
-import { preferSafeShapes } from "./shape-risk";
+import { manyVariants, preferSafeShapes } from "./shape-risk";
 
 const USE_SHOWCASE_MEMORY = false;
 import { clipsToPost, handle, handOutWaiting, nextRoundTime, planRunning, PULL_WAIT_MS, roundDue, roundStep, slowSocialsFor, socialPlanFromMain, socialPlanRunning, socialsFor, MAX_TOPUPS, shortAccounts, TOPUP_JOB_COLUMNS, TOPUP_WINDOW_MS, type TopupClip, type TopupJob, type RotationClip, type RotationMark, type RotationPlan, type SocialPlan } from "./rotation-plan";
@@ -335,17 +335,12 @@ async function fillShopeePlaces(admin: SupabaseClient, owner: string, plan: Rota
   if (now.getTime() > Date.parse("2026-12-28T12:00:00Z")) return false;
   // One at a time: a Shopee-only clip of this run still being made holds the next one back.
   // 28 Dec: one being made at Meta at a time; a finished one only waiting for its Shopee match holds nothing back.
-  // 28 Dec 08:43 (PLAYBOY 8553a4f3: META_TIMEOUT at 08:35, still PRODUCING): one made for over 60 minutes is closed, unposted.
-  const making = (await admin.from("product_link_clips").select("id,created_at,shot_clip_ids").eq("owner_id", owner).eq("script->rotation->>plan", plan.id)
+  const making = (await admin.from("product_link_clips").select("id,created_at").eq("owner_id", owner).eq("script->rotation->>plan", plan.id)
     .not("script->rotation->shopeeOnly", "is", null).is("script->rotation->>error", null).in("status", ["PRODUCING", "ASSEMBLING"]).is("script->rotation->>handedAt", null).limit(20));
   if (making.error) return true;
-  let busy = false;
-  for (const row of (making.data ?? []) as { id: string; created_at: string; shot_clip_ids: string[] | null }[]) {
-    if (now.getTime() - Date.parse(row.created_at) < 60 * 60_000) { busy = true; continue; }
-    await markClip(admin, owner, row.id, { handedAt: now.toISOString(), socials: [], error: "ระงับไว้: ทำคลิปที่ Meta นานเกิน 60 นาที (Meta ไม่ตอบ) ไม่ได้โพสต์" }, true).catch(() => false);
-    if (row.shot_clip_ids?.length) await admin.from("flow_clips").update({ status: "DISCARDED", lease_until: null, updated_at: now.toISOString() })
-      .eq("owner_id", owner).in("id", row.shot_clip_ids).in("status", ["QUEUED", "GENERATING"]);
-  }
+  // 28 Dec 08:48 (PLAYBOY 8553a4f3 got a second take by itself): one made for over 60 minutes is left alone, but no
+  // longer holds the next place back.
+  const busy = ((making.data ?? []) as { id: string; created_at: string }[]).some(row => now.getTime() - Date.parse(row.created_at) < 60 * 60_000);
   await lookLlamitoAgain(admin, owner, now).catch(() => {});
   if (busy) return true;
   // 28 Dec 08:43 (coordinator: Llamito's and CAMEL's places had one try each and no retry): every Shopee place of this
@@ -418,7 +413,9 @@ export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, ski
   const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
   const precheck = await readPrecheckFor(admin, owner, plan);
   const taken = await takenProducts(admin, owner, plan.id, now);
+  // 28 Dec 08:48: a make-up passes over listings whose name says several colours or styles (their one photo shows them all).
   const todo = preferOnShopee(preferSafeShapes(ranking.filter(p => needsClip(p) && !taken.has(p.product.product_id) && p.product.product_id !== row.external_id && !furnitureNeedsSize(p.product.title, p.product.category)
+    && !manyVariants(p.product.title)
     && (!confirmedOnly || !!confirmedMatch(precheck, p.product.product_id, now.getTime())))), precheck, now.getTime());
   // 28 Dec 08:43 (Lucky's rule, 27 Dec: find the same product on Shopee first, then give it to Meta): with none confirmed
   // yet, the regular lookup goes further down the ranking for a while.

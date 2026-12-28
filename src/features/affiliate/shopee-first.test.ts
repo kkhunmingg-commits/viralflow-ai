@@ -45,12 +45,12 @@ function world(confirmed: boolean) {
 }
 
 describe("28 Dec: a Shopee make-up only for a product Shopee is known to have", () => {
-  it("retries a place whose one make-up ended unposted, with the confirmed product, and closes a clip stuck at Meta", async () => {
+  it("retries a place whose one make-up ended unposted, with the confirmed product; a clip long at Meta holds nothing back", async () => {
     const { admin, clips } = world(true);
     const { tickRotation } = await import("./rotation");
     await tickRotation(admin, owner, new Date("2026-12-28T01:45:00Z"));
     expect(made).toEqual(["cocoa-2"]);
-    expect(((clips[2].script as { rotation: { error?: string } }).rotation.error ?? "")).toMatch(/นานเกิน 60 นาที/);
+    expect((clips[2].script as { rotation: { error?: string } }).rotation.error).toBeUndefined();
   });
 
   it("with no confirmed product makes nothing, looks further down the ranking and writes why", async () => {

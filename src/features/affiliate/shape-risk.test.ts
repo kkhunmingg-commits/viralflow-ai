@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { preferSafeShapes, shapeRisk } from "./shape-risk";
+import { manyVariants, preferSafeShapes, shapeRisk } from "./shape-risk";
 
 describe("shapeRisk", () => {
   it("sorts the compared clips' kinds", () => {
@@ -20,4 +20,14 @@ describe("shapeRisk", () => {
     const order = preferSafeShapes([t("ไมโครโฟน A"), t("กระเป๋า B"), t("หูฟัง C"), t("รองเท้า D")]).map(p => p.product.title);
     expect(order).toEqual(["หูฟัง C", "กระเป๋า B", "รองเท้า D", "ไมโครโฟน A"]);
   });
+});
+
+describe("28 Dec: names that say several colours", () => {
+  it.each([
+    ["กระเป๋าเป้ Tpartner Navis มี 4 สี กันน้ำ", true],
+    ["เครื่องปั่น CAMEL สีดำ/ขาว/ชมพู", true],
+    ["ผ้าปู KULTHIRA คละลาย คละสี", true],
+    ["Llamito ผงคาเคาออร์แกนิค 250 กรัม", false],
+    ["usmile P10 แปรงสีฟันไฟฟ้า สีขาว", false],
+  ])("%s: %s", (title, many) => expect(manyVariants(title as string)).toBe(many));
 });
