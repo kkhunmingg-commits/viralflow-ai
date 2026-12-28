@@ -1229,30 +1229,45 @@ def tiktok_add_product(d, product: dict, fail) -> None:
     # can list a look-alike of the same brand first, and the result names cannot be read. When the picked product is
     # another one, go back to the results and try the next one (up to the third) before giving up.
     class _Other(Exception):
-        pass
+        def __init__(self, name, msg):
+            super().__init__(msg); self.name = name
     def other(name, msg):
-        raise _Other(msg)
-    verified, last = False, ""
+        raise _Other(name, msg)
+    shared, twins = (True if product.get("sharedStart") else (product.get("otherStarts") or [])), product.get("twins") or []
+    def choose(pick):
+        for _ in range(3):
+            if d(description="button_add_product").exists:
+                break
+            d.press("back"); time.sleep(2)
+        adds = d(description="button_add_product")
+        rows = sorted((adds[i] for i in range(adds.count)), key=lambda e: e.info["bounds"]["top"])
+        if len(rows) <= pick:
+            return False
+        human_pause(); rows[pick].click(); log(f"TikTok: trying result {pick + 1}"); human_pause("long")
+        return True
+    # 28 Dec 17:40: the shop's other listing of the very same product (same size, count and model) is taken only when
+    # the clip's own listing is not among the first three results.
+    verified, last, twin_pick, done = False, "", None, False
     for pick in range(3):
         if pick == 0:
             search_and_pick(d, product.get("query") or title, ["button_add_product", " เพิ่ม", "เพิ่ม", "Add"], "tt-prod-3", fail)
-        else:
-            for _ in range(3):
-                if d(description="button_add_product").exists:
-                    break
-                d.press("back"); time.sleep(2)
-            adds = d(description="button_add_product")
-            rows = sorted((adds[i] for i in range(adds.count)), key=lambda e: e.info["bounds"]["top"])
-            if len(rows) <= pick:
-                fail("prod-wrong", last)
-            human_pause(); rows[pick].click(); log(f"TikTok: trying result {pick + 1}"); human_pause("long")
+        elif not choose(pick):
+            break
         confirm_add_product_dialog(d)
         time.sleep(random.uniform(3, 5)); snap(d, f"tt-prod-4-name{pick}")
         try:
-            verified = verify_tiktok_product(d, title, other if pick < 2 else fail, True if product.get("sharedStart") else (product.get("otherStarts") or []))
+            verified = verify_tiktok_product(d, title, other, shared, twins); done = True
             break
         except _Other as e:
             last = str(e); log(f"TikTok: result {pick + 1} is another product")
+            if e.name == "prod-twin-ok" and twin_pick is None:
+                twin_pick = pick
+    if not done and twin_pick is not None and choose(twin_pick):
+        confirm_add_product_dialog(d)
+        time.sleep(random.uniform(3, 5)); snap(d, "tt-prod-4-twin")
+        verified, done = verify_tiktok_product(d, title, fail, shared, twins, accept_twin=True), True
+    if not done:
+        fail("prod-wrong", last)
     typed = ""
     # 16 Dec (seen on the phone): a name screen opens with the keyboard up; its "เพิ่ม" button
     # (description "edit_anchor_add_button") sits at the bottom, under the keyboard.
@@ -1385,7 +1400,57 @@ def raw_cut(title: str, shown: str, shared=False) -> bool:
     return not any(_raw(o).startswith(box) for o in (shared or []))
 
 
-def verify_tiktok_product(d, title: str, fail, shared=False) -> bool:
+_AMOUNT_UNITS = (("kg", r"kg|กก\.?|กิโลกรัม|กิโล"), ("g", r"g|กรัม|gram"), ("ml", r"ml|มล\.?|มิลลิลิตร"), ("l", r"l|ลิตร|litre|liter"),
+                 ("pc", r"ชิ้น|pcs?|pieces?"), ("bag", r"ถุง|ห่อ|ซอง|sachets?|bags?"), ("pack", r"แพ็ค|แพค|packs?|กล่อง|box(?:es)?"),
+                 ("bottle", r"ขวด|กระปุก|bottles?|jars?|หลอด|tubes?"), ("tab", r"เม็ด|แคปซูล|capsules?|tablets?"), ("in", r"นิ้ว|inch(?:es)?|in"),
+                 ("cm", r"cm|ซม\.?|เซนติเมตร|เซน"), ("mm", r"mm|มม\.?"), ("w", r"w|วัตต์|watts?"), ("mah", r"mah"), ("roll", r"ม้วน|rolls?"),
+                 ("pair", r"คู่|pairs?"), ("btu", r"btu"), ("q", r"คิว|q"))
+
+
+def _amounts(t: str) -> set:
+    """28 Dec 17:40: sizes, weights and counts a name states ("4.5/5.5 kg" is 4.5 kg and 5.5 kg, "2 ถุง", "x2"), as
+    (number, unit) pairs. Used only to tell a shop's listings of one product apart (another size or pack count)."""
+    import unicodedata
+    text = unicodedata.normalize("NFKC", t or "").lower().replace(",", "")
+    out = set()
+    for key, units in _AMOUNT_UNITS:
+        for m in re.finditer(r"(\d+(?:\.\d+)?(?:\s*/\s*\d+(?:\.\d+)?)*)\s*(?:" + units + r")(?![a-z0-9])", text):
+            for n in re.split(r"\s*/\s*", m.group(1)):
+                out.add((float(n), key))
+    for m in re.finditer(r"(?<![a-z0-9])(?:x|×)\s*(\d{1,2})(?![0-9.])|(?<![0-9.])(\d{1,2})\s*(?:x|×)(?![a-z0-9])|แพ็คคู่|แพคคู่|(?:pack|แพ็ค)\s*(\d{1,2})", text):
+        out.add((float(m.group(1) or m.group(2) or m.group(3) or 2), "times"))
+    return out
+
+
+def same_product_listing(a: str, b: str) -> bool:
+    """Two listings' full names name the same size, count, model and tier (only then may one stand for the other)."""
+    keys = lambda t: {_code_key(c) for c in _models_of(t)}
+    return keys(a) == keys(b) and _amounts(a) == _amounts(b) and not tier_off(a, b) and not tier_off(b, a)
+
+
+def _box_starts(name: str, shown: str) -> bool:
+    """The box's text (cut or not) is how `name` begins, letter for letter (raw, or without marks and spaces)."""
+    box = _raw(shown).rstrip("…. ")
+    nb = _norm_title(box)
+    return len(nb) >= 10 and (_raw(name).startswith(box) or _norm_title(name).startswith(nb))
+
+
+def twin_verdict(title: str, shown: str, twins) -> str:
+    """28 Dec 17:40 (Q RUSS 4ef9ac73: the clip is "LIVE Q RUSS […]", the pin went to the shop's other listing "Q RUSS
+    [แบรนด์คิวรัสส์] กาแฟคิ…"): `twins` are the other showcase listings whose names begin alike once slogan words are
+    left out (sent by the web). "" when the box is none of them; "own-ok" when it begins like the clip's own name and
+    every twin it also fits is the same size, count and model; "own-bad" when such a twin differs (the box cannot tell
+    them apart); "twin-ok" / "twin-bad" when it begins like a twin and not like the clip's own name."""
+    fits = [t for t in (twins or []) if _box_starts(t, shown)]
+    if not fits:
+        return ""
+    agree = all(same_product_listing(title, t) for t in fits)
+    if _box_starts(title, shown):
+        return "own-ok" if agree else "own-bad"
+    return "twin-ok" if agree else "twin-bad"
+
+
+def verify_tiktok_product(d, title: str, fail, shared=False, twins=None, accept_twin=False) -> bool:
     """22 Dec (Lucky: wrong baskets on several posts of the multi-account run): each account has its own showcase, and
     when the clip's product was not in the posting account's showcase, the shorter fallback searches found another
     product and its add button was tapped. The name screen after "เพิ่ม" shows the chosen product's title: post only
@@ -1406,8 +1471,18 @@ def verify_tiktok_product(d, title: str, fail, shared=False) -> bool:
         # 27 Dec (PLAYBOY 3076: TikTok's name box holds only the first 30 letters, before "รุ่น 3076"): the box's text being
         # the clip's own title cut short is the clip's product too; another shop's look-alike never starts the same way.
         own_cut = lambda t: len(_norm_title(t)) >= 18 and _norm_title(title).startswith(_norm_title(t).rstrip("…."))
-        if any(titles_match(title, t) and (pin_confirmed(title, t) == "right" or own_cut(t) or raw_cut(title, t, shared)) for t in texts):
-            log("TikTok: the picked product is the clip's product"); return True
+        passed = [t for t in texts if titles_match(title, t) and (pin_confirmed(title, t) == "right" or own_cut(t) or raw_cut(title, t, shared))]
+        if passed:
+            # 28 Dec 17:40: a shop's other listing of the same name (another size or pack, or the same one) is told apart.
+            # A label naming only the clip's own listing (a longer one that shows the size) settles it.
+            verdicts = [twin_verdict(title, t, twins) for t in passed]
+            verdict = "own-ok" if any(v in ("", "own-ok") for v in verdicts) else "twin-ok" if all(v == "twin-ok" for v in verdicts) else "bad"
+            if verdict == "own-ok" or (verdict == "twin-ok" and accept_twin):
+                log(f"TikTok: the picked product is the clip's product{' (the shop' + chr(39) + 's other listing of it)' if verdict == 'twin-ok' else ''}"); return True
+            fail("prod-twin-ok" if verdict == "twin-ok" else "prod-wrong",
+                 "สินค้าที่ได้เป็นอีกรายการของร้านที่ชื่อคล้ายกัน" + (" (สินค้าเดียวกัน)" if verdict == "twin-ok" else " ขนาดหรือจำนวนต่างจากคลิป ไม่โพสต์")
+                 + f" ('{passed[0][:40]}')")
+            return False
         # 22 Dec 22:00: the name screen fills in a moment after it opens (first read: only the keyboard's clipboard
         # line): a mismatch is read again too, and only a mismatch on every read stops the post.
     if not texts:

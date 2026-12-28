@@ -49,6 +49,39 @@ def test_air_is_a_kind_not_a_tier():
     assert pa.saved_item_fits(product, "Zinney แอร์เคลื่อนที่ 12000BTU รุ่น ZNPAC-12A ประหยัดไฟ")
 
 
+def test_shop_twin_listings():
+    # 28 Dec 17:40 (Q RUSS 4ef9ac73): the shop's other listing of the same coffee was pinned for "LIVE Q RUSS […]".
+    own = "LIVE Q RUSS [แบรนด์คิวรัสส์] กาแฟคิวรัสส์ กาแฟปรุงสำเร็จชนิดผง 3in1 1 ถุง 25 ซอง"
+    twin = "Q RUSS [แบรนด์คิวรัสส์] กาแฟคิวรัสส์ กาแฟปรุงสำเร็จชนิดผง 3in1 1 ถุง 25 ซอง"
+    box = "Q RUSS [แบรนด์คิวรัสส์] กาแฟคิ…"
+    assert pa.twin_verdict(own, box, [twin]) == "twin-ok"
+    assert pa.twin_verdict(own, box, [twin.replace("1 ถุง 25 ซอง", "2 ถุง 50 ซอง")]) == "twin-bad"
+    assert pa.twin_verdict(own, "LIVE Q RUSS [แบรนด์คิวรัสส์] กาแฟ", [twin]) == ""
+    # Sizes, pack counts and versions are never taken for each other, cut box or not.
+    groups = [["CAMEL เครื่องซักผ้ามินิ ฝาบน 4.5/5.5 kg ปั่นแห้งในตัว", "CAMEL เครื่องซักผ้ามินิ ฝาบน 7.5/8 kg ปั่นแห้งในตัว", "CAMEL เครื่องซักผ้ามินิ ฝาบน 9 kg ปั่นแห้งในตัว"],
+              ["หอยแมลงภู่ดอง น้ำจิ้มซีฟู้ด สูตรเด็ด 1 ถุง", "หอยแมลงภู่ดอง น้ำจิ้มซีฟู้ด สูตรเด็ด 2 ถุง"],
+              ["NIVEA นีเวีย เอ็กซ์ตร้า ไวท์ โลชั่น 180 มล.", "NIVEA นีเวีย เอ็กซ์ตร้า ไวท์ โลชั่น 525 มล. แพ็คคู่"],
+              ["HUAWEI WATCH FIT 5 สมาร์ทวอทช์ สีดำ", "HUAWEI WATCH FIT 5 Pro สมาร์ทวอทช์ สีดำ"]]
+    for names in groups:
+        for i, mine in enumerate(names):
+            others = names[:i] + names[i + 1:]
+            assert all(not pa.same_product_listing(mine, o) for o in others), (mine, others)
+            cut = pa._raw(mine)[:24] + "…"
+            shared = any(pa._box_starts(o, cut) for o in others)
+            assert pa.twin_verdict(mine, cut, others) == ("own-bad" if shared else ""), (mine, cut)
+            assert pa.twin_verdict(mine, mine, others) in ("", "own-ok"), mine
+            for o in others:
+                if not pa._box_starts(mine, o):
+                    assert pa.twin_verdict(mine, o, others) == "twin-bad", (mine, o)
+    assert pa._amounts("CAMEL 4.5/5.5 kg") == {(4.5, "kg"), (5.5, "kg")} and pa._amounts("3in1 กาแฟ") == set()
+    # The right product still passes, cut short or with a slogan in front, when the shop has no twin of it.
+    for title, box in [("[ 1 ห่อ 30 ซอง ] ปิ๊งปิ๊ง กรีนที แอปเปิล ไซเดอร์ เวนีก้า ลดพุง หุ่นดี", "[ 1 ห่อ 30 ซอง ] ปิ๊งปิ๊ง กรีน"),
+                       ("usmile แปรงสีฟันไฟฟ้า P10 Pro ขนแปรงนุ่ม", "usmile แปรงสีฟันไฟฟ้า P10 Pro"),
+                       ("TIME PHORIA Lunara Frost ไฮไลท์ ชิมเมอร์", "TIME PHORIA Lunara Frost ไฮไลท์"),
+                       ("RAD ครีมกันแดด SPF50 PA++++ 30 มล.", "RAD ครีมกันแดด SPF50 PA++++")]:
+        assert pa.twin_verdict(title, box, ["[ Nad+ 1 ห่อ 30 ซอง ] ปิ๊งปิ๊ง เอ็น บริ้งค์", "TIME PHORIA Eclipse Spark ไฮไลท์"]) == "", title
+
+
 if __name__ == "__main__":
     test_pin_confirmed_pairs(); test_models_of(); test_thai_amount_is_not_a_model(); test_sales_text_and_promo_brackets(); test_air_is_a_kind_not_a_tier(); print("ok")
 
@@ -156,4 +189,4 @@ def test_raw_cut_name_box():
 
 
 if __name__ == "__main__":
-    test_typing_box(); test_confirmed_item_searches(); test_search_brand_line_model(); test_raw_cut_name_box(); print("typing ok")
+    test_typing_box(); test_confirmed_item_searches(); test_search_brand_line_model(); test_raw_cut_name_box(); test_shop_twin_listings(); print("typing ok")

@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { clipSignedUrl, closeClip, readStateFile, saveStateFile } from "@/features/flow-farm/service";
 import { stripFiller } from "@/features/product-links/shopee-match";
 import { foundByAccount, MISSING_DAYS, missingByAccount, productMissingNote, type TikTokPhoneJob } from "@/features/affiliate/showcase-fit";
-import { addFoundAccounts, leftFromEarlierDay, MAX_QUEUED_PHONE_JOBS, ONE_AT_A_TIME_REV, onUnpluggedPhone, phoneAgentCan, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
+import { addFoundAccounts, leftFromEarlierDay, MAX_QUEUED_PHONE_JOBS, ONE_AT_A_TIME_REV, onUnpluggedPhone, TWIN_LISTING_REV, phoneAgentCan, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
 
 function check<T>(result: { data: T; error: { message: string } | null }, code: string): T {
   if (result.error) throw new Error(code);
@@ -302,6 +302,7 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   const walkOk = (j: { product: PhoneJobProduct | null }) => !tiktokWalk(j) || walkSlots-- > 0;
   // 28 Dec 16:55 (coordinator: TIME PHORIA waited behind two usmile jobs handed out 25 minutes earlier): a PC that asks
   // again right after a phone run gets one job at a time, so each next job follows the current order (postsFirst).
+  await addTwins(admin, owner, queued, now).catch(() => {});
   const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder((await postsFirst(admin, owner, queued, now)).filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (agentRev >= (job.platform === "shopee" ? 159 : 161) || !["tiktok", "shopee"].includes(job.platform)) && (!(job.product?.deleteTikTok || job.product?.checkPost) || agentRev >= 166) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= (job.product?.checkVideo ? 162 : 156)) && (!job.product?.minRev || agentRev >= job.product.minRev) && walkOk(job)))).slice(0, agentRev >= ONE_AT_A_TIME_REV ? 1 : 3);
   await addLateShopee(admin, owner, jobs);
   await freshCaptions(admin, owner, jobs).catch(() => {});
@@ -394,6 +395,56 @@ export async function otherStarts(admin: SupabaseClient, owner: string, title: s
   return ((rows.data ?? []) as { title: string | null }[]).map(r => (r.title ?? "").normalize("NFC").replace(/\s+/g, " ").trim().slice(0, 60)).filter(Boolean);
 }
 
+/** 28 Dec 17:40: the name a shop's listings share once slogan and filler words, brackets and marks are left out. */
+export function twinKey(title: string, searchName: (t: string) => string, stripFiller: (t: string) => string) {
+  return stripFiller(searchName(title.normalize("NFC"))).replace(/[\[【(（][^\]】)）]{0,40}[\]】)）]/g, " ").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "").slice(0, 16);
+}
+
+/**
+ * 28 Dec 17:40 (Q RUSS 4ef9ac73 on lunarissie: the clip is "LIVE Q RUSS […]", the pin went to the shop's other listing
+ * "Q RUSS [แบรนด์คิวรัสส์] …", which the search found too once "LIVE" was left out): the other showcase listings whose
+ * names begin alike once slogan words are left out (31 such groups among 1,995 names: CAMEL washing machines in three
+ * sizes, mussels in 1 or 2 bags, Nivea in two sizes). One read; null when it failed.
+ */
+export async function showcaseTwins(admin: SupabaseClient, owner: string, title: string, productId: string | null) {
+  const { searchName, stripFiller } = await import("@/features/product-links/shopee-match");
+  const key = twinKey(title, searchName, stripFiller);
+  const word = stripFiller(searchName(title)).replace(/[\[【(（][^\]】)）]{0,40}[\]】)）]/g, " ").split(/\s+/).find(w => w.replace(/[^\p{L}\p{N}]+/gu, "").length >= 3);
+  if (key.length < 10 || !word) return [];
+  let q = admin.from("tiktok_shop_products").select("title").eq("owner_id", owner).eq("in_showcase", true).ilike("title", `%${word.replace(/[\\%_]/g, c => `\\${c}`)}%`);
+  if (productId) q = q.neq("product_id", productId);
+  const rows = await q.limit(60);
+  if (rows.error) return null;
+  const mine = title.normalize("NFC").replace(/\s+/g, " ").trim();
+  return [...new Set(((rows.data ?? []) as { title: string | null }[]).map(r => (r.title ?? "").normalize("NFC").replace(/\s+/g, " ").trim())
+    .filter(t => t && t !== mine && twinKey(t, searchName, stripFiller) === key).map(t => t.slice(0, 100)))].slice(0, 8);
+}
+
+/** The search keeps the clip's own leading word ("LIVE") when no twin's name has it, so its own listing comes first. */
+export function twinQuery(title: string, query: string, twins: string[]) {
+  const first = title.normalize("NFC").trim().split(/\s+/)[0]?.replace(/[^\p{L}\p{N}+-]+/gu, "") ?? "";
+  if (!twins.length || first.length < 2 || query.toLowerCase().includes(first.toLowerCase()) || twins.some(t => t.toLowerCase().includes(first.toLowerCase()))) return query;
+  return `${first} ${query}`.slice(0, 60);
+}
+
+/** The twins on a TikTok job: the search word kept, and only an agent that tells them apart takes it. */
+function withTwins(product: PhoneJobProduct, twins: string[] | null, now: Date): Partial<PhoneJobProduct> {
+  if (twins === null) return {};
+  return { twinsAt: now.toISOString(), ...(twins.length ? { twins, query: twinQuery(product.title ?? "", product.query ?? "", twins), minRev: Math.max(product.minRev ?? 0, TWIN_LISTING_REV) } : {}) };
+}
+
+/** 28 Dec 17:40: TikTok posts queued before the twins were read get them when they are first handed out (once each). */
+async function addTwins(admin: SupabaseClient, owner: string, jobs: { id: string; platform: string; product: PhoneJobProduct | null }[], now: Date) {
+  const todo = jobs.filter(j => j.platform === "tiktok" && j.product?.title && !j.product.twinsAt && !j.product.deleteTikTok && !j.product.checkPost).slice(0, 3);
+  for (const job of todo) {
+    const twins = await showcaseTwins(admin, owner, job.product!.title!, job.product!.tiktokId ?? null).catch(() => null);
+    if (twins === null) continue;
+    const product = { ...job.product!, ...withTwins(job.product!, twins, now) };
+    const saved = await admin.from("phone_post_jobs").update({ product }).eq("owner_id", owner).eq("id", job.id).eq("status", "QUEUED");
+    if (!saved.error) job.product = product;
+  }
+}
+
 export async function queuePhoneJob(admin: SupabaseClient, owner: string, input: { clipId: string; target: string; caption: string }) {
   // 16 Dec: real posting once the owner switched it on (Affiliate phone panel); practice runs until then.
   const live = await import("@/features/flow-farm/meta-ai").then(m => m.clipEngine(admin, owner)).then(e => e.phoneLive, () => false);
@@ -422,8 +473,8 @@ export async function queuePhoneJob(admin: SupabaseClient, owner: string, input:
     // 28 Dec 16:05 (ff93a834): the phone takes TikTok's name box (its first 30 letters) as proof when the clip's title
     // starts with it exactly, unless another showcase product's name starts with what the box shows.
     if (platform === "tiktok" && product) {
-      const others = await otherStarts(admin, owner, made.title, made.external_id).catch(() => null);
-      product = { ...product, ...(others === null ? { sharedStart: true } : others.length ? { otherStarts: others } : {}) };
+      const [others, twins] = await Promise.all([otherStarts(admin, owner, made.title, made.external_id).catch(() => null), showcaseTwins(admin, owner, made.title, made.external_id).catch(() => null)]);
+      product = { ...product, ...(others === null ? { sharedStart: true } : others.length ? { otherStarts: others } : {}), ...withTwins(product, twins, new Date()) };
     }
   }
   // 27 Dec: a Shopee post never carries TikTok's own tag.

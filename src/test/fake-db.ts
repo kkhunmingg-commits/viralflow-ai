@@ -26,6 +26,7 @@ export function fakeDb(tables: Record<string, Row[]>) {
         lt(p: string, v: string) { tests.push(r => String(at(r, p) ?? "") < v); return q; },
         lte(p: string, v: string) { tests.push(r => String(at(r, p) ?? "") <= v); return q; },
         like(p: string, v: string) { const re = new RegExp(`^${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*")}$`); tests.push(r => re.test(String(at(r, p) ?? ""))); return q; },
+        ilike(p: string, v: string) { const re = new RegExp(`^${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*")}$`, "is"); tests.push(r => re.test(String(at(r, p) ?? ""))); return q; },
         or(expr: string) {
           const alts = expr.split(",").map(a => { const m = a.match(/^(.+?)\.(not\.)?(is|eq|neq)\.(.+)$/)!; return { p: m[1], not: !!m[2], op: m[3], v: m[4] }; });
           tests.push(r => alts.some(a => { const x = at(r, a.p) ?? null; const hit = a.op === "is" ? x === null : a.op === "eq" ? String(x) === a.v : String(x) !== a.v; return a.not ? !hit : hit; }));
