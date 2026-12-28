@@ -595,7 +595,7 @@ export const lineTarget = (take: ShotSeconds) => take === 10 ? { min: 9.0, max: 
  * end; too short, the extras (unspoken facts, then easy-going lines, then short top-ups) are added. The ending (the
  * relaxed call to the basket) always stays last.
  */
-export function fillLine(line: string, take: ShotSeconds, extras: string[], ending = "", keep = "", target?: { min: number; max: number }) {
+export function fillLine(line: string, take: ShotSeconds, extras: string[], ending = "", keep = "", target?: { min: number; max: number }, topupFrom = 0) {
   const { min, max } = target ?? lineTarget(take);
   const tail = ending && line.endsWith(ending) ? ending : "";
   let body = (tail ? line.slice(0, -tail.length) : line).trim();
@@ -609,7 +609,9 @@ export function fillLine(line: string, take: ShotSeconds, extras: string[], endi
   while (parts.length > (head ? 0 : 1) && speechSeconds(join(parts)) > max) parts = parts.slice(0, -1);
   body = join(parts);
   const spoken = () => new Set([...split(head), ...parts, ...split(tail)]);
-  for (const extra of [...extras, ...TOPUPS]) {
+  // 28 Dec: the 60 s scenes start their top-ups at different words, so "ดีย์มาก" is not said in every scene.
+  const topups = [...TOPUPS.slice(topupFrom % TOPUPS.length), ...TOPUPS.slice(0, topupFrom % TOPUPS.length)];
+  for (const extra of [...extras, ...topups]) {
     if (speechSeconds(body) >= min) break;
     // A short top-up ("นะ") may already sit inside a word; only the same whole phrase twice is skipped.
     if (!extra || split(extra).some(p => spoken().has(p)) || (!TOPUPS.includes(extra) && body.includes(extra))) continue;
@@ -1255,7 +1257,7 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
     const fillers = pool.map((_, i) => pool[(i + position * 3 + seed) % pool.length])
       .filter(f => size !== "LARGE" || !/ถือ|หยิบ|ใกล้ตัว/.test(f)).filter(f => !reels || !PERSONAL_USE.test(f));
     const own = beat ? BEAT_FILLERS[beat].filter(f => size !== "LARGE" || !/ถือ|หยิบ|ใกล้ตัว/.test(f)) : [];
-    const narration = fillLine(ctaFor(input.platform, line, seed >> 6), shotSeconds, [...[...(beat === "PROMO" || beat === "CLOSE" ? [] : facts.filter(t => !laterFacts.includes(t))), ...own, ...fillers].filter(t => !saidAlready.has(t)), ...fillers], ending, keep, reels ? REELS_SPEECH : undefined);
+    const narration = fillLine(ctaFor(input.platform, line, seed >> 6), shotSeconds, [...[...(beat === "PROMO" || beat === "CLOSE" ? [] : facts.filter(t => !laterFacts.includes(t))), ...own, ...fillers].filter(t => !saidAlready.has(t)), ...fillers], ending, keep, reels ? REELS_SPEECH : undefined, reels ? position : 0);
     for (const t of [...facts, ...pool, ...own]) if (narration.includes(t)) saidAlready.add(t);
     const spot = spots[position];
     const shot = ROLE_SHOT[role];
