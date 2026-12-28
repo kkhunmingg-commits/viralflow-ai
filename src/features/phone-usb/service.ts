@@ -332,9 +332,12 @@ export async function queuePhoneJob(admin: SupabaseClient, owner: string, input:
   }
   // 27 Dec: a Shopee post never carries TikTok's own tag.
   if (platform === "shopee") caption = caption.replace(/[ \t]*#tiktokshop\b/gi, "").replace(/[ \t]+$/gm, "").trim();
-  const waiting = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]);
+  // 28 Dec: a TikTok look or deletion waiting for a person's eye check takes no place in the queue.
+  const [waiting, held] = await Promise.all([
+    admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]),
+    admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("status", "QUEUED").or("product->deleteTikTok.not.is.null,product->checkPost.not.is.null")]);
   if (waiting.error) throw new Error("phone_jobs_unavailable");
-  if ((waiting.count ?? 0) >= MAX_QUEUED_PHONE_JOBS) throw new Error("PHONE_QUEUE_FULL");
+  if ((waiting.count ?? 0) - (held.error ? 0 : held.count ?? 0) >= MAX_QUEUED_PHONE_JOBS) throw new Error("PHONE_QUEUE_FULL");
   check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: input.clipId, platform, account, caption, live, product }),
     "phone_job_not_saved");
 }
@@ -558,18 +561,18 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
 ];
 const LISTED_UNTIL = Date.parse("2026-12-29T17:00:00Z");
 
-async function queueListedDeletions(admin: SupabaseClient, owner: string, afterPost = false) {
+export async function queueListedDeletions(admin: SupabaseClient, owner: string, afterPost = false) {
   if (Date.now() > LISTED_UNTIL) return;
   // 27 Dec: one deletion at a time, queued after a finished post (it then goes first, see workerPhoneState) or when the
   // phone has nothing to do; a long one (an old Shopee post far down the list) only when nothing waits.
-  const open = (await admin.from("phone_post_jobs").select("id,product").eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]).limit(100)).data as { id: string; product: PhoneJobProduct | null }[] | null;
+  const open = (await admin.from("phone_post_jobs").select("id,status,product").eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]).limit(100)).data as { id: string; status: string; product: PhoneJobProduct | null }[] | null;
   // 28 Dec (coordinator): looks for old posts only when no post is due (posts first until 13:00).
   void afterPost;
   // 28 Dec 07:24 (coordinator: TikTok look 5efeda4f waits for a person's eye check): a TikTok look or deletion held back
   // at the hand-out does not count as waiting here, so Shopee deletions and looks still go; no second TikTok one is queued.
-  const heldWalk = (open ?? []).filter(j => j.product?.deleteTikTok || j.product?.checkPost);
+  const heldWalk = (open ?? []).filter(j => j.status === "QUEUED" && (j.product?.deleteTikTok || j.product?.checkPost));
   if (!open || open.length > heldWalk.length) return;
-  const busy = open.length > 0;
+  const busy = open.length > heldWalk.length; // (false here: kept for the rule below)
   const tried = (await admin.from("phone_post_jobs").select("status,checkOf:product->>checkOf,look:product->deleteTikTok->>look,menu:product->deleteTikTok->>menuOnly,menuRun:product->deleteTikTok->>menuRun,seen:product->>checkVideo,note,created_at").eq("owner_id", owner)
     .or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null,product->checkVideo.not.is.null").gte("created_at", "2026-12-27T15:00:00Z").limit(100)).data as { status: string; checkOf: string | null; look: string | null; menu: string | null; menuRun: string | null; seen: string | null; note: string | null; created_at: string }[] | null;
   if (!tried) return;
