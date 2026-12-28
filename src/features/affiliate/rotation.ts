@@ -633,7 +633,9 @@ async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan,
       // since the clip was ready, end it unposted too; its place is retried with a product confirmed on Shopee.
       const readySince = clip.rotation.readyAt ?? row?.tried?.at;
       // 28 Dec 09:21 (PLAYBOY 8553a4f3 was closed after one miss): a page error ends it only once its retries are used.
-      const gaveUp = (!!row?.tried?.error?.startsWith("UI:") && !uiRetry(row.tried)) || (row?.tried?.lookups ?? 0) >= 2
+      // 28 Dec 09:39: a name with a brand and a model number gets its short search ("PLAYBOY 3535") before it is closed.
+      const shortLeft = !(row?.tried as { short?: boolean } | null)?.short && !!(await import("@/features/product-links/shopee-match")).shortShopeeQuery(clip.title ?? "");
+      const gaveUp = (!!row?.tried?.error?.startsWith("UI:") && !uiRetry(row.tried)) || ((row?.tried?.lookups ?? 0) >= 2 && !shortLeft)
         || (!!readySince && now.getTime() - Date.parse(readySince) > 60 * 60_000);
       if (gaveUp) await markClip(admin, owner, clip.id, { handedAt: now.toISOString(), socials: [], error: "Shopee Affiliate ไม่มีสินค้านี้ คลิปชดเชยไม่ได้โพสต์" }, true).catch(() => {});
       return;

@@ -162,6 +162,26 @@ export function modelNameClash(tiktokTitle: string, shopeeTitle: string) {
 }
 
 /** What to type in Shopee's search: the start of the product name without brackets, emoji or promo words. */
+/** 28 Dec 09:39 ("New Year's Gift" was searched as PLAYBOY's brand): words shops put in brackets that are no brand. */
+const PROMO_WORD = /^(new|year'?s?|gift|gifts|christmas|xmas|free|hot|sale|promo|promotion|flash|best|seller|official|shop|store|mall|ready|stock|deal|deals|special|limited|edition|top|sell|premium|original|genuine|authentic|thailand|th|\d+(\.\d+)?)$/i;
+function bracketBrandOf(title: string) {
+  const inner = /^[\[【(（]\s*([A-Za-z][A-Za-z0-9&.' -]{1,24}?)\s*[\]】)）]/.exec(title.trim())?.[1];
+  if (!inner || /ส่ง|ของแท้/.test(inner)) return null;
+  // A brand that has such a word in it ("New Balance") stays; one made of such words only is no brand.
+  return inner.split(/\s+/).some(w => !PROMO_WORD.test(w)) ? inner : null;
+}
+/** The product's brand: a bracketed one, else the first Latin word that is not a common word. */
+export function brandOfTitle(title: string) {
+  const bracket = bracketBrandOf(title);
+  if (bracket) return bracket;
+  const plainTitle = title.replace(/[\[【(（][^\]】)）]{0,40}[\]】)）]/g, " ");
+  return (plainTitle.normalize("NFKC").match(/[A-Za-z][A-Za-z0-9&-]{2,}/g) ?? []).find(w => !PLAIN_LATIN.test(w) && !PROMO_WORD.test(w) && !modelCodesOf(w).length) ?? null;
+}
+/** 28 Dec 09:39 (coordinator): a short search for a later lookup, brand and model number only ("PLAYBOY 3535"). */
+export function shortShopeeQuery(title: string) {
+  const brand = brandOfTitle(title), code = modelCodesOf(title)[0];
+  return brand && code ? `${brand} ${code.toUpperCase()}` : null;
+}
 export function shopeeQuery(title: string) {
   const plain = title.replace(/[\[【(（][^\]】)）]{0,40}[\]】)）]/g, " ").replace(/[^\p{L}\p{M}\p{N}.+\- ]+/gu, " ")
     .replace(/(ส่งฟรี|พร้อมส่ง(?:ในไทย|จากไทย)?|ส่งจากไทย|ส่งไว|ส่งด่วน|ของแท้|ลดราคา|ราคาถูก|แถมฟรี|flash\s*sale|(?:สินค้า)?ขายดี(?:ที่สุด)?|อันดับ\s*(?:1|หนึ่ง)(?!\d)|no\.?\s*1(?!\d)|best\s*seller)/gi, " ").replace(/\s+/g, " ").trim();
@@ -170,8 +190,8 @@ export function shopeeQuery(title: string) {
   // 28 Dec 09:01 (PLAYBOY watch 3535: no match in 77 items): the brand of a "【BRAND】" name and the model numbers stay in
   // the search even when the brackets or the 48-letter cut took them out.
   const low = query.toLowerCase();
-  const brand = /^[\[【(（]\s*([A-Za-z][A-Za-z0-9&.' -]{1,24}?)\s*[\]】)）]/.exec(title.trim())?.[1];
-  if (brand && !/ส่ง|sale|official|ของแท้/i.test(brand) && !low.includes(brand.toLowerCase())) query = `${brand} ${query}`;
+  const brand = bracketBrandOf(title);
+  if (brand && !low.includes(brand.toLowerCase())) query = `${brand} ${query}`;
   for (const code of modelCodesOf(title).slice(0, 2)) if (!query.toLowerCase().replace(/[-\s]/g, "").includes(code)) query = `${query} ${code.toUpperCase()}`;
   return query.trim();
 }

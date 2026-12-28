@@ -100,3 +100,15 @@ describe("28 Dec 09:21: reopened once, and two lookups before a make-up is close
     expect(mark(5).rotation.error).toBeUndefined();
   });
 });
+
+describe("28 Dec 09:39: search words", () => {
+  it("drops bracketed promo words, keeps a real brand, and makes a short second search", async () => {
+    const { shopeeQuery, shortShopeeQuery, brandOfTitle } = await import("@/features/product-links/shopee-match");
+    const title = "【New Year's Gift】PLAYBOY นาฬิกาผู้หญิง นาฬิกาข้อมือผู้หญิง 3535";
+    expect(shopeeQuery(title)).not.toMatch(/Gift|Year/);
+    expect(shopeeQuery(title)).toMatch(/^PLAYBOY/);
+    expect(shortShopeeQuery(title)).toBe("PLAYBOY 3535");
+    expect(brandOfTitle("【New Balance】รองเท้าวิ่ง 574")).toBe("New Balance");
+    expect(shortShopeeQuery("Llamito ผงคาเคาออร์แกนิค 250 กรัม")).toBeNull();
+  });
+});

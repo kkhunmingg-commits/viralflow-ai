@@ -24,7 +24,12 @@ export async function claimPrecheck(admin: SupabaseClient, owner: string, now = 
   const { affiliateRanking, needsClip } = await import("./auto");
   const { furnitureNeedsSize } = await import("@/features/product-links/service");
   const ranking = await affiliateRanking(admin, owner, now);
-  const todo = ranking.filter(p => needsClip(p) && !furnitureNeedsSize(p.product.title, p.product.category));
+  // 28 Dec 09:39 (a turn went to the held Navis backpack): only products a pick could still take: free in this run (not
+  // taken or held), not several colours, not a luxury look-alike.
+  const { takenProducts } = await import("./rotation");
+  const { manyVariants, preferSafeShapes } = await import("./shape-risk");
+  const taken = await takenProducts(admin, owner, plan.id, now).catch(() => new Set<string>());
+  const todo = preferSafeShapes(ranking.filter(p => needsClip(p) && !furnitureNeedsSize(p.product.title, p.product.category) && !taken.has(p.product.product_id) && !manyVariants(p.product.title)));
   const next = nextToCheck(todo, state, now.getTime(), deeper ? PRECHECK_AHEAD + PRECHECK_DEEPER : PRECHECK_AHEAD);
   if (!next) {
     await saveStateFile(admin, path(owner), { ...state, pending: undefined, idleUntil: new Date(now.getTime() + PRECHECK_IDLE_MS).toISOString() }, "precheck_not_saved");

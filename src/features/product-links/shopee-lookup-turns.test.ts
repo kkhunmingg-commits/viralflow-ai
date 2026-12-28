@@ -38,5 +38,8 @@ describe("Shopee lookup turns", () => {
     const after = (rows[2].script as { shopeeTry: Record<string, unknown> }).shopeeTry;
     expect(after.lookups).toBe(2);
     expect(after.query).toBe(got?.query);
+    // The first claim above was its second lookup: the short "PLAYBOY 3535".
+    expect(got?.query).toBe("PLAYBOY 3535");
+    expect(after.short).toBe(true);
   });
 });
