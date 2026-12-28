@@ -77,7 +77,9 @@ export interface RotationMark { plan: string; round: number; slot: number; hande
   socials?: string[];
   /** 27 Dec (Lucky: "ถ้าไม่ตรงหาชิ้นใหม่ลงเลย"): made only for Shopee, in place of a Shopee post that was skipped (the phone job's
    * id and the Shopee account); it never goes to TikTok and never gets a make-up of its own. */
-  shopeeOnly?: { forJob: string; account: string } }
+  shopeeOnly?: { forJob: string; account: string };
+  /** 28 Dec 12:19: made for this TikTok post (its phone job id), which the phone deleted after the top-ups stopped. */
+  forDeleted?: string }
 
 export interface RotationClip { id: string; status: string; tiktok_account_id: string; title: string; rotation: RotationMark; published_at: string | null; error: string | null;
   posts?: Array<{ platform: string; status: string; error?: string | null }> }

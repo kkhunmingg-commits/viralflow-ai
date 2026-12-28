@@ -106,6 +106,7 @@ export async function tickRotation(admin: SupabaseClient, owner: string, now = n
     if (step === "START" && !(plan.device === "PHONE" && await phoneBusy(admin, owner))) await startRound(admin, owner, plan, now);
   }
   if (plan.device === "PHONE") await retryFailedMakeups(admin, owner, plan.id, now).catch(() => {});
+  const deletionOpen = plan.device === "PHONE" && await replaceDeletedTikTok(admin, owner, plan, now).catch(e => { console.error("[rotation] deletion replacement", e); return true; });
   await stopMaking(admin, owner, plan.id, now).catch(() => {});
   await replaceLate(admin, owner, plan.id, now).catch(() => {});
   const pending = await pendingClips(admin, owner, plan.id);
@@ -119,7 +120,7 @@ export async function tickRotation(admin: SupabaseClient, owner: string, now = n
   for (const clip of ready) await handOff(admin, owner, plan, clip, now, sent, slow);
   if (plan.roundsStarted >= plan.rounds && !roundDue(plan, now)) {
     // 25 Dec (Lucky: every account posts the same number): the run ends only when no account is short.
-    const open = plan.device === "PHONE" && await topUpAccounts(admin, owner, plan, now);
+    const open = (plan.device === "PHONE" && await topUpAccounts(admin, owner, plan, now)) || deletionOpen;
     const left = open ? [] : await pendingClips(admin, owner, plan.id);
     const fresh = await readRotation(admin, owner);
     if (!open && !left.length && fresh?.id === plan.id && planRunning(fresh) && fresh.roundsStarted >= fresh.rounds) await savePlan(admin, owner, { ...fresh, finishedAt: now.toISOString() });
@@ -127,12 +128,76 @@ export async function tickRotation(admin: SupabaseClient, owner: string, now = n
 }
 
 /** Makes a clip of a new product for each account that is short (see shortAccounts). True while the run is not done yet. */
+/** When the run's TikTok top-ups stop (28 Dec: run 86afc539's stayed open until 13:00 Bangkok). */
+export const topupsCloseAt = (plan: RotationPlan) => Math.max(Date.parse(plan.nextRoundAt) + TOPUP_WINDOW_MS, plan.id.startsWith("86afc539") ? Date.parse("2026-12-28T06:00:00Z") : 0);
+/** 28 Dec 12:19 (Lucky approved the TikTok swipe check and its deletions): a TikTok post the phone deleted after the
+ * top-ups stopped still gets one new clip on the same account, until 22:00 Bangkok of that day; one deleted later is
+ * replaced in the next run. Only deletions the phone confirmed (its walk settled), one per deleted post. */
+export const DELETION_REPLACE_UNTIL_UTC_HOUR = 15;
+/** Deletions before this were made up by the top-ups of their run (or by hand) and are never carried over. */
+const CARRY_FROM = "2026-12-28T05:30:00Z";
+/** 22:00 Bangkok of the Bangkok day of `at`. */
+export const replaceUntil = (at: string | Date) => { const d = new Date(new Date(at).getTime() + 7 * 3_600_000); d.setUTCHours(DELETION_REPLACE_UNTIL_UTC_HOUR + 7, 0, 0, 0); return d.getTime() - 7 * 3_600_000; };
+type DeletionJob = { id: string; updated_at: string; note: string | null; product: { checkOf?: string; deleteTikTok?: { look?: boolean; menuOnly?: boolean } | null; replacedBy?: string } | null };
+
+/** Returns true while the run must stay open for a deletion (one waits on the phone, or a replacement is still due). */
+export async function replaceDeletedTikTok(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date): Promise<boolean> {
+  const { WALK_SETTLED } = await import("@/features/phone-usb/service");
+  const closeAt = topupsCloseAt(plan);
+  const read = await admin.from("phone_post_jobs").select("id,updated_at,note,product").eq("owner_id", owner).eq("platform", "tiktok").eq("status", "DRY_RUN_OK")
+    .not("product->deleteTikTok", "is", null).like("note", "ลบโพสต์ TikTok ที่ผิดแล้ว%").gte("updated_at", "2026-12-28T00:00:00Z").limit(50);
+  if (read.error) return now.getTime() > closeAt && now.getTime() < replaceUntil(now);
+  const done = ((read.data ?? []) as DeletionJob[]).filter(j => !!WALK_SETTLED && !!j.note?.includes(WALK_SETTLED) && !j.product?.deleteTikTok?.look && !j.product?.deleteTikTok?.menuOnly && j.product?.checkOf && !j.product.replacedBy);
+  let open = false;
+  for (const job of done) {
+    const stamp = (by: string) => admin.from("phone_post_jobs").update({ product: { ...job.product, replacedBy: by } }).eq("owner_id", owner).eq("id", job.id);
+    const original = (await admin.from("phone_post_jobs").select("id,clip_id,product").eq("owner_id", owner).eq("id", job.product!.checkOf!).maybeSingle()).data as { id: string; clip_id: string; product: { deleted?: boolean } | null } | null;
+    if (!original?.product?.deleted) continue; // a "missing" or an unsure look is never a deletion
+    const clip = (await admin.from("product_link_clips").select("tiktok_account_id,rotation:script->rotation").eq("owner_id", owner).eq("final_clip_id", original.clip_id).limit(1).maybeSingle()).data as { tiktok_account_id: string; rotation: RotationMark | null } | null;
+    if (!clip) continue;
+    const same = clip.rotation?.plan === plan.id;
+    // Deleted while the top-ups were still on: the top-ups made it up (shortAccounts counts a deleted post as empty).
+    if (same && Date.parse(job.updated_at) <= closeAt) { await stamp("topup"); continue; }
+    if (!same && job.updated_at < CARRY_FROM) { await stamp("before"); continue; }
+    if (!plan.accounts.includes(clip.tiktok_account_id)) continue; // carried to a run with this account
+    const made = (await admin.from("product_link_clips").select("status,held:script->rotation->>error").eq("owner_id", owner).eq("script->rotation->>forDeleted", original.id).limit(5)).data as { status: string; held: string | null }[] | null;
+    if (!made) { open = true; continue; }
+    if (made.some(m => !["FAILED", "REJECTED"].includes(m.status) && !m.held) || made.length >= 2) { await stamp(made.length >= 2 && made.every(m => ["FAILED", "REJECTED"].includes(m.status) || m.held) ? "gaveUp" : "made"); continue; }
+    // Same run: until 22:00 of the deletion's day; later, the next run makes it.
+    if (same && (now.getTime() >= replaceUntil(job.updated_at) || Date.parse(job.updated_at) >= replaceUntil(job.updated_at))) continue;
+    open = true;
+    if (!(await claimStateFile(admin, `owner/${owner}/rotation-locks/${plan.id}-deleted-${original.id}-${Math.floor(now.getTime() / 900_000)}.json`, { at: now.toISOString() }))) continue;
+    const phones = await admin.from("phone_devices").select("id").eq("owner_id", owner).eq("connected", true).limit(1);
+    if (!phones.data?.length) continue;
+    const used = await storageUsedBytes(admin).catch(() => null);
+    if (used !== null && used > CLOUD_STOP_BYTES) continue;
+    const [held, taken] = await Promise.all([heldProducts(admin, owner, plan.id), takenProducts(admin, owner, plan.id, now)]);
+    const products = preferSafeShapes((await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[])).filter(p => needsClip(p) && !held.has(p.product.product_id)
+      && !taken.has(p.product.product_id) && !furnitureNeedsSize(p.product.title, p.product.category)));
+    const slot = plan.accounts.indexOf(clip.tiktok_account_id);
+    for (const pick of products.slice(0, 3)) {
+      try {
+        await makeRotationClip(admin, owner, plan, clip.tiktok_account_id, pick.product, { plan: plan.id, round: same ? clip.rotation!.round : Math.max(0, plan.roundsStarted - 1), slot, replaces: 1, forDeleted: original.id }, now);
+        break;
+      } catch { /* next product */ }
+    }
+    break; // one new clip per tick
+  }
+  // A deletion still on the phone may yet need its replacement: the run waits for it until 22:00.
+  if (!open && now.getTime() < replaceUntil(now) && now.getTime() > closeAt) {
+    const waiting = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("platform", "tiktok").in("status", ["QUEUED", "RUNNING"])
+      .not("product->deleteTikTok", "is", null);
+    open = !!waiting.error || (waiting.count ?? 0) > 0;
+  }
+  return open;
+}
+
 async function topUpAccounts(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date) {
   // nextRoundAt = when a next round would have been due; past the window the run ends as it is.
   // 28 Dec (rosierachel._ is one short after its table post was found deleted, and the suitcase may follow): this run's
   // top-ups stay open until 13:00 Bangkok on 28 Dec.
   // 28 Dec 09:21 (coordinator): after that only the Shopee places go on being filled, until 19:00; no TikTok top-up.
-  if (now.getTime() > Math.max(Date.parse(plan.nextRoundAt) + TOPUP_WINDOW_MS, Date.parse("2026-12-28T06:00:00Z")))
+  if (now.getTime() > topupsCloseAt(plan))
     return await fillShopeePlaces(admin, owner, plan, now).catch(() => false);
   const made = await admin.from("product_link_clips").select("id,status,tiktok_account_id,final_clip_id,rotation:script->rotation").eq("owner_id", owner).eq("script->rotation->>plan", plan.id).limit(1000);
   if (made.error) return true; // unknown: try again at the next tick, never make clips blindly
