@@ -402,9 +402,14 @@ async function retryFailedMakeups(admin: SupabaseClient, owner: string, planId: 
   const due = [...new Set((rows ?? []).map(r => r.forJob).filter((j): j is string => !!j))]
     .filter(job => { const mine = rows!.filter(r => r.forJob === job); return mine.length < 2 && mine.every(dead); });
   for (const forJob of due.slice(0, 2)) {
-    const job = (await admin.from("phone_post_jobs").select("clip_id,account,finished_at").eq("owner_id", owner).eq("id", forJob).maybeSingle()).data as { clip_id: string; account: string; finished_at: string | null } | null;
+    const job = (await admin.from("phone_post_jobs").select("clip_id,account,finished_at,deleted:product->>deleted").eq("owner_id", owner).eq("id", forJob).maybeSingle()).data as { clip_id: string; account: string; finished_at: string | null; deleted: string | null } | null;
     // 27 Dec: only a recent skip (2 h) gets the retry, so an old round's skip never spends another Meta generation.
-    if (job && job.finished_at && now.getTime() - Date.parse(job.finished_at) < 2 * 3_600_000) await makeShopeeMakeup(admin, owner, { jobId: forJob, clipId: job.clip_id, account: job.account }, now);
+    // 28 Dec 07:24 (coordinator: usmile's replacement 3de97ff4 and Llamito b9082675 may end with Shopee not having the
+    // item): a place this reopened run fills (a deleted post's, or one of EMPTY_SHOPEE) gets its retry too, until 13:00.
+    const late = planId.startsWith("86afc539") && now.getTime() < Date.parse("2026-12-28T06:00:00Z")
+      && (job?.deleted === "true" || EMPTY_SHOPEE.some(p => forJob.startsWith(p) || job?.clip_id.startsWith(p)));
+    if (job && job.finished_at && (late || now.getTime() - Date.parse(job.finished_at) < 2 * 3_600_000))
+      await makeShopeeMakeup(admin, owner, { jobId: forJob, clipId: job.clip_id, account: job.account }, now, job.deleted === "true", late);
   }
 }
 

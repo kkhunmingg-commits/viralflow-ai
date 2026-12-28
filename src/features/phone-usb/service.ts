@@ -437,8 +437,10 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
  */
 const LOOK_AGAIN = ["ed431b63"];
 async function lookAtUnsurePins(admin: SupabaseClient, owner: string) {
-  const open = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]);
-  if (open.error || (open.count ?? 0) > 0) return; // 28 Dec: only when nothing waits (posts first)
+  // 28 Dec: only when nothing waits (posts first); a TikTok look held for a person's eye check does not count.
+  const open = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"])
+    .is("product->deleteTikTok", null).is("product->checkPost", null);
+  if (open.error || (open.count ?? 0) > 0) return;
   const rows = check(await admin.from("phone_post_jobs").select("id,clip_id,account,caption,product").eq("owner_id", owner).eq("platform", "shopee").eq("live", true)
     .eq("status", "POSTED").gte("finished_at", CHECK_FROM).in("product->>pinCheck", ["unknown", "wrong"]).order("finished_at", { ascending: true }).limit(20), "phone_jobs_unavailable") as
     Array<{ id: string; clip_id: string; account: string; caption: string; product: PhoneJobProduct | null }>;
@@ -563,7 +565,10 @@ async function queueListedDeletions(admin: SupabaseClient, owner: string, afterP
   const open = (await admin.from("phone_post_jobs").select("id,product").eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]).limit(100)).data as { id: string; product: PhoneJobProduct | null }[] | null;
   // 28 Dec (coordinator): looks for old posts only when no post is due (posts first until 13:00).
   void afterPost;
-  if (!open || open.length) return;
+  // 28 Dec 07:24 (coordinator: TikTok look 5efeda4f waits for a person's eye check): a TikTok look or deletion held back
+  // at the hand-out does not count as waiting here, so Shopee deletions and looks still go; no second TikTok one is queued.
+  const heldWalk = (open ?? []).filter(j => j.product?.deleteTikTok || j.product?.checkPost);
+  if (!open || open.length > heldWalk.length) return;
   const busy = open.length > 0;
   const tried = (await admin.from("phone_post_jobs").select("status,checkOf:product->>checkOf,look:product->deleteTikTok->>look,menu:product->deleteTikTok->>menuOnly,menuRun:product->deleteTikTok->>menuRun,seen:product->>checkVideo,note,created_at").eq("owner_id", owner)
     .or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null,product->checkVideo.not.is.null").gte("created_at", "2026-12-27T15:00:00Z").limit(100)).data as { status: string; checkOf: string | null; look: string | null; menu: string | null; menuRun: string | null; seen: string | null; note: string | null; created_at: string }[] | null;
@@ -582,6 +587,7 @@ async function queueListedDeletions(admin: SupabaseClient, owner: string, afterP
     const original = (originals ?? []).find(o => o.id.startsWith(entry.job));
     if (!original || original.product?.deleted) continue;
     if (entry.when && !entry.when(original.product)) continue;
+    if (original.platform === "tiktok" && heldWalk.length) continue;
     if (entry.gone) { await markDeleted(admin, owner, original.id, entry.why ?? "โพสต์นี้ไม่อยู่ในโปรไฟล์แล้ว (เห็นตอน 22:44) นับเป็นที่ว่าง ทำคลิปใหม่ลงแทน"); continue; }
     const mine = tried.filter(t => t.checkOf === original.id);
     // Two goes each (a look-only TikTok run counts separately from its deletion); then a failure is left for a person to read.
