@@ -9,7 +9,7 @@ import { affiliateRanking, needsClip, type RankedProduct } from "./auto";
 import { CLOUD_STOP_BYTES, storageUsedBytes } from "./library";
 import { firstFit } from "./showcase-fit";
 import { confirmedMatch, preferOnShopee, type Precheck } from "./shopee-precheck-plan";
-import { manyVariants, preferSafeShapes } from "./shape-risk";
+import { intimateProduct, manyVariants, preferSafeShapes } from "./shape-risk";
 import { lineIndex } from "./product-line";
 
 const USE_SHOWCASE_MEMORY = false;
@@ -746,6 +746,9 @@ async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan,
       }
     }
   }
+  // 28 Dec (Lucky's answer on intimate products, QUEENBERRY 6690edb9): a clip of one already made is held at hand-out and
+  // its place gets another product.
+  if (!clip.rotation.hold && intimateProduct(clip.title)) clip = { ...clip, rotation: { ...clip.rotation, hold: true, holdWhy: "สินค้าเกี่ยวกับจุดซ่อนเร้น ไม่ลงอัตโนมัติ" } };
   // 27 Dec (a suitcase's script said "อันดับ 1" as the product's name): such a clip is never posted; the account gets a
   // new clip in its place.
   {
