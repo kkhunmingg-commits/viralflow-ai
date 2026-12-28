@@ -97,8 +97,12 @@ export const FOCUS_REQUEUED = "ระบบตรวจช่องพิมพ�
  */
 async function freshCounts(admin: SupabaseClient, owner: string, jobs: Array<{ product: PhoneJobProduct | null }>) {
   for (const job of jobs) {
-    const p = job.product;
+    let p = job.product;
     const of = p?.checkPost?.of ?? (p?.deleteTikTok || p?.deleteVideo?.at || p?.checkVideo?.at ? p?.checkOf : undefined);
+    // 28 Dec: a listed deletion's hasNot is the list's newest, also for a job queued before it was added.
+    const checkOf = p?.checkOf ?? "";
+    const listed = p?.deleteVideo && checkOf ? LISTED_DELETIONS.find(e => checkOf.startsWith(e.job) && e.hasNot?.length) : undefined;
+    if (p?.deleteVideo && listed) job.product = p = { ...p, deleteVideo: { ...p.deleteVideo, hasNot: [...new Set([...(p.deleteVideo.hasNot ?? []), ...listed.hasNot!])] } };
     if (!p || !of) continue;
     const original = (await admin.from("phone_post_jobs").select("platform,account,finished_at").eq("owner_id", owner).eq("id", of).maybeSingle()).data as
       { platform: string; account: string; finished_at: string | null } | null;
@@ -553,7 +557,9 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   { job: "ed431b63", onVideo: ["เครื่องหนีบผมช่าง", "9928"], has: ["เครื่องหนีบร้อยล้าน"] },
   { job: "991fc6f6", onVideo: ["KULTHIRA ชุดเครื่องนอน", "รุ่น cotton เกรดพรีเมี่ยม"], hasNot: ["ปักลายซูพีเรีย"] },
   { job: "82d96fc1", onVideo: ["Mellow Line Collection"] },
-  { job: "67ffbd35", onVideo: ["Cotton Two tone"], reach: 45 },
+  // 28 Dec 08:09 (coordinator): Clover leaf 6eede449 went out 2.5 h before it with "สินค้า KULTHIRA" and the same Two tone
+  // item saved: a page that says "Clover leaf" is that post, never this one.
+  { job: "67ffbd35", onVideo: ["Cotton Two tone"], reach: 45, hasNot: ["Clover leaf"] },
   { job: "35ff0b7c", onVideo: ["Gehoo รุ่นที่ 11"] },
   { job: "fe36365d", onVideo: ["RIFOAM จักรยานออกกำลังกาย"], reach: 45 },
   // 28 Dec: no strip to tell it by, so its caption's own first line is required too.

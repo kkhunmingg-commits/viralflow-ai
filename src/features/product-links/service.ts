@@ -907,7 +907,9 @@ export async function reportShopeeLookup(admin: SupabaseClient, owner: string, i
     ? { title: parsed.data.title.slice(0, 200), price: parsed.data.price, itemId: parsed.data.itemId, why: ((await import("./shopee-match")).modelClashWhy(job.title, parsed.data.title) ?? "").slice(0, 120) } : null;
   const before = (job.script as { shopeeTry?: { error?: string; uiTries?: number } }).shopeeTry;
   const uiTries = error.startsWith("UI:") ? (before?.error?.startsWith("UI:") ? (before.uiTries ?? 1) + 1 : 1) : undefined;
-  await saveScript(admin, owner, id, job.script, { script: { ...job.script, shopeeTry: { at: now.toISOString(), error: error.slice(0, 80), seen: result.seen ?? null, paying: result.paying ?? null, ...(uiTries ? { uiTries } : {}), ...(refused ? { refused } : {}) } } });
+  await saveScript(admin, owner, id, job.script, { script: { ...job.script, shopeeTry: { at: now.toISOString(), error: error.slice(0, 80), seen: result.seen ?? null, paying: result.paying ?? null, ...(uiTries ? { uiTries } : {}), ...(refused ? { refused } : {}),
+    // 28 Dec: how many lookups have ended without a match (a Shopee-only make-up stops after two).
+    lookups: ((before as { lookups?: number } | undefined)?.lookups ?? 0) + 1 } } });
   return false;
 }
 

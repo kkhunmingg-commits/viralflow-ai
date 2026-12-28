@@ -332,8 +332,9 @@ const EMPTY_SHOPEE = ["7169ac6f", "65aa7dff", "8aab8bef", "be7e0014"];
 async function fillShopeePlaces(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date) {
   if (now.getTime() > Date.parse("2026-12-28T12:00:00Z")) return false;
   // One at a time: a Shopee-only clip of this run still being made or waiting to post holds the next one back.
+  // 28 Dec: one being made at Meta at a time; a finished one only waiting for its Shopee match holds nothing back.
   const open = (await admin.from("product_link_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("script->rotation->>plan", plan.id)
-    .not("script->rotation->shopeeOnly", "is", null).is("script->rotation->>error", null).in("status", ["PRODUCING", "ASSEMBLING", "REVIEW", "APPROVED"]).is("script->rotation->>handedAt", null));
+    .not("script->rotation->shopeeOnly", "is", null).is("script->rotation->>error", null).in("status", ["PRODUCING", "ASSEMBLING"]).is("script->rotation->>handedAt", null));
   if (open.error || (open.count ?? 0) > 0) return true;
   const jobs = (await admin.from("phone_post_jobs").select("id,clip_id,account,status,note").eq("owner_id", owner).eq("platform", "shopee").in("status", ["CANCELLED", "FAILED"])
     .gte("created_at", "2026-12-27T05:00:00Z").limit(500)).data as { id: string; clip_id: string; account: string; status: string }[] | null;
@@ -544,9 +545,13 @@ async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan,
   // made clips first); Shopee not having it ends the make-up, unposted, so it is never one more skipped post.
   if (clip.rotation.shopeeOnly) {
     const row = (await admin.from("product_link_clips").select("shopee:script->shopee,tried:script->shopeeTry").eq("owner_id", owner).eq("id", clip.id).maybeSingle()).data as
-      { shopee: { link?: string } | null; tried: { at?: string; error?: string; uiTries?: number } | null } | null;
+      { shopee: { link?: string } | null; tried: { at?: string; error?: string; uiTries?: number; lookups?: number } | null } | null;
     if (!row?.shopee?.link) {
-      const gaveUp = (!!row?.tried?.error && !uiRetry(row.tried)) || (!!row?.tried?.at && now.getTime() - Date.parse(row.tried.at) > 2 * 3_600_000);
+      // 28 Dec 08:09 (coordinator: HAN RIVER 3de97ff4 waited an hour for a match): two lookups without one, or 60 minutes
+      // since the clip was ready, end it unposted too; its place is retried with a product confirmed on Shopee.
+      const readySince = clip.rotation.readyAt ?? row?.tried?.at;
+      const gaveUp = (!!row?.tried?.error && !uiRetry(row.tried)) || (row?.tried?.lookups ?? 0) >= 2
+        || (!!readySince && now.getTime() - Date.parse(readySince) > 60 * 60_000);
       if (gaveUp) await markClip(admin, owner, clip.id, { handedAt: now.toISOString(), socials: [], error: "Shopee Affiliate ไม่มีสินค้านี้ คลิปชดเชยไม่ได้โพสต์" }, true).catch(() => {});
       return;
     }
