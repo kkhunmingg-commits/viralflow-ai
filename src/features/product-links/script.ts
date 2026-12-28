@@ -407,12 +407,25 @@ const EFFECT_FAMILIES: CategoryFamily[] = ["BEAUTY", "HEALTH_SUPPLEMENT", "FOOD_
 const chars = (text: string) => [...text.normalize("NFC")].length;
 /** Cuts at the last space before `max` characters, or hard at `max` when the text has no spaces (Thai). */
 export function shorten(text: string, max: number) {
-  const value = text.replace(/\s+/g, " ").trim();
-  if (chars(value) <= max) return value;
+  const value = keepUnits(text.replace(/\s+/g, " ").trim());
+  if (chars(value) <= max) return freeUnits(value);
   const head = [...value].slice(0, max).join("");
   const space = head.lastIndexOf(" ");
-  return (space > max * 0.5 ? head.slice(0, space) : head).replace(/[\s,;:–-]+$/, "");
+  let cut = space > max * 0.5 ? head.slice(0, space) : head;
+  // A hard cut inside "18 ช่อง" drops the whole group, never leaving the number alone.
+  const last = cut.slice(cut.lastIndexOf(" ") + 1), next = value[cut.length];
+  if (next !== " " && (next === GLUE || last.includes(GLUE))) cut = cut.slice(0, Math.max(0, cut.lastIndexOf(" ")));
+  return freeUnits(cut).replace(/[\s,;:–-]+$/, "");
 }
+/**
+ * 28 Dec (a 10 s take said "เปิดกว้าง 180° 18", cut inside "18 ช่องจัดเก็บ"): a number and the unit after it are one
+ * word to every cut, in any clip length.
+ */
+const GLUE = "\u0001";
+const UNIT_AFTER = "(?:ช่อง|ชิ้น|แผ่น|ซอง|ขวด|เม็ด|แคปซูล|ก้อน|หลอด|คู่|ชั้น|ลิตร|มล|มิลลิ|กรัม|กก|กิโล|วัตต์|ซม|เซน|เมตร|นิ้ว|ดวง|ใบ|อัน|ตัว|สี|โหมด|ระดับ|หัว|ซี่|ลิ้นชัก|ประตู|ที่นั่ง|องศา|นาที|ชั่วโมง|วัน|เดือน|ปี|ฟุต|คิว|(?:ml|kg|g|l|w|cm|mm|m|mah|inch|hz|pcs)(?![A-Za-z]))";
+const NUMBER_UNIT = new RegExp(`(?<![A-Za-z0-9.])(\\d[\\d.,]*)\\s+(?=${UNIT_AFTER})`, "gi");
+const keepUnits = (text: string) => text.replace(NUMBER_UNIT, `$1${GLUE}`);
+const freeUnits = (text: string) => text.replaceAll(GLUE, " ");
 
 const BRACKET_PROMO = /^(hot|live|new|sale|flash|official|promo|promotion|hit|best|top|ready|free|mall|bcd|cod|pre-?order|stock|in stock|lazmall|shopee|tiktok|ของแท้)$/i;
 /** A bracket that holds only a brand ("LYO", "ONKE", "Tpartner"): Latin letters, one or two words, not a promo word. */
@@ -603,7 +616,7 @@ export const naturalAmounts = (text: string) =>
 /** A name never ends on a joining word ("Worshi Angel The"). */
 const NAME_END_STOP = /^(?:the|a|an|of|and|for|with|by|in|&|\+|-|รุ่น|สำหรับ|แบบ|ขนาด|และ|กับ|ที่|ของ|เพื่อ)$/i;
 export function speakableName(name: string, seconds = 2.4, reels = false) {
-  const words = (reels ? naturalAmounts(name) : name).replace(/[^\p{L}\p{M}\p{N}\s.+-]/gu, " ").split(/\s+/).filter(Boolean);
+  const words = keepUnits((reels ? naturalAmounts(name) : name).replace(/[^\p{L}\p{M}\p{N}\s.+-]/gu, " ")).split(/\s+/).filter(Boolean).map(freeUnits);
   let out = words[0] ?? name;
   while (speechSeconds(out) > seconds && [...out].length > 4) out = [...out].slice(0, -1).join("");
   for (const w of words.slice(1)) { if (speechSeconds(`${out} ${w}`) > seconds) break; out = `${out} ${w}`; }
@@ -628,7 +641,7 @@ export function fillLine(line: string, take: ShotSeconds, extras: string[], endi
   let body = (tail ? line.slice(0, -tail.length) : line).trim();
   const head = keep && body.startsWith(keep) ? keep : "";
   // 12 Dec (Lucky): no phrase is said twice in one take, also not one that is already part of the product name.
-  const split = (text: string) => text.trim().split(/\s+(?!ๆ)/).filter(Boolean);
+  const split = (text: string) => keepUnits(text).trim().split(/\s+(?!ๆ)/).filter(Boolean).map(freeUnits);
   const said = new Set(split(head));
   let parts = split(body.slice(head.length)).filter(p => !said.has(p) && (said.add(p), true));
   const join = (p: string[]) => [head, ...p, tail].filter(Boolean).join(" ");
