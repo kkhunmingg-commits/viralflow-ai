@@ -743,6 +743,13 @@ async function discardFiles(admin: SupabaseClient, owner: string, job: ProductCl
 export function canRecut(job: Pick<ProductClipJob, "status" | "error" | "final_clip_id" | "shot_clip_ids">) {
   return job.status === "FAILED" && !job.final_clip_id && job.shot_clip_ids.length > 0 && /^ตัดต่อไม่สำเร็จ/.test(job.error ?? "");
 }
+/** 28 Dec: a TikTok Shop product's price now and the shop's list price (the 60 s clip's promotion scene); null when unknown. */
+export async function currentOffer(admin: SupabaseClient, owner: string, platform: string, externalId: string | null): Promise<Offer | null> {
+  if (platform !== "TIKTOK" || !externalId) return null;
+  const row = (await admin.from("tiktok_shop_products").select("price,original_price").eq("owner_id", owner).eq("product_id", externalId).limit(1).maybeSingle()).data as
+    { price: number | null; original_price: number | null } | null;
+  return row ? { price: row.price, originalPrice: row.original_price } : null;
+}
 export async function remakeProductClip(admin: SupabaseClient, owner: string, id: string, now = new Date()) {
   const job = await loadJob(admin, owner, id);
   if (!["REJECTED", "FAILED", "APPROVED", "PUBLISHED"].includes(job.status)) throw new Error("STILL_IN_PROGRESS");
@@ -762,9 +769,10 @@ export async function remakeProductClip(admin: SupabaseClient, owner: string, id
       return { id, script: null, recut: true };
     }
   }
+  const offer = await currentOffer(admin, owner, job.platform, job.external_id);
   const created = await createProductClip(admin, owner, { tiktokAccountId: job.tiktok_account_id, platform: job.platform, source: job.source === "AFFILIATE_API" ? "AFFILIATE_API" : "MANUAL_LINK",
     link: job.link, productUrl: job.product_url, externalId: job.external_id, title: job.title, facts: job.facts, lengthSeconds: job.length_seconds, shotSeconds: job.script.shotSeconds,
-    imageUrls: [], uploads: [], imagePaths: job.image_paths, variant: Date.parse(job.created_at) % 97 + 1 }, now);
+    imageUrls: [], uploads: [], imagePaths: job.image_paths, variant: Date.parse(job.created_at) % 97 + 1, offer }, now);
   if (job.status === "FAILED") await discardFiles(admin, owner, job, true);
   return created;
 }
