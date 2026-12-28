@@ -169,3 +169,30 @@ describe("28 Dec 12:21: tries that do not count, and make-ups whose post went aw
     expect(String(kept.jobs.find(j => j.id === "skip-1")!.note)).not.toContain("เติมที่ว่างไม่ได้"); // filled: not an empty place
   });
 });
+
+describe("28 Dec 12:52: the deeper search while fewer products are free than places are open", () => {
+  it("asks for it, ending the idle period, with one free product and two open places", async () => {
+    const { admin, clips, jobs } = world(true);
+    const pre = JSON.parse(files.get(`owner/${owner}/shopee-precheck.json`)!);
+    files.set(`owner/${owner}/shopee-precheck.json`, JSON.stringify({ ...pre, idleUntil: "2026-12-28T09:30:00Z" }));
+    clips.push({ id: "mk3-row", owner_id: owner, status: "FAILED", tiktok_account_id: rosie, final_clip_id: null, external_id: "z", created_at: "2026-12-28T04:00:00Z",
+      script: { rotation: { plan: planId, round: 0, slot: 0, shopeeOnly: { forJob: "skip-3", account: "shop1" } } } });
+    jobs.push({ id: "skip-3", owner_id: owner, clip_id: "orig", platform: "shopee", account: "shop1", status: "CANCELLED", created_at: "2026-12-27T13:00:00Z", finished_at: "2026-12-27T13:10:00Z", note: "ข้าม Shopee" });
+    const { tickRotation } = await import("./rotation");
+    await tickRotation(admin, owner, new Date("2026-12-28T08:00:00Z"));
+    const state = JSON.parse(files.get(`owner/${owner}/shopee-precheck.json`)!);
+    expect(state.deeper).toBeTruthy();
+    expect(state.idleUntil).toBeUndefined();
+  });
+
+  it("leaves the idle period alone with as many free products as open places", async () => {
+    const { admin } = world(true);
+    const pre = JSON.parse(files.get(`owner/${owner}/shopee-precheck.json`)!);
+    files.set(`owner/${owner}/shopee-precheck.json`, JSON.stringify({ ...pre, idleUntil: "2026-12-28T09:30:00Z" }));
+    const { tickRotation } = await import("./rotation");
+    await tickRotation(admin, owner, new Date("2026-12-28T08:40:00Z"));
+    const state = JSON.parse(files.get(`owner/${owner}/shopee-precheck.json`)!);
+    expect(state.deeper).toBeUndefined();
+    expect(state.idleUntil).toBe("2026-12-28T09:30:00Z");
+  });
+});

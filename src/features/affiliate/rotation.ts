@@ -478,9 +478,11 @@ async function fillShopeePlacesNow(admin: SupabaseClient, owner: string, plan: R
   // read once, written on every empty place with what it waits for.
   const free = await freeConfirmed(admin, owner, plan, now);
   const count = `สินค้าที่ยืนยันใน Shopee และยังว่าง ${free} ชิ้น`;
+  // 28 Dec 12:52 (coordinator: the search ahead was idle until 13:30 while nine places waited and one product was free):
+  // the deeper search, which also ends an idle period, whenever fewer products are free than places are open.
+  if (free < places.length) await (await import("./shopee-precheck")).askDeeperPrecheck(admin, owner, now).catch(() => {});
   if (busy) { for (const job of places) await note(job, `รอคลิปชดเชย ${busy.id.slice(0, 8)} ที่ Meta กำลังทำให้เสร็จก่อน · ${count}`); return true; }
   if (!free) {
-    await (await import("./shopee-precheck")).askDeeperPrecheck(admin, owner, now).catch(() => {});
     const failed = lastMakeFailure(now);
     for (const job of places) await note(job, `${failed ? `${failed} · ` : ""}${count} (ค้นสินค้าถัดไปอีก 10 ชิ้นอยู่)`);
     return true; // the run waits for the search ahead (until 19:00), it is not done
