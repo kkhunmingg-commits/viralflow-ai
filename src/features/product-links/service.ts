@@ -24,7 +24,7 @@ const MAX_IMAGE_BYTES = 5_000_000;
 const MAX_IMAGES = 4;
 /** A failed or skipped take is made again up to this many times before the clip gives up. */
 export const MAX_SHOT_ATTEMPTS = 3;
-const SHOT_RETRY_WAIT_MS = 10 * 60_000;
+export const SHOT_RETRY_WAIT_MS = 10 * 60_000;
 const LOCK_MS = 30_000;
 const ASSEMBLY_STALE_MS = 10 * 60_000;
 const COLUMNS = "id,owner_id,tiktok_account_id,platform,source,link,product_url,external_id,title,facts,image_paths,length_seconds,script,status,shot_clip_ids,shot_attempts,final_clip_id,targets,posts,assemble_attempts,error,ready_at,reviewed_at,published_at,created_at,updated_at";
@@ -308,12 +308,12 @@ export async function productClipsAvailable(client: SupabaseClient) {
   const result = await client.from("product_link_clips").select("id", { head: true, count: "exact" }).limit(1);
   return !result.error;
 }
-export interface ShotState { id: string; status: string; error: string | null }
+export interface ShotState { id: string; status: string; error: string | null; updated_at?: string }
 export async function listProductClips(client: SupabaseClient, owner: string) {
   const jobs = check(await client.from("product_link_clips").select(COLUMNS).eq("owner_id", owner)
     .order("created_at", { ascending: false }).limit(40), "product_clips_unavailable") as ProductClipJob[];
   const ids = jobs.flatMap(j => j.status === "PRODUCING" ? j.shot_clip_ids : []);
-  const shots = ids.length ? (check(await client.from("flow_clips").select("id,status,error").eq("owner_id", owner).in("id", ids), "flow_clips_unavailable") as ShotState[]) : [];
+  const shots = ids.length ? (check(await client.from("flow_clips").select("id,status,error,updated_at").eq("owner_id", owner).in("id", ids), "flow_clips_unavailable") as ShotState[]) : [];
   const byId = new Map(shots.map(s => [s.id, s]));
   // 9 Dec: where each finished clip is kept (cloud copy still there? saved in the computer's clip library?).
   const finals = jobs.map(j => j.final_clip_id).filter((v): v is string => !!v);
