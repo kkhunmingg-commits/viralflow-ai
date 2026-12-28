@@ -103,7 +103,7 @@ function background({ portal, sites = [portal], start }) {
   }
   /** Meta AI: one clip at a time, in a background tab of meta.ai that meta.js drives. */
   // 24 Dec: a new chat first shows Meta the presenter (up to ~3 min), so a take may run a little longer.
-  const META_LIMIT_MS = 18 * 60_000;
+  const META_LIMIT_MS = 12 * 60_000;
   async function metaCall(body) {
     const response = await postFetch("", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ meta: body }) });
     const data = await response.json().catch(() => ({}));
