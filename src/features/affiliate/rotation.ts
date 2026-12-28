@@ -744,7 +744,7 @@ async function mainWorkIdle(admin: SupabaseClient, owner: string, planId: string
     && !((waiting.data ?? []) as { product: Record<string, unknown> | null }[]).some(j => !look(j.product));
 }
 
-async function phoneBusy(admin: SupabaseClient, owner: string) {
+export async function phoneBusy(admin: SupabaseClient, owner: string) {
   // 25 Dec: posts for a phone that is not plugged in, while another one is, do not hold back new rounds.
   const [waiting, phones, { onUnpluggedPhone }] = await Promise.all([
     admin.from("phone_post_jobs").select("platform,account,product").eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]).limit(50),
@@ -753,9 +753,16 @@ async function phoneBusy(admin: SupabaseClient, owner: string) {
   // 26 Dec: look-only checks of earlier posts (profile, basket) are not posts waiting and never hold a round back.
   // 28 Dec: nor do TikTok deletions (a queued one would hold the next round back while it waits its turn).
   const look = (p: Record<string, unknown> | null) => Boolean(p && (p.checkPost || p.checkVideo || p.deleteVideo || p.deleteTikTok));
-  return ((waiting.data ?? []) as { platform: string; account: string; product: Record<string, unknown> | null }[])
-    .filter(job => !look(job.product) && !onUnpluggedPhone(job, devices)).length > 2;
+  const open = ((waiting.data ?? []) as { platform: string; account: string; product: Record<string, unknown> | null }[])
+    .filter(job => !look(job.product) && !onUnpluggedPhone(job, devices));
+  // 28 Dec 17:48 (coordinator: round 4, due 17:38, waited on 3 Shopee posts, two of them make-ups; rounds 2 and 3 were
+  // 12 and 7 minutes late; Lucky set the rounds an hour apart): the limit kept the queue from growing all day (22 Dec).
+  // Now only TikTok posts hold a round back (more than 2), since the phone takes them first; Shopee posts wait at most
+  // 30 minutes behind them (postOrder), and more than a round's worth in all (PHONE_OPEN_MAX) still holds the round.
+  return open.filter(job => job.platform === "tiktok").length > 2 || open.length > PHONE_OPEN_MAX;
 }
+/** One round of 3 accounts is 3 TikTok and 3 Shopee posts: more open than that holds the next round back. */
+const PHONE_OPEN_MAX = 6;
 
 /** tiktok_accounts.id → product ids its showcase is known to miss / known to have (from the phone's posts and stops). */
 async function accountShowcases(admin: SupabaseClient, owner: string, accounts: string[], now: Date) {
