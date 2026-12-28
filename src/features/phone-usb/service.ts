@@ -396,8 +396,8 @@ export async function otherStarts(admin: SupabaseClient, owner: string, title: s
 }
 
 /** 28 Dec 17:40: the name a shop's listings share once slogan and filler words, brackets and marks are left out. */
-export function twinKey(title: string, searchName: (t: string) => string, stripFiller: (t: string) => string) {
-  return stripFiller(searchName(title.normalize("NFC"))).replace(/[\[【(（][^\]】)）]{0,40}[\]】)）]/g, " ").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "").slice(0, 16);
+export function twinKey(title: string, searchName: (t: string) => string, stripFiller: (t: string) => string, length = 16) {
+  return stripFiller(searchName(title.normalize("NFC"))).replace(/[\[【(（][^\]】)）]{0,40}[\]】)）]/g, " ").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "").slice(0, length);
 }
 
 /**
@@ -421,8 +421,15 @@ export async function showcaseTwins(admin: SupabaseClient, owner: string, title:
   if (parts.every(p => !p)) return [];
   if (parts.some(p => p?.error)) return null;
   const rows = { data: parts.flatMap(p => (p?.data ?? []) as { title: string | null }[]) };
-  return [...new Set(((rows.data ?? []) as { title: string | null }[]).map(r => raw(r.title ?? ""))
-    .filter(t => t && t !== mine && (t.startsWith(head) && head.length >= 20 || (key.length >= 10 && twinKey(t, searchName, stripFiller).startsWith(key)))).map(t => t.slice(0, 200)))].slice(0, 12);
+  // 18:20 (Llamito matcha / beetroot: other names of the brand were left out by the name key): every one of the brand's
+  // names goes, those sharing the longest start with the clip's name first (the phone keeps only those the box fits).
+  const flat = (t: string) => t.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const run = (x: string, y: string) => { let i = 0; while (i < x.length && x[i] === y[i]) i++; return i; };
+  const me = flat(mine), meCore = twinKey(mine, searchName, stripFiller, 200);
+  const shared = (t: string) => Math.max(run(flat(t), me), run(twinKey(t, searchName, stripFiller, 200), meCore));
+  void key;
+  return [...new Set(((rows.data ?? []) as { title: string | null }[]).map(r => raw(r.title ?? "")).filter(t => t && t !== mine))]
+    .sort((x, y) => shared(y) - shared(x)).slice(0, 30).map(t => t.slice(0, 200));
 }
 
 /** The search keeps the clip's own leading word ("LIVE") when no twin's name has it, so its own listing comes first. */
@@ -435,12 +442,12 @@ export function twinQuery(title: string, query: string, twins: string[]) {
 /** The twins on a TikTok job: the search word kept, and only an agent that tells them apart takes it. */
 function withTwins(product: PhoneJobProduct, twins: string[] | null, now: Date): Partial<PhoneJobProduct> {
   if (twins === null) return {};
-  return { twinsAt: now.toISOString(), twinsV: 2, ...(twins.length ? { twins, query: twinQuery(product.title ?? "", product.query ?? "", twins), minRev: Math.max(product.minRev ?? 0, TWIN_LISTING_REV) } : {}) };
+  return { twinsAt: now.toISOString(), twinsV: 3, ...(twins.length ? { twins, query: twinQuery(product.title ?? "", product.query ?? "", twins), minRev: Math.max(product.minRev ?? 0, TWIN_LISTING_REV) } : {}) };
 }
 
 /** 28 Dec 17:40: TikTok posts queued before the twins were read get them when they are first handed out (once each). */
 async function addTwins(admin: SupabaseClient, owner: string, jobs: { id: string; platform: string; product: PhoneJobProduct | null }[], now: Date) {
-  const todo = jobs.filter(j => j.platform === "tiktok" && j.product?.title && j.product.twinsV !== 2 && !j.product.deleteTikTok && !j.product.checkPost).slice(0, 3);
+  const todo = jobs.filter(j => j.platform === "tiktok" && j.product?.title && j.product.twinsV !== 3 && !j.product.deleteTikTok && !j.product.checkPost).slice(0, 3);
   for (const job of todo) {
     const twins = await showcaseTwins(admin, owner, job.product!.title!, job.product!.tiktokId ?? null).catch(() => null);
     if (twins === null) continue;

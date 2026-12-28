@@ -1426,7 +1426,32 @@ def _amounts(t: str) -> set:
         out.add((float(m.group(1) or m.group(2) or m.group(3) or 2), "times"))
     for m in re.finditer(r"(?<![a-z])gen(?:eration)?\s*-?\s*(\d{1,2})(?![0-9])", text):
         out.add((float(m.group(1)), "gen"))
+    # 18:20 (JOSE body oil "2 แถม 1" / "1 แถม 1", tea "(โปร 4+1 )"): a deal's counts.
+    for m in re.finditer(r"(?<![0-9.])(\d{1,2})\s*(?:แถม|free|\+)\s*(\d{1,2})(?![0-9.])", text):
+        out.add((float(m.group(1)), "buy")); out.add((float(m.group(2)), "free"))
     return {a for a in out if not (a[0] == 1 and a[1] in ("pc", "bag", "pack", "bottle", "times"))}
+
+
+def _bare_numbers(t: str) -> set:
+    """28 Dec 18:20 (Minx Toby palette 1 / palette 2, ชาเขียวสูตร 2): numbers a name states outside brackets that are no
+    size, count, deal, percent or part of a code: another number is another version."""
+    import unicodedata
+    text = unicodedata.normalize("NFKC", t or "").lower()
+    text = re.sub(r"[\[【(（{][^\]】)）}]{0,40}[\]】)）}]", " ", text)
+    text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text)
+    text = re.sub(r"(?<![a-z0-9])\d+\s*in\s*\d+(?![0-9])", " ", text)
+    text = re.sub(r"(?<![0-9.])\d{1,2}\s*(?:แถม|free|\+)\s*\d{1,2}(?![0-9.])", " ", text)
+    for _, units in _AMOUNT_UNITS:
+        text = re.sub(r"\d+(?:\.\d+)?(?:\s*[/,]\s*\d+(?:\.\d+)?)*\s*(?:" + units + r")(?![a-z0-9])", " ", text)
+    return set(re.findall(r"(?<![a-z0-9.])\d+(?:\.\d+)?(?![a-z0-9.%])", text))
+
+
+def _dice(a: str, b: str) -> float:
+    """Letter-pair likeness of two names without marks and spaces (box-twins.ts uses the same)."""
+    from collections import Counter
+    x, y = _norm_title(a), _norm_title(b)
+    pa_, pb_ = Counter(x[i:i + 2] for i in range(len(x) - 1)), Counter(y[i:i + 2] for i in range(len(y) - 1))
+    return 2 * sum((pa_ & pb_).values()) / max(1, sum(pa_.values()) + sum(pb_.values()))
 
 
 def _tail_words(t: str, skip: int = 30) -> set:
@@ -1449,7 +1474,10 @@ def same_product_listing(a: str, b: str) -> bool:
     if la - lb and lb - la:
         return False
     ta, tb = _tail_words(a), _tail_words(b)
-    return not (ta and tb and len(ta & tb) / min(len(ta), len(tb)) < 0.5)
+    if ta and tb and len(ta & tb) / min(len(ta), len(tb)) < 0.5:
+        return False
+    # 18:20 (Llamito matcha / beetroot 250 g, both "ออร์แกนิค"): names that differ in more than a word or two.
+    return _bare_numbers(a) == _bare_numbers(b) and _dice(a, b) >= 0.85
 
 
 def _box_starts(name: str, shown: str) -> bool:

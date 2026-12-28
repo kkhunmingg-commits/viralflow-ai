@@ -93,7 +93,12 @@ def test_shop_twin_listings_real():
                        ("【special】CAMEL เครื่องซักผ้า 2 ถัง 18 kg", "{Special} CAMEL เครื่องซักผ้ามินิ 4.5 kg"),
                        ("LUNAVE ลิปกลอส Poppy Love เนื้อฉ่ำวาว", "LUNAVE ลิปกลอส Unlock Me เนื้อฉ่ำวาว"),
                        ("AGE FREE Lumo Bag กระเป๋าผ้า น้ำหนักเบา", "AGE FREE Lumo bag Gen 2 กระเป๋าผ้า น้ำหนักเบา"),
-                       ("SURE ผงซักฟอก สูตรเข้มข้น ถัง 7,000 g", "SURE ผงซักฟอก สูตรเข้มข้น 4in1 ถุง")]:
+                       ("SURE ผงซักฟอก สูตรเข้มข้น ถัง 7,000 g", "SURE ผงซักฟอก สูตรเข้มข้น 4in1 ถุง"),
+                       ("Llamito ผงชาเขียวมัทฉะ ออร์แกนิค 250 กรัม ชงง่าย", "Llamito ผงบีทรูท ออร์แกนิค 250 กรัม ชงง่าย"),
+                       ("JOSE Premium Body Oil ออยล์บำรุงผิว 2 แถม 1", "JOSE Premium Body Oil ออยล์บำรุงผิว 1 แถม 1"),
+                       ("Minx Toby อายแชโดว์ พาเลท palette 1 สีน้ำตาล", "Minx Toby อายแชโดว์ พาเลท palette 2 สีน้ำตาล"),
+                       ("TOTORI หมอน Cloud นุ่มพิเศษ รองรับสรีระ", "TOTORI หมอนบอดี้ Cloud นุ่มพิเศษ รองรับสรีระ"),
+                       ("(โปร 4+1 ) ชาเขียวสูตร 2 ปันนี่ ชาเขียว", "(โปร 4+1 ) ชาเขียวสูตร 1 ปันนี่ ชาเขียว")]:
         assert not pa.same_product_listing(own, other), (own, other)
         v = pa.twin_verdict(own, cut(own), [other])
         assert v in ("own-bad", ""), (own, v)
