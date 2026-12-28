@@ -125,6 +125,21 @@ def test_shop_twin_listings_real():
     assert pa._amounts("SURE 7,000 g") == {(7000.0, "g")} and pa._amounts("เครื่องปั่น 2 In 1 และ 8 IN 1") == set()
 
 
+def test_saved_shopee_row():
+    # 28 Dec 19:44 (ZENTIA Linea 3cd74ec0, dump 11818): the saved item was on screen and was refused.
+    product = {"title": "ZENTIA ชุดเครื่องนอน Linea Collection ผ้าปูที่นอน + ผ้านวม 6 ฟุต นุ่มลื่น", "query": "ZENTIA เครื่องนอน",
+               "shopeeItemId": "45804509269", "shopeeTitle": "ZENTIA ชุดผ้าปู + ผ้านวม รุ่น LINEA Cotton Microtex Soft-Touch นุ่มพิเศษ", "shopeePrice": 1139, "shopeeRate": 18.98}
+    right = {"title": "ZENTIA ชุดผ้าปู + ผ้านวม รุ่น LINEA Cotton Microtex Soft-Tou", "price": 1139.0, "high": 1800.0, "rate": 18.98, "pic": (0, 0, 10, 10), "tap": (1, 1)}
+    other = {"title": "ZENTIA ชุดผ้าปู + ผ้านวม รุ่น LINEA COLLECTION วัสดุคุณภาพ ใ", "price": 1339.0, "high": 1800.0, "rate": 18.98, "pic": (0, 0, 10, 10), "tap": (2, 2)}
+    row, why = pa.shopee_choose(dict(product), [other, right], None, None, {})
+    assert row is right, (row, why)
+    # Not the saved price, or another commission: not the saved item by this rule.
+    assert pa.saved_row(product, [dict(right, price=1339.0)]) is None
+    assert pa.saved_row(product, [dict(right, rate=12.0)]) is None
+    assert pa.saved_row(dict(product, shopeeRate=None), [right]) is right  # an older job without the commission
+    assert pa.saved_row(product, [right, dict(right, tap=(3, 3))]) is None  # two such rows: a guess
+
+
 if __name__ == "__main__":
     test_pin_confirmed_pairs(); test_models_of(); test_thai_amount_is_not_a_model(); test_sales_text_and_promo_brackets(); test_air_is_a_kind_not_a_tier(); print("ok")
 
@@ -234,4 +249,4 @@ def test_raw_cut_name_box():
 
 
 if __name__ == "__main__":
-    test_typing_box(); test_confirmed_item_searches(); test_search_brand_line_model(); test_raw_cut_name_box(); test_shop_twin_listings(); test_shop_twin_listings_real(); print("typing ok")
+    test_typing_box(); test_confirmed_item_searches(); test_search_brand_line_model(); test_raw_cut_name_box(); test_shop_twin_listings(); test_shop_twin_listings_real(); test_saved_shopee_row(); print("typing ok")

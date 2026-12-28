@@ -2160,12 +2160,29 @@ def photo_likeness(photo, shot, box: tuple) -> float:
     return best
 
 
+def saved_row(product: dict, rows: list[dict]):
+    """28 Dec 19:44 (ZENTIA Linea 3cd74ec0, dump 11818: the saved "ZENTIA ชุดผ้าปู + ผ้านวม รุ่น LINEA Cotton Microtex
+    Soft-Touch…" at ฿1,139 and 18.98% was on screen as "… Soft-Tou", ฿1,139 - ฿1,800, 18.98%, and was refused: the clip's
+    own words "Linea Collection" scored it 0): the row whose name starts letter for letter like the saved item's, whose
+    price range starts at the saved price, and whose commission is the saved one (when both are known), is that item.
+    Only one such row counts (two would be a guess)."""
+    saved, price, rate = product.get("shopeeTitle") or "", product.get("shopeePrice"), product.get("shopeeRate")
+    if not saved or not price:
+        return None
+    fits = [r for r in rows if same_words(saved, r["title"]) and r.get("price") is not None and abs(r["price"] - float(price)) <= 0.5
+            and (rate is None or r.get("rate") is None or abs(float(r["rate"]) - float(rate)) < 0.01)]
+    return fits[0] if len(fits) == 1 else None
+
+
 def shopee_choose(product: dict, rows: list[dict], photo, shot, unsure: dict):
     """The row that is surely the clip's product. 26 Dec 13:36: a LUKA suitcase "Denver" was tagged as the "Victor", because
     neither name says the model and the wrong one was worded more alike. A row that only shares brand and kind now counts
     when its picture is the product's own photo; else it is kept in "unsure"."""
     if product.get("shopeeTitle") and not product.get("testProducts"):
         rows = [r for r in rows if saved_item_fits(product, r["title"])]  # 28 Dec: only the saved item itself
+        saved = saved_row(product, rows)
+        if saved:
+            return saved, "the saved item (its name, price and commission)"
     scored = sorted(((shopee_same_product(product, r["title"], r["price"], r.get("high")), -i, r) for i, r in enumerate(rows)), key=lambda x: x[:2], reverse=True)
     scored = [x for x in scored if x[0] > 0]
     if scored and scored[0][0] >= 3:
@@ -2221,8 +2238,10 @@ def shopee_rows(d) -> list[dict]:
                     and w * 0.17 < bb[2] - bb[0] < w * 0.32 and abs((bb[2] - bb[0]) - (bb[3] - bb[1])) < w * 0.02]
             mid = (t + btm) // 2
             pic = pics[0] if pics else (int(w * 0.032), mid - int(w * 0.119), int(w * 0.27), mid + int(w * 0.119))
+            # 28 Dec 19:50: the commission the row shows ("ค่าคอม 18.98%"), to know the saved item.
+            rate = next((float(m.group(1)) for x, _ in inside for m in [re.search(r"(\d+(?:\.\d+)?)\s*%", x)] if m and ("ค่าคอม" in x or "Commission" in x or x.strip().endswith("%"))), None)
             rows.append({"pic": pic, "title": max(names, key=len), "price": cost[0] if cost else None, "high": cost[-1] if cost else None,
-                         "tap": ((add[0] + add[2]) // 2, (add[1] + add[3]) // 2)})
+                         "rate": rate, "tap": ((add[0] + add[2]) // 2, (add[1] + add[3]) // 2)})
     return rows
 
 
