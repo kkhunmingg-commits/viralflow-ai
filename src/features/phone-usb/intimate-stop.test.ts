@@ -21,4 +21,14 @@ describe("28 Dec 14:28: QUEENBERRY's Shopee post", () => {
     await queueListedDeletions(fakeDb({ phone_post_jobs: cancelled }), owner);
     expect(cancelled).toHaveLength(1);
   });
+
+  it("is queued by the phone's own poll too, every 5 minutes at most, once", async () => {
+    const jobs = [job("POSTED")];
+    const db = fakeDb({ phone_post_jobs: jobs });
+    const { phoneFollowUpPass } = await import("./service");
+    const t = Date.parse("2026-12-28T07:50:00Z");
+    expect(await phoneFollowUpPass(db, owner, t)).toBe(true);
+    expect(await phoneFollowUpPass(db, owner, t + 60_000)).toBe(false);
+    expect(jobs.filter(j => (j.product as { checkOf?: string }).checkOf === jobs[0].id)).toHaveLength(1);
+  });
 });

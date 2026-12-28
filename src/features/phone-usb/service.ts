@@ -158,11 +158,25 @@ async function clearShortLook(admin: SupabaseClient, owner: string) {
   }
 }
 
+/** 28 Dec 14:49 (QUEENBERRY's deletion waited: the job had ended before the entry went live, and these ran only when a
+ * job finished): the listed deletions and looks, the posts listed to go once more and the looks at unsure pins also run
+ * from the phone's own poll, at most every 5 minutes, whether a run is on or not. Each keeps its own once-only marks. */
+const lastFollowUp = new Map<string, number>();
+export async function phoneFollowUpPass(admin: SupabaseClient, owner: string, now = Date.now()) {
+  if (now - (lastFollowUp.get(owner) ?? 0) < 5 * 60_000) return false;
+  lastFollowUp.set(owner, now);
+  await lookAtUnsurePins(admin, owner).catch(() => {});
+  await postAgainOnce(admin, owner).catch(e => console.error("[phone] post again", e));
+  await queueListedDeletions(admin, owner).catch(e => console.error("[phone] listed deletions", e));
+  return true;
+}
+
 export async function workerPhoneState(admin: SupabaseClient, owner: string, agentRev = 0) {
   const devices = check(await admin.from("phone_devices").select("serial,accounts,connected,updated_at").eq("owner_id", owner), "phones_unavailable") as
     { serial: string; accounts: PhoneAccounts; connected: boolean; updated_at: string }[];
   if (!devices.length) return null;
   await sweepFollowUps(admin, owner).catch(() => {});
+  await phoneFollowUpPass(admin, owner).catch(e => console.error("[phone] follow-up pass", e));
   if (!twoToneCleared) { twoToneCleared = true; await clearShortLook(admin, owner).catch(() => { twoToneCleared = false; }); }
   // 28 Dec 04:30 (coordinator): no automatic retry; a level-up clip already fills such a place. The finished clip is a
   // spare instead (rotation.ts useSpareClip), used before a new product is made for that account.
