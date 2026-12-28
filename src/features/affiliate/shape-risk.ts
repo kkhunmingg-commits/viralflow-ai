@@ -48,3 +48,13 @@ export function manyVariants(title: string) {
   if (/\d+\s*สี|หลายสี|คละสี|เลือกสี|สีให้เลือก|มีให้เลือก|หลายแบบ|หลายลาย|\d+\s*(แบบ|ลาย)(?!\p{L})|\d+\s*colou?rs?\b|multi-?colou?r|color options/iu.test(t)) return true;
   return new Set((t.match(COLOURS) ?? []).map(c => c.toLowerCase())).size >= 3;
 }
+
+/** 28 Dec 13:23 (coordinator: QUEENBERRY "สเปรย์ฉีดน้องสาว … ชิมได้กินได้" came up in the search ahead): intimate products,
+ * which TikTok may flag as adult content, never go into an automatic pick or the search ahead. "น้องสาว" (also "a
+ * sister") counts only beside a care or spray word; underwear, sanitary pads and body wash stay. */
+const INTIMATE = /จุดซ่อนเร้น|หล่อลื่น|ถุงยาง|ช่องคลอด|อวัยวะเพศ|สมรรถภาพทางเพศ|ปลุกอารมณ์|กระตุ้นอารมณ์|ของเล่นผู้ใหญ่|เซ็กส์ทอย|เซ็กซ์ทอย|(?<![a-z])(?:condoms?|lubricants?|lube|sex\s*toys?|vibrators?|dildos?|yoni|intimate\s+(?:wash|spray|care|gel))(?![a-z])/i;
+const SISTER_CARE = /(?:สเปรย์|ฉีด|ล้าง|ทำความสะอาด|ฟิต|กระชับ|เจล|บำรุง|ชิมได้|กินได้)\S{0,6}\s?น้องสาว|น้องสาว\s?(?:ฟิต|กระชับ|หอม|ชิมได้|กินได้|สะอาด|ชมพู)/;
+export function intimateProduct(title: string | null | undefined) {
+  const t = String(title ?? "").normalize("NFKC").replace(/\u0e4d\u0e32/g, "\u0e33");
+  return INTIMATE.test(t) || SISTER_CARE.test(t);
+}

@@ -6,6 +6,7 @@ import { sameLine } from "./product-line";
 // 28 Dec 11:14 (coordinator): VILILY and Hanky House were confirmed on Shopee, then fell out of the top 30.
 const shop = Array.from({ length: 60 }, (_, i) => ({
   id: `row-${i}`, product_id: `p${i}`, title: i === 55 ? "VILILY White Bloom น้ำหอมผู้หญิง Eau de Parfum 30ml" : i === 56 ? "Withat Parfum น้ำหอม กลิ่น Sweet Rose 30ml ติดทนนาน"
+    : i === 57 ? "QUEENBERRY สเปรย์ฉีดน้องสาว หอมฟุ้ง ชิมได้กินได้ 30ml"
     : `สินค้าทดสอบ แบรนด์${i} รุ่นที่ ${i} ของใช้ในบ้าน`, shop_name: `shop${i}`, category: "Home", price: 200 + i, original_price: 300 + i, sold_count: 1000 - i * 10,
   rating: 4.8, review_count: 500, image_url: null, product_url: `https://x/${i}`, seen_at: "2026-12-28T00:00:00Z", picked_at: null, live: false, clip_id: null,
   commission: 20, stock: 100, in_showcase: true,
@@ -37,5 +38,10 @@ describe("28 Dec 11:14: confirmed products from the whole showcase", () => {
     expect(sameLine("VILILY White Bloom น้ำหอมผู้หญิง Eau de Parfum 30ml กลิ่นหอมติดทนนาน", "VILILY Pink Bloom น้ำหอมผู้หญิง Eau de Parfum 30ml กลิ่นหอมติดทนนาน")).toBe(true);
     expect(sameLine("Llamito ผงโกโก้ ออร์แกนิค 250 กรัม (Organic Cacao Powder)", "Llamito เมล็ดเจีย ออร์แกนิค 250 กรัม (Organic Chia Seed)")).toBe(false);
     expect(sameLine("Q RUSS กาแฟ ปรุงสำเร็จ 10 ซอง", "Q RUSS มัทฉะ ลาเต้ 10 ซอง")).toBe(false);
+  });
+
+  it("never ranks an intimate product, even when it is confirmed on Shopee", async () => {
+    const { affiliateRanking } = await import("./auto");
+    expect(await affiliateRanking(db(), owner, new Date("2026-12-28T06:30:00Z"), id => id === "p57")).toEqual([]);
   });
 });

@@ -7,6 +7,7 @@ import { createProductClip, furnitureNeedsSize, queueTikTokSizeLookup, TIKTOK_SI
 import { scenesFor, type ClipLength, type ShotSeconds } from "@/features/product-links/script";
 import { daySeed, riskyKind, spreadKinds } from "./variety";
 import { lineIndex } from "./product-line";
+import { intimateProduct } from "./shape-risk";
 
 /**
  * 9 Dec (Lucky): the one-button affiliate flow. "เริ่ม" ranks the products that pay the owner a commission (TikTok Shop
@@ -68,7 +69,8 @@ export async function affiliateBoard(admin: SupabaseClient, owner: string, now =
   // 11 Dec (Lucky): no supplements or skincare (violation risk), varied kinds, a slightly different order each day.
   // 27 Dec 22:30 (Lucky): the RIFOAM vibration machine is never posted again.
   const NEVER = /RIFOAM.*(เครื่องสั่น|สั่น|vibration)|(เครื่องสั่น|vibration).*RIFOAM/i;
-  const open = products.filter(p => !passedAt(p) && !NEVER.test(p.title ?? "")), safe = open.filter(p => !riskyKind(p.title));
+  // 28 Dec 13:23: no intimate product in an automatic pick or the search ahead (intimateProduct).
+  const open = products.filter(p => !passedAt(p) && !NEVER.test(p.title ?? "") && !intimateProduct(p.title)), safe = open.filter(p => !riskyKind(p.title));
   // 28 Dec 11:14 (coordinator: VILILY and Hanky House were confirmed on Shopee, then fell out of the top 30): with only,
   // every product it lets through is ranked, in the usual order, not just the top 30.
   const base = (safe.length >= RANK_SIZE ? safe : open).filter(p => !only || only(p.product_id));

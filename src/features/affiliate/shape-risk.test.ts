@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { manyVariants, preferSafeShapes, shapeRisk } from "./shape-risk";
+import { intimateProduct, manyVariants, preferSafeShapes, shapeRisk } from "./shape-risk";
 
 describe("shapeRisk", () => {
   it("puts packaged goods first, simple items next, appliances, electronics and bags last", () => {
@@ -32,4 +32,20 @@ describe("28 Dec: names that say several colours", () => {
     ["Llamito ผงคาเคาออร์แกนิค 250 กรัม", false],
     ["usmile P10 แปรงสีฟันไฟฟ้า สีขาว", false],
   ])("%s: %s", (title, many) => expect(manyVariants(title as string)).toBe(many));
+});
+
+describe("28 Dec 13:23: intimate products stay out of automatic picks", () => {
+  it.each([
+    ["QUEENBERRY สเปรย์ฉีดน้องสาว หอมฟุ้ง ชิมได้กินได้ 30ml", true],
+    ["เจลหล่อลื่น สูตรน้ำ 50 ml", true],
+    ["ถุงยางอนามัย Durex 3 ชิ้น", true],
+    ["ผลิตภัณฑ์ทำความสะอาดจุดซ่อนเร้น สูตรอ่อนโยน", true],
+    ["Intimate wash for women 150ml", true],
+    ["ของขวัญให้น้องสาว ตุ๊กตาหมี น่ารัก", false],
+    ["เสื้อยืดสีขาว ใส่ได้ทั้งพี่และน้องสาว", false],
+    ["ผ้าอนามัย แบบกลางวัน 16 ชิ้น", false],
+    ["กางเกงในผู้หญิง ผ้าฝ้าย 5 ตัว", false],
+    ["ครีมอาบน้ำ Shower Gel 500ml", false],
+    ["RIFOAM Vibration Plate 150W", false],
+  ])("%s → %s", (title, yes) => expect(intimateProduct(title)).toBe(yes));
 });
