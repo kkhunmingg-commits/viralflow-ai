@@ -185,9 +185,9 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   // names another model than the clip is held, never posted.
   const { pinVerdict } = await import("./pin-check");
   // 27 Dec (Lucky: "หาสินค้ามาไม่ตรง"): the same rule that now refuses a sibling model when the match is made.
-  const { modelNameClash } = await import("@/features/product-links/shopee-match");
+  const { modelNameClash, itemRefused } = await import("@/features/product-links/shopee-match");
   const otherPin = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && job.platform === "shopee" && job.product?.shopeeTitle
-    && (pinVerdict(job.product.title ?? "", job.product.shopeeTitle) === "wrong" || modelNameClash(job.product.title ?? "", job.product.shopeeTitle)));
+    && (pinVerdict(job.product.title ?? "", job.product.shopeeTitle) === "wrong" || modelNameClash(job.product.title ?? "", job.product.shopeeTitle) || itemRefused(job.product.shopeeItemId)));
   if (otherPin.length) await admin.from("phone_post_jobs").update({ status: "CANCELLED", note: "ค้น Shopee แล้วสินค้าที่จับคู่ไว้เป็นคนละรุ่นกับคลิป จึงไม่โพสต์ (ระงับก่อนส่งให้มือถือ)", finished_at: now.toISOString(), updated_at: now.toISOString() })
     .eq("owner_id", owner).eq("status", "QUEUED").in("id", otherPin.map(job => job.id));
   // 27 Dec (Lucky: wrong products): the account still gets its Shopee post, from a clip whose Shopee item is confirmed.
@@ -270,12 +270,12 @@ async function addLateShopee(admin: SupabaseClient, owner: string, jobs: { id: s
     { final_clip_id: string; script: { caption?: string; shopee?: { itemId: string; title: string; link: string; price?: number } } }[] | null;
   const byClip = new Map((made ?? []).filter(row => row.script?.shopee?.link).map(row => [row.final_clip_id, row.script]));
   if (!byClip.size) return;
-  const { shopeeSocialText, modelNameClash } = await import("@/features/product-links/shopee-match");
+  const { shopeeSocialText, matchRefused } = await import("@/features/product-links/shopee-match");
   for (const job of missing) {
     const script = byClip.get(job.clip_id);
     if (!script?.shopee) continue;
     // 26 Dec: a saved Shopee match of another model ("Cotton Two tone" for "ผ้าแพรsilk cotton") is not used.
-    if (modelNameClash(job.product?.title ?? "", script.shopee.title ?? "")) continue;
+    if (matchRefused(job.product?.title ?? "", script.shopee)) continue;
     const shopee = script.shopee;
     job.product = { ...job.product, shopeeItemId: shopee.itemId, shopeeTitle: (shopee.title ?? "").slice(0, 200), shopeeLink: shopee.link, ...(Number(shopee.price) > 0 ? { shopeePrice: Number(shopee.price) } : {}) };
     if (["facebook", "instagram", "youtube"].includes(job.platform) && !job.caption.includes(shopee.link))
@@ -334,9 +334,9 @@ export async function queuePhoneJob(admin: SupabaseClient, owner: string, input:
     .order("created_at", { ascending: false }).limit(1).maybeSingle()).data as { platform: string; external_id: string | null; product_url: string | null; title: string; script: { caption?: string; shortName?: string; shopee?: { itemId: string; title: string; link: string; price?: number } } } | null;
   let product: PhoneJobProduct | null = null;
   if (made) {
-    const { shopeeQuery, shopeeSocialText, modelNameClash } = await import("@/features/product-links/shopee-match");
+    const { shopeeQuery, shopeeSocialText, matchRefused } = await import("@/features/product-links/shopee-match");
     // 26 Dec: a saved Shopee match of another model is dropped; the phone then searches by the clip's own name.
-    const shopee = made.script.shopee && !modelNameClash(made.title, made.script.shopee.title) ? made.script.shopee : undefined;
+    const shopee = made.script.shopee && !matchRefused(made.title, made.script.shopee) ? made.script.shopee : undefined;
     product = { ...(made.platform === "TIKTOK" && made.external_id ? { tiktokId: made.external_id } : {}),
       ...(made.platform === "TIKTOK" && made.product_url?.startsWith("https://") ? { tiktokUrl: made.product_url.slice(0, 600) } : {}), title: made.title.slice(0, 200), query: shopeeQuery(made.title),
       ...(shopee ? { shopeeItemId: shopee.itemId, shopeeTitle: shopee.title.slice(0, 200), shopeeLink: shopee.link, ...(Number(shopee.price) > 0 ? { shopeePrice: Number(shopee.price) } : {}) } : {}) };
@@ -841,9 +841,9 @@ export async function substituteShopee(admin: SupabaseClient, owner: string, ski
     .not("final_clip_id", "is", null).not("script->shopee", "is", null).is("script->rotation->>handedAt", null).neq("final_clip_id", skipped.clip_id)
     .order("created_at", { ascending: false }).limit(20), "product_clips_unavailable") as
     Array<{ id: string; title: string; final_clip_id: string; external_id: string | null; script: { caption?: string; shopee?: { title?: string } } }>;
-  const { modelNameClash } = await import("@/features/product-links/shopee-match");
+  const { matchRefused } = await import("@/features/product-links/shopee-match");
   // 28 Dec: never the product whose post was just deleted as wrong.
-  const fits = rows.filter(row => row.script.shopee?.title && !modelNameClash(row.title, row.script.shopee.title) && (!notProduct || row.external_id !== notProduct));
+  const fits = rows.filter(row => row.script.shopee?.title && !matchRefused(row.title, row.script.shopee) && (!notProduct || row.external_id !== notProduct));
   if (!fits.length) return null;
   const used = check(await admin.from("phone_post_jobs").select("clip_id").eq("owner_id", owner).eq("platform", "shopee").neq("status", "CANCELLED")
     .in("clip_id", fits.map(row => row.final_clip_id)), "phone_jobs_unavailable") as { clip_id: string }[];

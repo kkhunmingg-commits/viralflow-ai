@@ -346,8 +346,8 @@ async function makeRotationClip(admin: SupabaseClient, owner: string, plan: Rota
   await admin.from("tiktok_shop_products").update({ clip_id: clip.id, updated_at: now.toISOString() }).eq("owner_id", owner).eq("id", p.id);
   // 27 Dec: a product confirmed on Shopee ahead is made with its Shopee product set (the same check as a later lookup).
   const found = confirmedMatch(precheck, p.product_id, now.getTime());
-  const { modelNameClash } = await import("@/features/product-links/shopee-match");
-  const shopee = found && !modelNameClash(p.title, found.title) ? { shopee: { ...found, at: now.toISOString() } } : {};
+  const { modelNameClash, itemRefused } = await import("@/features/product-links/shopee-match");
+  const shopee = found && !modelNameClash(p.title, found.title) && !itemRefused(found.itemId) ? { shopee: { ...found, at: now.toISOString() } } : {};
   await admin.from("product_link_clips").update({ script: { ...clip.script, ...shopee, rotation } }).eq("owner_id", owner).eq("id", clip.id);
 }
 

@@ -40,6 +40,10 @@ export async function claimPrecheck(admin: SupabaseClient, owner: string, now = 
     delete state.items[p.product.product_id];
     state.again = [...(state.again ?? []), p.product.product_id];
   }
+  // 28 Dec 12:39: a confirmed item that was refused since (REFUSED_ITEMS) is no longer confirmed; the search goes on.
+  const { itemRefused, REFUSED_ITEMS } = await import("@/features/product-links/shopee-match");
+  for (const [id, item] of Object.entries(state.items)) if (item.ok && item.match && itemRefused(item.match.itemId))
+    state.items[id] = { at: item.at, ok: false, error: "SHOPEE_OTHER_MODEL", refused: { title: item.match.title.slice(0, 200), price: item.match.price, itemId: item.match.itemId, why: REFUSED_ITEMS[item.match.itemId] } } as typeof item;
   const next = nextToCheck(todo, state, now.getTime(), deeper ? PRECHECK_AHEAD + PRECHECK_DEEPER : PRECHECK_AHEAD);
   if (!next) {
     await saveStateFile(admin, path(owner), { ...state, pending: undefined, idleUntil: new Date(now.getTime() + PRECHECK_IDLE_MS).toISOString() }, "precheck_not_saved");
@@ -56,9 +60,9 @@ export async function claimPrecheck(admin: SupabaseClient, owner: string, now = 
 export async function reportPrecheck(admin: SupabaseClient, owner: string, id: string, result: { ok?: boolean; error?: string; match?: unknown }, now = new Date()) {
   const state = await readPrecheck(admin, owner);
   if (!state?.pending || state.pending.id !== id) return null;
-  const { shopeeMatchSchema, modelClashWhy } = await import("@/features/product-links/shopee-match");
+  const { shopeeMatchSchema, modelClashWhy, itemRefused, REFUSED_ITEMS } = await import("@/features/product-links/shopee-match");
   const parsed = result.ok ? shopeeMatchSchema.safeParse(result.match) : null;
-  const why = parsed?.success ? modelClashWhy(state.pending.title, parsed.data.title) : null;
+  const why = parsed?.success ? (itemRefused(parsed.data.itemId) ? REFUSED_ITEMS[parsed.data.itemId] : modelClashWhy(state.pending.title, parsed.data.title)) : null;
   // 28 Dec: a refused item is kept with the rule that refused it, so it can be read later.
   const query = (state.pending as { query?: string }).query;
   const item = parsed?.success && !why ? { at: now.toISOString(), ok: true, match: parsed.data, ...(query ? { query } : {}) }

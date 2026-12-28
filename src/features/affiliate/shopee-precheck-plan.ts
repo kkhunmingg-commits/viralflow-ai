@@ -1,3 +1,4 @@
+import { itemRefused } from "@/features/product-links/shopee-match";
 /**
  * 27 Dec (3 rounds gave 2 Shopee posts: 3 of 4 misses were products the phone could not find on Shopee): before a round
  * picks its products, the extension's regular Shopee Affiliate lookup also confirms the next few ranked products. A
@@ -39,7 +40,7 @@ export function preferOnShopee<T extends { product: { product_id: string } }>(to
 /** The confirmed Shopee product of this product, if fresh. */
 export function confirmedMatch(state: Precheck | null, productId: string, now: number): PrecheckMatch | null {
   const item = state?.items[productId];
-  return item?.ok && item.match && precheckFresh(item, now) ? item.match : null;
+  return item?.ok && item.match && precheckFresh(item, now) && !itemRefused(item.match.itemId) ? item.match : null;
 }
 
 /** Keeps the file small: the newest answers only. */

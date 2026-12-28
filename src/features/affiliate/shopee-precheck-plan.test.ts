@@ -33,3 +33,14 @@ describe("Shopee check ahead", () => {
     expect(Object.keys(pruneItems(items, 2))).toEqual(["p0", "p1"]);
   });
 });
+
+describe("28 Dec 12:39: a refused item drops out of the confirmed list", () => {
+  it("confirmedMatch gives nothing for it", async () => {
+    const { confirmedMatch } = await import("./shopee-precheck-plan");
+    const at = "2026-12-28T05:00:00Z";
+    const state = { items: { matcha: { at, ok: true, match: { itemId: "53621052048", title: "Llamito matcha", link: "https://s.shopee.co.th/x", price: 459 } },
+      cacao: { at, ok: true, match: { itemId: "222", title: "Llamito cacao", link: "https://s.shopee.co.th/y", price: 300 } } } } as never;
+    expect(confirmedMatch(state, "matcha", Date.parse("2026-12-28T05:40:00Z"))).toBeNull();
+    expect(confirmedMatch(state, "cacao", Date.parse("2026-12-28T05:40:00Z"))?.itemId).toBe("222");
+  });
+});

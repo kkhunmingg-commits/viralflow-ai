@@ -156,6 +156,13 @@ export function tierClash(a: string, b: string) {
 
 /** Latin words that name a variant of one product: colours, scents and flavours. */
 const VARIANT_WORD = /^(white|black|pink|red|blue|green|yellow|purple|violet|orange|brown|beige|grey|gray|silver|gold|golden|navy|cream|ivory|nude|coral|peach|mint|rose|lavender|jasmine|vanilla|musk|oud|sakura|lily|lilac|citrus|lemon|lime|ocean|aqua|amber|woody|floral|fruity|chocolate|cocoa|cacao|coffee|espresso|mocha|latte|matcha|strawberry|blueberry|berry|mango|coconut|banana|melon|watermelon|grape|apple|cherry|honey|caramel|milk|cheese|durian|taro)$/;
+/** 28 Dec 12:39 (Llamito matcha 250 g, clip 62e6907f): Shopee items whose name copies the product's but whose photo
+ * shows another product (a matcha whisk set, no tin). Never this product's match, whatever the name says. */
+export const REFUSED_ITEMS: Record<string, string> = { "53621052048": "รูปเป็นชุดตีมัทฉะ ไม่ใช่สินค้านี้" };
+export const itemRefused = (itemId: string | null | undefined) => !!itemId && Object.hasOwn(REFUSED_ITEMS, String(itemId));
+/** A Shopee match that is not this product: another model by name, or a refused item. */
+export const matchRefused = (tiktokTitle: string, match: { title?: string | null; itemId?: string | null } | null | undefined) =>
+  !!match && (itemRefused(match.itemId) || modelNameClash(tiktokTitle, match.title ?? ""));
 /** Why a Shopee name is not this clip's product (null: no clash). The reason is kept with a refused lookup. */
 export function modelClashWhy(tiktokTitle: string, shopeeTitle: string): string | null {
   if (nameUnprovable(tiktokTitle)) return "no brand or model in the clip name";

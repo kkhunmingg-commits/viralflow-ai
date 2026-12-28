@@ -125,3 +125,13 @@ describe("28 Dec 11:14: only variant words refuse a pair; ของแท้/พ
     expect(modelNameClash(clip, "ของแท้/พร้อมส่ง Q RUSS กาแฟ มัทฉะ คิวรัส 10 ซอง")).toBe(true);
   });
 });
+
+describe("28 Dec 12:39: a refused Shopee item", () => {
+  it("is never the match, whatever its name", async () => {
+    const { matchRefused, itemRefused } = await import("./shopee-match");
+    const title = "Llamito ผงมัทฉะ ออร์แกนิค 250 กรัม (Organic Matcha Powder)";
+    expect(itemRefused("53621052048")).toBe(true);
+    expect(matchRefused(title, { title, itemId: "53621052048" })).toBe(true);
+    expect(matchRefused(title, { title, itemId: "11111111" })).toBe(false);
+  });
+});
