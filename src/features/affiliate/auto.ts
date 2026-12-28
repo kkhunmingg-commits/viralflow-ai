@@ -47,8 +47,9 @@ export async function affiliateBoard(admin: SupabaseClient, owner: string, now =
   // 17 Dec (Lucky: the Thames sofa was made again the same day): a clip deleted after it was posted from the phone left
   // nothing to rest on. A product posted from the phone in the last REST_DAYS rests too.
   const phone = await admin.from("phone_post_jobs").select("product,created_at").eq("owner_id", owner).eq("status", "POSTED").gte("created_at", since).limit(2000);
-  for (const j of (phone.data ?? []) as Array<{ product: { tiktokId?: string; title?: string } | null; created_at: string }>) {
+  for (const j of (phone.data ?? []) as Array<{ product: { tiktokId?: string; title?: string; shopeeTitle?: string; deleted?: boolean } | null; created_at: string }>) {
     keep(j.product?.title, j.created_at);
+    keep(j.product?.shopeeTitle, j.created_at); // 28 Dec 15:52: the Shopee item's own name too (another listing of it)
     const id = j.product?.tiktokId;
     if (id && !(byProduct.get(id) && byProduct.get(id)! > j.created_at)) byProduct.set(id, j.created_at);
   }
@@ -60,7 +61,7 @@ export async function affiliateBoard(admin: SupabaseClient, owner: string, now =
   for (const [id, times] of fails) if (times.length >= 3 && !byProduct.has(id)) byProduct.set(id, times.sort().at(-1)!);
   // 28 Dec 11:14: another listing of the same product line (another scent or flavour) rests too.
   const lines = lineIndex([...rows.map(r => ({ title: r.title, value: r.reviewed_at })),
-    ...((phone.data ?? []) as Array<{ product: { title?: string } | null; created_at: string }>).map(j => ({ title: j.product?.title, value: j.created_at }))]);
+    ...((phone.data ?? []) as Array<{ product: { title?: string; shopeeTitle?: string } | null; created_at: string }>).flatMap(j => [{ title: j.product?.title, value: j.created_at }, { title: j.product?.shopeeTitle, value: j.created_at }])]);
   const lineAt = (title: string | null | undefined) => lines(title).sort().at(-1);
   const passedAt = (p: { clip_id: string | null; product_id: string; title?: string | null }) => (p.clip_id ? byClip.get(p.clip_id) : undefined) ?? byProduct.get(p.product_id) ?? byTitle.get(restKey(p.title)) ?? lineAt(p.title);
   const resting = products.filter(p => passedAt(p)).map(p => ({ id: p.id, title: p.title, backAt: new Date(Date.parse(passedAt(p)!) + REST_DAYS * 86_400_000).toISOString() }))

@@ -10,7 +10,7 @@ import { CLOUD_STOP_BYTES, storageUsedBytes } from "./library";
 import { firstFit } from "./showcase-fit";
 import { confirmedMatch, preferOnShopee, type Precheck } from "./shopee-precheck-plan";
 import { intimateProduct, manyVariants, preferSafeShapes } from "./shape-risk";
-import { lineIndex } from "./product-line";
+import { lineIndex, sameLine } from "./product-line";
 
 const USE_SHOWCASE_MEMORY = false;
 import { clipsToPost, handle, handOutWaiting, nextRoundTime, planRunning, PULL_WAIT_MS, roundDue, roundStep, slowSocialsFor, socialPlanFromMain, socialPlanRunning, socialsFor, MAX_TOPUPS, shortAccounts, TOPUP_JOB_COLUMNS, TOPUP_WINDOW_MS, type TopupClip, type TopupJob, type RotationClip, type RotationMark, type RotationPlan, type SocialPlan } from "./rotation-plan";
@@ -859,13 +859,54 @@ async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan,
       const before = await admin.from("phone_post_jobs").select("platform,account").eq("owner_id", owner).eq("clip_id", final.final_clip_id).neq("status", "CANCELLED").limit(50);
       if (before.error) throw new Error("phone_jobs_unavailable");
       const has = new Set(((before.data ?? []) as { platform: string; account: string }[]).map(j => `${j.platform}:${j.account}`));
-      for (const value of [...(target ? [target.value] : []), ...socials].filter(v => !has.has(v))) await phone.queuePhoneJob(admin, owner, { clipId: final.final_clip_id, target: value, caption });
+      // 28 Dec 15:52 (TIME PHORIA Lunara Frost, posted on Shopee at 14:16 from another listing): a Shopee post of a product
+      // that account already has up (the same item or the same line, in REST_DAYS, not deleted) is skipped; its place
+      // gets another product by the Shopee-only make-up. The TikTok post goes on.
+      const twins = new Map<string, string>();
+      for (const value of socials.filter(v => v.startsWith("shopee:") && !has.has(v))) {
+        const twin = await shopeeTwin(admin, owner, value.slice("shopee:".length), final.title, (final.script.shopee as { itemId?: string } | undefined)?.itemId ?? null, now).catch(() => null);
+        if (twin) twins.set(value, twin);
+      }
+      for (const value of [...(target ? [target.value] : []), ...socials].filter(v => !has.has(v) && !twins.has(v))) await phone.queuePhoneJob(admin, owner, { clipId: final.final_clip_id, target: value, caption });
+      for (const [value, twin] of twins) await skipShopeeTwin(admin, owner, clip, final.final_clip_id, value.slice("shopee:".length), caption, twin, now).catch(e => console.error("[rotation] shopee twin", e));
     } else {
       await postProductClipToTikTok(admin, owner, clip.id, socials.filter((s): s is SocialPlatform => (SOCIAL_PLATFORMS as string[]).includes(s)), now);
     }
   } catch (error) {
     await markClip(admin, owner, clip.id, { error: (error instanceof Error ? error.message : "ERROR").slice(0, 200) }, false).catch(() => {});
   }
+}
+
+/** The id of a Shopee post on that account in the last REST_DAYS of the same item or product line, not deleted; else null. */
+export async function shopeeTwin(admin: SupabaseClient, owner: string, account: string, title: string, itemId: string | null, now: Date) {
+  const { REST_DAYS, restKey } = await import("./auto");
+  const rows = (await admin.from("phone_post_jobs").select("id,status,product").eq("owner_id", owner).eq("platform", "shopee").eq("account", account)
+    .in("status", ["POSTED", "QUEUED", "RUNNING"]).gte("created_at", new Date(now.getTime() - REST_DAYS * 86_400_000).toISOString()).limit(300)).data as
+    { id: string; status: string; product: { title?: string; shopeeTitle?: string; shopeeItemId?: string; deleted?: boolean; checkOf?: string } | null }[] | null;
+  if (!rows) throw new Error("phone_jobs_unavailable");
+  const key = restKey(title);
+  const twin = rows.find(r => !r.product?.deleted && !r.product?.checkOf && (
+    (!!itemId && r.product?.shopeeItemId === itemId) || (!!key && restKey(r.product?.title) === key)
+    || sameLine(title, r.product?.title) || sameLine(title, r.product?.shopeeTitle)));
+  return twin?.id ?? null;
+}
+
+/** The skipped Shopee post is kept as a place (CANCELLED, with why) and filled by a make-up; a make-up that is itself
+ * a twin is ended (not a used try) and its own place made up again. */
+async function skipShopeeTwin(admin: SupabaseClient, owner: string, clip: RotationClip, clipId: string, account: string, caption: string, twin: string, now: Date) {
+  const why = `ข้าม Shopee: สินค้าเดียวกันลง Shopee บัญชีนี้แล้วใน 3 วัน (งาน ${twin.slice(0, 8)})`;
+  if (clip.rotation.shopeeOnly) {
+    await markClip(admin, owner, clip.id, { error: `${DUPLICATE_HOLD} · ${why}` }, false).catch(() => {});
+    const job = (await admin.from("phone_post_jobs").select("clip_id").eq("owner_id", owner).eq("id", clip.rotation.shopeeOnly.forJob).maybeSingle()).data as { clip_id: string } | null;
+    if (job) await makeShopeeMakeup(admin, owner, { jobId: clip.rotation.shopeeOnly.forJob, clipId: job.clip_id, account: clip.rotation.shopeeOnly.account }, now).catch(() => null);
+    return;
+  }
+  const at = now.toISOString();
+  const place = (await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: clipId, platform: "shopee", account, caption, live: true, status: "CANCELLED",
+    note: why, finished_at: at, updated_at: at, product: { title: clip.title ?? undefined, twinOf: twin } }).select("id").maybeSingle()).data as { id: string } | null;
+  if (!place) return;
+  const made = await makeShopeeMakeup(admin, owner, { jobId: place.id, clipId, account }, now).catch(() => null);
+  await admin.from("phone_post_jobs").update({ note: `${why} · ${made ? `ทำคลิปใหม่ลง Shopee แทน: ${made}` : `รอเติมที่ว่าง (${lastMakeupWhy() || "ไม่ทราบสาเหตุ"})`}`.slice(0, 299) }).eq("owner_id", owner).eq("id", place.id);
 }
 
 async function recentSocials(admin: SupabaseClient, owner: string, now: Date) {

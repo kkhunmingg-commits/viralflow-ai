@@ -52,9 +52,25 @@ export function modelsDiffer(a: string, b: string) {
   return [...x].some(m => !y.has(m)) && [...y].some(m => !x.has(m));
 }
 
+/** 28 Dec 15:52 (TIME PHORIA Lunara Frost under two TikTok listings, worded apart): two Latin name words in a row, not
+ * the brand, a colour or a common word ("lunara frost"). */
+const NAME_PAIR_SKIP = /^(lip|gloss|matte|cream|serum|spray|set|pack|size|color|colour|with|and|for|the|new|hot|sale|live|pro|max|mini|plus|ultra|super|premium|original|official|shop|store|free|gift)$/;
+export function namePairs(title: string) {
+  const brand = lineBrand(title) ?? "";
+  const words = title.normalize("NFKD").replace(/\p{M}/gu, "").replace(NOT_BRAND, " ").toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  NOT_BRAND.lastIndex = 0;
+  const ok = (w: string) => w.length >= 4 && !brand.split(/\s+/).includes(w) && !VARIANT.test(w) && !NAME_PAIR_SKIP.test(w);
+  const out = new Set<string>();
+  for (let i = 0; i + 1 < words.length; i++) if (ok(words[i]) && ok(words[i + 1])) out.add(`${words[i]} ${words[i + 1]}`);
+  return out;
+}
+const sharePair = (a: string, b: string) => { const y = namePairs(b); return [...namePairs(a)].some(p => y.has(p)); };
+
 export function sameLine(a: string | null | undefined, b: string | null | undefined) {
   if (!a || !b) return false;
   const like = nameLikeness(a, b);
+  // Worded apart, the same brand and the same two name words: one line (models still tell lines apart).
+  if (like < LINE_LIKENESS) return brandsAgree(a, b) && sharePair(a, b) && !modelsDiffer(a, b);
   if (like < LINE_LIKENESS || modelsDiffer(a, b)) return false;
   if (like >= LINE_ANY_BRAND || brandsAgree(a, b)) return true;
   // 28 Dec 11:32 (two DD cream "6in1" listings, one with "X10Super" read as a brand): a name with no brand joins only
@@ -65,10 +81,10 @@ export function sameLine(a: string | null | undefined, b: string | null | undefi
 }
 /** Every name of the list that is of one line with a given name (names under 0.7 alike are passed over cheaply). */
 export function lineIndex<T>(rows: { title: string | null | undefined; value: T }[]) {
-  const all = rows.filter((r): r is { title: string; value: T } => !!r.title).map(r => ({ ...r, grams: nameGrams(r.title) }));
+  const all = rows.filter((r): r is { title: string; value: T } => !!r.title).map(r => ({ ...r, grams: nameGrams(r.title), pairs: namePairs(r.title) }));
   return (title: string | null | undefined) => {
     if (!title) return [];
-    const grams = nameGrams(title);
-    return all.filter(r => gramLikeness(grams, r.grams) >= LINE_LIKENESS && sameLine(title, r.title)).map(r => r.value);
+    const grams = nameGrams(title), pairs = namePairs(title);
+    return all.filter(r => (gramLikeness(grams, r.grams) >= LINE_LIKENESS || [...pairs].some(p => r.pairs.has(p))) && sameLine(title, r.title)).map(r => r.value);
   };
 }
