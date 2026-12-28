@@ -34,6 +34,8 @@ export const TIKTOK_PIN_REV = 144;
 export const POST_AGAIN = ["c3eaae39"];
 /** 28 Dec 16:05: the agent that takes TikTok's name box, cut at 30 letters, as the clip's own title (raw_cut). */
 export const RAW_CUT_REV = 173;
+/** 28 Dec: from this rev the PC asks again 20 s after a phone run that took a job, so the web hands out one post at a time. */
+export const ONE_AT_A_TIME_REV = 174;
 export const PIN_NAME_REV = 168;
 export const UNSURE_PIN_NOTE = "ยืนยันไม่ได้ว่าสินค้าที่เพิ่มเป็นรุ่นเดียวกับคลิป";
 export const phoneAgentCan = (platform: string, agentRev: number) => agentRev >= PHONE_FRONT_REV && (platform !== "shopee" || agentRev >= SHOPEE_AI_LABEL_REV)
