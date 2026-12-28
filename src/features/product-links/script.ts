@@ -5,7 +5,7 @@ import { claimIssues } from "@/features/creative/claims";
 import { ACTIONS, SETS, type HandAction, type SetStyle } from "@/features/creative/flow-native";
 import { checkProductTruth } from "@/features/compliance/compliance";
 import { PLATFORM_LABEL, type ProductPlatform } from "./link";
-import { roomFor, roomPose, roomSpot, roomSpots, type Room } from "./scene-match";
+import { ROOMS, roomFor, roomPose, roomSpot, roomSpots, type Room, type RoomId } from "./scene-match";
 
 /**
  * The script writer for clips made from a pasted Shopee / Lazada link. It is deliberately plain: it only repeats
@@ -165,14 +165,19 @@ export const BEAT_FILLERS: Record<ReelsBeat, string[]> = {
  * What the trying scene shows the product being used for, when the product's kind is known (a concrete use, from what
  * the product is, never a result). Falls back to the caption kinds' own use line (KINDS).
  */
-export const TRY_USES: Array<[RegExp, string, string]> = [
-  [/โกโก้|คาเคา|cacao|cocoa/i, "ตักใส่แก้ว ชงกับนมเป็นโกโก้เย็นได้เลย", "spooning a little of the powder from the product into a glass of milk with ice and stirring it, the product itself held or standing beside the glass with its front facing the camera"],
-  [/ชาเขียว|มัทฉะ|matcha/i, "ตักใส่แก้ว ชงกับนมเป็นชาเขียวเย็นได้เลย", "spooning a little of the powder from the product into a glass of milk with ice and stirring it, the product itself beside the glass with its front facing the camera"],
-  [/กาแฟ|coffee/i, "ชงใส่แก้ว ดื่มได้เลย", "making a cup of coffee with the product, the product itself beside the cup with its front facing the camera"],
+/** [kind, spoken use, the use filmed (Meta AI), the one room all six scenes are in, a pack held in one hand] */
+export const TRY_USES: Array<[RegExp, string, string, RoomId?, boolean?]> = [
+  [/โกโก้|คาเคา|cacao|cocoa/i, "ตักใส่แก้ว ชงกับนมเป็นโกโก้เย็นได้เลย", "spooning a little of the powder from the product into a glass of milk with ice and stirring it, the product itself held or standing beside the glass with its front facing the camera", "KITCHEN", true],
+  [/ชาเขียว|มัทฉะ|matcha/i, "ตักใส่แก้ว ชงกับนมเป็นชาเขียวเย็นได้เลย", "spooning a little of the powder from the product into a glass of milk with ice and stirring it, the product itself beside the glass with its front facing the camera", "KITCHEN", true],
+  [/กาแฟ|coffee/i, "ชงใส่แก้ว ดื่มได้เลย", "making a cup of coffee with the product, the product itself beside the cup with its front facing the camera", "KITCHEN", true],
+  [/นาฬิกา|watch/i, "ใส่ข้อมือให้ดูเลย", "wearing the product on the wrist, raising the wrist and glancing at it, the watch face turned toward the camera"],
   [/เตารีด|\biron\b/i, "รีดเสื้อให้ดูกันเลย", "ironing a shirt on an ironing board with the product"],
   [/กระเป๋า|backpack|\bbag\b/i, "ใส่ของ แล้วสะพายให้ดูเลย", "putting a few things into the product and then carrying it"],
-  [/หม้อทอด|air\s*fryer/i, "ใส่อาหารลงตะกร้า แล้วตั้งเวลาได้เลย", "putting food into the product's basket and turning its dial"],
+  [/หม้อทอด|air\s*fryer/i, "ใส่อาหารลงตะกร้า แล้วตั้งเวลาได้เลย", "putting food into the product's basket and turning its dial", "KITCHEN"],
 ];
+/** The room a known use belongs in (a drink is made in the kitchen), and whether the product is a pack held in one hand. */
+export const useRoom = (title: string) => useOf(title)?.[3] ?? null;
+export const handheldPack = (title: string) => !!useOf(title)?.[4];
 const useOf = (title: string) => TRY_USES.find(([re]) => re.test(title));
 /** The trying scene's spoken use (Thai). */
 export const tryUse = (title: string) => useOf(title)?.[1] ?? kindOf(title)?.benefit ?? "";
@@ -616,7 +621,7 @@ export const ageWords = (presenter?: string) => {
   return age > 25 ? `person aged about ${age}` : "young person aged 20 to 25 (never older)";
 };
 export function shotPrompt(input: { title: string; style: SetStyle; role: ShotRole; position: number; total: number; narration: string; trend?: TrendFormat; setTouch?: string;
-  presenter?: string; pose?: string; nextRole?: ShotRole; shotSeconds?: ShotSeconds; category?: string | null; exactSize?: Dimensions | null; details?: string[] }) {
+  presenter?: string; pose?: string; nextRole?: ShotRole; shotSeconds?: ShotSeconds; category?: string | null; exactSize?: Dimensions | null; details?: string[]; size?: ProductSize; still?: boolean }) {
   const take = input.shotSeconds ?? 8, speechEnd = take - 2, cutAt = take - 1;
   if (take === 10) return metaShotPrompt(input);
   const shot = ROLE_SHOT[input.role], s = input.style, first = input.position === 0, last = input.position === input.total - 1;
@@ -854,13 +859,21 @@ export function scaleFor(title: string) {
   return "Its true size against her body, as it really is.";
 }
 
+/** 28 Dec (60 s clip): framings for a medium product that stays where it is used (never held up, never in the hands). */
+const STILL_FRAMING: Partial<Record<ShotRole, string>> = {
+  PRESENTER: "vertical medium shot of the presenter beside the product, the presenter's face in the upper third and the product resting on the surface in the lower third, both sharp",
+  PRESENTER_CLOSE: "medium shot of the presenter beside the product, which rests on the surface facing the camera, a little empty space at the bottom of the frame for the end caption",
+  LIFESTYLE: "medium-wide shot showing the whole upper body and the room around the person, the product clearly visible beside the person where it is used",
+};
 export function metaShotPrompt(input: { title: string; style: SetStyle; role: ShotRole; position: number; total: number; narration: string; presenter?: string; pose?: string; nextRole?: ShotRole;
-  category?: string | null; exactSize?: Dimensions | null; details?: string[] }) {
+  category?: string | null; exactSize?: Dimensions | null; details?: string[]; size?: ProductSize; still?: boolean }) {
   const shot = ROLE_SHOT[input.role], s = input.style, first = input.position === 0, last = input.position === input.total - 1;
   const person = PERSON_ROLES.includes(input.role) && input.presenter;
   const talking = person && input.role !== "LIFESTYLE";
   const voice = /\bman\b/.test(input.presenter ?? "") ? "male" : "female";
-  const size = productSize(input.title, input.category);
+  const size = input.size ?? productSize(input.title, input.category);
+  // 28 Dec (60 s clip): a medium product is never held up (SIZE), so its SHOT keeps it resting where it is used too.
+  const still = input.still && size === "MEDIUM";
   const parts = [
     `Real-looking vertical 9:16 video, 10 seconds, one continuous take, filmed on a phone like a genuine TikTok product review of ${shorten(input.title, 80)}.`,
     productLookLine(input.title),
@@ -873,7 +886,7 @@ export function metaShotPrompt(input: { title: string; style: SetStyle; role: Sh
     `PLACE: ${s.set}; only one small prop to the side: ${oneProp(s.props)}. ${s.lighting}; ${s.palette}. A real, tidy place, not a studio backdrop: ${CLEAN_SET}.${size === "LARGE" ? " Open floor space where the product stands at its real size." : ""}`,
     size === "LARGE"
       ? `SHOT: ${person ? "vertical medium-wide shot, the presenter and the whole product in frame at true scale; the presenter stands or sits beside it, gestures and points toward it while talking to the camera" : "the product standing in its place at full real size, nobody lifting it"}. Camera: a slow, smooth glide past the product at eye level. Moving from the first frame${first ? "; the very first second grabs attention" : ""}.`
-      : `SHOT: ${shot.framing}. ${input.role === "LIFESTYLE" && input.pose ? `The presenter is ${input.pose}.` : person ? ACTIONS[shot.action].en.replace(/^a hand|^two hands|^one hand/i, "The presenter's hand") + "." : `${ACTIONS[shot.action].en}. Hands only, no face: natural hands, short clean nails.`} Camera: ${shot.camera}. Moving from the first frame${first ? "; the very first second grabs attention" : ""}.`,
+      : `SHOT: ${still ? STILL_FRAMING[input.role] ?? shot.framing : input.still && input.role === "LIFESTYLE" ? shot.framing.replace(" in the hands", "") : shot.framing}. ${input.role === "LIFESTYLE" && input.pose ? `The presenter is ${input.pose}.` : still ? `The product rests on the surface where it is used; ${person ? "the presenter's hand" : "a hand"} touches it and points to it${person ? " while talking" : ""}, never lifting it up to the camera.${person ? "" : " Hands only, no face: natural hands, short clean nails."}` : person ? ACTIONS[shot.action].en.replace(/^a hand|^two hands|^one hand/i, "The presenter's hand") + "." : `${ACTIONS[shot.action].en}. Hands only, no face: natural hands, short clean nails.`} Camera: ${shot.camera}. Moving from the first frame${first ? "; the very first second grabs attention" : ""}.`,
     ...(input.total > 1 ? [`Part ${input.position + 1} of ${input.total} of one advert: the same person and clothes, another spot in the same place (not far away)${last ? "; end on a calm smile with the product facing the camera" : ""}.`] : []),
     "AVOID: captions, subtitles or any on-screen text, watermarks, price tags, a second product or person, changes to the product, a box or package, extra accessories, distorted hands.",
   ];
@@ -1130,7 +1143,10 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   const family = categoryPlaybook("", input.title).family;
   const seed = hash(input.title) + (input.variant ?? 0);
   // 21 Dec (Lucky): the place comes from what the product is (a washing machine in the bathroom, cookware in the kitchen).
-  const room = roomFor(mainProductTitle(input.title), input.category, input.sceneSeed ?? seed);
+  // 28 Dec (60 s clip): a product whose use is known is filmed where it is used (a drink in the kitchen).
+  const reelsLength = input.shotSeconds === 10 && input.lengthSeconds === 60;
+  const knownRoom = reelsLength ? useRoom(mainProductTitle(input.title)) : null;
+  const room = knownRoom ? ROOMS[knownRoom] : roomFor(mainProductTitle(input.title), input.category, input.sceneSeed ?? seed);
   const style = sceneFor(family, input.sceneSeed ?? seed, room);
   // Beauty, supplements, food, baby and pet names often carry an effect claim ("หน้าใส"): it is not spoken.
   const name = EFFECT_FAMILIES.includes(family)
@@ -1161,7 +1177,10 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   const reels = shotSeconds === 10 && takes === 6;
   const roles = reels ? (handsOnly ? REELS_HANDS_ROLES : REELS_ROLES) : (handsOnly ? HANDS_ROLES : ROLES)[takes];
   const offer = reels ? offerLine(input.offer) : "";
-  const spots = spotsFor(style, family, roles.length, hash(`spots${input.sceneSeed ?? seed}`), room);
+  // 28 Dec (coordinator: scene 1 at an office desk, the rest at a walnut desk): the 60 s clip's six scenes are one place.
+  const spots = reels ? roles.map(() => style) : spotsFor(style, family, roles.length, hash(`spots${input.sceneSeed ?? seed}`), room);
+  // A pack held in one hand (cocoa, coffee) is filmed as a small item; any other medium product stays where it is used.
+  const shotSize: ProductSize | undefined = reels && size !== "LARGE" && handheldPack(mainProductTitle(input.title)) ? "SMALL" : undefined;
   let slot = 0;
   const presenterIndex = handsOnly || ownText ? null : ownPresenter ?? ((((seed >> 2) % PRESENTERS.length) + PRESENTERS.length) % PRESENTERS.length);
   const presenterText = handsOnly ? null : ownText;
@@ -1175,6 +1194,8 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
     // Supplements never get a fact spoken (a benefit is a health claim): their scenes say the name, the price and the close.
     let line = beat ? reelsLine(beat, said, family === "HEALTH_SUPPLEMENT" ? [] : sayable, seed + position, reelsHook(trend.spoken, said, seed), offer, family === "HEALTH_SUPPLEMENT" ? "" : tryUse(mainProductTitle(input.title)), family === "HEALTH_SUPPLEMENT" ? "" : titlePoint(input.title))
       : narrationFor(role, said, sayable, seed, family, roles.length, trend.spoken, middle ? slot++ : undefined, shotSeconds);
+    // A large product is never picked up, so its trying scene does not say "หยิบ".
+    if (beat === "TRY" && size === "LARGE") line = line.replace("ลองหยิบมาใช้ให้ดูนะ", "มาลองใช้ให้ดูกันเลย");
     // 10 Dec: the last take always says where to buy, also in plans that end on a fact (3 takes).
     if (position === roles.length - 1 && !/พิกัด/.test(line)) line = `${fitParts([line], (shotSeconds === 10 ? 80 : 64) - chars(CTA_SHORT) - 1)} ${CTA_SHORT}`;
     // 12 Dec (Lucky: say the brand and model): the opening take names the product if its line does not already.
@@ -1184,7 +1205,7 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
     if (beat === "PROMO" && offer) keep = offer;
     // 12 Dec (Lucky, TikTok rules): a large product says its rough size right after its name, never cut for length.
     const sizeNumber = spokenSize.match(/\d[\d.]*/)?.[0];
-    if (keep && spokenSize && !line.includes(spokenSize) && (!!dims || !(sizeNumber && said.includes(sizeNumber)))) { line = `${keep} ${spokenSize}${line.slice(keep.length)}`; keep = `${keep} ${spokenSize}`; }
+    if (position === 0 && keep && spokenSize && !line.includes(spokenSize) && (!!dims || !(sizeNumber && said.includes(sizeNumber)))) { line = `${keep} ${spokenSize}${line.slice(keep.length)}`; keep = `${keep} ${spokenSize}`; }
     const ending = position === roles.length - 1 ? ctaFor(input.platform, line.includes(CTA_LONG) ? CTA_LONG : CTA_SHORT, seed >> 6) : "";
     // Supplements never get their facts spoken (a benefit is a health claim); the easy-going fillers rotate so no take repeats another.
     const facts = family === "HEALTH_SUPPLEMENT" ? [] : sayable;
@@ -1204,7 +1225,7 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
       // One photo for every take (10 Nov: a different listing photo per take showed a puff, a pink case, a white case).
       imageIndex: 0,
       prompt: shotPrompt({ title: mainProductTitle(input.title).slice(0, 200), style: spot, role, position, total: roles.length, narration, trend: trend.format, setTouch: moment?.setTouch || undefined,
-        presenter, pose: beat === "TRY" && tryUseShown(mainProductTitle(input.title)) ? tryUseShown(mainProductTitle(input.title)) : pose, nextRole: roles[position + 1], shotSeconds, category: input.category, exactSize: dims,
+        presenter, pose: beat === "TRY" && tryUseShown(mainProductTitle(input.title)) ? tryUseShown(mainProductTitle(input.title)) : pose, nextRole: roles[position + 1], shotSeconds, category: input.category, exactSize: dims, ...(reels ? { size: shotSize, still: true } : {}),
         details: furniture ? sayable.slice(0, 4) : undefined }) };
   });
   const store = PLATFORM_LABEL[input.platform], tiktok = input.platform === "TIKTOK";
