@@ -117,7 +117,7 @@ export function flowErrorLabel(error: string | null | undefined) {
   const known: Array<[RegExp, string]> = [
     // 9 Dec: clips made on Meta AI by the Chrome extension.
     [/^META_LOGIN/, "Meta AI ยังไม่ได้ล็อกอินใน Chrome (ล็อกอิน meta.ai แล้วกด “ลองใหม่” ที่ตัวเลือกเครื่องทำคลิป)"],
-    [/^META_NO_VIDEO/, "บัญชี Meta AI นี้ยังสร้างวิดีโอไม่ได้ (ต้องใช้บัญชีที่สมัครสมาชิก)"],
+    [/^META_NO_VIDEO/, "Meta AI ไม่ยอมสร้างวิดีโอนี้ในรอบล่าสุด"],
     [/^META_LIMIT/, "Meta AI แจ้งให้รอก่อนสร้างต่อ (จำกัดชั่วคราว)"], [/^META_PROMPT_BOX/, "หาช่องพิมพ์คำสั่งใน Meta AI ไม่เจอ (หน้าเว็บอาจเปลี่ยน)"],
     [/^META_REFUSED/, "Meta AI ไม่ยอมสร้างคลิปนี้ (อาจติดนโยบายเนื้อหา)"], [/^META_TIMEOUT/, "รอวิดีโอจาก Meta AI นานเกินกำหนด ดูในประวัติแชท meta.ai"],
     [/^META_DOWNLOAD/, "ดาวน์โหลดวิดีโอจาก Meta AI ไม่สำเร็จ"], [/^META_IMAGE/, "ใส่รูปสินค้าใน Meta AI ไม่สำเร็จ"], [/^META_TAB_CLOSED/, "แท็บ Meta AI ถูกปิดก่อนเสร็จ"],
@@ -130,7 +130,8 @@ export function flowErrorLabel(error: string | null | undefined) {
     [/NOT_PORTRAIT/, "วิดีโอไม่ใช่แนวตั้ง 9:16"], [/DUPLICATE_VIDEO/, "วิดีโอซ้ำกับที่มีในคลัง"], [/INVALID_MP4|CHECKSUM/, "ไฟล์วิดีโอเสีย"],
     [/REFERENCE|IMAGE_UPLOAD|ATTACH/, "ใส่รูปสินค้าใน Flow ไม่สำเร็จ"],
   ];
-  return known.find(([pattern]) => pattern.test(error))?.[1] ?? error;
+  const code = error.replace(/^รอลองใหม่: /, "");
+  return known.find(([pattern]) => pattern.test(code))?.[1] ?? code;
 }
 
 /** Inbox statuses meaning TikTok confirmed the draft reached the owner's TikTok app. */

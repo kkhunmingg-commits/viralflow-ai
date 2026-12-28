@@ -37,7 +37,7 @@ export const RAW_CUT_REV = 173;
 /** 28 Dec: from this rev the PC asks again 20 s after a phone run that took a job, so the web hands out one post at a time. */
 export const ONE_AT_A_TIME_REV = 174;
 /** 28 Dec 17:40: the phone tells a shop's other listing of the same name apart (product.twins). */
-export const TWIN_LISTING_REV = 175;
+export const TWIN_LISTING_REV = 178;
 export const PIN_NAME_REV = 168;
 export const UNSURE_PIN_NOTE = "ยืนยันไม่ได้ว่าสินค้าที่เพิ่มเป็นรุ่นเดียวกับคลิป";
 export const phoneAgentCan = (platform: string, agentRev: number) => agentRev >= PHONE_FRONT_REV && (platform !== "shopee" || agentRev >= SHOPEE_AI_LABEL_REV)
@@ -71,7 +71,7 @@ export const phoneJobRefSchema = z.object({ jobId: z.uuid() });
 /** 16 Dec: what the phone's screen showed at a step, so the web side can see the phone (kept: the newest 60). */
 export const phoneDumpSchema = z.object({ name: z.string().max(80), words: z.string().max(4000).default(""), xml: z.string().max(120000).default("") });
 /** The product a phone post carries: TikTok basket, Shopee Video product tag, link in Facebook / Instagram / YouTube. */
-export interface PhoneJobProduct { minRev?: number; /** 28 Dec 17:40: other showcase listings whose names begin alike once slogan words are left out (first 100 letters each), and when they were read. */ twins?: string[]; twinsAt?: string; againOf?: string; /** 28 Dec 15:17: a TikTok post stopped by the typing guard, queued once more (guardAgain on the stopped one). */ guardAgainOf?: string; guardAgain?: string; /** 28 Dec 16:05: other showcase names that start like this one (sharedStart: not known). */ sharedStart?: boolean; otherStarts?: string[]; postedAgain?: string; tiktokId?: string; tiktokUrl?: string; title?: string; query?: string; shopeeItemId?: string; shopeeTitle?: string; shopeeLink?: string; /** 27 Dec: the confirmed Shopee item's price, so the phone picks that listing among look-alikes. */ shopeePrice?: number; price?: number; image?: string;
+export interface PhoneJobProduct { minRev?: number; /** 28 Dec 17:40: other showcase listings whose names begin alike once slogan words are left out (first 100 letters each), and when they were read. */ twins?: string[]; twinsAt?: string; /** 28 Dec 18:00: 3 = twins read the wider way (same 20 letters, all the brand's names, full names). */ twinsV?: number; againOf?: string; /** 28 Dec 15:17: a TikTok post stopped by the typing guard, queued once more (guardAgain on the stopped one). */ guardAgainOf?: string; guardAgain?: string; /** 28 Dec 16:05: other showcase names that start like this one (sharedStart: not known). */ sharedStart?: boolean; otherStarts?: string[]; postedAgain?: string; tiktokId?: string; tiktokUrl?: string; title?: string; query?: string; shopeeItemId?: string; shopeeTitle?: string; shopeeLink?: string; /** 27 Dec: the confirmed Shopee item's price, so the phone picks that listing among look-alikes. */ shopeePrice?: number; price?: number; image?: string;
   /** 26 Dec: the name the phone read on its screen (never the web's match), and whether it is the clip's product. */
   pinnedTitle?: string; pinCheck?: "right" | "wrong" | "unknown" | "deleted"; pinCheckedAt?: string; basketMisses?: number; inUse?: number;
   /** A look-only check or a deletion of the post made by job checkOf. */

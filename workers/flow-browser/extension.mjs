@@ -72,17 +72,23 @@ function background({ portal, sites = [portal], start }) {
     await store.set({ postHost: next });
     return next.api ? next : null;
   }
+  // 28 Dec (two profiles on one PC): each says which one it is, a random id of its own.
+  async function browserHeader() {
+    let id = await get("browserId");
+    if (!id) { id = crypto.randomUUID(); await store.set({ browserId: id }); }
+    return { "x-viralflow-browser": id };
+  }
   async function postFetch(query, init = {}) {
-    const host = await postHost();
+    const host = await postHost(), me = await browserHeader();
     if (host) {
       try {
         const response = await fetch(host.api + "/api/social-post/browser" + query, { ...init, cache: "no-store", signal: AbortSignal.timeout(90_000),
-          headers: { ...(init.headers || {}), "x-viralflow-extension": "1", authorization: `Bearer ${host.token}` } });
+          headers: { ...(init.headers || {}), ...me, "x-viralflow-extension": "1", authorization: `Bearer ${host.token}` } });
         if (response.status < 500 && response.status !== 401) return response;
       } catch { /* asleep too long or down */ }
       await store.set({ postHost: { at: Date.now(), api: "", token: "" } });
     }
-    return fetch(api + query, { ...init, credentials: "include", cache: "no-store", headers: { ...(init.headers || {}), "x-viralflow-extension": "1" } });
+    return fetch(api + query, { ...init, credentials: "include", cache: "no-store", headers: { ...(init.headers || {}), ...me, "x-viralflow-extension": "1" } });
   }
   const POST_LIMIT_MS = 25 * 60_000;
   async function report(task, result) {

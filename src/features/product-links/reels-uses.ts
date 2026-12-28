@@ -1,4 +1,4 @@
-import { isMachineOrVessel } from "@/features/creative/made-for";
+import { HAIR_FOOD, isMachineOrVessel, PET_FOOD, thaiText } from "@/features/creative/made-for";
 import type { RoomId } from "./scene-match";
 
 /**
@@ -100,10 +100,14 @@ export const PRODUCT_USES: ProductUse[] = [
     say: "หั่นผักให้ดูเลย", show: "slicing vegetables on a board with the product", say2: "หั่นต่ออีกนิด ดูให้ชัด ๆ", show2: "slicing more vegetables slowly with the product, the camera close", room: "KITCHEN" },
   { re: /ขวดน้ำ|กระบอกน้ำ|แก้วเก็บ|tumbler|bottle|แก้วน้ำ|\bmug\b|\bcup\b|แก้วกาแฟ/i, noun: "", problem: "ออกไปข้างนอกทั้งวัน อยากมีน้ำติดตัว", problemShow: thinking,
     say: "เทน้ำใส่ให้ดูเลย", show: "pouring water into the product", say2: "ปิดฝา แล้วพกไปได้เลย", show2: "closing the product's lid and taking a sip, then putting it into a tote bag", pack: true },
-  { re: /เครื่องนวด(?!หน้า)|massager|นวดหลัง|นวดคอ/i, noun: "", problem: "ทำงานมาทั้งวัน ปวดเมื่อยไปหมดเลย", problemShow: tired,
+  { re: /^(?!.*(?:นวดหน้า|face))(?=.*(?:เครื่องนวด|massager|นวดหลัง|นวดคอ))/i, noun: "", problem: "ทำงานมาทั้งวัน ปวดเมื่อยไปหมดเลย", problemShow: tired,
     say: "วางที่พนักเก้าอี้ แล้วพิงให้ดูเลย", show: "placing the product against the back of a chair, switching it on and leaning back on it", say2: "นั่งพักสบาย ๆ เลย", show2: "sitting back on the product with a relaxed face" },
   // ---- pets, kids, others
   // ---- beauty (no skin change, no result)
+  // A device is shown, never put on the skin like a cream.
+  { re: /(?<!ส่ง\s?)\bEMS\b|\bIPL\b|RubyWave|LED\s*(?:mask|light|photon|therapy)|skin\s*glow|beauty\s*device|เครื่อง(?:ยกกระชับ|กำจัดขน|เลเซอร์|ผลักวิตามิน|บำรุงผิว)/i, noun: "", problem: "ว่าง ๆ แบบนี้ มาดูเครื่องตัวนี้กัน", problemShow: thinking,
+    say: "หยิบเครื่องมาให้ดูใกล้ ๆ เลย", show: "holding the device up and turning it slowly to show every side; it is not put on the skin and no cream is used",
+    say2: "ดูปุ่มกับรายละเอียดกันนะ", show2: "pointing at the buttons of the device on the table; it is not put on the skin and no cream is used", room: "BEDROOM", pack: true, beauty: true },
   { re: /ปุ๋ยผม|hair\s*tonic|แฮร์โทนิค|เซรั่มผม|hair\s*serum|hair\s*oil|ออยล์ใส่ผม/i, noun: "", problem: "ช่วงนี้อยากดูแลหนังศีรษะหน่อย", problemShow: `${thinking}, touching her hair`,
     say: "ฉีดที่หนังศีรษะเบา ๆ ให้ดูเลย", show: "spraying the product lightly onto the scalp at the parting and massaging gently with the fingertips", say2: "นวดเบา ๆ แค่นี้เลย", show2: "massaging the scalp gently, then holding the product up toward the camera", room: "BEDROOM", pack: true, beauty: true },
   { re: /hair\s*mask|มาส์กผม|ทรีทเม้นท์|ทรีตเมนต์|treatment|ครีมหมักผม/i, noun: "", problem: "สระผมเสร็จ อยากบำรุงผมหน่อย", problemShow: `${thinking}, a towel around the damp hair`,
@@ -290,7 +294,7 @@ export const PRODUCT_USES: ProductUse[] = [
     say: "กระโดดเชือกให้ดูเลย", show: "skipping with the product on an open patio", say2: "อีกรอบนึง สบาย ๆ", show2: "skipping a few more times with a smile" },
   { re: /เสื่อโยคะ|yoga|ดัมเบล|dumbbell|ยางยืด|resistance\s*band/i, noun: "", problem: "อยากออกกำลังกายที่บ้าน", problemShow: thinking,
     say: "ใช้ยืดเส้นให้ดูเลย", show: "doing an easy stretch with the product on the floor", say2: "อีกท่านึง สบาย ๆ", show2: "doing another easy stretch with the product" },
-  { re: /อาหารแมว|อาหารหมา|อาหารสุนัข|cat\s*food|dog\s*food|pet\s*food/i, noun: "", problem: "น้องหิวแล้ว ร้องเรียกใหญ่เลย", problemShow: `${thinking}, a cat looking up beside her`,
+  { re: PET_FOOD, noun: "", problem: "น้องหิวแล้ว ร้องเรียกใหญ่เลย", problemShow: `${thinking}, a cat looking up beside her`,
     say: "เทใส่ชามให้น้องเลย", show: "pouring the product into a pet bowl on the floor, the pack held with its front facing the camera", say2: "น้องมากินแล้ว ดูดิ", show2: "watching the cat eat from the bowl, the pack beside it with its front facing the camera", room: "LIVING", pack: true },
   { re: /ทรายแมว|cat\s*litter/i, noun: "", problem: "ถึงเวลาเปลี่ยนทรายให้น้องแล้ว", problemShow: thinking,
     say: "เทใส่กระบะให้ดูเลย", show: "pouring the product into a cat litter box", say2: "เกลี่ยให้เรียบ เรียบร้อย", show2: "smoothing the litter with a scoop" },
@@ -323,10 +327,11 @@ export const NEUTRAL_USE: ProductUse = { re: /$^/, noun: "", problem: "ใคร
 /** Words that name what a product is NOT ("ปราศจากน้ำหอม": a fragrance-free face wash is no perfume). */
 const NOT_IT = /ปราศจากน้ำหอม|ไม่มีน้ำหอม|ไม่ผสมน้ำหอม|ไร้น้ำหอม|fragrance[-\s]*free|no\s*fragrance|ไม่มีแอลกอฮอล์|alcohol[-\s]*free/gi;
 export function productUse(title: string, category?: string | null, fullTitle?: string): ProductUse {
-  const text = `${title} ${category ?? ""}`.replace(NOT_IT, " ");
+  const text = thaiText(`${title} ${category ?? ""}`).replace(NOT_IT, " ");
   // The short name first (no shop talk); a name too short to tell falls back to the whole title.
   // A machine or container named after a food ("เครื่องชงกาแฟ") never takes a food's use (poured, stirred, tasted).
-  const machine = isMachineOrVessel(fullTitle ?? title);
+  const whole = thaiText(fullTitle ?? title);
+  const machine = isMachineOrVessel(whole) || PET_FOOD.test(whole) || HAIR_FOOD.test(whole);
   const eaten = (u: ProductUse) => !!u.pack && (u.room === "KITCHEN" || u.room === "DINING");
   return PRODUCT_USES.find(u => !(machine && eaten(u)) && u.re.test(text)) ?? (fullTitle && fullTitle !== title ? productUse(fullTitle, category) : NEUTRAL_USE);
 }
@@ -337,7 +342,7 @@ export function productUse(title: string, category?: string | null, fullTitle?: 
  * Never an effect on the body, never a claim the title does not carry.
  */
 const amountOf = (title: string, unit: RegExp) => {
-  const m = new RegExp(`(\\d+(?:[.,]\\d+)?)\\s*(?:${unit.source})(?![a-z])`, "i").exec(title);
+  const m = new RegExp(`(?<![A-Za-z0-9-])(\\d+(?:[.,]\\d+)?)\\s*(?:${unit.source})(?![a-z])`, "i").exec(title);
   // "1.5/1.8 ลิตร" lists options: no one size is said.
   if (!m || /\/\s*$/.test(title.slice(0, m.index)) || /\d\s*\/\s*$/.test(title.slice(0, m.index))) return null;
   return Number(m[1].replace(",", ""));

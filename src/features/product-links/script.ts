@@ -1,4 +1,4 @@
-import { isMachineOrVessel } from "@/features/creative/made-for";
+import { isMachineOrVessel, thaiText } from "@/features/creative/made-for";
 import { categoryPlaybook, type AdFormat, type CategoryFamily } from "@/features/creative/category-insight";
 import { shoppingMoment, trendFormatsFor, type TrendFormat } from "@/features/creative/trend-playbook";
 import type { ShopeeMatch } from "./shopee-match";
@@ -192,12 +192,27 @@ export const BEAT_FILLERS: Record<ReelsBeat, string[]> = {
   // 28 Dec (dry run: three stacked fillers in a take): one short line at most; the rest of the take is the action, no talk.
   PROBLEM: ["ดูให้จบก่อนนะ"],
   INTRO: ["ขอโชว์ให้ดูใกล้ ๆ นะ"],
-  TRY: ["ดูกันชัด ๆ นะ"],
-  TRY_MORE: ["เป็นแบบนี้เลย"],
+  TRY: ["ดูตามกันได้เลยนะ"],
+  TRY_MORE: ["ดูต่ออีกนิดนะ จะได้เห็นชัด ๆ"],
   HIGHLIGHT: ["ซูมให้เห็นชัด ๆ เลยนะ"],
   PROMO: ["ใครรอจังหวะอยู่ ลองดูราคานี้ก่อน"],
   CLOSE: ["ใครชอบแนวนี้ เก็บไว้ก่อนเลย"],
 };
+/**
+ * 28 Dec (dry run: "…จิบได้เลย รุ่น CM1480B W สีดำ ขาว Automatic Coffee Machine"): what is left of a title (a model
+ * code, the colour and size options, English words) is no sentence; the 60 s scenes never say it.
+ */
+export const speakableFact = (fact: string) => /[\u0E00-\u0E7F]{2,}/.test(fact) && !/รุ่น|ไซส์|หลายสี|สี(?:ดำ|ขาว|ชมพู|เบจ|น้ำ|แดง|เขียว|เทา|ครีม|ม่วง|ส้ม|เหลือง|ทอง|เงิน|ฟ้า)/.test(fact)
+  && !/[A-Z]{2,}-?\d{2,}/.test(fact) && (fact.match(/(?<![A-Za-z0-9])[A-Za-z]{3,}(?![A-Za-z0-9])/g) ?? []).filter(w => !/^(?:mah|usb|led|watt|inch)$/i.test(w)).length < 2;
+/** A name cut off inside a word ("กระเป๋าจัดระเบียบเครื่องส") loses that word; a brand left alone takes the product's noun. */
+export function wholeName(said: string, title: string) {
+  const whole = new Set(naturalAmounts(cleanTitle(title)).replace(/[^\p{L}\p{M}\p{N}\s.+-]/gu, " ").split(/\s+/));
+  const words = said.split(" "), last = words[words.length - 1];
+  if (whole.has(last) || ![...whole].some(w => w.startsWith(last))) return said;
+  const kept = words.slice(0, -1), noun = productNoun(title);
+  if (kept.length < 2 && noun && !kept.includes(noun)) kept.push(noun);
+  return kept.join(" ") || said;
+}
 /** The general lines a 60 s section may add after its own: opinions only, true of any product, none about looks or use. */
 export const REELS_FILLERS = ["ตัวนี้น่าสนใจมากอะ", "ใครชอบแนวนี้ต้องดูเลยนะ", "บอกต่อแบบเพื่อนบอกเพื่อนเลย", "ใครยังไม่รู้จัก ลองดูไว้นะ", "คือดีจนต้องมาเล่า", "เห็นแล้วต้องมาบอกต่อเลย"];
 /** The room a known use belongs in (a drink is made in the kitchen), and whether the product is a pack held in one hand (reels-uses.ts). */
@@ -217,7 +232,7 @@ export function titlePoint(title: string) {
   if (form) return form;
   const use = productUse(title);
   const noun = use.noun || productNoun(title);
-  const found = /(\d+(?:\.\d+)?)\s*(กรัม|กิโลกรัม|มล\.?|มิลลิลิตร|ลิตร|ml|g|kg|l)(?![a-z])/i.exec(title);
+  const found = /(?<![A-Za-z0-9.-])(\d+(?:\.\d+)?)\s*(กรัม|กิโลกรัม|มล\.?|มิลลิลิตร|ลิตร|ml|g|kg|l)(?![a-z])/i.exec(title);
   // "1.5/1.8 ลิตร" lists options: no one size is said.
   const amount = found && !/\/\s*$/.test(title.slice(0, found.index)) ? found : null;
   const unit = amount ? ({ g: "กรัม", kg: "กิโลกรัม", ml: "มล.", l: "ลิตร" } as Record<string, string>)[amount[2].toLowerCase()] ?? amount[2] : "";
@@ -614,7 +629,7 @@ export const speechSeconds = (text: string) =>
 export const naturalAmounts = (text: string) =>
   text.replace(/(\d+)\s*(แผ่น|ชิ้น|ซอง|ขวด|เม็ด|แคปซูล|ก้อน|หลอด|คู่)\s*(?:\/|ต่อ|\s)\s*(กล่อง|แพ็ค|แพ็ก|ห่อ|ถุง|ชุด|กระปุก)/g, "$3ละ $1 $2");
 /** A name never ends on a joining word ("Worshi Angel The"). */
-const NAME_END_STOP = /^(?:the|a|an|of|and|for|with|by|in|&|\+|-|รุ่น|สำหรับ|แบบ|ขนาด|และ|กับ|ที่|ของ|เพื่อ)$/i;
+const NAME_END_STOP = /^(?:the|a|an|of|and|for|with|by|in|&|\+|-|รุ่น|สูตร|สำหรับ|แบบ|ขนาด|และ|กับ|ที่|ของ|เพื่อ)$/i;
 export function speakableName(name: string, seconds = 2.4, reels = false) {
   const words = keepUnits((reels ? naturalAmounts(name) : name).replace(/[^\p{L}\p{M}\p{N}\s.+-]/gu, " ")).split(/\s+/).filter(Boolean).map(freeUnits);
   let out = words[0] ?? name;
@@ -1221,7 +1236,8 @@ export function productCaption(input: { title: string; facts: string[]; family: 
   return { caption: lines.filter(Boolean).join("\n").slice(0, 2000), hashtags: tags };
 }
 
-export function writeProductClip(input: ScriptInput): ProductClipScript {
+export function writeProductClip(given: ScriptInput): ProductClipScript {
+  const input = { ...given, title: thaiText(given.title) };
   const family = categoryPlaybook("", input.title).family;
   const seed = hash(input.title) + (input.variant ?? 0);
   // 21 Dec (Lucky): the place comes from what the product is (a washing machine in the bathroom, cookware in the kitchen).
@@ -1236,7 +1252,8 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
     ? shorten(mainProductTitle(input.title).split(" ").filter((w, i, all) => !EFFECT.test(w) && !(reelsLength && (RESULT_CLAIM.test(w) || (/^the$/i.test(w) && RESULT_CLAIM.test(all[i + 1] ?? ""))))).join(" "), 34) || shortProductName(input.title) : shortProductName(mainProductTitle(input.title));
   // 12 Dec (Lucky: every product must fit its 10 s): the spoken name is the brand and model, at most about 2.4 s.
   // 12 Dec (TikTok rules): a body-effect word in the name ("สลายไขมัน") is not spoken, it is a health claim.
-  const said = speakableName(name.replace(/สลายไขมัน|ลดไขมัน|ลดน้ำหนัก|ลดพุง|เผาผลาญ(?:ไขมัน)?|กระชับสัดส่วน/g, " ").replace(/\s+/g, " ").trim() || name, 2.4, reelsLength);
+  const spokenName = speakableName(name.replace(/สลายไขมัน|ลดไขมัน|ลดน้ำหนัก|ลดพุง|เผาผลาญ(?:ไขมัน)?|กระชับสัดส่วน/g, " ").replace(/\s+/g, " ").trim() || name, 2.4, reelsLength);
+  const said = reelsLength ? wholeName(spokenName, mainProductTitle(input.title)) : spokenName;
   const size = productSize(input.title, input.category);
   // 17 Dec (Lucky, flagged furniture clips): furniture says its listed width × length × height, clearly.
   const furniture = isFurniture(input.title, input.category);
@@ -1248,7 +1265,7 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   // The size is kept as the first fact, so a remake of the clip finds it again.
   const kept = sizeFact ? [sizeFact, ...screened.kept].slice(0, 5) : screened.kept;
   // 28 Dec (dry run: "เติมความสดใสให้ผิวหน้า"): skin care, supplements and health goods never speak a result from the listing.
-  const sayable = kept.filter(f => f !== sizeFact && !(reelsLength && (use.beauty || EFFECT_FAMILIES.includes(family)) && RESULT_CLAIM.test(f))).map(f => reelsLength ? naturalAmounts(f) : f);
+  const sayable = kept.filter(f => f !== sizeFact && !(reelsLength && (use.beauty || EFFECT_FAMILIES.includes(family)) && RESULT_CLAIM.test(f))).map(f => reelsLength ? naturalAmounts(f) : f).filter(f => !reelsLength || speakableFact(f));
   // Supplements stay hands only; every other family gets the presenter plan, and one variant in four keeps the
   // hands-only look so a product's remakes do not all look alike.
   // An account with its own presenter (10 Dec, single-presenter channels) always shows that person.

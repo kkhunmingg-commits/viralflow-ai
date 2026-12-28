@@ -97,13 +97,13 @@ export async function StudioBar({ owner, back }: { owner: string; back: StudioBa
       </form>
       {engine !== "GOOGLE" && metaLogin?.state === "FAILED" && <form action={clipEngineAction} className="studio-bar-warn">
         <input type="hidden" name="back" value={back} />
-        <span>Meta AI หยุดไว้: {flowErrorLabel(metaLogin.note) ?? "ล็อกอินไม่สำเร็จ"} · ระบบลองใหม่เองทุก 1 ชั่วโมง หรือกดลองใหม่ได้เลย</span>
-        <button className="studio-link" type="submit" name="retry" value="1">ล็อกอิน meta.ai แล้ว ลองใหม่</button></form>}
+        <span>Meta AI หยุดไว้: {flowErrorLabel(metaLogin.note) ?? "ล็อกอินไม่สำเร็จ"} · ระบบพักไว้แล้วจะลองใหม่เอง หรือกดลองใหม่ได้เลย</span>
+        <button className="studio-link" type="submit" name="retry" value="1">{/^META_LOGIN/.test(metaLogin.note ?? "") ? "ล็อกอิน meta.ai แล้ว ลองใหม่" : "ลองใหม่เลย"}</button></form>}
     </div>
     {engine === "META" ? <div className={metaLogin?.state === "FAILED" ? "studio-bar-item warn" : "studio-bar-item ok"}>
       <span className="studio-dot" aria-hidden="true" />
       <div><span className="studio-bar-label">Meta AI</span>
-        <strong>{metaLogin?.state === "FAILED" ? "หยุดไว้ ล็อกอิน meta.ai แล้วกดลองใหม่" : "ไม่ใช้เครดิต · ทำผ่าน Chrome"}</strong></div>
+        <strong>{metaLogin?.state === "FAILED" ? /^META_LOGIN/.test(metaLogin.note ?? "") ? "หยุดไว้ ล็อกอิน meta.ai แล้วกดลองใหม่" : "พักไว้ชั่วคราว" : "ไม่ใช้เครดิต · ทำผ่าน Chrome"}</strong></div>
     </div> : <div className={active.length === 0 ? "studio-bar-item warn" : shots > 0 ? "studio-bar-item ok" : "studio-bar-item"}>
       <span className="studio-dot" aria-hidden="true" />
       <div><span className="studio-bar-label">เครดิต Google Flow วันนี้</span>

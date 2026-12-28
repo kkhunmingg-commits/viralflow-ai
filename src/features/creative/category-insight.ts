@@ -1,4 +1,4 @@
-import { isMachineOrVessel } from "./made-for";
+import { DOG, HAIR_FOOD, isMachineOrVessel, PET_FOOD, thaiText } from "./made-for";
 /** Category playbooks: how people in a category usually decide, what stops them scrolling, which moods and
  * looks suit it, and what must never be claimed. Everything here is an editorial HYPOTHESIS about an
  * audience until the account's own results confirm it; it is never presented as measured fact. */
@@ -113,17 +113,34 @@ const MATCHERS: Array<[CategoryFamily, RegExp]> = [
   ["WATCH_ACCESSORY", /watch|นาฬิกา|accessor|เครื่องประดับ|jewel/i], ["BEAUTY", /beauty|skin|cosmetic|ความงาม|สกินแคร์|เครื่องสำอาง|serum|เซรั่ม/i],
   ["HOME_KITCHEN", /home|kitchen|บ้าน|ครัว|storage|clean|ทำความสะอาด/i], ["GADGET", /gadget|electronic|tech|อิเล็กทรอนิกส์|อุปกรณ์|charger|หูฟัง|earbud/i],
   ["FASHION", /fashion|cloth|apparel|เสื้อ|กางเกง|รองเท้า|กระเป๋า|bag|shoe/i], ["FOOD_SNACK", /food|snack|ขนม|อาหาร|เครื่องดื่ม|drink|coffee|กาแฟ/i],
-  ["HEALTH_SUPPLEMENT", /health|supplement|อาหารเสริม|วิตามิน|vitamin/i], ["BABY_TOY", /baby|toy|ของเล่น|เด็ก|kid/i], ["PET", /pet|สัตว์เลี้ยง|แมว|หมา|dog|cat/i],
+  ["HEALTH_SUPPLEMENT", /health|supplement|อาหารเสริม|วิตามิน|vitamin/i], ["BABY_TOY", /baby|toy|ของเล่น|เด็ก|kid/i], ["PET", new RegExp(`สัตว์เลี้ยง|แมว|สุนัข|${DOG}|\\b(?:pets?|dogs?|cats?)\\b`, "i")],
 ];
 const EATEN: CategoryFamily[] = ["FOOD_SNACK", "HEALTH_SUPPLEMENT"];
+/** 28 Dec (names that read as the wrong family): words that are not what they look like. */
+const NOT_A_SIGN = /ai\s*beauty|beauty\s*(?:camera|filter|mode)|skin[-\s]*friendly|(?:salmon|fish|chicken)\s*skin|(?:ระบบ)?(?:ล็อ[กค]|ล๊อ[กค])[^\s,|]*(?:เด็ก|child)[^\s,|]*|กันเด็ก(?:เปิด|เล่น)?|child(?:\s|-)*(?:safety(?:\s|-)*)?(?:lock|proof)/gi;
+const NEVER_BEAUTY = /ปรับผ้านุ่ม|ผงซักฟอก|ซักผ้า|softener|detergent|เว็บแคม|webcam|หนังปลา|salmon/i;
+const CARRIER = /กระเป๋า|suitcase|luggage/i;
+/** Put on the skin or hair: a vitamin in its name does not make it something to eat. */
+const TOPICAL = /สบู่|โลชั่น|มาส์ก|แชมพู|สครับ|ครีม(?:กันแดด|บำรุง|ทาผิว|ทาหน้า|อาบน้ำ|หมักผม|นวดผม)|ทาผิว|เซรั่ม|serum|lotion|\bsoap\b|shampoo|body\s*(?:lotion|wash|cream|scrub)|face\s*(?:cream|mask)/i;
+const of = (family: CategoryFamily) => MATCHERS.find(([f]) => f === family);
 /** A machine or container named after what it makes ("เครื่องชงกาแฟ") is never read as that food. */
 function titleMatch(title: string): [CategoryFamily, RegExp] | undefined {
-  const first = MATCHERS.find(([, re]) => re.test(title));
-  if (!first || !EATEN.includes(first[0]) || !isMachineOrVessel(title)) return first;
-  return MATCHERS.find(([family, re]) => !EATEN.includes(family) && re.test(title)) ?? MATCHERS.find(([family]) => family === "HOME_KITCHEN");
+  if (PET_FOOD.test(title)) return of("PET");
+  if (HAIR_FOOD.test(title)) return of("BEAUTY");
+  const text = title.replace(NOT_A_SIGN, " ");
+  const noBeauty = NEVER_BEAUTY.test(title) || (CARRIER.test(text) && !TOPICAL.test(text) && !/ครีม/.test(text));
+  const matchers = noBeauty ? MATCHERS.filter(([family]) => family !== "BEAUTY") : MATCHERS;
+  const first = matchers.find(([, re]) => re.test(text));
+  if (!first || !EATEN.includes(first[0])) return first;
+  const supplement = /อาหารเสริม|supplement/i.test(text);
+  if (!noBeauty && !supplement && (TOPICAL.test(text) || (first[0] === "HEALTH_SUPPLEMENT" && /ครีม(?!เทียม)/.test(text)))) return of("BEAUTY");
+  if (!isMachineOrVessel(text)) return first;
+  // A child-safety lock on a blender does not make it a toy.
+  const toy = /ของเล่น|toy|baby|ทารก|สำหรับเด็ก/i.test(text);
+  return matchers.find(([family, re]) => !EATEN.includes(family) && (toy || family !== "BABY_TOY") && re.test(text)) ?? of("HOME_KITCHEN");
 }
 /** Adapter lookup from the stored category key first, then the title; unknown categories get the general playbook. */
 export function categoryPlaybook(categoryKey: string, title = ""): CategoryPlaybook {
-  const hit = MATCHERS.find(([, re]) => re.test(categoryKey)) ?? titleMatch(title);
+  const hit = MATCHERS.find(([, re]) => re.test(thaiText(categoryKey))) ?? titleMatch(thaiText(title));
   return PLAYBOOKS.find(p => p.family === hit?.[0]) ?? GENERAL;
 }

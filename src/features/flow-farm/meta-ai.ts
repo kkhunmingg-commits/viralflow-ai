@@ -2,7 +2,8 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { FACE_PICTURE_MARK } from "@/features/channel-girl/marks";
 import { claimedClipTask, expireStaleGenerating, readStateFile, saveStateFile, type ClaimedClip } from "./service";
-import { CLIP_ENGINES, DEFAULT_CLIP_ENGINE, type ClipEngine, type MetaLogin } from "./meta-ai-contracts";
+import { CLIP_ENGINES, DEFAULT_CLIP_ENGINE, META_RETRY_MS, mayClaim, metaPauseEnds, noteBrowserEvent, noVideoPause, otherBrowserWorks, type Browsers, type ClipEngine, type MetaLogin, type MetaMaker } from "./meta-ai-contracts";
+import { simplePrompt } from "@/features/product-links/retry";
 
 /**
  * 9 Dec 2026 (Lucky): Meta AI makes clips too. It has no API, but a subscription makes videos without a limit, so the
@@ -56,13 +57,62 @@ export async function setMetaLogin(admin: SupabaseClient, owner: string, login: 
  * 16 Dec (Lucky: Meta AI sat "paused" from one bad answer the night before while meta.ai was fine): a pause lasts one
  * hour, then the extension simply tries the next clip again; a failure pauses it for another hour.
  */
-export const META_RETRY_MS = 60 * 60_000;
-export const metaPaused = (login: MetaLogin | null | undefined, now = new Date()) =>
-  login?.state === "FAILED" && now.getTime() - Date.parse(login.checkedAt) < META_RETRY_MS;
+export { META_RETRY_MS };
+export const metaPaused = (login: MetaLogin | null | undefined, now = new Date()) => {
+  const ends = metaPauseEnds(login);
+  return ends !== null && now.getTime() < ends;
+};
 /** A clip Meta AI finished clears an old pause, so the page stops showing it. */
 export async function clearMetaPause(admin: SupabaseClient, owner: string, now = new Date()) {
   const file = await engineFile(admin, owner);
   if (file.metaLogin?.state === "FAILED") await setMetaLogin(admin, owner, { state: "READY", note: null }, now);
+}
+
+/**
+ * Meta AI answered "no video" to this take. On a short pause the take goes to the back of the queue, so the next one
+ * tried shows whether it was that prompt or the account; its mark keeps this answer out of the take's own two-strikes
+ * rule (failClip), and a 60 s take ("ONE PLACE") goes again with the shorter prompt.
+ */
+export async function pauseForNoVideo(admin: SupabaseClient, owner: string, clipId: string, reason: string, before: string | null, now = new Date()) {
+  const since = new Date(now.getTime() - 3 * 60 * 60_000).toISOString();
+  const lately = await admin.from("flow_clips").select("id").eq("owner_id", owner).is("flow_account_id", null)
+    .in("kind", ["PRODUCT_SHOT", "DRAMA_SHOT"]).gte("ready_at", since).limit(1);
+  const file = await engineFile(admin, owner);
+  const pause = noVideoPause(file.metaLogin, !!lately.data?.length, now);
+  await setMetaLogin(admin, owner, { state: "FAILED", note: reason, until: pause.until, streak: pause.streak }, now);
+  if (!pause.short || /META_NO_VIDEO/.test(before ?? "")) return;
+  const row = (await admin.from("flow_clips").select("prompt").eq("owner_id", owner).eq("id", clipId).maybeSingle()).data as { prompt: string } | null;
+  await admin.from("flow_clips").update({ error: `รอลองใหม่: ${reason}`.slice(0, 300), created_at: now.toISOString(),
+    ...(row?.prompt.includes("\nONE PLACE:") ? { prompt: simplePrompt(row.prompt) } : {}) }).eq("owner_id", owner).eq("id", clipId).eq("status", "QUEUED");
+}
+
+const makerPath = (owner: string) => enginePath(owner).replace("clip-engine", "meta-maker");
+export async function noteMadeBy(admin: SupabaseClient, owner: string, id: string, now = new Date()) {
+  await saveStateFile(admin, makerPath(owner), { id, at: now.toISOString(), handed: 0 } satisfies MetaMaker, "meta_maker_not_saved");
+}
+/**
+ * "No video" or signed out from a copy of the extension while another one is working: the take goes back to the end of
+ * the queue, is not counted as a try, and nothing is paused. False: handle it as always.
+ */
+export async function handToWorkingBrowser(admin: SupabaseClient, owner: string, clipId: string, reason: string, id: string | null, now = new Date()) {
+  if (!id) return false;
+  const maker = await readStateFile<MetaMaker>(admin, makerPath(owner)).catch(() => null);
+  if (!otherBrowserWorks(maker, id, now)) return false;
+  await saveStateFile(admin, makerPath(owner), { ...maker!, handed: maker!.handed + 1 }, "meta_maker_not_saved");
+  const saved = await admin.from("flow_clips").update({ status: "QUEUED", flow_account_id: null, lease_until: null, error: `รอลองใหม่: ${reason}`.slice(0, 300),
+    created_at: now.toISOString(), updated_at: now.toISOString() }).eq("owner_id", owner).eq("id", clipId).eq("status", "GENERATING");
+  if (saved.error) throw new Error("flow_clip_not_saved");
+  return true;
+}
+
+const browsersPath = (owner: string) => enginePath(owner).replace("clip-engine", "meta-browsers");
+/** Records what a copy of the extension did; false: it gets no take now, a working copy is around. A look is saved at most every 5 minutes. */
+export async function noteBrowser(admin: SupabaseClient, owner: string, id: string, event: "seen" | "made" | "failed", now = new Date()) {
+  const all = await readStateFile<Browsers>(admin, browsersPath(owner)).catch(() => null) ?? {};
+  const next = noteBrowserEvent(all, id, event, now);
+  if (event !== "seen" || !all[id] || now.getTime() - Date.parse(all[id].seenAt) > 5 * 60_000)
+    await saveStateFile(admin, browsersPath(owner), next, "meta_browsers_not_saved").catch(() => {});
+  return mayClaim(next, id, now);
 }
 
 /** Google Flow's PC worker gets no accounts while Meta AI alone makes the clips. */

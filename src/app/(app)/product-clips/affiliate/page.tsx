@@ -11,7 +11,11 @@ import { affiliateBoard, MAX_PER_RUN, needsClip, REST_DAYS, type RankedProduct, 
 import { CLOUD_LIMIT_BYTES, CLOUD_LOCAL_BYTES, CLOUD_STOP_BYTES, storageUsedBytes } from "@/features/affiliate/library";
 import { listProductClips, MAX_SHOT_ATTEMPTS, SHOT_RETRY_WAIT_MS, tickProductClips, type ProductClipView } from "@/features/product-links/service";
 import { shotNote } from "@/features/product-links/shot-note";
-import { lengthsFor, scenesLabel, SHOT_SECONDS } from "@/features/product-links/script";
+import { parkedShot, retryWait } from "@/features/product-links/retry";
+import { clipEngineAction } from "../../post/clip-engine-actions";
+import { flowErrorLabel } from "@/features/flow-farm/contracts";
+import { metaPauseEnds, type MetaLogin } from "@/features/flow-farm/meta-ai-contracts";
+import { isReelsClip, lengthsFor, scenesLabel, SHOT_SECONDS } from "@/features/product-links/script";
 import { socialReadiness } from "@/features/social-publish/config";
 import { discountPct } from "@/features/tiktok-shop/best-picks";
 import { fmtCount } from "@/features/tiktok-shop/items";
@@ -19,7 +23,7 @@ import { bangkokTime, STATUS_TH } from "../clip-cards";
 import { ShopeeMatchBox } from "./shopee-match-box";
 import { shopeeQuery } from "@/features/product-links/shopee-match";
 import { AffiliateClipCard, BatchSchedule, type PhoneTargetOption } from "./clip-card";
-import { deleteProductClipAction } from "../actions";
+import { deleteProductClipAction, retryProductShotAction } from "../actions";
 import { StartButton } from "./start-button";
 import { AccountPresenterFields } from "./account-presenter";
 import { accountCustomPresenters, accountPresenters } from "@/features/product-links/presenter-choice";
@@ -236,7 +240,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
           </div>
         </section>
         <h3 className="aff-sub">กำลังทำคลิป ({working.length})</h3>
-        {working.length ? <div className="aff-progress-list">{working.map(job => <Progress key={job.id} job={job} />)}</div>
+        {working.length ? <div className="aff-progress-list">{working.map(job => <Progress key={job.id} job={job} metaLogin={engineState.engine === "GOOGLE" ? null : engineState.metaLogin} />)}</div>
           : <Empty icon="🎬" text="ยังไม่มีคลิปที่กำลังทำ กด ▶ เริ่ม ด้านบน" />}
       </div>
 
@@ -297,10 +301,13 @@ function ProductCard({ r }: { r: RankedProduct }) {
   </li>;
 }
 
-function Progress({ job }: { job: ProductClipView }) {
+function Progress({ job, metaLogin }: { job: ProductClipView; metaLogin: MetaLogin | null }) {
   const total = job.script.shots?.length ?? 0;
   const done = job.shots.filter(s => s?.status === "READY").length;
   const pct = job.status === "ASSEMBLING" ? 95 : job.status === "PUBLISHING" ? 100 : total ? Math.round((done / total) * 90) : 5;
+  const resumes = metaPauseEnds(metaLogin);
+  // eslint-disable-next-line react-hooks/purity
+  const paused = job.status === "PRODUCING" && done < total && resumes !== null && resumes > Date.now();
   return <article className="aff-progress">
     <div className="aff-progress-head"><strong>{job.script.shortName ?? job.title}</strong>
       <span className="aff-chip work">{job.script.lookup ? "กำลังดึงข้อมูลสินค้า" : STATUS_TH[job.status]}</span></div>
@@ -308,10 +315,17 @@ function Progress({ job }: { job: ProductClipView }) {
     <p className="aff-meta">{job.length_seconds} วิ{total ? ` · ซีนเสร็จ ${done}/${total}` : ""}
       {total > 0 && job.status === "PRODUCING" && <> · {job.script.shots.map((s, i) => <span key={i} className={job.shots[i]?.status === "READY" ? "aff-scene ok" : "aff-scene"}>{s.roleTh}</span>)}</>}</p>
     {job.status === "PRODUCING" && total > 0 && <ul className="aff-waits">{job.script.shots.map((s, i) => {
-      const note = shotNote(job.shots[i], job.shot_attempts[i] ?? 1, MAX_SHOT_ATTEMPTS, SHOT_RETRY_WAIT_MS);
+      const note = shotNote(job.shots[i], job.shot_attempts[i] ?? 1, Math.max(MAX_SHOT_ATTEMPTS, job.shot_attempts[i] ?? 1),
+        retryWait(isReelsClip(job.length_seconds, job.script.shotSeconds ?? 8), job.shots[i]?.error, SHOT_RETRY_WAIT_MS));
       return note ? <li key={i}><b>{s.roleTh}</b> {note}</li> : null;
     })}</ul>}
+    {paused && <form action={clipEngineAction} className="aff-warn"><input type="hidden" name="back" value={BACK} />
+      Meta AI พักไว้: {flowErrorLabel(metaLogin?.note) ?? "ล็อกอินไม่สำเร็จ"} จะลองใหม่เวลา {new Date(resumes).toLocaleTimeString("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" })} น.{" "}
+      <button className="aff-link" type="submit" name="retry" value="1">{/^META_LOGIN/.test(metaLogin?.note ?? "") ? "ล็อกอิน meta.ai แล้ว ลองใหม่" : "ลองใหม่เลย"}</button></form>}
     {job.error && <p className="aff-warn">{job.error}</p>}
+    {job.status === "PRODUCING" && parkedShot(isReelsClip(job.length_seconds, job.script.shotSeconds ?? 8), job.shots.map(s => s?.status), job.shot_attempts, MAX_SHOT_ATTEMPTS) !== null &&
+      <form action={retryProductShotAction} className="aff-warn"><input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
+        ช็อตที่เหลือยังไม่สำเร็จ คลิปรออยู่ไม่ถูกทิ้ง <button className="aff-link" type="submit">ลองช็อตนี้อีกครั้ง</button></form>}
     {job.status === "PRODUCING" && <form action={deleteProductClipAction}><input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
       <button className="aff-link danger" type="submit">ยกเลิก</button></form>}
   </article>;

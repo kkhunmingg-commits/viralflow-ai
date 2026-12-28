@@ -15,7 +15,8 @@ import { factCandidates } from "./source";
 import { factsFromTitle } from "@/features/tiktok-shop/items";
 import { accountCustomPresenter, accountPresenter } from "./presenter-choice";
 import { defaultPresenterFor, PRESENTERS, presenterIndexOk, swapPresenterText } from "./presenters";
-import { furnitureDimensions, isFurniture, productCaption, writeProductClip, type ClipLength, type Offer, type PostSchedule, type ProductClipScript, type ShotSeconds } from "./script";
+import { isReelsClip, furnitureDimensions, isFurniture, productCaption, writeProductClip, type ClipLength, type Offer, type PostSchedule, type ProductClipScript, type ShotSeconds } from "./script";
+import { failedTake, freeDownload, onlyOneMissing, parkedShot, retryWait, simplePrompt } from "./retry";
 import { shopeeSocialText, type ShopeeMatch } from "./shopee-match";
 import { buildProductSubtitles } from "./subtitles";
 
@@ -391,7 +392,12 @@ async function produceStep(admin: SupabaseClient, owner: string, job: ProductCli
     Array<{ id: string; status: string; error: string | null; storage_path: string | null; duration_seconds: number | null; updated_at: string }>;
   const byId = new Map(clips.map(c => [c.id, c]));
   const ids = [...job.shot_clip_ids], attempts = [...job.shot_attempts];
+  const downloads = { ...((job.script as { downloadRetries?: Record<string, number> }).downloadRetries ?? {}) };
+  let downloadsUsed = false;
   let changed = false;
+  // 28 Dec: the 60 s clip's own retry rules (retry.ts).
+  const reels = isReelsClip(job.length_seconds, job.script.shotSeconds ?? 8);
+  const usedUp = (i: number) => byId.get(job.shot_clip_ids[i])?.status === "FAILED" && (job.shot_attempts[i] ?? 1) >= MAX_SHOT_ATTEMPTS;
   for (const [i, id] of ids.entries()) {
     const clip = byId.get(id);
     if (clip && ["QUEUED", "GENERATING", "READY"].includes(clip.status)) continue;
@@ -399,17 +405,25 @@ async function produceStep(admin: SupabaseClient, owner: string, job: ProductCli
     const noCredit = clip?.status === "SKIPPED_NO_CREDIT";
     if (noCredit && bangkokDate(clip.updated_at) === bangkokDate(now)) continue;
     // A failed take waits 10 minutes before the next try, so Flow never sees the same shot started again and again.
-    if (clip && !noCredit && now.getTime() - Date.parse(clip.updated_at) < SHOT_RETRY_WAIT_MS) continue;
+    if (clip && !noCredit && now.getTime() - Date.parse(clip.updated_at) < retryWait(reels, clip.error, SHOT_RETRY_WAIT_MS)) continue;
     // Failed, out of credits, or the row is gone: make this take again, up to MAX_SHOT_ATTEMPTS.
-    if (!noCredit && (attempts[i] ?? 1) >= MAX_SHOT_ATTEMPTS) {
+    const free = !noCredit && freeDownload(reels, clip?.error, downloads[i] ?? 0);
+    const verdict = noCredit || free ? "AGAIN" : failedTake({ reels, tries: attempts[i] ?? 1, max: MAX_SHOT_ATTEMPTS,
+      othersUsedUp: ids.some((_, k) => k !== i && usedUp(k)), othersPending: ids.some((other, k) => k !== i && byId.get(other)?.status !== "READY") });
+    if (verdict === "WAIT" || verdict === "PARK") continue;
+    if (verdict === "GIVE_UP") {
       await save(admin, owner, job.id, { status: "FAILED", error: `ช็อต ${i + 1} สร้างไม่สำเร็จ ${attempts[i]} ครั้ง (${clip?.error ?? clip?.status ?? "ไม่พบ"})`.slice(0, 480), updated_at: now.toISOString() });
       return;
     }
     const next = crypto.randomUUID();
-    check(await admin.from("flow_clips").insert(shotRow(owner, job.tiktok_account_id, job.id, job.script, i, next, job.image_paths)), "flow_clips_not_queued");
-    ids[i] = next; attempts[i] = (attempts[i] ?? 1) + (noCredit ? 0 : 1); changed = true;
+    const row = shotRow(owner, job.tiktok_account_id, job.id, job.script, i, next, job.image_paths);
+    // A download fault says nothing about the prompt.
+    if (reels && !noCredit && !free) row.prompt = simplePrompt(row.prompt);
+    if (free) { downloads[i] = (downloads[i] ?? 0) + 1; downloadsUsed = true; }
+    check(await admin.from("flow_clips").insert(row), "flow_clips_not_queued");
+    ids[i] = next; attempts[i] = (attempts[i] ?? 1) + (noCredit || free ? 0 : 1); changed = true;
   }
-  if (changed) return save(admin, owner, job.id, { shot_clip_ids: ids, shot_attempts: attempts, error: null, updated_at: now.toISOString() });
+  if (changed) return save(admin, owner, job.id, { shot_clip_ids: ids, shot_attempts: attempts, ...(downloadsUsed ? { script: { ...job.script, downloadRetries: downloads } } : {}), error: null, updated_at: now.toISOString() });
   if (!ids.every(id => byId.get(id)?.status === "READY")) return;
   // 20 Dec (Lucky: Vercel's free CPU was at 3 h of 4 h): the owner's computer cuts the clip (it still has Flow's takes,
   // so nothing is downloaded either). Vercel cuts it only when the computer has not taken it within PC_CUT_WAIT_MS, or failed.
@@ -420,6 +434,23 @@ async function produceStep(admin: SupabaseClient, owner: string, job: ProductCli
     if (now.getTime() - Date.parse(pc.readyAt) < PC_CUT_WAIT_MS) return;
   }
   await assemble(admin, owner, job, ids.map(id => byId.get(id)!), now);
+}
+
+/** The retry button of a 60 s clip that waits on its one missing take: one more row, the tries stay past the limit. */
+export async function retryProductShot(admin: SupabaseClient, owner: string, id: string, now = new Date()) {
+  const job = await loadJob(admin, owner, id);
+  const rows = check(await admin.from("flow_clips").select("id,status").eq("owner_id", owner).in("id", job.shot_clip_ids), "flow_clips_unavailable") as Array<{ id: string; status: string }>;
+  const status = new Map(rows.map(r => [r.id, r.status]));
+  const i = job.status === "PRODUCING" ? parkedShot(isReelsClip(job.length_seconds, job.script.shotSeconds ?? 8), job.shot_clip_ids.map(c => status.get(c)), job.shot_attempts, MAX_SHOT_ATTEMPTS) : null;
+  if (i === null) return false;
+  const next = crypto.randomUUID(), ids = [...job.shot_clip_ids];
+  check(await admin.from("flow_clips").insert(shotRow(owner, job.tiktok_account_id, job.id, job.script, i, next, job.image_paths)), "flow_clips_not_queued");
+  ids[i] = next;
+  // Pressed twice at once: only the first takes the place, the other row is dropped.
+  const taken = check(await admin.from("product_link_clips").update({ shot_clip_ids: ids, error: null, updated_at: now.toISOString() })
+    .eq("owner_id", owner).eq("id", job.id).eq("updated_at", job.updated_at).select("id"), "product_clips_unavailable") as unknown[] | null;
+  if (!taken?.length) await admin.from("flow_clips").update({ status: "DISCARDED", updated_at: now.toISOString() }).eq("owner_id", owner).eq("id", next);
+  return !!taken?.length;
 }
 
 export const PC_CUT = true;
@@ -803,9 +834,18 @@ export function staleQueueCutoff(now = new Date()) {
 export async function cancelStaleProductQueue(admin: SupabaseClient, owner: string, now = new Date()) {
   if (now.getTime() - (staleSweepAt.get(owner) ?? 0) < 3_600_000) return 0;
   staleSweepAt.set(owner, now.getTime());
-  const old = (await admin.from("product_link_clips").select("id,shot_clip_ids").eq("owner_id", owner).eq("status", "PRODUCING")
-    .lt("created_at", staleQueueCutoff(now).toISOString())).data as Array<{ id: string; shot_clip_ids: string[] }> | null;
+  let old = (await admin.from("product_link_clips").select("id,shot_clip_ids,length_seconds,script").eq("owner_id", owner).eq("status", "PRODUCING")
+    .lt("created_at", staleQueueCutoff(now).toISOString())).data as Array<{ id: string; shot_clip_ids: string[]; length_seconds: number; script: ProductClipScript | null }> | null;
   if (!old?.length) return 0;
+  // 28 Dec: a 60 s clip that misses only one take is not thrown away.
+  const reels = old.filter(job => isReelsClip(job.length_seconds, job.script?.shotSeconds ?? 8));
+  if (reels.length) {
+    const rows = ((await admin.from("flow_clips").select("id,status").eq("owner_id", owner).in("id", reels.flatMap(job => job.shot_clip_ids))).data ?? []) as Array<{ id: string; status: string }>;
+    const status = new Map(rows.map(r => [r.id, r.status]));
+    const kept = new Set(reels.filter(job => onlyOneMissing(true, job.shot_clip_ids.map(c => status.get(c)))).map(job => job.id));
+    old = old.filter(job => !kept.has(job.id));
+    if (!old.length) return 0;
+  }
   const shots = old.flatMap(job => job.shot_clip_ids ?? []);
   if (shots.length) await admin.from("flow_clips").update({ status: "DISCARDED", lease_until: null, updated_at: now.toISOString() })
     .eq("owner_id", owner).in("id", shots).in("status", ["QUEUED", "GENERATING"]);

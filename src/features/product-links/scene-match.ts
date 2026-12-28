@@ -1,3 +1,4 @@
+import { DOG, thaiText } from "@/features/creative/made-for";
 import type { SetStyle } from "@/features/creative/flow-native";
 
 /**
@@ -204,7 +205,7 @@ const RULES: Array<[RegExp, RoomId[]]> = [
   [/ดัมเบล|dumbbell|บาร์เบล|เสื่อโยคะ|yoga|ลู่วิ่ง|treadmill|จักรยานออกกำลัง|เครื่องปั่นจักรยาน|spinning\s*bike|exercise\s*bike|เครื่องสั่น|vibration\s*plate|ยางยืดออกกำลัง|resistance\s*band|เชือกกระโดด|ออกกำลังกาย|ฟิตเนส|fitness|workout|สปอร์ตบรา|sports?\s*bra|ชุดกีฬา|เลกกิ้ง|ฮูลาฮูป|ปืนนวด|massage\s*gun|ลูกบอลโยคะ|กระบอกเชค|shaker/i, ["HOME_GYM", "FITNESS"]],
   [/สว่าน|drill|ไขควง|screwdriver|ประแจ|wrench|เครื่องมือช่าง|กล่องเครื่องมือ|tool\s*box|ค้อน|hammer|เลื่อย|เครื่องเจียร|ปืนกาว|ตลับเมตร|บันได|ladder/i, ["GARAGE"]],
   [/กระถาง|ต้นไม้|plant\s*pot|ปุ๋ย|ดินปลูก|เมล็ดพันธุ์|สายยาง|บัวรดน้ำ|กรรไกรตัดกิ่ง|เครื่องตัดหญ้า|สปริงเกอร์|garden/i, ["GARDEN"]],
-  [/แมว|หมา|สุนัข|\bcat\b|\bdog\b|\bpet\b|สัตว์เลี้ยง|ทรายแมว|ปลอกคอ|คอนโดแมว|ที่ลับเล็บ/i, ["PET_HOME"]],
+  [new RegExp(`แมว|${DOG}|สุนัข|\\bcats?\\b|\\bdogs?\\b|\\bpets?\\b|สัตว์เลี้ยง|ทรายแมว|ปลอกคอ|คอนโดแมว|ที่ลับเล็บ`, "i"), ["PET_HOME"]],
   [/ผ้าอ้อม|diaper|ขวดนม|จุกนม|รถเข็นเด็ก|stroller|เปลเด็ก|เด็กอ่อน|ทารก|baby|ของเล่น|toy|ตุ๊กตา|lego|เลโก้|เด็ก/i, ["NURSERY"]],
   [/จอย|controller|gaming|เกมมิ่ง|เก้าอี้เกม|คอนโซล|console|playstation|nintendo|xbox/i, ["GAMING"]],
   [/ปากกา|\bpen\b|ดินสอ|สมุด|เครื่องเขียน|stationery|แฟ้ม|ที่เย็บกระดาษ|stapler|กระดาษ\s*a4|เครื่องปริ้น|printer|เครื่องพิมพ์|เครื่องคิดเลข|calculator|เก้าอี้สำนักงาน|เก้าอี้ทำงาน|office\s*chair|โต๊ะทำงาน|โต๊ะคอม|คีย์บอร์ด|keyboard|เมาส์|mouse|แผ่นรองเมาส์|จอคอม|monitor|มอนิเตอร์|โน้ตบุ๊ก|โน๊ตบุ๊ค|laptop|ขาตั้งโน้ตบุ๊ก|แท่นวางโน้ตบุ๊ก|webcam|เว็บแคม|usb\s*hub|ฮับ|post-?it|โพสต์อิท|กระเป๋าใส่โน้ตบุ๊ก|ที่วางเอกสาร|สำนักงาน|office/i, ["OFFICE"]],
@@ -223,7 +224,7 @@ const RULES: Array<[RegExp, RoomId[]]> = [
 /** "สีครีม" is a colour (bags, clothes), not a cream. */
 const COLOUR = /สี\s*ครีม|cream\s*colou?r/gi;
 export function roomsFor(title: string, category?: string | null): Room[] {
-  const text = title.normalize("NFC").replace(COLOUR, " ");
+  const text = thaiText(title).replace(COLOUR, " ");
   for (const source of [text, (category ?? "").normalize("NFC")]) {
     if (!source.trim()) continue;
     const hit = RULES.find(([re]) => re.test(source));

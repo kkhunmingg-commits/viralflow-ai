@@ -1409,9 +1409,14 @@ _AMOUNT_UNITS = (("kg", r"kg|กก\.?|กิโลกรัม|กิโล"), 
 
 def _amounts(t: str) -> set:
     """28 Dec 17:40: sizes, weights and counts a name states ("4.5/5.5 kg" is 4.5 kg and 5.5 kg, "2 ถุง", "x2"), as
-    (number, unit) pairs. Used only to tell a shop's listings of one product apart (another size or pack count)."""
+    (number, unit) pairs. Used only to tell a shop's listings of one product apart (another size or pack count).
+    28 Dec 18:00 (the phone thread's check of 1,995 names): "7,000 g" is 7000 g but "20,25,31 นิ้ว" is three sizes;
+    "2 In 1" is no size; a count of 1 ("1ชิ้น") is what a name without a count means too (KATHY LIP DUO); "Gen 2" counts."""
     import unicodedata
-    text = unicodedata.normalize("NFKC", t or "").lower().replace(",", "")
+    text = unicodedata.normalize("NFKC", t or "").lower()
+    text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text)
+    text = re.sub(r"(?<=\d)\s*,\s*(?=\d)", "/", text)
+    text = re.sub(r"(?<![a-z0-9])\d+\s*in\s*\d+(?![0-9])", " ", text)
     out = set()
     for key, units in _AMOUNT_UNITS:
         for m in re.finditer(r"(\d+(?:\.\d+)?(?:\s*/\s*\d+(?:\.\d+)?)*)\s*(?:" + units + r")(?![a-z0-9])", text):
@@ -1419,13 +1424,60 @@ def _amounts(t: str) -> set:
                 out.add((float(n), key))
     for m in re.finditer(r"(?<![a-z0-9])(?:x|×)\s*(\d{1,2})(?![0-9.])|(?<![0-9.])(\d{1,2})\s*(?:x|×)(?![a-z0-9])|แพ็คคู่|แพคคู่|(?:pack|แพ็ค)\s*(\d{1,2})", text):
         out.add((float(m.group(1) or m.group(2) or m.group(3) or 2), "times"))
-    return out
+    for m in re.finditer(r"(?<![a-z])gen(?:eration)?\s*-?\s*(\d{1,2})(?![0-9])", text):
+        out.add((float(m.group(1)), "gen"))
+    # 18:20 (JOSE body oil "2 แถม 1" / "1 แถม 1", tea "(โปร 4+1 )"): a deal's counts.
+    for m in re.finditer(r"(?<![0-9.])(\d{1,2})\s*(?:แถม|free|\+)\s*(\d{1,2})(?![0-9.])", text):
+        out.add((float(m.group(1)), "buy")); out.add((float(m.group(2)), "free"))
+    return {a for a in out if not (a[0] == 1 and a[1] in ("pc", "bag", "pack", "bottle", "times"))}
+
+
+def _bare_numbers(t: str) -> set:
+    """28 Dec 18:20 (Minx Toby palette 1 / palette 2, ชาเขียวสูตร 2): numbers a name states outside brackets that are no
+    size, count, deal, percent or part of a code: another number is another version."""
+    import unicodedata
+    text = unicodedata.normalize("NFKC", t or "").lower()
+    text = re.sub(r"[\[【(（{][^\]】)）}]{0,40}[\]】)）}]", " ", text)
+    text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text)
+    text = re.sub(r"(?<![a-z0-9])\d+\s*in\s*\d+(?![0-9])", " ", text)
+    text = re.sub(r"(?<![0-9.])\d{1,2}\s*(?:แถม|free|\+)\s*\d{1,2}(?![0-9.])", " ", text)
+    for _, units in _AMOUNT_UNITS:
+        text = re.sub(r"\d+(?:\.\d+)?(?:\s*[/,]\s*\d+(?:\.\d+)?)*\s*(?:" + units + r")(?![a-z0-9])", " ", text)
+    return set(re.findall(r"(?<![a-z0-9.])\d+(?:\.\d+)?(?![a-z0-9.%])", text))
+
+
+def _dice(a: str, b: str) -> float:
+    """Letter-pair likeness of two names without marks and spaces (box-twins.ts uses the same)."""
+    from collections import Counter
+    x, y = _norm_title(a), _norm_title(b)
+    pa_, pb_ = Counter(x[i:i + 2] for i in range(len(x) - 1)), Counter(y[i:i + 2] for i in range(len(y) - 1))
+    return 2 * sum((pa_ & pb_).values()) / max(1, sum(pa_.values()) + sum(pb_.values()))
+
+
+def _tail_words(t: str, skip: int = 30) -> set:
+    words = re.findall(r"[a-z0-9]{2,}|[\u0e00-\u0e7f]{2,}", _raw(t)[skip:].lower())
+    return {w for w in words if w not in _COMMON_WORDS}
 
 
 def same_product_listing(a: str, b: str) -> bool:
-    """Two listings' full names name the same size, count, model and tier (only then may one stand for the other)."""
+    """Two listings' full names name the same size, count, model and tier (only then may one stand for the other).
+    28 Dec 18:00: and the same product: a Latin name word on each side that the other lacks (LUNAVE Poppy Love / Unlock
+    Me, GRAHAM / GAIA) or names that share little past their first 30 letters (a shop's slogan in front of a lip
+    treatment and of a juice) are other products. The same name twice is the same product (two prices)."""
+    if _norm_title(a) == _norm_title(b):
+        return True
     keys = lambda t: {_code_key(c) for c in _models_of(t)}
-    return keys(a) == keys(b) and _amounts(a) == _amounts(b) and not tier_off(a, b) and not tier_off(b, a)
+    if keys(a) != keys(b) or _amounts(a) != _amounts(b) or tier_off(a, b) or tier_off(b, a):
+        return False
+    latin = lambda t: {w for w in re.findall(r"[a-z]{4,}", (t or "").lower()) if w not in _COMMON_WORDS}
+    la, lb = latin(a), latin(b)
+    if la - lb and lb - la:
+        return False
+    ta, tb = _tail_words(a), _tail_words(b)
+    if ta and tb and len(ta & tb) / min(len(ta), len(tb)) < 0.5:
+        return False
+    # 18:20 (Llamito matcha / beetroot 250 g, both "ออร์แกนิค"): names that differ in more than a word or two.
+    return _bare_numbers(a) == _bare_numbers(b) and _dice(a, b) >= 0.85
 
 
 def _box_starts(name: str, shown: str) -> bool:
@@ -1450,6 +1502,18 @@ def twin_verdict(title: str, shown: str, twins) -> str:
     return "twin-ok" if agree else "twin-bad"
 
 
+def name_box_passes(title: str, t: str, shared=False) -> bool:
+    """The name screen's text `t` proves the clip's product (before the twin check): titles_match, and pin_confirmed
+    "right", the clip's own title cut short (own_cut), or the raw cut (raw_cut). A "wrong" wins, unless the clip's own
+    full name starts with exactly the box's text (28 Dec 18:10: the 30-letter cut splits "AWH1501" to "AWH150" or drops
+    "15000PA", and 55 right products were refused)."""
+    own_cut = len(_norm_title(t)) >= 18 and _norm_title(title).startswith(_norm_title(t).rstrip("…."))
+    box = _raw(t).rstrip("…. ")
+    exact = len(box) >= 12 and _raw(title).startswith(box)
+    verdict = pin_confirmed(title, t)
+    return titles_match(title, t) and (verdict != "wrong" or exact) and (verdict == "right" or own_cut or raw_cut(title, t, shared))
+
+
 def verify_tiktok_product(d, title: str, fail, shared=False, twins=None, accept_twin=False) -> bool:
     """22 Dec (Lucky: wrong baskets on several posts of the multi-account run): each account has its own showcase, and
     when the clip's product was not in the posting account's showcase, the shorter fallback searches found another
@@ -1470,8 +1534,10 @@ def verify_tiktok_product(d, title: str, fail, shared=False, twins=None, accept_
         # 27 Dec (another shop's table was accepted by its words): the same proof as Shopee's pin check, never words alone.
         # 27 Dec (PLAYBOY 3076: TikTok's name box holds only the first 30 letters, before "รุ่น 3076"): the box's text being
         # the clip's own title cut short is the clip's product too; another shop's look-alike never starts the same way.
-        own_cut = lambda t: len(_norm_title(t)) >= 18 and _norm_title(title).startswith(_norm_title(t).rstrip("…."))
-        passed = [t for t in texts if titles_match(title, t) and (pin_confirmed(title, t) == "right" or own_cut(t) or raw_cut(title, t, shared))]
+        # 28 Dec 18:00 (SOZE MS-3647BT took MS-3648BT by its cut name): a "wrong" from pin_confirmed wins, unless the
+        # clip's own full name starts with exactly the box's text (18:10: the 30-letter cut splits "AWH1501" to "AWH150"
+        # or drops "15000PA", and 55 right products were refused). The twin check below still runs.
+        passed = [t for t in texts if name_box_passes(title, t, shared)]
         if passed:
             # 28 Dec 17:40: a shop's other listing of the same name (another size or pack, or the same one) is told apart.
             # A label naming only the clip's own listing (a longer one that shows the size) settles it.

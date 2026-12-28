@@ -396,8 +396,8 @@ export async function otherStarts(admin: SupabaseClient, owner: string, title: s
 }
 
 /** 28 Dec 17:40: the name a shop's listings share once slogan and filler words, brackets and marks are left out. */
-export function twinKey(title: string, searchName: (t: string) => string, stripFiller: (t: string) => string) {
-  return stripFiller(searchName(title.normalize("NFC"))).replace(/[\[【(（][^\]】)）]{0,40}[\]】)）]/g, " ").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "").slice(0, 16);
+export function twinKey(title: string, searchName: (t: string) => string, stripFiller: (t: string) => string, length = 16) {
+  return stripFiller(searchName(title.normalize("NFC"))).replace(/[\[【(（][^\]】)）]{0,40}[\]】)）]/g, " ").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "").slice(0, length);
 }
 
 /**
@@ -407,17 +407,29 @@ export function twinKey(title: string, searchName: (t: string) => string, stripF
  * sizes, mussels in 1 or 2 bags, Nivea in two sizes). One read; null when it failed.
  */
 export async function showcaseTwins(admin: SupabaseClient, owner: string, title: string, productId: string | null) {
-  const { searchName, stripFiller } = await import("@/features/product-links/shopee-match");
-  const key = twinKey(title, searchName, stripFiller);
-  const word = stripFiller(searchName(title)).replace(/[\[【(（][^\]】)）]{0,40}[\]】)）]/g, " ").split(/\s+/).find(w => w.replace(/[^\p{L}\p{N}]+/gu, "").length >= 3);
-  if (key.length < 10 || !word) return [];
-  let q = admin.from("tiktok_shop_products").select("title").eq("owner_id", owner).eq("in_showcase", true).ilike("title", `%${word.replace(/[\\%_]/g, c => `\\${c}`)}%`);
-  if (productId) q = q.neq("product_id", productId);
-  const rows = await q.limit(60);
-  if (rows.error) return null;
-  const mine = title.normalize("NFC").replace(/\s+/g, " ").trim();
-  return [...new Set(((rows.data ?? []) as { title: string | null }[]).map(r => (r.title ?? "").normalize("NFC").replace(/\s+/g, " ").trim())
-    .filter(t => t && t !== mine && twinKey(t, searchName, stripFiller) === key).map(t => t.slice(0, 100)))].slice(0, 8);
+  const { searchName, stripFiller, brandOfTitle } = await import("@/features/product-links/shopee-match");
+  const key = twinKey(title, searchName, stripFiller).slice(0, 12);
+  const raw = (t: string) => t.normalize("NFC").replace(/\s+/g, " ").trim();
+  const mine = raw(title), head = mine.slice(0, 20);
+  // 28 Dec 18:00 (the phone thread's check: UGREEN 130W / 67W, OBgE, Pixie Kiss behind a shop slogan were not found):
+  // also every name that starts with the same 20 letters, and the brand's names; full names (a later size counts).
+  const word = brandOfTitle(stripFiller(searchName(title))) ?? stripFiller(searchName(title)).replace(/[\[【(（][^\]】)）]{0,40}[\]】)）]/g, " ").split(/\s+/).find(w => w.replace(/[^\p{L}\p{N}]+/gu, "").length >= 3);
+  const esc = (v: string) => v.replace(/[\\%_]/g, c => `\\${c}`);
+  const read = (like: (q: ReturnType<typeof base>) => ReturnType<typeof base>) => like(base()).limit(60);
+  const base = () => { const q = admin.from("tiktok_shop_products").select("title").eq("owner_id", owner).eq("in_showcase", true); return productId ? q.neq("product_id", productId) : q; };
+  const parts = await Promise.all([head.length >= 20 ? read(q => q.like("title", `${esc(head)}%`)) : null, word ? read(q => q.ilike("title", `%${esc(word)}%`)) : null]);
+  if (parts.every(p => !p)) return [];
+  if (parts.some(p => p?.error)) return null;
+  const rows = { data: parts.flatMap(p => (p?.data ?? []) as { title: string | null }[]) };
+  // 18:20 (Llamito matcha / beetroot: other names of the brand were left out by the name key): every one of the brand's
+  // names goes, those sharing the longest start with the clip's name first (the phone keeps only those the box fits).
+  const flat = (t: string) => t.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const run = (x: string, y: string) => { let i = 0; while (i < x.length && x[i] === y[i]) i++; return i; };
+  const me = flat(mine), meCore = twinKey(mine, searchName, stripFiller, 200);
+  const shared = (t: string) => Math.max(run(flat(t), me), run(twinKey(t, searchName, stripFiller, 200), meCore));
+  void key;
+  return [...new Set(((rows.data ?? []) as { title: string | null }[]).map(r => raw(r.title ?? "")).filter(t => t && t !== mine))]
+    .sort((x, y) => shared(y) - shared(x)).slice(0, 30).map(t => t.slice(0, 200));
 }
 
 /** The search keeps the clip's own leading word ("LIVE") when no twin's name has it, so its own listing comes first. */
@@ -430,12 +442,12 @@ export function twinQuery(title: string, query: string, twins: string[]) {
 /** The twins on a TikTok job: the search word kept, and only an agent that tells them apart takes it. */
 function withTwins(product: PhoneJobProduct, twins: string[] | null, now: Date): Partial<PhoneJobProduct> {
   if (twins === null) return {};
-  return { twinsAt: now.toISOString(), ...(twins.length ? { twins, query: twinQuery(product.title ?? "", product.query ?? "", twins), minRev: Math.max(product.minRev ?? 0, TWIN_LISTING_REV) } : {}) };
+  return { twinsAt: now.toISOString(), twinsV: 3, ...(twins.length ? { twins, query: twinQuery(product.title ?? "", product.query ?? "", twins), minRev: Math.max(product.minRev ?? 0, TWIN_LISTING_REV) } : {}) };
 }
 
 /** 28 Dec 17:40: TikTok posts queued before the twins were read get them when they are first handed out (once each). */
 async function addTwins(admin: SupabaseClient, owner: string, jobs: { id: string; platform: string; product: PhoneJobProduct | null }[], now: Date) {
-  const todo = jobs.filter(j => j.platform === "tiktok" && j.product?.title && !j.product.twinsAt && !j.product.deleteTikTok && !j.product.checkPost).slice(0, 3);
+  const todo = jobs.filter(j => j.platform === "tiktok" && j.product?.title && j.product.twinsV !== 3 && !j.product.deleteTikTok && !j.product.checkPost).slice(0, 3);
   for (const job of todo) {
     const twins = await showcaseTwins(admin, owner, job.product!.title!, job.product!.tiktokId ?? null).catch(() => null);
     if (twins === null) continue;

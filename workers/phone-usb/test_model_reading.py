@@ -82,6 +82,49 @@ def test_shop_twin_listings():
         assert pa.twin_verdict(title, box, ["[ Nad+ 1 ห่อ 30 ซอง ] ปิ๊งปิ๊ง เอ็น บริ้งค์", "TIME PHORIA Eclipse Spark ไฮไลท์"]) == "", title
 
 
+def test_shop_twin_listings_real():
+    # 28 Dec 18:00 (the phone thread's check of the 1,995 showcase names, box cut to 30 letters): list A.
+    cut = lambda t: pa._raw(t)[:30]
+    for own, other in [("[รับประกัน12เดือน] Edifier MR4 ลำโพงมอนิเตอร์ Studio Monitor", "[รับประกัน12เดือน] Edifier MP85 ลำโพงบลูทูธ พกพา"),
+                       ("【CCC Certified】UGREEN Power Bank 130W 25000mAh", "【CCC Certified】UGREEN Power Bank 67W 20000mAh"),
+                       ("[OBgE Official] Natural Cover Foundation รองพื้น 13g", "[OBgE Official] Natural Cover Lotion โลชั่น 50g"),
+                       ("(ตะกร้าหลักบริษัท) สินค้าพร้อมส่ง Pixie Kiss ลิปทรีทเมนต์ บำรุงปาก", "(ตะกร้าหลักบริษัท) สินค้าพร้อมส่งน้ำผลไม้กระสอบ รสส้ม"),
+                       ("[จัดส่ง 4 ม.ค.] GLISS THE OBJECT GRAHAM กระเป๋าสะพาย", "[จัดส่ง 4 ม.ค.] GLISS THE OBJECT GAIA MINI กระเป๋าสะพาย"),
+                       ("【special】CAMEL เครื่องซักผ้า 2 ถัง 18 kg", "{Special} CAMEL เครื่องซักผ้ามินิ 4.5 kg"),
+                       ("LUNAVE ลิปกลอส Poppy Love เนื้อฉ่ำวาว", "LUNAVE ลิปกลอส Unlock Me เนื้อฉ่ำวาว"),
+                       ("AGE FREE Lumo Bag กระเป๋าผ้า น้ำหนักเบา", "AGE FREE Lumo bag Gen 2 กระเป๋าผ้า น้ำหนักเบา"),
+                       ("SURE ผงซักฟอก สูตรเข้มข้น ถัง 7,000 g", "SURE ผงซักฟอก สูตรเข้มข้น 4in1 ถุง"),
+                       ("Llamito ผงชาเขียวมัทฉะ ออร์แกนิค 250 กรัม ชงง่าย", "Llamito ผงบีทรูท ออร์แกนิค 250 กรัม ชงง่าย"),
+                       ("JOSE Premium Body Oil ออยล์บำรุงผิว 2 แถม 1", "JOSE Premium Body Oil ออยล์บำรุงผิว 1 แถม 1"),
+                       ("Minx Toby อายแชโดว์ พาเลท palette 1 สีน้ำตาล", "Minx Toby อายแชโดว์ พาเลท palette 2 สีน้ำตาล"),
+                       ("TOTORI หมอน Cloud นุ่มพิเศษ รองรับสรีระ", "TOTORI หมอนบอดี้ Cloud นุ่มพิเศษ รองรับสรีระ"),
+                       ("(โปร 4+1 ) ชาเขียวสูตร 2 ปันนี่ ชาเขียว", "(โปร 4+1 ) ชาเขียวสูตร 1 ปันนี่ ชาเขียว")]:
+        assert not pa.same_product_listing(own, other), (own, other)
+        v = pa.twin_verdict(own, cut(own), [other])
+        assert v in ("own-bad", ""), (own, v)
+        if pa._box_starts(other, cut(own)):
+            assert v == "own-bad", own
+        assert pa.twin_verdict(own, cut(other), [other]) in ("twin-bad", "own-bad", ""), other
+        if pa._box_starts(other, cut(other)) and not pa._box_starts(own, cut(other)):
+            assert pa.twin_verdict(own, cut(other), [other]) == "twin-bad", other
+    assert pa.pin_confirmed("[พร้อมส่ง][SOZE] [COD] MS-3647BT ลำโพงบลูทูธ", "[พร้อมส่ง][SOZE] [COD] MS-3648BT ลำโพง") == "wrong"
+    # 18:10: the box is the clip's own name cut inside a code ("AWH150" of "AWH1501"): pin_confirmed says wrong, the box
+    # still starts the clip's own name exactly (verify_tiktok_product lets that through; the twin check still runs).
+    for own in ["Philips เครื่องฟอกอากาศ AWH1501 สีขาว ฟอกอากาศ", "HAN RIVER เครื่องดูดฝุ่น ไร้สาย 18000Pa แรงดูด", "Deerma DX700S เครื่องดูดฝุ่น 15000PA พลังสูง",
+                "Wanbo X5 Pro โปรเจคเตอร์ 1080P Android TV", "[HOT] ANKER Soundcore R50i NC หูฟังไร้สาย"]:
+        assert pa.name_box_passes(own, pa._raw(own)[:30]), own
+        assert pa.name_box_passes(own, pa._raw(own)[:30] + "…"), own
+    soze = "[พร้อมส่ง][SOZE] [COD] MS-3647BT ลำโพงบลูทูธ"
+    assert not pa.name_box_passes(soze, "[พร้อมส่ง][SOZE] [COD] MS-3648BT ลำโพง")
+    assert not pa.name_box_passes(soze, pa._raw("[พร้อมส่ง][SOZE] [COD] MS-3648BT ลำโพง")[:30])
+    # A count of 1 is what a name without a count means (KATHY LIP DUO); the same name twice is the same product.
+    assert pa.same_product_listing("KATHY LIP DUO ลิปดูโอ้ เนื้อแมท 1ชิ้น", "KATHY LIP DUO ลิปดูโอ้ เนื้อแมท")
+    assert pa.same_product_listing("ANKER Soundcore Liberty 5 หูฟังไร้สาย", "ANKER Soundcore Liberty 5 หูฟังไร้สาย")
+    # D: commas, "2 In 1".
+    assert pa._amounts("กระเป๋าเดินทาง 20,25,31 นิ้ว") == {(20.0, "in"), (25.0, "in"), (31.0, "in")}
+    assert pa._amounts("SURE 7,000 g") == {(7000.0, "g")} and pa._amounts("เครื่องปั่น 2 In 1 และ 8 IN 1") == set()
+
+
 if __name__ == "__main__":
     test_pin_confirmed_pairs(); test_models_of(); test_thai_amount_is_not_a_model(); test_sales_text_and_promo_brackets(); test_air_is_a_kind_not_a_tier(); print("ok")
 
@@ -189,4 +232,4 @@ def test_raw_cut_name_box():
 
 
 if __name__ == "__main__":
-    test_typing_box(); test_confirmed_item_searches(); test_search_brand_line_model(); test_raw_cut_name_box(); test_shop_twin_listings(); print("typing ok")
+    test_typing_box(); test_confirmed_item_searches(); test_search_brand_line_model(); test_raw_cut_name_box(); test_shop_twin_listings(); test_shop_twin_listings_real(); print("typing ok")

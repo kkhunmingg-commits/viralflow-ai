@@ -6,7 +6,10 @@ import { postErrorLabel } from "@/features/social-publish/publishers";
 import { PLATFORM_LABEL } from "@/features/product-links/link";
 import { lookupErrorLabel } from "@/features/product-links/browser-lookup";
 import { ClipPhoneActions } from "../post/clip-phone-actions";
-import { deleteProductClipAction, markProductClipPostedAction, remakeProductClipAction, reviewProductClipAction } from "./actions";
+import { deleteProductClipAction, markProductClipPostedAction, remakeProductClipAction, retryProductShotAction, reviewProductClipAction } from "./actions";
+import { parkedShot } from "@/features/product-links/retry";
+import { isReelsClip } from "@/features/product-links/script";
+import { MAX_SHOT_ATTEMPTS } from "@/features/product-links/service";
 
 /** The product clip cards, shared by the Shopee/Lazada tab and the Affiliate ออโต้ page. */
 export const STATUS_TH: Record<ProductClipView["status"], string> = {
@@ -85,6 +88,8 @@ export function WorkingCard({ job, back }: { job: ProductClipView; back?: Back }
         : p.via === "BROWSER" ? (p.status === "PENDING" ? "รอ Chrome ที่มีส่วนขยาย ViralFlow (เปิด Chrome ทิ้งไว้)" : "Chrome กำลังโพสต์…") : "กำลังส่ง…"}</li>)}</ul>}
       {job.error && lookup?.state !== "LOGIN" && <p className="manual-warning">{job.error}</p>}
     </div>
+    {job.status === "PRODUCING" && parkedShot(isReelsClip(job.length_seconds, job.script.shotSeconds ?? 8), job.shots.map(s => s?.status), job.shot_attempts, MAX_SHOT_ATTEMPTS) !== null &&
+      <form action={retryProductShotAction}><input type="hidden" name="id" value={job.id} /><BackField back={back} /><button className="library-link" type="submit">ลองช็อตที่ขาดอีกครั้ง</button></form>}
     {job.status === "PRODUCING" && <form action={deleteProductClipAction}><input type="hidden" name="id" value={job.id} /><BackField back={back} /><button className="library-link danger" type="submit">ยกเลิก</button></form>}
   </article>;
 }

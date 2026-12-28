@@ -42,9 +42,13 @@ export async function GET(request: NextRequest) {
     // 9 Dec (Lucky): the same check hands an idle extension (?meta=1) its next clip to make on Meta AI, so Meta AI
     // adds no calls of its own. An older extension never asks and gets nothing.
     let meta = null;
+    const { browserId } = await import("@/features/flow-farm/meta-ai-contracts");
+    const browser = browserId(request.headers.get("x-viralflow-browser"));
+    // 28 Dec (two profiles, one never made a video): takes go to the copy that works.
+    const mine = !browser || await import("@/features/flow-farm/meta-ai").then(m => m.noteBrowser(admin, owner, browser, "seen")).catch(() => true);
     if (request.nextUrl.searchParams.get("meta") === "1") {
       const { claimMetaClip } = await import("@/features/flow-farm/meta-ai");
-      meta = await claimMetaClip(admin, owner).catch(error => { console.error("[social-post/browser] meta claim failed", error); return null; });
+      meta = !mine ? null : await claimMetaClip(admin, owner).catch(error => { console.error("[social-post/browser] meta claim failed", error); return null; });
       // 11 Dec: with Meta AI as the main maker the PC worker may be off, so an idle extension's regular check also moves
       // drama series on (queues their next shot). Same request, no extra calls.
       if (!meta && !secondaryPaused() && tickDue("drama", owner, TICK_MS.drama)) after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, owner)).catch(() => {}));
@@ -79,7 +83,7 @@ export async function POST(request: NextRequest) {
   const owner = await signedIn(request);
   if (!owner) return NextResponse.json({ ok: false }, { status: 401, headers: noStore });
   const body = await request.json().catch(() => null) as { meta?: unknown } | null;
-  if (body && typeof body === "object" && "meta" in body) return metaReport(owner, body.meta);
+  if (body && typeof body === "object" && "meta" in body) return metaReport(owner, body.meta, request.headers.get("origin"), request.headers.get("x-viralflow-browser"));
   if (body && typeof body === "object" && "shopee" in body) return shopeeReport(owner, (body as { shopee?: unknown }).shopee);
   const parsed = reportSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ ok: false }, { status: 400, headers: noStore });
@@ -93,8 +97,8 @@ export async function POST(request: NextRequest) {
 }
 
 /** The extension's steps for a clip it makes on Meta AI: an upload slot, the finished file, a failure, or the sign-in it saw. */
-async function metaReport(owner: string, input: unknown) {
-  const { metaReportSchema } = await import("@/features/flow-farm/meta-ai-contracts");
+async function metaReport(owner: string, input: unknown, origin: string | null, sentId: string | null) {
+  const { browserId, extensionId, metaReportSchema } = await import("@/features/flow-farm/meta-ai-contracts");
   const parsed = metaReportSchema.safeParse(input);
   if (!parsed.success) return NextResponse.json({ ok: false, error: "invalid_request" }, { status: 400, headers: noStore });
   const report = parsed.data, admin = createAdminClient();
@@ -111,17 +115,29 @@ async function metaReport(owner: string, input: unknown) {
     if (report.action === "complete") {
       const done = await farm.completeClip(admin, owner, report);
       after(() => meta.clearMetaPause(admin, owner).catch(() => {}));
+      const id = extensionId(origin), browser = browserId(sentId);
+      if (browser) after(() => meta.noteBrowser(admin, owner, browser, "made").catch(() => {}));
+      if (id) after(() => meta.noteMadeBy(admin, owner, id).catch(() => {}));
       // A finished drama shot, product take or presenter take moves its series/clip/presenter on, as after Flow.
       if (!secondaryPaused()) after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, owner)).catch(() => {}));
       after(() => import("@/features/product-links/service").then(m => m.tickProductClips(admin, owner)).catch(() => {}));
       after(() => import("@/features/ai-live/presenter-service").then(m => m.tickPresenters(admin, owner)).catch(() => {}));
       return NextResponse.json({ ok: true, ...done }, { headers: noStore });
     }
-    await farm.failClip(admin, owner, { clipId: report.clipId, reason: report.reason, notStarted: report.notStarted });
+    const browser = browserId(sentId);
+    if (browser) await meta.noteBrowser(admin, owner, browser, "failed").catch(() => {});
+    const ownBrowser = /^META_(NO_VIDEO|LOGIN)/.test(report.reason) && await meta.handToWorkingBrowser(admin, owner, report.clipId, report.reason, extensionId(origin));
+    if (!ownBrowser) {
+      const noVideo = /^META_NO_VIDEO/.test(report.reason);
+      const before = noVideo ? ((await admin.from("flow_clips").select("error").eq("owner_id", owner).eq("id", report.clipId).maybeSingle()).data as { error: string | null } | null)?.error ?? null : null;
+      await farm.failClip(admin, owner, { clipId: report.clipId, reason: report.reason, notStarted: report.notStarted });
+      // Before the ticks below read the queue.
+      if (noVideo) await meta.pauseForNoVideo(admin, owner, report.clipId, report.reason, before);
+      // Signed out of Meta AI: stop claiming until the owner presses "ลองใหม่" (or an hour passes).
+      if (/^META_LOGIN/.test(report.reason)) await meta.setMetaLogin(admin, owner, { state: "FAILED", note: report.reason });
+    }
     if (!secondaryPaused()) after(() => import("@/features/drama/service").then(m => m.tickOwner(admin, owner)).catch(() => {}));
     after(() => import("@/features/product-links/service").then(m => m.tickProductClips(admin, owner)).catch(() => {}));
-    // Signed out of Meta AI, or the account cannot make videos yet: stop claiming until the owner presses "ลองใหม่".
-    if (/^META_(LOGIN|NO_VIDEO)/.test(report.reason)) await meta.setMetaLogin(admin, owner, { state: "FAILED", note: report.reason });
     return NextResponse.json({ ok: true }, { headers: noStore });
   } catch (error) {
     const code = error instanceof Error ? error.message : "server_error";

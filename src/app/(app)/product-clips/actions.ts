@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { enforceOwnerMutationRateLimit } from "@/lib/security/rate-limit";
 import { linkErrorLabel, parseProductLink } from "@/features/product-links/link";
 import { factCandidates, lookupProduct, type ProductDetails } from "@/features/product-links/source";
-import { autoFacts, createProductClip, deleteProductClip, markProductClipPosted, postProductClipToTikTok, queueProductLookup, remakeProductClip, reviewProductClip, saveShopeeMatch, scheduleProductClips, unscheduleProductClip } from "@/features/product-links/service";
+import { retryProductShot, autoFacts, createProductClip, deleteProductClip, markProductClipPosted, postProductClipToTikTok, queueProductLookup, remakeProductClip, reviewProductClip, saveShopeeMatch, scheduleProductClips, unscheduleProductClip } from "@/features/product-links/service";
 import { shopeeMatchSchema } from "@/features/product-links/shopee-match";
 import { SOCIAL_LABEL, SOCIAL_PLATFORMS, type SocialPlatform } from "@/features/social-publish/config";
 
@@ -164,6 +164,14 @@ export async function remakeProductClipAction(formData: FormData) {
     if ("recut" in made) done("กำลังตัดต่อใหม่จากช็อตเดิม (ไม่ใช้เครดิต Flow) รอ 1–3 นาที", back);
     done(script ? `ทำใหม่แล้ว ${script.shots.length} ช็อต ฉาก “${script.setTh}”` : "ส่งให้เครื่องสร้างคลิปเปิดหน้าสินค้าอีกครั้งแล้ว", back);
   }
+  catch (error) { const message = label(error); if (message) done(message, back); throw error; }
+}
+export async function retryProductShotAction(formData: FormData) {
+  const back = backOf(formData);
+  const parsed = refSchema.safeParse({ id: formData.get("id") });
+  if (!parsed.success) done("คำขอไม่ถูกต้อง", back);
+  const ownerId = await owner();
+  try { done(await retryProductShot(createAdminClient(), ownerId, parsed.data.id) ? "สั่งทำช็อตที่ขาดอีกครั้งแล้ว" : "ช็อตนี้ไม่ได้รออยู่แล้ว", back); }
   catch (error) { const message = label(error); if (message) done(message, back); throw error; }
 }
 export async function deleteProductClipAction(formData: FormData) {
