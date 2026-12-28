@@ -140,8 +140,10 @@ const fmtBaht = (n: number) => String(Math.round(n));
 export function offerLine(offer: Offer | null | undefined) {
   const price = offer?.price && offer.price > 0 ? offer.price : null, before = offer?.originalPrice ?? null;
   const off = price && before && before > price ? Math.round((1 - price / before) * 100) : 0;
-  if (price && off >= 5 && off <= 70) return `ตอนนี้ลด ${off}% จาก ${fmtBaht(before!)} บาท เหลือ ${fmtBaht(price)} บาท`;
-  if (price) return `ราคาตอนนี้อยู่ที่ ${fmtBaht(price)} บาท`;
+  // 28 Dec (coordinator): the list price is the shop's own; nobody knows it was ever sold at it, so never "ลดจาก" / "เคยขาย".
+  // The price is rounded up, so the clip never says less than the real price.
+  if (price && off >= 5 && off <= 70) return `ราคาหน้าร้าน ${fmtBaht(before!)} บาท ตอนนี้เหลือ ${fmtBaht(Math.ceil(price))} บาท`;
+  if (price) return `ราคาตอนนี้อยู่ที่ ${fmtBaht(Math.ceil(price))} บาท`;
   return "";
 }
 const PROMO_NOTE = "ราคาเปลี่ยนได้นะ เช็กอีกทีก่อนกด";
@@ -153,19 +155,46 @@ const HIGHLIGHT_LEADS = ["ที่ชอบสุดคือ", "จุดเ�
 export const BEAT_FILLERS: Record<ReelsBeat, string[]> = {
   HOOK: ["ใครกำลังหาอยู่ ดูให้จบก่อนนะ", "เดี๋ยวเล่าให้ฟังทีละจุดเลย", "อันนี้ต้องมาบอกต่อจริง ๆ"],
   INTRO: ["หน้าตาจริงก็ตามนี้เลยนะ", "ดูทรงชัด ๆ ตรงนี้นะ", "ขอโชว์ให้ดูใกล้ ๆ ก่อน"],
-  TRY: ["ดูนะ ทำแบบนี้ได้เลย", "ใช้ได้เลย ไม่ยุ่งยากเลย", "ใช้ทุกวันเลยตอนนี้อะ"],
+  // 28 Dec (coordinator): the presenter is AI, so the trying scene says how it is used, never long use or personal results.
+  TRY: ["ดูนะ ใช้แบบนี้เลย", "ดูวิธีใช้กันชัด ๆ นะ", "ให้ดูตอนใช้กันเลย", "ทำตามนี้ได้เลยนะ", "ขั้นตอนก็ตามนี้เลย"],
   HIGHLIGHT: ["ดูใกล้ ๆ ให้เห็นกันเลย", "แอบชอบตรงนี้สุด ๆ", "ดูงานตรงนี้กันนะ"],
   PROMO: ["ใครรอจังหวะอยู่ ลองดูราคานี้ก่อน", "กดดูราคาล่าสุดได้เลยนะ"],
   CLOSE: ["ใครชอบแนวนี้ เก็บไว้ก่อนเลย", "กดดูรายละเอียดเพิ่มได้เลย", "ส่วนตัวคือชอบมากอะ"],
 };
+/**
+ * What the trying scene shows the product being used for, when the product's kind is known (a concrete use, from what
+ * the product is, never a result). Falls back to the caption kinds' own use line (KINDS).
+ */
+export const TRY_USES: Array<[RegExp, string, string]> = [
+  [/โกโก้|คาเคา|cacao|cocoa/i, "ตักใส่แก้ว ชงกับนมเป็นโกโก้เย็นได้เลย", "spooning a little of the powder from the product into a glass of milk with ice and stirring it, the product itself held or standing beside the glass with its front facing the camera"],
+  [/ชาเขียว|มัทฉะ|matcha/i, "ตักใส่แก้ว ชงกับนมเป็นชาเขียวเย็นได้เลย", "spooning a little of the powder from the product into a glass of milk with ice and stirring it, the product itself beside the glass with its front facing the camera"],
+  [/กาแฟ|coffee/i, "ชงใส่แก้ว ดื่มได้เลย", "making a cup of coffee with the product, the product itself beside the cup with its front facing the camera"],
+  [/เตารีด|\biron\b/i, "รีดเสื้อให้ดูกันเลย", "ironing a shirt on an ironing board with the product"],
+  [/กระเป๋า|backpack|\bbag\b/i, "ใส่ของ แล้วสะพายให้ดูเลย", "putting a few things into the product and then carrying it"],
+  [/หม้อทอด|air\s*fryer/i, "ใส่อาหารลงตะกร้า แล้วตั้งเวลาได้เลย", "putting food into the product's basket and turning its dial"],
+];
+const useOf = (title: string) => TRY_USES.find(([re]) => re.test(title));
+/** The trying scene's spoken use (Thai). */
+export const tryUse = (title: string) => useOf(title)?.[1] ?? kindOf(title)?.benefit ?? "";
+/** What the presenter is filmed doing in the trying scene (English, for Meta AI), when the use is known. */
+export const tryUseShown = (title: string) => useOf(title)?.[2] ?? "";
+/** General fillers that say the presenter has used it for a while or got results: never said in the 60-second scenes (AI presenter). */
+export const PERSONAL_USE = /ใช้ทุกวัน|ใช้ไป|ใช้บ่อย|ชีวิตง่ายขึ้น|ติดใจ|ชอบจริง|ไม่คิดว่าจะชอบ/;
+/** The 60-second clip's opening: the trend's casual hook unless it claims personal use ("ติดใจ"), then the next casual one. */
+export function reelsHook(spoken: string, name: string, seed: number) {
+  if (spoken && !PERSONAL_USE.test(spoken)) return spoken;
+  const ok = CASUAL_HOOKS.filter(h => !PERSONAL_USE.test(h));
+  return pick(ok, seed).replace("{n}", name);
+}
 /** The first words of each scene of the 60-second clip; fillLine then fits each to its 10 seconds. */
-export function reelsLine(beat: ReelsBeat, name: string, facts: string[], seed: number, hook: string, offer: string) {
+export function reelsLine(beat: ReelsBeat, name: string, facts: string[], seed: number, hook: string, offer: string, use = "") {
   const f = (i: number) => facts[i];
   switch (beat) {
     case "HOOK": return shorten(hook, 80);
     case "INTRO": return fitParts([pick(INTRO_LEADS, seed), name, f(0)], 70);
-    case "TRY": return fitParts([pick(TRY_LEADS, seed >> 1), f(1)], 60);
-    case "HIGHLIGHT": return f(2) ? fitParts([pick(HIGHLIGHT_LEADS, seed >> 2), f(2), f(3)], 70) : "ดูตรงนี้ดิ งานละเอียดมากอะ";
+    // A concrete use: what this kind of product is for (KINDS), then the listing's next fact.
+    case "TRY": return fitParts([pick(TRY_LEADS, seed >> 1), use, f(1)], 70);
+    case "HIGHLIGHT": return f(2) ? fitParts([pick(HIGHLIGHT_LEADS, seed >> 2), f(2), f(3)], 70) : "ซูมให้ดูใกล้ ๆ ทีละจุดเลยนะ";
     case "PROMO": return offer ? `${offer} ${PROMO_NOTE}` : PROMO_NONE;
     case "CLOSE": return CTA_LONG;
   }
@@ -1132,7 +1161,7 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
     const middle = roles.length > 2 && MIDDLE_ROLES.includes(role);
     const beat = reels ? REELS_BEATS[position] : null;
     // Supplements never get a fact spoken (a benefit is a health claim): their scenes say the name, the price and the close.
-    let line = beat ? reelsLine(beat, said, family === "HEALTH_SUPPLEMENT" ? [] : sayable, seed + position, trend.spoken || pick(HOOKS, seed).replace("{n}", said), offer)
+    let line = beat ? reelsLine(beat, said, family === "HEALTH_SUPPLEMENT" ? [] : sayable, seed + position, reelsHook(trend.spoken, said, seed), offer, family === "HEALTH_SUPPLEMENT" ? "" : tryUse(mainProductTitle(input.title)))
       : narrationFor(role, said, sayable, seed, family, roles.length, trend.spoken, middle ? slot++ : undefined, shotSeconds);
     // 10 Dec: the last take always says where to buy, also in plans that end on a fact (3 takes).
     if (position === roles.length - 1 && !/พิกัด/.test(line)) line = `${fitParts([line], (shotSeconds === 10 ? 80 : 64) - chars(CTA_SHORT) - 1)} ${CTA_SHORT}`;
@@ -1151,7 +1180,7 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
     const laterFacts = reels ? sayable.slice(Math.max(0, position), 4) : sayable.slice(slot, roles.filter(r => roles.length > 2 && MIDDLE_ROLES.includes(r)).length);
     // A large product is never held, so no line says it is handy ("ถือแล้วกำลังดี").
     const fillers = FILLERS.map((_, i) => FILLERS[(i + position * 3 + seed) % FILLERS.length])
-      .filter(f => size !== "LARGE" || !/ถือ|หยิบ|ใกล้ตัว/.test(f));
+      .filter(f => size !== "LARGE" || !/ถือ|หยิบ|ใกล้ตัว/.test(f)).filter(f => !reels || !PERSONAL_USE.test(f));
     const own = beat ? BEAT_FILLERS[beat].filter(f => size !== "LARGE" || !/ถือ|หยิบ|ใกล้ตัว/.test(f)) : [];
     const narration = fillLine(ctaFor(input.platform, line, seed >> 6), shotSeconds, [...[...(beat === "PROMO" || beat === "CLOSE" ? [] : facts.filter(t => !laterFacts.includes(t))), ...own, ...fillers].filter(t => !saidAlready.has(t)), ...fillers], ending, keep);
     for (const t of [...facts, ...FILLERS, ...own]) if (narration.includes(t)) saidAlready.add(t);
@@ -1163,7 +1192,7 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
       // One photo for every take (10 Nov: a different listing photo per take showed a puff, a pink case, a white case).
       imageIndex: 0,
       prompt: shotPrompt({ title: mainProductTitle(input.title).slice(0, 200), style: spot, role, position, total: roles.length, narration, trend: trend.format, setTouch: moment?.setTouch || undefined,
-        presenter, pose, nextRole: roles[position + 1], shotSeconds, category: input.category, exactSize: dims,
+        presenter, pose: beat === "TRY" && tryUseShown(mainProductTitle(input.title)) ? tryUseShown(mainProductTitle(input.title)) : pose, nextRole: roles[position + 1], shotSeconds, category: input.category, exactSize: dims,
         details: furniture ? sayable.slice(0, 4) : undefined }) };
   });
   const store = PLATFORM_LABEL[input.platform], tiktok = input.platform === "TIKTOK";
