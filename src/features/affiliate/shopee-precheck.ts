@@ -43,7 +43,7 @@ export async function claimPrecheck(admin: SupabaseClient, owner: string, now = 
   // 28 Dec 12:39: a confirmed item that was refused since (REFUSED_ITEMS) is no longer confirmed; the search goes on.
   const { itemRefused, REFUSED_ITEMS } = await import("@/features/product-links/shopee-match");
   for (const [id, item] of Object.entries(state.items)) if (item.ok && item.match && itemRefused(item.match.itemId))
-    state.items[id] = { at: item.at, ok: false, error: "SHOPEE_OTHER_MODEL", refused: { title: item.match.title.slice(0, 200), price: item.match.price, itemId: item.match.itemId, why: REFUSED_ITEMS[item.match.itemId] } } as typeof item;
+    state.items[id] = { at: item.at, ok: false, error: "SHOPEE_OTHER_MODEL", refused: { title: item.match.title.slice(0, 200), price: item.match.price, itemId: item.match.itemId, why: REFUSED_ITEMS[item.match.itemId], ...(item.match.image ? { image: item.match.image } : {}) } } as typeof item;
   const next = nextToCheck(todo, state, now.getTime(), deeper ? PRECHECK_AHEAD + PRECHECK_DEEPER : PRECHECK_AHEAD);
   if (!next) {
     await saveStateFile(admin, path(owner), { ...state, pending: undefined, idleUntil: new Date(now.getTime() + PRECHECK_IDLE_MS).toISOString() }, "precheck_not_saved");
@@ -67,7 +67,7 @@ export async function reportPrecheck(admin: SupabaseClient, owner: string, id: s
   const query = (state.pending as { query?: string }).query;
   const item = parsed?.success && !why ? { at: now.toISOString(), ok: true, match: parsed.data, ...(query ? { query } : {}) }
     : { at: now.toISOString(), ok: false, ...(query ? { query } : {}), error: (why ? "SHOPEE_OTHER_MODEL" : String(result.error ?? "BAD_MATCH")).slice(0, 80),
-      ...(why && parsed?.success ? { refused: { title: parsed.data.title.slice(0, 200), price: parsed.data.price, itemId: parsed.data.itemId, why: why.slice(0, 120) } } : {}) };
+      ...(why && parsed?.success ? { refused: { title: parsed.data.title.slice(0, 200), price: parsed.data.price, itemId: parsed.data.itemId, why: why.slice(0, 120), ...(parsed.data.image ? { image: parsed.data.image } : {}) } } : {}) };
   await saveStateFile(admin, path(owner), { items: pruneItems({ ...state.items, [state.pending.productId]: item }), ...(state.deeper ? { deeper: state.deeper } : {}), ...(state.again ? { again: state.again } : {}) }, "precheck_not_saved");
   return item.ok;
 }

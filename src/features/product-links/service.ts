@@ -918,7 +918,7 @@ export async function reportShopeeLookup(admin: SupabaseClient, owner: string, i
   const job = await loadJob(admin, owner, id);
   // 28 Dec (Llamito b9082675: refused with nothing kept): the refused item and the rule that refused it.
   const refused = error === "SHOPEE_OTHER_MODEL" && parsed?.success
-    ? { title: parsed.data.title.slice(0, 200), price: parsed.data.price, itemId: parsed.data.itemId, why: (((m) => m.REFUSED_ITEMS[parsed.data.itemId] ?? m.modelClashWhy(job.title, parsed.data.title))(await import("./shopee-match")) ?? "").slice(0, 120) } : null;
+    ? { title: parsed.data.title.slice(0, 200), price: parsed.data.price, itemId: parsed.data.itemId, ...(parsed.data.image ? { image: parsed.data.image } : {}), why: (((m) => m.REFUSED_ITEMS[parsed.data.itemId] ?? m.modelClashWhy(job.title, parsed.data.title))(await import("./shopee-match")) ?? "").slice(0, 120) } : null;
   const before = (job.script as { shopeeTry?: { error?: string; uiTries?: number; query?: string; short?: boolean } }).shopeeTry;
   const uiTries = error.startsWith("UI:") ? (before?.error?.startsWith("UI:") ? (before.uiTries ?? 1) + 1 : 1) : undefined;
   await saveScript(admin, owner, id, job.script, { script: { ...job.script, shopeeTry: { at: now.toISOString(), ...(before?.query ? { query: before.query } : {}), ...(before?.short ? { short: true } : {}), error: error.slice(0, 80), seen: result.seen ?? null, paying: result.paying ?? null, ...(uiTries ? { uiTries } : {}), ...(refused ? { refused } : {}),
