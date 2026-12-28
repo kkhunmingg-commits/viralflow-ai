@@ -142,7 +142,7 @@ type DeletionJob = { id: string; updated_at: string; note: string | null; produc
 
 /** Returns true while the run must stay open for a deletion (one waits on the phone, or a replacement is still due). */
 export async function replaceDeletedTikTok(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date): Promise<boolean> {
-  const { WALK_SETTLED } = await import("@/features/phone-usb/service");
+  const { WALK_SETTLED, listedTikTokTriesLeft } = await import("@/features/phone-usb/service");
   const closeAt = topupsCloseAt(plan);
   const read = await admin.from("phone_post_jobs").select("id,updated_at,note,product").eq("owner_id", owner).eq("platform", "tiktok").eq("status", "DRY_RUN_OK")
     .not("product->deleteTikTok", "is", null).like("note", "ลบโพสต์ TikTok ที่ผิดแล้ว%").gte("updated_at", "2026-12-28T00:00:00Z").limit(50);
@@ -185,9 +185,13 @@ export async function replaceDeletedTikTok(admin: SupabaseClient, owner: string,
   }
   // A deletion still on the phone may yet need its replacement: the run waits for it until 22:00.
   if (!open && now.getTime() < replaceUntil(now) && now.getTime() > closeAt) {
-    const waiting = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("platform", "tiktok").in("status", ["QUEUED", "RUNNING"])
-      .not("product->deleteTikTok", "is", null);
-    open = !!waiting.error || (waiting.count ?? 0) > 0;
+    // 28 Dec 12:25: also while a listed TikTok deletion has a try left and its look (or the deletion) waits or runs.
+    const waiting = await admin.from("phone_post_jobs").select("product").eq("owner_id", owner).eq("platform", "tiktok").in("status", ["QUEUED", "RUNNING"])
+      .or("product->deleteTikTok.not.is.null,product->checkPost.not.is.null").limit(50);
+    const rows = (waiting.data ?? []) as { product: { checkOf?: string; checkPost?: { of?: string } | null; deleteTikTok?: { look?: boolean; menuOnly?: boolean } | null } | null }[];
+    const deleting = rows.some(r => r.product?.deleteTikTok && !r.product.deleteTikTok.look && !r.product.deleteTikTok.menuOnly);
+    const left = deleting || !rows.length ? new Set<string>() : await listedTikTokTriesLeft(admin, owner).catch(() => new Set<string>());
+    open = !!waiting.error || deleting || rows.some(r => left.has(r.product?.checkPost?.of ?? r.product?.checkOf ?? ""));
   }
   return open;
 }
@@ -443,13 +447,14 @@ async function fillShopeePlacesNow(admin: SupabaseClient, owner: string, plan: R
   // replacement found nothing. makeShopeeMakeup keeps the per-place limits and takes only confirmed products.
   const [skips, madeFor, unfilled] = await Promise.all([
     admin.from("phone_post_jobs").select("id,clip_id,account,note,product").eq("owner_id", owner).eq("platform", "shopee").in("status", ["CANCELLED", "FAILED"]).gte("created_at", "2026-12-27T05:00:00Z").limit(500),
-    admin.from("product_link_clips").select("forJob:script->rotation->shopeeOnly->>forJob,status,held:script->rotation->>error").eq("owner_id", owner).eq("script->rotation->>plan", plan.id).not("script->rotation->shopeeOnly", "is", null).limit(100),
+    admin.from("product_link_clips").select(MAKEUP_COLUMNS).eq("owner_id", owner).eq("script->rotation->>plan", plan.id).not("script->rotation->shopeeOnly", "is", null).limit(100),
     admin.from("phone_post_jobs").select("checkOf:product->>checkOf,note").eq("owner_id", owner).eq("platform", "shopee").eq("status", "DRY_RUN_OK").not("product->deleteVideo", "is", null)
       .like("note", "%ไม่มีคลิปอื่นให้ลงแทน%").gte("created_at", "2026-12-27T15:00:00Z").limit(50)]);
   type Place = { id: string; clip_id: string; account: string; note: string | null; product: { deleted?: boolean } | null };
-  const makeups = (madeFor.data ?? []) as { forJob: string | null; status: string; held: string | null }[];
+  const makeups = (madeFor.data ?? []) as unknown as Makeup[];
   // A place whose make-up is live (being made, waiting for its match or posted) is filled already.
-  const filled = new Set(makeups.filter(m => !["FAILED", "REJECTED"].includes(m.status) && !m.held).map(m => m.forJob));
+  const gone = await makeupsGone(admin, owner, makeups, now);
+  const filled = new Set(makeups.filter(m => makeupLive(m, gone)).map(m => m.forJob));
   const ids = new Set<string>([...makeups.map(r => r.forJob), ...((unfilled.data ?? []) as { checkOf: string | null }[]).map(r => r.checkOf)].filter((x): x is string => !!x && !filled.has(x)));
   const all: Place[] = ((skips.data ?? []) as Place[]).filter(j => EMPTY_SHOPEE.some(p => j.id.startsWith(p) || j.clip_id.startsWith(p)) && !filled.has(j.id));
   if (ids.size) all.push(...((await admin.from("phone_post_jobs").select("id,clip_id,account,note,product").eq("owner_id", owner).in("id", [...ids]).limit(100)).data ?? []) as Place[]);
@@ -536,6 +541,32 @@ async function lookAgain(admin: SupabaseClient, owner: string, plan: RotationPla
   }
 }
 
+/** 28 Dec 12:21 (coordinator): a Shopee place's make-ups, and which of them still fill it. */
+const MAKEUP_COLUMNS = "id,created_at,final_clip_id,status,forJob:script->rotation->shopeeOnly->>forJob,held:script->rotation->>error,handedAt:script->rotation->>handedAt";
+type Makeup = { id: string; created_at: string; final_clip_id: string | null; status: string; forJob: string | null; held: string | null; handedAt: string | null };
+const KEEP_AS_IS = ["a77cb456", "a6d46583"];
+/** Make-ups made before a make-up needed a confirmed match, that ended with Shopee not having the item: not a used try. */
+const CONFIRMED_ONLY_FROM = "2026-12-28T01:45:00Z";
+const oldMiss = (m: Makeup) => !!m.held?.startsWith("Shopee Affiliate ไม่มีสินค้านี้") && m.created_at < CONFIRMED_ONLY_FROM;
+const makeupLive = (m: Makeup, gone: Set<string>) => !["FAILED", "REJECTED"].includes(m.status) && !m.held && !gone.has(m.id);
+/** Make-ups handed out whose own Shopee post was deleted, or never went out (every post cancelled or failed, or none
+ * at all 2 hours on): their place is empty again (2517badf for ed431b63, be7e0014 for bf99a35e). */
+async function makeupsGone(admin: SupabaseClient, owner: string, rows: Makeup[], now: Date) {
+  const handed = rows.filter(m => m.handedAt && m.final_clip_id && !m.held && !["FAILED", "REJECTED"].includes(m.status));
+  const gone = new Set<string>();
+  if (!handed.length) return gone;
+  const read = await admin.from("phone_post_jobs").select("clip_id,status,deleted:product->>deleted").eq("owner_id", owner).eq("platform", "shopee")
+    .in("clip_id", handed.map(m => m.final_clip_id!)).is("product->checkOf", null).limit(200);
+  if (read.error) return gone; // unknown: the make-up still fills its place
+  const jobs = (read.data ?? []) as { clip_id: string; status: string; deleted: string | null }[];
+  for (const m of handed) {
+    const mine = jobs.filter(j => j.clip_id === m.final_clip_id);
+    const up = mine.some(j => ["QUEUED", "RUNNING"].includes(j.status) || (j.status === "POSTED" && j.deleted !== "true"));
+    if (!up && (mine.length || now.getTime() - Date.parse(m.handedAt!) > 2 * 3_600_000)) gone.add(m.id);
+  }
+  return gone;
+}
+
 /** 28 Dec (coordinator): why the last makeShopeeMakeup made nothing, for the notes. */
 let makeupWhy = "";
 export const lastMakeupWhy = () => makeupWhy;
@@ -553,15 +584,19 @@ export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, ski
   if (!row || !mark) return no("คลิปนี้ไม่ใช่คลิปของรอบ"); // not a run's clip
   if (mark.shopeeOnly) return no("คลิปนี้เป็นคลิปเติมอยู่แล้ว"); // no make-up of a make-up
   if (plan.id !== mark.plan) return no("คลิปนี้เป็นของรอบอื่น");
-  const made = (await admin.from("product_link_clips").select("status,held:script->rotation->>error").eq("owner_id", owner).eq("script->rotation->shopeeOnly->>forJob", skipped.jobId).limit(5)).data as { status: string; held: string | null }[] | null;
+  // 28 Dec 12:21 (RIFOAM, which Lucky does not want posted again; MAONO): these places stay as they are.
+  if (KEEP_AS_IS.some(k => skipped.jobId.startsWith(k))) return no("ที่นี้คงไว้ตามเดิม");
+  const made = (await admin.from("product_link_clips").select(MAKEUP_COLUMNS).eq("owner_id", owner).eq("script->rotation->shopeeOnly->>forJob", skipped.jobId).limit(5)).data as unknown as Makeup[] | null;
   // One make-up per skipped post; 27 Dec (ANKER Space 2's make-up timed out at Meta, Merach's was held): one that failed
   // or was held is made once more, and a second failure stops there.
   // A make-up that ended unposted (held, or Shopee had no such product) counts as failed too (27 Dec: Merach).
   // 28 Dec: a make-up skipped only because our own pick doubled a product ("สินค้าซ้ำ") is not a used try; 4 in all at most.
   const ours = (m: { held: string | null }) => !!m.held?.startsWith(DUPLICATE_HOLD);
   if (!made) return no("อ่านคลิปเติมเดิมไม่ได้");
-  if (made.some(m => !["FAILED", "REJECTED"].includes(m.status) && !m.held)) return no("มีคลิปเติมของที่นี้อยู่แล้ว");
-  if (made.filter(m => !ours(m)).length >= 2 || made.length >= 4) return no(`ลองเติมครบแล้ว (${made.length} ครั้ง)`);
+  if (made.some(m => KEEP_AS_IS.some(k => m.id.startsWith(k)))) return no("ที่นี้คงไว้ตามเดิม");
+  const gone = await makeupsGone(admin, owner, made, now);
+  if (made.some(m => makeupLive(m, gone))) return no("มีคลิปเติมของที่นี้อยู่แล้ว");
+  if (made.filter(m => !ours(m) && !oldMiss(m)).length >= 2 || made.length >= 4) return no(`ลองเติมครบแล้ว (${made.length} ครั้ง)`);
   // 28 Dec 08:48: a make-up passes over listings whose name says several colours or styles (their one photo shows them all).
   // 28 Dec 11:14: confirmed products come from the whole showcase (confirmedCandidates), not only the top 30.
   const { todo, precheck } = confirmedOnly ? await confirmedCandidates(admin, owner, plan, now, row.external_id) : await (async () => {

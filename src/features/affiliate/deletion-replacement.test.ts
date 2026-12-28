@@ -23,7 +23,8 @@ vi.mock("./auto", () => ({
   needsClip: () => true,
 }));
 vi.mock("./library", () => ({ CLOUD_STOP_BYTES: 1e12, storageUsedBytes: async () => 0 }));
-vi.mock("@/features/phone-usb/service", () => ({ WALK_SETTLED: "เดินดูผ่านโพสต์ข้างเคียงแล้ว", FOCUS_REQUEUED: "x", queuePhoneJob: async () => null }));
+const triesLeft = new Set<string>();
+vi.mock("@/features/phone-usb/service", () => ({ WALK_SETTLED: "เดินดูผ่านโพสต์ข้างเคียงแล้ว", FOCUS_REQUEUED: "x", queuePhoneJob: async () => null, listedTikTokTriesLeft: async () => triesLeft }));
 
 const owner = "00000000-0000-4000-8000-000000000011", rosie = "acc-rosie", luna = "acc-luna";
 const plan = (id: string, accounts = [rosie, luna]) => ({ id, accounts, rounds: 8, roundsStarted: 8, gapHours: 1, lengthSeconds: 15, shotSeconds: 5, device: "PHONE", socials: [],
@@ -91,5 +92,19 @@ describe("28 Dec 12:19: a confirmed TikTok deletion after the top-ups stopped", 
     const p = plan("86afc539-0000-4000-8000-000000000002") as never;
     expect(await replaceDeletedTikTok(admin, owner, p, new Date("2026-12-28T13:00:00Z"))).toBe(true);
     expect(await replaceDeletedTikTok(admin, owner, p, new Date("2026-12-28T15:10:00Z"))).toBe(false);
+  });
+
+  it("keeps the run open while a listed deletion's look waits, only with a try left and until 22:00", async () => {
+    const { admin, jobs } = world("2026-12-28T05:30:00Z");
+    jobs.push({ id: "look-1", owner_id: owner, clip_id: "case2", platform: "tiktok", account: "rosierachel._", status: "QUEUED", created_at: "2026-12-28T12:00:00Z", updated_at: "2026-12-28T12:00:00Z",
+      product: { checkPost: { of: "case2-post", has: [] } } });
+    const { replaceDeletedTikTok } = await import("./rotation");
+    const p = plan("86afc539-0000-4000-8000-000000000002") as never;
+    triesLeft.clear();
+    expect(await replaceDeletedTikTok(admin, owner, p, new Date("2026-12-28T13:00:00Z"))).toBe(false);
+    triesLeft.add("case2-post");
+    expect(await replaceDeletedTikTok(admin, owner, p, new Date("2026-12-28T13:00:00Z"))).toBe(true);
+    expect(await replaceDeletedTikTok(admin, owner, p, new Date("2026-12-28T15:01:00Z"))).toBe(false);
+    triesLeft.clear();
   });
 });

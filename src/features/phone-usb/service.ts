@@ -528,6 +528,26 @@ async function checkTikTokPosts(admin: SupabaseClient, owner: string, job: Shope
  * delete, one deletion at a time. The phone deletes only when exactly one video shows the caption's phrases, the extra
  * words and the basket words (or no basket at all), and the post's age. TikTok runs look-only first (look: true).
  */
+/** 28 Dec 12:25 (coordinator: the suitcase's deletion follows only after its look): the TikTok posts a listed deletion
+ * still has a try left for (the run stays open for them until 22:00, see replaceDeletedTikTok). */
+export async function listedTikTokTriesLeft(admin: SupabaseClient, owner: string) {
+  const entries = LISTED_DELETIONS.filter(e => !e.look && !e.menuOnly && !e.gone);
+  const rows = (await admin.from("phone_post_jobs").select("id,product").eq("owner_id", owner).eq("platform", "tiktok").eq("status", "POSTED").gte("finished_at", "2026-12-24T00:00:00Z").limit(2000)).data as { id: string; product: PhoneJobProduct | null }[] | null;
+  const tried = (await admin.from("phone_post_jobs").select("status,checkOf:product->>checkOf,look:product->deleteTikTok->>look,menu:product->deleteTikTok->>menuOnly,note,created_at").eq("owner_id", owner)
+    .eq("platform", "tiktok").not("product->deleteTikTok", "is", null).gte("created_at", "2026-12-27T15:00:00Z").limit(200)).data as { status: string; checkOf: string | null; look: string | null; menu: string | null; note: string | null; created_at: string }[] | null;
+  const left = new Set<string>();
+  if (!rows || !tried) return left;
+  for (const entry of entries) {
+    const original = rows.find(r => r.id.startsWith(entry.job));
+    if (!original || original.product?.deleted) continue;
+    const goes = tried.filter(t => t.checkOf === original.id && t.look !== "true" && t.menu !== "true");
+    if (goes.length >= (entry.maxGoes ?? 2) || goes.some(t => t.status === "DRY_RUN_OK")) continue;
+    if (goes.some(t => t.created_at >= "2026-12-27T23:00:00Z" && t.note?.startsWith("กดลบแล้ว"))) continue;
+    left.add(original.id);
+  }
+  return left;
+}
+
 const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; rowTap?: boolean; walkProved?: boolean; reach?: number; newer?: number; gone?: boolean; why?: string; exact?: boolean; when?: (p: PhoneJobProduct | null) => boolean }> = [
   // 28 Dec 03:46 (job ef3d1c62): the usmile P10 clip went out with the Y1S basket ("_models_of" ignored "P10"); deleted
   // and replaced by Lucky's standing rule. First in the list: it sits near the top of the profile.

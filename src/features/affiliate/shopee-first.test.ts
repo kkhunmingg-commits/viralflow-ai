@@ -137,3 +137,35 @@ describe("28 Dec 10:54: a clip that could not be made does not count as taken", 
     failing.left = 0;
   });
 });
+
+describe("28 Dec 12:21: tries that do not count, and make-ups whose post went away", () => {
+  const miss = (id: string, at: string): Row => ({ id, owner_id: owner, status: "APPROVED", tiktok_account_id: rosie, final_clip_id: `${id}-v`, external_id: `x-${id}`, created_at: at,
+    script: { rotation: { plan: planId, round: 0, slot: 0, shopeeOnly: { forJob: "skip-1", account: "shop1" }, handedAt: at, error: "Shopee Affiliate ไม่มีสินค้านี้ (ค้นแล้ว 2 ครั้ง)" } } });
+  it("an old 'Shopee has no such item' end is not a used try; newer ones are", async () => {
+    const { admin, clips } = world(true);
+    clips.push(miss("mk0-row", "2026-12-27T23:00:00Z"));
+    const { tickRotation } = await import("./rotation");
+    await tickRotation(admin, owner, new Date("2026-12-28T05:30:00Z"));
+    expect(made).toEqual(["cocoa-2"]);
+    const again = world(true);
+    again.clips.push(miss("mk5-row", "2026-12-28T03:00:00Z"), miss("mk6-row", "2026-12-28T04:00:00Z"));
+    await tickRotation(again.admin, owner, new Date("2026-12-28T06:00:00Z"));
+    expect(made).toEqual([]);
+    expect(String(again.jobs.find(j => j.id === "skip-1")!.note)).toContain("ลองเติมครบแล้ว");
+  });
+
+  it("a make-up whose own Shopee post was deleted leaves its place empty again", async () => {
+    const { admin, clips, jobs } = world(true);
+    clips[1] = { ...clips[1], script: { rotation: { plan: planId, round: 0, slot: 0, shopeeOnly: { forJob: "skip-1", account: "shop1" }, handedAt: "2026-12-28T00:51:00Z" } } };
+    jobs.push({ id: "mk1-post", owner_id: owner, clip_id: "mk1", platform: "shopee", account: "shop1", status: "POSTED", created_at: "2026-12-28T01:00:00Z", product: { deleted: true } });
+    const { tickRotation } = await import("./rotation");
+    await tickRotation(admin, owner, new Date("2026-12-28T06:30:00Z"));
+    expect(made).toEqual(["cocoa-2"]);
+    const kept = world(true);
+    kept.clips[1] = { ...kept.clips[1], script: { rotation: { plan: planId, round: 0, slot: 0, shopeeOnly: { forJob: "skip-1", account: "shop1" }, handedAt: "2026-12-28T00:51:00Z" } } };
+    kept.jobs.push({ id: "mk1-post", owner_id: owner, clip_id: "mk1", platform: "shopee", account: "shop1", status: "POSTED", created_at: "2026-12-28T01:00:00Z", product: {} });
+    await tickRotation(kept.admin, owner, new Date("2026-12-28T07:00:00Z"));
+    expect(made).toEqual([]);
+    expect(String(kept.jobs.find(j => j.id === "skip-1")!.note)).not.toContain("เติมที่ว่างไม่ได้"); // filled: not an empty place
+  });
+});
