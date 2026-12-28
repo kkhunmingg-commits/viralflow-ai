@@ -483,7 +483,7 @@ export async function claimPcCut(admin: SupabaseClient, owner: string, now = new
     // The link is used only when the computer no longer has its own copy of the take (Meta AI takes, a reinstall).
     const signed = await admin.storage.from(BUCKET).createSignedUrl(shot.storage_path, 3600);
     out.push({ clipId: id, url: signed.data?.signedUrl ?? null, durationSeconds: Number(shot.duration_seconds ?? 8), trimStartSeconds: PC_CUT_SETTINGS.trimStart,
-      ...(i < job.shot_clip_ids.length - 1 && !/-v[12]$/.test(job.script.version) ? { maxSeconds: (job.script.shotSeconds ?? 8) - (8 - PC_CUT_SETTINGS.cutAt) } : {}) });
+      ...(i < job.shot_clip_ids.length - 1 && !/-v[12]$/.test(job.script.version) ? { maxSeconds: job.script.cutAt ?? (job.script.shotSeconds ?? 8) - (8 - PC_CUT_SETTINGS.cutAt) } : {}) });
   }
   return { jobId: job.id, clipId, uploadUrl: upload.data.signedUrl, transitionSeconds: PC_CUT_SETTINGS.dissolve, shots: out, caption: job.script.caption,
     ...localClipFile(clipId, name, now.toISOString()) };
@@ -532,7 +532,7 @@ async function assemble(admin: SupabaseClient, owner: string, job: ProductClipJo
         trimStartSeconds: SHOT_TRIM_START,
         // 17 Nov: every take but the last is cut at 7 s (speech ends by 6 s), so the edit keeps moving.
         // 9 Dec: Meta AI takes are 10 s: cut at 9 s.
-        ...(i < shots.length - 1 && !/-v[12]$/.test(job.script.version) ? { maxSeconds: (job.script.shotSeconds ?? 8) - (8 - SHOT_CUT_AT) } : {}) });
+        ...(i < shots.length - 1 && !/-v[12]$/.test(job.script.version) ? { maxSeconds: job.script.cutAt ?? (job.script.shotSeconds ?? 8) - (8 - SHOT_CUT_AT) } : {}) });
     }
     const { assembleEpisode } = await import("@/features/drama/media");
     const video = await assembleEpisode({ shots: inputs, transitionSeconds: SHOT_DISSOLVE, ass: durations => buildProductSubtitles({ lines: [], durations,

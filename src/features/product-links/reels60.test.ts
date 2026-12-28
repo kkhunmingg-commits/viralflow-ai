@@ -9,11 +9,14 @@ describe("60-second Reels clip (28 Dec)", () => {
   it("has six scenes: hook, introduce, try, standout, promotion, close", () => {
     const s = writeProductClip({ ...base, title, facts, lengthSeconds: 60, offer: { price: 590, originalPrice: 990 } });
     expect(s.shots.map(x => x.roleTh)).toEqual(Object.values(REELS_BEAT_TH));
-    expect(s.shots[4].narration).toContain("ราคาหน้าร้าน 990 บาท ตอนนี้เหลือ 590 บาท");
+    for (const shot of s.shots) expect(shot.prompt).toMatch(/ONE PLACE/);
+    expect(s.shots[5].narration).toContain("ราคาหน้าร้าน 990 บาท ตอนนี้เหลือ 590 บาท");
     expect(s.shots[2].narration).toContain("รีดเสื้อ");
-    expect(s.shots[5].narration).toMatch(/ตะกร้า/);
+    expect(s.shots[6].narration).toMatch(/ตะกร้า/);
     expect(s.compliance.status).not.toBe("REJECT");
-    for (const shot of s.shots) expect(speechSeconds(shot.narration)).toBeLessThanOrEqual(9.6);
+    for (const shot of s.shots) expect(speechSeconds(shot.narration)).toBeLessThanOrEqual(7.6); // talks from ~1 s to ~8.6 s, before the 9.5 s cut
+    expect(s.cutAt).toBe(9.5);
+    expect(s.shots).toHaveLength(7);
     // The presenter is AI: no scene claims long use or personal results.
     for (const shot of s.shots) expect(shot.narration).not.toMatch(PERSONAL_USE);
   });
@@ -21,15 +24,18 @@ describe("60-second Reels clip (28 Dec)", () => {
     expect(offerLine(null)).toBe("");
     expect(offerLine({ price: 199, originalPrice: 1990 })).toBe("ราคาตอนนี้อยู่ที่ 199 บาท"); // a 90 % "discount" is fake
     const s = writeProductClip({ ...base, title, facts, lengthSeconds: 60 });
-    expect(s.shots[4].narration).not.toMatch(/ลด|\d+ บาท/);
+    expect(s.shots[5].narration).not.toMatch(/ลด|\d+ บาท/);
     expect(offerLine({ price: 294.8, originalPrice: 690 })).toBe("ราคาหน้าร้าน 690 บาท ตอนนี้เหลือ 295 บาท");
   });
   it("names a true point in the standout scene when the listing has few facts", () => {
     const t = "กาก้า ผงคาเคา Kaka cacao finest (250 กรัม)";
     const s = writeProductClip({ ...base, title: t, facts: ["Kaka cacao finest 250 กรัม"], lengthSeconds: 60, offer: { price: 294.8, originalPrice: 690 } });
-    expect(s.shots[3].narration).toContain("เป็นผงโกโก้ ขนาด 250 กรัม");
-    expect(s.shots[2].narration).toContain("ชงกับนม");
+    expect(s.shots[4].narration).toContain("เป็นผงโกโก้ ขนาด 250 กรัม");
+    expect(s.shots[3].narration).toContain("คนให้เข้ากัน");
+    expect(new Set(s.shots.map(x => x.prompt.match(/^PLACE: [^;]+/m)?.[0])).size).toBe(1);
+    expect(s.shots[2].narration).toContain("ตักผงใส่แก้วนม");
     expect(s.compliance.status).toBe("PASS");
+    for (const shot of s.shots) expect(shot.prompt.length).toBeLessThan(1720); // never cut off at the end
   });
   it("keeps the shorter clips as they were", () => {
     const s = writeProductClip({ ...base, title, facts, lengthSeconds: 30, offer: { price: 590, originalPrice: 990 } });

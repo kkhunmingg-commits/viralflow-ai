@@ -242,12 +242,13 @@ describe("no AI corner label (18 Nov)", () => {
 describe("affiliate auto lengths (9 Dec)", () => {
   const input = { platform: "TIKTOK" as const, link: "https://shop.tiktok.com/x", title: "กระเป๋าสะพายข้าง ผ้าไนลอน กันน้ำ", imageCount: 1,
     facts: ["ผ้าไนลอนกันน้ำ", "มีช่องซิปด้านหน้า", "สายปรับความยาวได้", "น้ำหนักเบา"] };
-  it("plans Meta AI clips as 10-second takes, up to 6 scenes for 60 s", () => {
+  it("plans Meta AI clips as 10-second takes; 60 s is six sections in 7 takes (28 Dec: trying is two takes, cut at 9.5 s)", () => {
     const script = writeProductClip({ ...input, lengthSeconds: 60, shotSeconds: 10 });
-    expect(script.shots).toHaveLength(6);
+    expect(script.shots).toHaveLength(7);
     expect(script.shotSeconds).toBe(10);
     expect(script.shots[0].prompt).toContain("10 seconds");
-    expect(script.shots[1].prompt).toContain("second 9.5");
+    expect(script.shots[1].prompt).toContain("second 8.6");
+    expect(writeProductClip({ ...input, lengthSeconds: 50, shotSeconds: 10 }).shots[1].prompt).toContain("second 9.5");
   });
   it("gives Meta AI a short prompt with the Thai line near the top (10 Dec: the cut-off prompt made it speak English)", () => {
     for (const length of [10, 30, 60] as const) {
@@ -302,10 +303,12 @@ describe("affiliate auto lengths (9 Dec)", () => {
     for (const length of [10, 30, 60] as const) {
       const script = writeProductClip({ ...input, title: "YOOLE 5 in 1 High-Speed Air Styler ไดร์เป่าผม", lengthSeconds: length, shotSeconds: 10 });
       const lines = script.shots.map(s => s.narration);
-      for (const line of lines) { expect(speechSeconds(line)).toBeGreaterThanOrEqual(9.0); expect(speechSeconds(line)).toBeLessThanOrEqual(9.5); }
+      // 28 Dec: the 60 s takes talk from about 1 s to 8.6 s (cut at 9.5 s after the 0.75 s trim).
+      const [min, max] = length === 60 ? [7.0, 7.5] : [9.0, 9.5];
+      for (const line of lines) { expect(speechSeconds(line)).toBeGreaterThanOrEqual(min); expect(speechSeconds(line)).toBeLessThanOrEqual(max); }
       expect(lines[0]).toContain("YOOLE");
       expect(lines.at(-1)).toMatch(/ตะกร้า[^ ]*$/);
-      expect(script.shots[0].prompt).toMatch(/no laughing at the end/);
+      expect(script.shots[0].prompt).toMatch(/no laughing/);
     }
   });  it("12 Dec: every product (real titles) fits 9.0-9.5 s per 10 s take and names a short brand and model", () => {
     const titles = [
@@ -321,8 +324,8 @@ describe("affiliate auto lengths (9 Dec)", () => {
       for (const shot of script.shots) {
         const phrases = shot.narration.split(/\s+(?!ๆ)/);
         expect(new Set(phrases).size, `repeats in: ${shot.narration}`).toBe(phrases.length);
-        expect(speechSeconds(shot.narration), `${title} ${length}: ${shot.narration}`).toBeGreaterThanOrEqual(9.0);
-        expect(speechSeconds(shot.narration), `${title} ${length}: ${shot.narration}`).toBeLessThanOrEqual(9.5);
+        expect(speechSeconds(shot.narration), `${title} ${length}: ${shot.narration}`).toBeGreaterThanOrEqual(length === 60 ? 7.0 : 9.0);
+        expect(speechSeconds(shot.narration), `${title} ${length}: ${shot.narration}`).toBeLessThanOrEqual(length === 60 ? 7.5 : 9.5);
       }
       expect(speechSeconds(speakableName(script.shortName))).toBeLessThanOrEqual(2.4);
       expect(script.shots.at(-1)!.narration).toMatch(/ตะกร้า[^ ]*$/);
