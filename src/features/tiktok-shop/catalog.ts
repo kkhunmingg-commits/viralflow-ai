@@ -135,7 +135,7 @@ export async function pickTikTokProducts(admin: SupabaseClient, owner: string, i
       try {
         const clip = await createProductClip(admin, owner, { tiktokAccountId: input.tiktokAccountId, platform: "TIKTOK", source: "TIKTOK_SHOP", link: p.product_url,
           productUrl: p.product_url, externalId: p.product_id, title: p.title, facts: factsFromTitle(p.title), lengthSeconds: input.lengthSeconds, category: p.category,
-          imageUrls: p.image_url ? [p.image_url] : [], uploads: [] }, now);
+          imageUrls: p.image_url ? [p.image_url] : [], uploads: [], offer: { price: p.price, originalPrice: p.original_price } }, now);
         clipId = clip.id; made++;
       } catch (error) { failed.push(`${p.title.slice(0, 40)}${error instanceof Error && error.message === "FURNITURE_SIZE_MISSING" ? " (เฟอร์นิเจอร์ไม่มีขนาด ก×ย×ส)" : ""}`); }
     }

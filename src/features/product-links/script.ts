@@ -91,7 +91,10 @@ export interface ScriptInput {
   sceneSeed?: number;
   /** The marketplace's own category when known (TikTok Shop: "เฟอร์นิเจอร์"). */
   category?: string | null;
+  /** 28 Dec (Lucky): the product's real price now (TikTok Shop showcase), said in the 60-second clip's promotion scene. */
+  offer?: Offer | null;
 }
+export interface Offer { price?: number | null; originalPrice?: number | null }
 
 const ROLE_TH: Record<ShotRole, string> = { HERO: "โชว์สินค้า", HOOK: "เปิดเรื่อง", DETAIL: "ซูมรายละเอียด", IN_USE: "มุมใช้งาน", OVERVIEW: "มุมกว้างอีกด้าน", CLOSE: "ปิดท้าย + ลิงก์",
   PRESENTER: "คนจริงพูดเปิด", LIFESTYLE: "ใช้จริงในชีวิตประจำวัน", PRESENTER_CLOSE: "คนจริงปิดท้าย + ลิงก์" };
@@ -114,6 +117,59 @@ export const HANDS_ROLES: Record<number, ShotRole[]> = {
   6: ["HOOK", "HERO", "DETAIL", "IN_USE", "OVERVIEW", "CLOSE"],
 };
 const PERSON_ROLES: ShotRole[] = ["PRESENTER", "LIFESTYLE", "PRESENTER_CLOSE"];
+
+/**
+ * 28 Dec (Lucky: "ปรับสคริป 60 วิให้เป็นเทรนแบบที่ reel ชอบ แบ่งเป็น 6 ช่วง ต้องมี แนะนำสินค้า ทดลองสินค้า บอกโปร ปิดการขาย"):
+ * the 60-second clip (six 10-second Meta AI takes) is six clear scenes, each with one job, in the order Reels sales
+ * clips use: a hook, the product introduced, the product tried, its standout points, the promotion, the close.
+ * Every scene is one take (10 s); the shorter clips keep their plans above.
+ */
+export type ReelsBeat = "HOOK" | "INTRO" | "TRY" | "HIGHLIGHT" | "PROMO" | "CLOSE";
+export const REELS_BEATS: ReelsBeat[] = ["HOOK", "INTRO", "TRY", "HIGHLIGHT", "PROMO", "CLOSE"];
+export const REELS_BEAT_TH: Record<ReelsBeat, string> = { HOOK: "1. เปิดเรื่องดึงคนดู", INTRO: "2. แนะนำสินค้า", TRY: "3. ทดลองใช้สินค้า",
+  HIGHLIGHT: "4. จุดเด่นที่เห็นชัด", PROMO: "5. บอกโปร / ราคา", CLOSE: "6. ปิดการขาย" };
+/** The camera set-up of each scene: the presenter opens, a hands shot introduces, the presenter uses it, a macro shows the detail, the presenter tells the price and closes. */
+export const REELS_ROLES: ShotRole[] = ["PRESENTER", "HERO", "LIFESTYLE", "DETAIL", "PRESENTER", "PRESENTER_CLOSE"];
+export const REELS_HANDS_ROLES: ShotRole[] = ["HOOK", "HERO", "IN_USE", "DETAIL", "OVERVIEW", "CLOSE"];
+const fmtBaht = (n: number) => String(Math.round(n));
+/**
+ * The promotion scene says only the product's real price data: a real discount (original above the current price, 5 % to
+ * 70 %: bigger "discounts" are fake listings) or the current price. With no price data it sends people to the basket
+ * for the price. Never an invented discount, ranking, gift or deadline; the price may change, so it says so.
+ */
+export function offerLine(offer: Offer | null | undefined) {
+  const price = offer?.price && offer.price > 0 ? offer.price : null, before = offer?.originalPrice ?? null;
+  const off = price && before && before > price ? Math.round((1 - price / before) * 100) : 0;
+  if (price && off >= 5 && off <= 70) return `ตอนนี้ลด ${off}% จาก ${fmtBaht(before!)} บาท เหลือ ${fmtBaht(price)} บาท`;
+  if (price) return `ราคาตอนนี้อยู่ที่ ${fmtBaht(price)} บาท`;
+  return "";
+}
+const PROMO_NOTE = "ราคาเปลี่ยนได้นะ เช็กอีกทีก่อนกด";
+const PROMO_NONE = "ส่วนราคากับโปรล่าสุด กดเข้าไปดูได้เลยนะ";
+const TRY_LEADS = ["มาลองใช้ให้ดูกันเลย", "ลองหยิบมาใช้ให้ดูนะ", "มาดูตอนใช้กันนะ"];
+const INTRO_LEADS = ["มาแนะนำให้รู้จัก", "ตัวนี้เลยนะ", "ขอแนะนำ"];
+const HIGHLIGHT_LEADS = ["ที่ชอบสุดคือ", "จุดเด่นเลยคือ", "ที่แอบชอบคือ"];
+/** Easy lines that suit each scene, used before the general fillers, so every scene stays on its own job. No claims, no urgency. */
+export const BEAT_FILLERS: Record<ReelsBeat, string[]> = {
+  HOOK: ["ใครกำลังหาอยู่ ดูให้จบก่อนนะ", "เดี๋ยวเล่าให้ฟังทีละจุดเลย", "อันนี้ต้องมาบอกต่อจริง ๆ"],
+  INTRO: ["หน้าตาจริงก็ตามนี้เลยนะ", "ดูทรงชัด ๆ ตรงนี้นะ", "ขอโชว์ให้ดูใกล้ ๆ ก่อน"],
+  TRY: ["ดูนะ ทำแบบนี้ได้เลย", "ใช้ได้เลย ไม่ยุ่งยากเลย", "ใช้ทุกวันเลยตอนนี้อะ"],
+  HIGHLIGHT: ["ดูใกล้ ๆ ให้เห็นกันเลย", "แอบชอบตรงนี้สุด ๆ", "ดูงานตรงนี้กันนะ"],
+  PROMO: ["ใครรอจังหวะอยู่ ลองดูราคานี้ก่อน", "กดดูราคาล่าสุดได้เลยนะ"],
+  CLOSE: ["ใครชอบแนวนี้ เก็บไว้ก่อนเลย", "กดดูรายละเอียดเพิ่มได้เลย", "ส่วนตัวคือชอบมากอะ"],
+};
+/** The first words of each scene of the 60-second clip; fillLine then fits each to its 10 seconds. */
+export function reelsLine(beat: ReelsBeat, name: string, facts: string[], seed: number, hook: string, offer: string) {
+  const f = (i: number) => facts[i];
+  switch (beat) {
+    case "HOOK": return shorten(hook, 80);
+    case "INTRO": return fitParts([pick(INTRO_LEADS, seed), name, f(0)], 70);
+    case "TRY": return fitParts([pick(TRY_LEADS, seed >> 1), f(1)], 60);
+    case "HIGHLIGHT": return f(2) ? fitParts([pick(HIGHLIGHT_LEADS, seed >> 2), f(2), f(3)], 70) : "ดูตรงนี้ดิ งานละเอียดมากอะ";
+    case "PROMO": return offer ? `${offer} ${PROMO_NOTE}` : PROMO_NONE;
+    case "CLOSE": return CTA_LONG;
+  }
+}
 
 export { PRESENTERS, PRESENTER_LABELS, presenterIndexOk } from "./presenters";
 import { PRESENTERS, presenterIndexOk } from "./presenters";
@@ -1059,7 +1115,11 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   const ownPresenter = ownText ? null : presenterIndexOk(input.presenterIndex) ? input.presenterIndex : null;
   const handsOnly = family === "HEALTH_SUPPLEMENT" || (ownPresenter === null && !ownText && (input.variant ?? 0) % 4 === 3);
   const shotSeconds: ShotSeconds = input.shotSeconds === 10 && input.lengthSeconds % 10 === 0 ? 10 : 8;
-  const roles = (handsOnly ? HANDS_ROLES : ROLES)[scenesFor(input.lengthSeconds, shotSeconds)];
+  const takes = scenesFor(input.lengthSeconds, shotSeconds);
+  // 28 Dec (Lucky): the 60-second clip is the six Reels scenes (REELS_BEATS); shorter clips keep their plans.
+  const reels = shotSeconds === 10 && takes === 6;
+  const roles = reels ? (handsOnly ? REELS_HANDS_ROLES : REELS_ROLES) : (handsOnly ? HANDS_ROLES : ROLES)[takes];
+  const offer = reels ? offerLine(input.offer) : "";
   const spots = spotsFor(style, family, roles.length, hash(`spots${input.sceneSeed ?? seed}`), room);
   let slot = 0;
   const presenterIndex = handsOnly || ownText ? null : ownPresenter ?? ((((seed >> 2) % PRESENTERS.length) + PRESENTERS.length) % PRESENTERS.length);
@@ -1070,12 +1130,17 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   const saidAlready = new Set<string>();
   const shots: ProductShot[] = roles.map((role, position) => {
     const middle = roles.length > 2 && MIDDLE_ROLES.includes(role);
-    let line = narrationFor(role, said, sayable, seed, family, roles.length, trend.spoken, middle ? slot++ : undefined, shotSeconds);
+    const beat = reels ? REELS_BEATS[position] : null;
+    // Supplements never get a fact spoken (a benefit is a health claim): their scenes say the name, the price and the close.
+    let line = beat ? reelsLine(beat, said, family === "HEALTH_SUPPLEMENT" ? [] : sayable, seed + position, trend.spoken || pick(HOOKS, seed).replace("{n}", said), offer)
+      : narrationFor(role, said, sayable, seed, family, roles.length, trend.spoken, middle ? slot++ : undefined, shotSeconds);
     // 10 Dec: the last take always says where to buy, also in plans that end on a fact (3 takes).
     if (position === roles.length - 1 && !/พิกัด/.test(line)) line = `${fitParts([line], (shotSeconds === 10 ? 80 : 64) - chars(CTA_SHORT) - 1)} ${CTA_SHORT}`;
     // 12 Dec (Lucky: say the brand and model): the opening take names the product if its line does not already.
     if (position === 0 && !line.includes(said)) line = `ตัวนี้คือ ${said} ${line}`;
     let keep = position === 0 && line.includes(said) ? line.slice(0, line.indexOf(said) + said.length) : "";
+    // The price is said whole ("จาก 990 บาท เหลือ 590 บาท": a word said twice is never dropped from it).
+    if (beat === "PROMO" && offer) keep = offer;
     // 12 Dec (Lucky, TikTok rules): a large product says its rough size right after its name, never cut for length.
     const sizeNumber = spokenSize.match(/\d[\d.]*/)?.[0];
     if (keep && spokenSize && !line.includes(spokenSize) && (!!dims || !(sizeNumber && said.includes(sizeNumber)))) { line = `${keep} ${spokenSize}${line.slice(keep.length)}`; keep = `${keep} ${spokenSize}`; }
@@ -1083,17 +1148,18 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
     // Supplements never get their facts spoken (a benefit is a health claim); the easy-going fillers rotate so no take repeats another.
     const facts = family === "HEALTH_SUPPLEMENT" ? [] : sayable;
     // The facts the later middle takes will speak are kept for them, so no take repeats the next one.
-    const laterFacts = sayable.slice(slot, roles.filter(r => roles.length > 2 && MIDDLE_ROLES.includes(r)).length);
+    const laterFacts = reels ? sayable.slice(Math.max(0, position), 4) : sayable.slice(slot, roles.filter(r => roles.length > 2 && MIDDLE_ROLES.includes(r)).length);
     // A large product is never held, so no line says it is handy ("ถือแล้วกำลังดี").
     const fillers = FILLERS.map((_, i) => FILLERS[(i + position * 3 + seed) % FILLERS.length])
       .filter(f => size !== "LARGE" || !/ถือ|หยิบ|ใกล้ตัว/.test(f));
-    const narration = fillLine(ctaFor(input.platform, line, seed >> 6), shotSeconds, [...[...facts.filter(t => !laterFacts.includes(t)), ...fillers].filter(t => !saidAlready.has(t)), ...fillers], ending, keep);
-    for (const t of [...facts, ...FILLERS]) if (narration.includes(t)) saidAlready.add(t);
+    const own = beat ? BEAT_FILLERS[beat].filter(f => size !== "LARGE" || !/ถือ|หยิบ|ใกล้ตัว/.test(f)) : [];
+    const narration = fillLine(ctaFor(input.platform, line, seed >> 6), shotSeconds, [...[...(beat === "PROMO" || beat === "CLOSE" ? [] : facts.filter(t => !laterFacts.includes(t))), ...own, ...fillers].filter(t => !saidAlready.has(t)), ...fillers], ending, keep);
+    for (const t of [...facts, ...FILLERS, ...own]) if (narration.includes(t)) saidAlready.add(t);
     const spot = spots[position];
     const shot = ROLE_SHOT[role];
     // The watch family shows the product worn for the use-angle take; the face is never shown.
     const action: HandAction = role === "IN_USE" && family === "WATCH_ACCESSORY" ? "WRIST_GLANCE" : shot.action;
-    return { position, role, roleTh: ROLE_TH[role], action, camera: shot.camera, narration,
+    return { position, role, roleTh: beat ? REELS_BEAT_TH[beat] : ROLE_TH[role], action, camera: shot.camera, narration,
       // One photo for every take (10 Nov: a different listing photo per take showed a puff, a pink case, a white case).
       imageIndex: 0,
       prompt: shotPrompt({ title: mainProductTitle(input.title).slice(0, 200), style: spot, role, position, total: roles.length, narration, trend: trend.format, setTouch: moment?.setTouch || undefined,
@@ -1108,12 +1174,14 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   const comment = tiktok ? "🛒 สินค้าอยู่ในตะกร้าด้านล่างของคลิปนี้" : `🛒 ลิงก์สินค้า (${store}): ${input.link}`;
   const youtubeTitle = shorten(`${trend.hookText} | ${name} #Shorts`, 95);
   const spoken = [...shots.map(s => s.narration), trend.hookText];
-  const truth = checkProductTruth([...spoken, caption].join("\n"), kept);
-  const claims = claimIssues(spoken, "GENERATIVE", [input.title, ...kept]);
+  // The price line comes from the shop's own data, so it counts as an approved fact.
+  const approved = offer ? [...kept, offer] : kept;
+  const truth = checkProductTruth([...spoken, caption].join("\n"), approved);
+  const claims = claimIssues(spoken, "GENERATIVE", [input.title, ...approved]);
   const issues = [...truth.issues.map(i => `${i.code}: ${i.message}`), ...claims.map(c => `${c.code}: ${c.text}`)];
   if (furniture && !dims) issues.push("SIZE_MISSING: สินค้าเฟอร์นิเจอร์ต้องบอกขนาด กว้าง × ยาว × สูง แต่ข้อมูลสินค้าไม่มีขนาด");
   // 27 Dec: a presenter who would say a sales claim (อันดับ 1, ดีที่สุด) as the product is never filmed.
-  const spokenSuperlative = checkProductTruth(spoken.join("\n"), kept).issues.some(i => i.code === "UNSUPPORTED_SUPERLATIVE");
+  const spokenSuperlative = checkProductTruth(spoken.join("\n"), approved).issues.some(i => i.code === "UNSUPPORTED_SUPERLATIVE");
   const status = truth.status === "REJECT" || spokenSuperlative ? "REJECT" : truth.status === "REVIEW" || claims.length || (furniture && !dims) ? "REVIEW" : "PASS";
   return { version: PRODUCT_SCRIPT_VERSION, lengthSeconds: input.lengthSeconds, shotSeconds, family, setId: style.id, setTh: style.nameTh, shortName: name, facts: kept, dropped,
     shots, caption, hashtags, comment, youtubeTitle, compliance: { status, issues }, disclosure,

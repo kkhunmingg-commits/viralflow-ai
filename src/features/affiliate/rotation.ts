@@ -341,7 +341,7 @@ async function makeRotationClip(admin: SupabaseClient, owner: string, plan: Rota
   notePicked(p.product_id, now); // before the await, so a pass running beside this one cannot take it too
   const clip = await createProductClip(admin, owner, { tiktokAccountId: accountId, platform: "TIKTOK", source: "TIKTOK_SHOP", link: p.product_url, productUrl: p.product_url,
     externalId: p.product_id, title: p.title, facts: factsFromTitle(p.title, 6), lengthSeconds: plan.lengthSeconds as ClipLength, category: p.category,
-    shotSeconds: plan.shotSeconds as ShotSeconds, imageUrls: p.image_url ? [p.image_url] : [], uploads: [] }, now)
+    shotSeconds: plan.shotSeconds as ShotSeconds, imageUrls: p.image_url ? [p.image_url] : [], uploads: [], offer: { price: p.price, originalPrice: p.original_price } }, now)
     .catch((e: unknown) => { noteMakeFailed(p.product_id, p.title, e instanceof Error ? e.message : String(e), now); throw e; });
   await admin.from("tiktok_shop_products").update({ clip_id: clip.id, updated_at: now.toISOString() }).eq("owner_id", owner).eq("id", p.id);
   // 27 Dec: a product confirmed on Shopee ahead is made with its Shopee product set (the same check as a later lookup).

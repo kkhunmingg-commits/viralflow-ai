@@ -114,7 +114,7 @@ export async function startAffiliateRun(admin: SupabaseClient, owner: string,
     try {
       const clip = await createProductClip(admin, owner, { tiktokAccountId: input.tiktokAccountId, platform: "TIKTOK", source: "TIKTOK_SHOP", link: p.product_url,
         productUrl: p.product_url, externalId: p.product_id, title: p.title, facts: factsFromTitle(p.title, 6), lengthSeconds: input.lengthSeconds, category: p.category,
-        shotSeconds: input.shotSeconds, imageUrls: p.image_url ? [p.image_url] : [], uploads: [] }, now);
+        shotSeconds: input.shotSeconds, imageUrls: p.image_url ? [p.image_url] : [], uploads: [], offer: { price: p.price, originalPrice: p.original_price } }, now);
       await admin.from("tiktok_shop_products").update({ clip_id: clip.id, updated_at: now.toISOString() }).eq("owner_id", owner).eq("id", p.id);
       made++; titles.push(`#${pick.rank} ${p.title.slice(0, 30)}`);
     } catch (error) { failed.push(`#${pick.rank} ${p.title.slice(0, 30)}${error instanceof Error && error.message === "FURNITURE_SIZE_MISSING" ? " (เฟอร์นิเจอร์ไม่มีขนาด ก×ย×ส)" : ""}`); }

@@ -15,7 +15,7 @@ import { factCandidates } from "./source";
 import { factsFromTitle } from "@/features/tiktok-shop/items";
 import { accountCustomPresenter, accountPresenter } from "./presenter-choice";
 import { defaultPresenterFor, PRESENTERS, presenterIndexOk, swapPresenterText } from "./presenters";
-import { furnitureDimensions, isFurniture, productCaption, writeProductClip, type ClipLength, type PostSchedule, type ProductClipScript, type ShotSeconds } from "./script";
+import { furnitureDimensions, isFurniture, productCaption, writeProductClip, type ClipLength, type Offer, type PostSchedule, type ProductClipScript, type ShotSeconds } from "./script";
 import { shopeeSocialText, type ShopeeMatch } from "./shopee-match";
 import { buildProductSubtitles } from "./subtitles";
 
@@ -93,6 +93,8 @@ export interface NewProductClip {
   imagePaths?: string[]; variant?: number;
   /** The marketplace's own category when known (TikTok Shop: "เฟอร์นิเจอร์"). */
   category?: string | null;
+  /** 28 Dec: the real price now (TikTok Shop showcase), for the 60-second clip's promotion scene. */
+  offer?: Offer | null;
 }
 
 /** Saves the photos and writes the script. Throws SCRIPT_REJECTED / NO_USABLE_IMAGE. */
@@ -108,7 +110,7 @@ async function prepare(admin: SupabaseClient, owner: string, id: string, input: 
   // 24 Dec (Lucky): an account that uses a presenter made on the AI-girl page shows her, in her own words.
   const presenterText = (await accountCustomPresenter(admin, owner, input.tiktokAccountId).catch(() => null))?.description ?? null;
   const script = writeProductClip({ presenterText, platform: input.platform, link: input.link, title: input.title, facts: input.facts, imageCount: paths.length,
-    lengthSeconds: input.lengthSeconds, variant: input.variant, presenterIndex, category: input.category, sceneSeed: crypto.getRandomValues(new Uint32Array(1))[0], shotSeconds: input.shotSeconds ?? (input.lengthSeconds % 8 === 0 ? 8 : 10) });
+    lengthSeconds: input.lengthSeconds, variant: input.variant, presenterIndex, category: input.category, offer: input.offer, sceneSeed: crypto.getRandomValues(new Uint32Array(1))[0], shotSeconds: input.shotSeconds ?? (input.lengthSeconds % 8 === 0 ? 8 : 10) });
   if (script.compliance.status === "REJECT") throw new Error("SCRIPT_REJECTED");
   // 17 Dec (Lucky: furniture clips were flagged): no clip of a furniture product whose listing gives no size.
   if (script.furniture && !script.furniture.size) throw new Error("FURNITURE_SIZE_MISSING");
