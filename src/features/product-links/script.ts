@@ -178,6 +178,18 @@ const useOf = (title: string) => TRY_USES.find(([re]) => re.test(title));
 export const tryUse = (title: string) => useOf(title)?.[1] ?? kindOf(title)?.benefit ?? "";
 /** What the presenter is filmed doing in the trying scene (English, for Meta AI), when the use is known. */
 export const tryUseShown = (title: string) => useOf(title)?.[2] ?? "";
+/** What the product is, in plain Thai, for the kinds above (the standout scene's point when the listing gives no feature). */
+const USE_NOUN: Array<[RegExp, string]> = [[/โกโก้|คาเคา|cacao|cocoa/i, "ผงโกโก้"], [/ชาเขียว|มัทฉะ|matcha/i, "ผงชาเขียว"], [/กาแฟ|coffee/i, "กาแฟ"]];
+/**
+ * 28 Dec (coordinator: scene 4 named nothing): when the listing gives no third feature, the standout scene says
+ * something true from the title: what the product is and its pack size ("เป็นผงโกโก้ ขนาด 250 กรัม").
+ */
+export function titlePoint(title: string) {
+  const noun = USE_NOUN.find(([re]) => re.test(title))?.[1] ?? productNoun(title);
+  const amount = /(\d+(?:\.\d+)?)\s*(กรัม|กิโลกรัม|มล\.?|มิลลิลิตร|ลิตร|ml|g|kg|l)(?![a-z])/i.exec(title);
+  const unit = amount ? ({ g: "กรัม", kg: "กิโลกรัม", ml: "มล.", l: "ลิตร" } as Record<string, string>)[amount[2].toLowerCase()] ?? amount[2] : "";
+  return [noun ? `เป็น${noun}` : "", amount ? `ขนาด ${amount[1]} ${unit}` : ""].filter(Boolean).join(" ");
+}
 /** General fillers that say the presenter has used it for a while or got results: never said in the 60-second scenes (AI presenter). */
 export const PERSONAL_USE = /ใช้ทุกวัน|ใช้ไป|ใช้บ่อย|ชีวิตง่ายขึ้น|ติดใจ|ชอบจริง|ไม่คิดว่าจะชอบ/;
 /** The 60-second clip's opening: the trend's casual hook unless it claims personal use ("ติดใจ"), then the next casual one. */
@@ -187,14 +199,14 @@ export function reelsHook(spoken: string, name: string, seed: number) {
   return pick(ok, seed).replace("{n}", name);
 }
 /** The first words of each scene of the 60-second clip; fillLine then fits each to its 10 seconds. */
-export function reelsLine(beat: ReelsBeat, name: string, facts: string[], seed: number, hook: string, offer: string, use = "") {
+export function reelsLine(beat: ReelsBeat, name: string, facts: string[], seed: number, hook: string, offer: string, use = "", point = "") {
   const f = (i: number) => facts[i];
   switch (beat) {
     case "HOOK": return shorten(hook, 80);
     case "INTRO": return fitParts([pick(INTRO_LEADS, seed), name, f(0)], 70);
     // A concrete use: what this kind of product is for (KINDS), then the listing's next fact.
     case "TRY": return fitParts([pick(TRY_LEADS, seed >> 1), use, f(1)], 70);
-    case "HIGHLIGHT": return f(2) ? fitParts([pick(HIGHLIGHT_LEADS, seed >> 2), f(2), f(3)], 70) : "ซูมให้ดูใกล้ ๆ ทีละจุดเลยนะ";
+    case "HIGHLIGHT": return f(2) ? fitParts([pick(HIGHLIGHT_LEADS, seed >> 2), f(2), f(3)], 70) : point ? fitParts([pick(HIGHLIGHT_LEADS, seed >> 2), point], 70) : "ซูมให้ดูใกล้ ๆ ทีละจุดเลยนะ";
     case "PROMO": return offer ? `${offer} ${PROMO_NOTE}` : PROMO_NONE;
     case "CLOSE": return CTA_LONG;
   }
@@ -1161,7 +1173,7 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
     const middle = roles.length > 2 && MIDDLE_ROLES.includes(role);
     const beat = reels ? REELS_BEATS[position] : null;
     // Supplements never get a fact spoken (a benefit is a health claim): their scenes say the name, the price and the close.
-    let line = beat ? reelsLine(beat, said, family === "HEALTH_SUPPLEMENT" ? [] : sayable, seed + position, reelsHook(trend.spoken, said, seed), offer, family === "HEALTH_SUPPLEMENT" ? "" : tryUse(mainProductTitle(input.title)))
+    let line = beat ? reelsLine(beat, said, family === "HEALTH_SUPPLEMENT" ? [] : sayable, seed + position, reelsHook(trend.spoken, said, seed), offer, family === "HEALTH_SUPPLEMENT" ? "" : tryUse(mainProductTitle(input.title)), family === "HEALTH_SUPPLEMENT" ? "" : titlePoint(input.title))
       : narrationFor(role, said, sayable, seed, family, roles.length, trend.spoken, middle ? slot++ : undefined, shotSeconds);
     // 10 Dec: the last take always says where to buy, also in plans that end on a fact (3 takes).
     if (position === roles.length - 1 && !/พิกัด/.test(line)) line = `${fitParts([line], (shotSeconds === 10 ? 80 : 64) - chars(CTA_SHORT) - 1)} ${CTA_SHORT}`;

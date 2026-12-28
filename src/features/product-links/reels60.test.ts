@@ -24,6 +24,13 @@ describe("60-second Reels clip (28 Dec)", () => {
     expect(s.shots[4].narration).not.toMatch(/ลด|\d+ บาท/);
     expect(offerLine({ price: 294.8, originalPrice: 690 })).toBe("ราคาหน้าร้าน 690 บาท ตอนนี้เหลือ 295 บาท");
   });
+  it("names a true point in the standout scene when the listing has few facts", () => {
+    const t = "กาก้า ผงคาเคา Kaka cacao finest (250 กรัม)";
+    const s = writeProductClip({ ...base, title: t, facts: ["Kaka cacao finest 250 กรัม"], lengthSeconds: 60, offer: { price: 294.8, originalPrice: 690 } });
+    expect(s.shots[3].narration).toContain("เป็นผงโกโก้ ขนาด 250 กรัม");
+    expect(s.shots[2].narration).toContain("ชงกับนม");
+    expect(s.compliance.status).toBe("PASS");
+  });
   it("keeps the shorter clips as they were", () => {
     const s = writeProductClip({ ...base, title, facts, lengthSeconds: 30, offer: { price: 590, originalPrice: 990 } });
     expect(s.shots).toHaveLength(3);
