@@ -1513,9 +1513,13 @@ def shopee_searches(product: dict) -> list[str]:
     plain_main = re.sub(r"[【】\[\]]", " ", main)
     words = plain_main.split()
     head = _word_cut(plain_main, 60)
-    brand = _brand_whole(main) or _brand_whole(full)
-    models = _models_of(main) or _models_of(full)
-    line = (_line_of(main, brand) or _line_of(full, brand)) if brand else ""
+    brand = _search_brand(main, full)
+    # 28 Dec 15:45: in a "|" name, the part that holds the brand is the name ("Carry On Backpack | Tpartner Navis …").
+    seg = next((x for x in main.split("|") if brand and brand in x), "") if "|" in main else ""
+    if seg.strip():
+        head = _word_cut(re.sub(r"[【】\[\]]", " ", seg).strip(), 60)
+    models = _search_models(main) or _search_models(full)
+    line = _search_line(main, brand) or _search_line(full, brand) if brand else ""
     out = []
     if brand and line:
         out.append(f"{brand} {line}")
@@ -1546,7 +1550,9 @@ def shopee_searches(product: dict) -> list[str]:
     # brand with the word that tells the variant; then the rest. At most five searches.
     if product.get("shopeeItemId") and product.get("shopeeTitle"):
         lead = [q for q in out if (line and q == f"{brand} {line}") or (models and q == f"{brand} {models[0]}")]
-        tell = _telling_words(main)
+        # The part of a "|" name that holds the brand ("Carry On Backpack | Tpartner Navis …").
+        parts = [x for x in main.split("|") if x.strip()]
+        tell = _telling_words(next((x for x in parts if brand and brand in x), parts[0] if parts else main))
         ahead = re.sub(r"\s+", " ", _no_offer(product.get("query") or "")).strip()
         more = [re.sub(r"\s*(ขนาด|รุ่นที่|รุ่น|สี|แบบ|ปริมาณ|size)$", "", " ".join(tell[:4]), flags=re.I) if len(tell) >= 2 else "", ahead]
         rest = [w for w in tell if w.lower() not in {b.lower() for b in brand.split()}]
@@ -1558,12 +1564,74 @@ def shopee_searches(product: dict) -> list[str]:
     return list(dict.fromkeys(q for q in out if len(q) >= 3))
 
 
+# 28 Dec 15:45 (the phone thread, over 59 saved Shopee names): words that lead a name without being its brand or line
+# ("Carry On Backpack | Tpartner Navis", "Super Professional Premium Cupicute", "Orsen by Eloop"), connectors that are no
+# line ("Type-C 4"), and materials with a share ("PP100%", "PC100%") that are no model. For the searches only: the pick
+# check reads names as before.
+_LEAD_WORDS = {"carry", "on", "backpack", "notebook", "baggage", "luggage", "super", "professional", "by", "best", "seller",
+                                "quality", "high", "code", "pc", "pp", "abs", "pvc", "micro", "lightning", "c", "a", "in", "of", "to"}
+_SEARCH_SKIP = _COMMON_WORDS | _LEAD_WORDS
+_CONNECTOR = re.compile(r"^(type-?[ac]|usb|micro|lightning|hdmi|pd|qc)\b", re.I)
+_MATERIAL = re.compile(r"^(pp|pc|pu|pe|abs|pvc|tpu|tpe|eva)\d{2,3}$", re.I)
+
+
+def _search_words(title: str) -> list[str]:
+    return [w for w in _latin_words(title) if not any(c.isdigit() for c in w) and w.lower() not in _SEARCH_SKIP and len(w) >= 3]
+
+
+def _search_brand(main: str, full: str) -> str:
+    """The brand to search by: one both names carry (the Shopee name and the clip's), else the first one after a "|"
+    (the part before it is a slogan or the kind of product), else the first of the Shopee name, else the clip's."""
+    mine, theirs = _search_words(main), {w.lower() for w in _search_words(full)}
+    after = _search_words(main.split("|", 1)[1]) if "|" in main else []
+    first = next((w for w in mine if w.lower() in theirs), "") or (after[0] if after else "") or (mine[0] if mine else "") or next(iter(_search_words(full)), "")
+    if not first:
+        return ""
+    m = re.search(r"(?<![A-Za-z0-9])" + re.escape(first) + r"\s+([A-Za-z]{3,})(?![A-Za-z0-9])", main if first in main else full)
+    if m and first.isupper() and m.group(1).isupper() and (m.group(1).lower() not in _COMMON_WORDS or m.group(1) == "FREE"):
+        return f"{first} {m.group(1)}"
+    return first
+
+
+def _search_line(title: str, brand: str) -> str:
+    """The line _line_of reads, unless it holds a lead, praise or connector word ("Carry Notebook 17", "mAh Type-C 4");
+    else the word right after the brand ("Tpartner Navis")."""
+    if not brand or brand not in (title or ""):
+        return ""
+    bad = lambda w: w.lower() in _LEAD_WORDS or _CONNECTOR.match(w) or re.fullmatch(_UNIT_TAIL, w, re.I)
+    line = _line_of(title, brand)
+    if line and not any(bad(w) for w in line.split() if not w.isdigit()):
+        return line
+    bad = lambda w: w.lower() in _SEARCH_SKIP or _CONNECTOR.match(w) or re.fullmatch(_UNIT_TAIL, w, re.I)
+    m = re.search(re.escape(brand) + r"\s+([A-Za-z][A-Za-z-]{2,})(?![A-Za-z0-9])", title)
+    # A code's letters ("Cupicute JMF-ET 9932") are no line: the model search has them whole.
+    if m and not bad(m.group(1)) and not re.match(re.escape(m.group(1)) + r"\s*\d", title[m.start(1):]):
+        return m.group(1)
+    return ""
+
+
+def _search_models(title: str) -> list[str]:
+    """Model codes to search by: no material share ("PP100%"), and a code split by a space kept whole ("JMF-ET 9932")."""
+    t = title or ""
+    out = [c for c in _models_of(t) if not _MATERIAL.match(c) and not re.search(re.escape(c) + r"\s*%", t)]
+    m = re.search(r"(?<![A-Za-z0-9])([A-Z]{2,5}-[A-Z]{1,4})\s+(\d{3,5})(?![\d.,])", t)
+    if m:
+        out = [f"{m.group(1)} {m.group(2)}"] + [c for c in out if c not in (m.group(1), m.group(2))]
+    return out
+
+
+# 28 Dec 15:45: shop words that lead a name ("มีส่งทันที", "พร้อมส่ง") say nothing about the product.
+_SHOP_WORDS = re.compile(r"มีส่งทันที|ส่งเร็ว\S*|พร้อมส่ง\S*|สร้างได้ด้วยตัวเรา|ขายดีอันดับ\s*\d*|ส่งไว\S*|ส่งฟรี\S*")
+
+
 # 28 Dec 15:26: bracketed offer text ("[ 1 ห่อ แถมแก้ว ]", "[1 แถม 1]", "【HOT】") says nothing about the product.
 _OFFER_BRACKET = re.compile(r"[【\[(（][^】\])）]{0,40}?(?:แถม|ห่อ|ฟรี|โปร|ลดราคา|ส่วนลด|ส่งไว|ส่งฟรี|พร้อมส่ง|คูปอง|ขายดี|ของแท้|\bsale\b|\bhot\b|\bnew\b|\blive\b)[^】\])）]{0,40}[】\])）]", re.I)
 
 
 def _no_offer(title: str) -> str:
-    return re.sub(r"\s+", " ", _OFFER_BRACKET.sub(" ", title or "")).strip()
+    t = _SHOP_WORDS.sub(" ", _OFFER_BRACKET.sub(" ", title or ""))
+    t = re.sub(r"^[\s|/,:-]+", "", re.sub(r"\|\s*\|", "|", t))  # a "|" left in front, or two in a row
+    return re.sub(r"\s+", " ", t).strip()
 
 
 def _telling_words(name: str) -> list[str]:

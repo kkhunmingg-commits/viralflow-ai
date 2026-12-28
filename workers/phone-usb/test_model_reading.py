@@ -113,5 +113,28 @@ def test_confirmed_item_searches():
     assert zinney[0] == "Zinney ZNPAC-12A" and not any(q.endswith("รุ่น") for q in zinney) and len(zinney) <= 5
 
 
+
+def test_search_brand_line_model():
+    # 28 Dec 15:45 (the phone thread ran the searches over 59 real saved Shopee names; these were wrong).
+    def first(title, saved):
+        return pa.shopee_searches({"title": title, "shopeeTitle": saved, "shopeeItemId": "1", "query": title})
+    navis = first("Tpartner Navis กระเป๋าเป้เดินทาง ใส่โน้ตบุ๊ค 17 นิ้ว", "Carry On Backpack | Tpartner Navis กระเป๋าเป้เดินทาง ใส่ Notebook 17 นิ้ว ขยายได้")
+    assert navis[0] == "Tpartner Navis" and not any(q.startswith("Carry") for q in navis), navis
+    maxxie = first("Tpartner Maxxie กระเป๋าเดินทาง PP100% 20 24 นิ้ว", "ขายดีอันดับ 1 | Tpartner Maxxie กระเป๋าเดินทาง PP100% ล้อหมุน 360 องศา 20/24/29 นิ้ว")
+    assert maxxie[0] == "Tpartner Maxxie" and "Tpartner PP100" not in maxxie and not any("ขายดี" in q for q in maxxie), maxxie
+    bag = first("กระเป๋าเดินทาง ชาร์จ USB ได้ 20 นิ้ว", "[พร้อมส่งในไทย] กระเป๋าเดินทาง ชาร์จ USB Baggage PC100% 20 นิ้ว")
+    assert "Baggage PC100" not in bag and not any("พร้อมส่ง" in q for q in bag), bag
+    assert pa._search_models("กระเป๋า PP100% PC100%") == []
+    cupi = first("เครื่องหนีบผม Cupicute JMF-ET 9932 หนีบผมเงา", "เครื่องหนีบผมเงา Super Professional Premium Cupicute JMF-ET 9932")
+    assert cupi[0] == "Cupicute JMF-ET 9932" and not any(q.startswith("Super") for q in cupi), cupi
+    orsen = first("Orsen by Eloop E29 แบตสำรอง Type-C 4 ช่อง", "Orsen by Eloop E29 / E29 Ultra / E73 แบตสำรอง 30000mAh PD 20W Type-C 4 ช่อง")
+    assert orsen[0] == "Orsen E29" and not any("Type-C" in q.split()[1:2] for q in orsen[:1]), orsen
+    for lead in ("มีส่งทันที", "ส่งเร็ว", "พร้อมส่ง", "สร้างได้ด้วยตัวเรา"):
+        got = first("ONKE รองเท้า Faymar รุ่นที่ 3", f"{lead} ONKE Faymar รุ่นที่ 3 รองเท้าวิ่ง")
+        assert got[0] == "ONKE Faymar" and not any(lead in q for q in got), got
+    # The pick check reads names as before: a material code still counts there.
+    assert pa._models_of("Tpartner Maxxie PP100%") == ["PP100"]
+
+
 if __name__ == "__main__":
-    test_typing_box(); test_confirmed_item_searches(); print("typing ok")
+    test_typing_box(); test_confirmed_item_searches(); test_search_brand_line_model(); print("typing ok")

@@ -27,3 +27,14 @@ describe("Shopee match for a TikTok clip", () => {
     expect(text.comment).toBe("🛒 ลิงก์สินค้า (Shopee): https://s.shopee.co.th/4Vf1TuuE3l");
   });
 });
+
+describe("28 Dec 15:45: search words from the phone thread's 59 saved Shopee names", () => {
+  it("leaves out the slogan before |, shop words, a material's share and praise words", () => {
+    expect(shopeeQuery("Carry On Backpack | Tpartner Navis กระเป๋าเป้เดินทาง ใส่ Notebook 17 นิ้ว")).toMatch(/^Tpartner Navis /);
+    expect(shopeeQuery("ขายดีอันดับ 1 | Tpartner Maxxie กระเป๋าเดินทาง PP100% ล้อหมุน 360 องศา 20/24/29 นิ้ว")).toMatch(/^Tpartner Maxxie /);
+    expect(shopeeQuery("[พร้อมส่งในไทย] กระเป๋าเดินทาง ชาร์จ USB Baggage PC100% 20 นิ้ว")).not.toMatch(/PC100|พร้อมส่ง/);
+    expect(shopeeQuery("เครื่องหนีบผมเงา Super Professional Premium Cupicute JMF-ET 9932")).toBe("เครื่องหนีบผมเงา Cupicute JMF-ET 9932");
+    expect(shopeeQuery("มีส่งทันที ONKE Faymar รุ่นที่ 3")).toBe("ONKE Faymar รุ่นที่ 3");
+    expect(shopeeQuery("VILILY น้ำหอม | กลิ่น White Bloom 30ml")).toMatch(/^VILILY .*White Bloom 30ml$/);
+  });
+});

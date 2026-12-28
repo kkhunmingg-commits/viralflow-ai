@@ -224,7 +224,17 @@ export function shortShopeeQuery(title: string) {
   const brand = brandOfTitle(title), code = modelCodesOf(title)[0];
   return brand && code ? `${brand} ${code.toUpperCase()}` : null;
 }
+/** 28 Dec 15:45 (the phone thread, over 59 saved Shopee names): a slogan before "|" ("Carry On Backpack | Tpartner Navis",
+ * "ขายดีอันดับ 1 | Tpartner Maxxie"), shop words ("มีส่งทันที"), a material's share ("PP100%") and a run of praise words
+ * ("Super Professional Premium") say nothing about which product it is. For the search words only. */
+const SLOGAN_PART = /^\s*(?:(?:carry|on|backpack|best|seller|hot|sale|new|ขายดี\S*|อันดับ|\d+|no\.?|#)\s*)+\|/i;
+const SHOP_WORDS = /มีส่งทันที|ส่งเร็ว\S*|พร้อมส่ง\S*|สร้างได้ด้วยตัวเรา|ส่งไว\S*|ส่งฟรี\S*/g;
+const MATERIAL_SHARE = /(?<![A-Za-z0-9])(?:PP|PC|PU|PE|ABS|PVC|TPU|EVA)\s*\d{2,3}\s*%/gi;
+const PRAISE_RUN = /(?<![A-Za-z])(?:(?:super|professional|premium|quality|high)\s+){1,}(?:super|professional|premium|quality|high)(?![A-Za-z])/gi;
+export const searchName = (title: string) => title.replace(SLOGAN_PART, " ").replace(SHOP_WORDS, " ").replace(MATERIAL_SHARE, " ").replace(PRAISE_RUN, " ").replace(/\s+/g, " ").trim();
+
 export function shopeeQuery(title: string) {
+  title = searchName(title);
   const plain = stripFiller(title).replace(/[\[【(（][^\]】)）]{0,40}[\]】)）]/g, " ").replace(/[^\p{L}\p{M}\p{N}.+\- ]+/gu, " ")
     .replace(/(อันดับ\s*(?:1|หนึ่ง)(?!\d)|no\.?\s*1(?!\d))/gi, " ").replace(/\s+/g, " ").trim();
   const cut = plain.length <= 48 ? plain : plain.slice(0, 48), space = cut.lastIndexOf(" ");
