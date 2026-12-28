@@ -177,6 +177,32 @@ export async function phoneFollowUpPass(admin: SupabaseClient, owner: string, no
   return true;
 }
 
+/** 28 Dec 16:20: the waiting posts in the order the phone should take them (rotation-plan.ts postOrder); looks and
+ * deletions keep their place. Read only when two or more posts wait; on a read error the order stays oldest first. */
+async function postsFirst<T extends { id: string; clip_id: string; platform: string; account: string; created_at: string; product: PhoneJobProduct | null }>(admin: SupabaseClient, owner: string, queued: T[], now: Date) {
+  const isPost = (j: T) => ["tiktok", "shopee"].includes(j.platform) && !j.product?.checkOf && !j.product?.checkPost && !j.product?.checkVideo && !j.product?.deleteVideo && !j.product?.deleteTikTok;
+  const posts = queued.filter(isPost);
+  if (posts.length < 2) return queued;
+  const ids = [...new Set(posts.map(j => j.clip_id))];
+  const [done, made, posted] = await Promise.all([
+    admin.from("phone_post_jobs").select("clip_id,platform,account,status").eq("owner_id", owner).in("clip_id", ids).in("status", ["FAILED", "POSTED"]).in("platform", ["tiktok"]).limit(300),
+    admin.from("product_link_clips").select("final_clip_id,only:script->rotation->shopeeOnly").eq("owner_id", owner).in("final_clip_id", ids).limit(200),
+    admin.from("phone_post_jobs").select("account").eq("owner_id", owner).eq("platform", "tiktok").eq("status", "POSTED").gte("finished_at", new Date(now.getTime() - 12 * 3_600_000).toISOString()).limit(500)]);
+  if (done.error || made.error || posted.error) return queued;
+  const failedTikTok = new Map<string, number>(), tiktokOut = new Set<string>(), postedByAccount = new Map<string, number>();
+  for (const r of (done.data ?? []) as { clip_id: string; platform: string; account: string; status: string }[]) {
+    if (r.status === "FAILED") failedTikTok.set(`${r.clip_id}|${r.account}`, (failedTikTok.get(`${r.clip_id}|${r.account}`) ?? 0) + 1);
+    else tiktokOut.add(r.clip_id);
+  }
+  for (const r of (posted.data ?? []) as { account: string }[]) postedByAccount.set(r.account, (postedByAccount.get(r.account) ?? 0) + 1);
+  const makeups = new Set(((made.data ?? []) as { final_clip_id: string; only: unknown }[]).filter(r => r.only).map(r => r.final_clip_id));
+  const { postOrder } = await import("@/features/affiliate/rotation-plan");
+  const ordered = postOrder(posts, { failedTikTok, tiktokOut, makeups, postedByAccount }, now.getTime());
+  // The posts take the places posts had, in the new order; everything else stays where it was.
+  let k = 0;
+  return queued.map(j => (isPost(j) ? ordered[k++] : j));
+}
+
 export async function workerPhoneState(admin: SupabaseClient, owner: string, agentRev = 0) {
   const devices = check(await admin.from("phone_devices").select("serial,accounts,connected,updated_at").eq("owner_id", owner), "phones_unavailable") as
     { serial: string; accounts: PhoneAccounts; connected: boolean; updated_at: string }[];
@@ -274,7 +300,7 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
     walkSlots = !since ? 0 : since.some(r => r.eyeChecked === "true") ? Infinity : since.length ? 0 : 1;
   }
   const walkOk = (j: { product: PhoneJobProduct | null }) => !tiktokWalk(j) || walkSlots-- > 0;
-  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (agentRev >= (job.platform === "shopee" ? 159 : 161) || !["tiktok", "shopee"].includes(job.platform)) && (!(job.product?.deleteTikTok || job.product?.checkPost) || agentRev >= 166) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= (job.product?.checkVideo ? 162 : 156)) && (!job.product?.minRev || agentRev >= job.product.minRev) && walkOk(job)))).slice(0, 3);
+  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder((await postsFirst(admin, owner, queued, now)).filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (agentRev >= (job.platform === "shopee" ? 159 : 161) || !["tiktok", "shopee"].includes(job.platform)) && (!(job.product?.deleteTikTok || job.product?.checkPost) || agentRev >= 166) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= (job.product?.checkVideo ? 162 : 156)) && (!job.product?.minRev || agentRev >= job.product.minRev) && walkOk(job)))).slice(0, 3);
   await addLateShopee(admin, owner, jobs);
   await freshCaptions(admin, owner, jobs).catch(() => {});
   await freshCounts(admin, owner, jobs).catch(() => {});

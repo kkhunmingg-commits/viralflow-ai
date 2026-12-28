@@ -269,6 +269,25 @@ export function socialPlanFromMain(plan: RotationPlan): Pick<SocialPlan, "device
   return { device: plan.device, targets, gapHours: 3, dailyCap: Math.max(1, Math.min(8, ...caps)) };
 }
 
+/** 28 Dec 16:20 (Lucky: "ทำไมลงแค่บัญชีเดียว"; the vinegar's TikTok retries waited behind Shopee posts): the posts the
+ * phone takes first. TikTok retries of a clip (a TikTok try of that clip on that account failed before, at most 2 times),
+ * then other TikTok posts (the account with fewer TikTok posts first), then the Shopee post of a clip whose TikTok post
+ * is out, then other Shopee posts, Shopee-only make-ups last. A Shopee post waiting longer than SHOPEE_MAX_WAIT_MS goes
+ * right after the retries, so Shopee never starves. Same group: oldest first. Looks, deletions and other platforms keep
+ * their place (the caller sorts those). */
+export const SHOPEE_MAX_WAIT_MS = 30 * 60_000;
+export interface PostOrderInfo { failedTikTok: Map<string, number>; tiktokOut: Set<string>; makeups: Set<string>; postedByAccount: Map<string, number> }
+export function postOrder<T extends { clip_id: string; platform: string; account: string; created_at: string }>(jobs: T[], info: PostOrderInfo, now: number) {
+  const group = (j: T) => {
+    if (j.platform === "tiktok") { const f = info.failedTikTok.get(`${j.clip_id}|${j.account}`) ?? 0; return f > 0 && f <= 2 ? 0 : 2; }
+    if (j.platform !== "shopee") return 9;
+    if (now - Date.parse(j.created_at) > SHOPEE_MAX_WAIT_MS) return 1;
+    return info.makeups.has(j.clip_id) ? 5 : info.tiktokOut.has(j.clip_id) ? 3 : 4;
+  };
+  const rank = (j: T) => [group(j), j.platform === "tiktok" && group(j) === 2 ? info.postedByAccount.get(j.account) ?? 0 : 0, Date.parse(j.created_at)] as const;
+  return jobs.map((j, i) => ({ j, i, r: rank(j) })).sort((a, b) => a.r[0] - b.r[0] || a.r[1] - b.r[1] || a.r[2] - b.r[2] || a.i - b.i).map(x => x.j);
+}
+
 export function phoneJobOrder<T extends { platform: string }>(jobs: T[]) {
   const first = jobs.filter(j => !SLOW_PLATFORMS.includes(j.platform.toUpperCase()));
   return [...first, ...jobs.filter(j => SLOW_PLATFORMS.includes(j.platform.toUpperCase()))];
