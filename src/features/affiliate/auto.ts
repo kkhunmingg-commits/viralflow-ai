@@ -64,7 +64,13 @@ export async function affiliateBoard(admin: SupabaseClient, owner: string, now =
   const lines = lineIndex([...rows.map(r => ({ title: r.title, value: r.reviewed_at })),
     ...((phone.data ?? []) as Array<{ product: { title?: string; shopeeTitle?: string } | null; created_at: string }>).flatMap(j => [{ title: j.product?.title, value: j.created_at }, { title: j.product?.shopeeTitle, value: j.created_at }])]);
   const lineAt = (title: string | null | undefined) => lines(title).sort().at(-1);
-  const passedAt = (p: { clip_id: string | null; product_id: string; title?: string | null }) => (p.clip_id ? byClip.get(p.clip_id) : undefined) ?? byProduct.get(p.product_id) ?? byTitle.get(restKey(p.title)) ?? lineAt(p.title);
+  // 28 Dec 18:45 (Vercel CPU): worked out once per product (it was asked two or three times).
+  const passedMemo = new Map<string, string | undefined>();
+  const passedAt = (p: { id: string; clip_id: string | null; product_id: string; title?: string | null }) => {
+    if (!passedMemo.has(p.id)) passedMemo.set(p.id, passedAtNow(p));
+    return passedMemo.get(p.id);
+  };
+  const passedAtNow = (p: { clip_id: string | null; product_id: string; title?: string | null }) => (p.clip_id ? byClip.get(p.clip_id) : undefined) ?? byProduct.get(p.product_id) ?? byTitle.get(restKey(p.title)) ?? lineAt(p.title);
   const resting = products.filter(p => passedAt(p)).map(p => ({ id: p.id, title: p.title, backAt: new Date(Date.parse(passedAt(p)!) + REST_DAYS * 86_400_000).toISOString() }))
     .sort((a, b) => a.backAt.localeCompare(b.backAt));
   // 15 Dec 21:15 (Lucky): quality first (reviews, discount, sales, stock), then commission (see sellScore).
