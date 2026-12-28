@@ -412,30 +412,7 @@ async function freeConfirmed(admin: SupabaseClient, owner: string, plan: Rotatio
  * 8553a4f3 was closed after one miss (the gaveUp bug). Each finished, checked clip is looked up on Shopee once more (with
  * the new search words) and, if found, posts in its own place. Once each. */
 const LOOK_AGAIN = ["b9082675-3cc5-4f05-a455-1beaf92b4e7c", "8553a4f3"];
-/** 28 Dec 10:16 (coordinator): looked up once more with the filler-free search words (VILILY and Madame Fin refused on
- * filler, Q RUSS matcha latte ended on a page error). By name, once each. */
-const LOOK_AGAIN_NAMES = [/VILILY/i, /Madame\s*Fin/i, /Q\s*RUSS/i];
-async function lookAgainByName(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date) {
-  const read = await admin.from("product_link_clips").select("id,title,script").eq("owner_id", owner).eq("script->rotation->>plan", plan.id)
-    .is("script->shopee", null).not("script->shopeeTry", "is", null).limit(200);
-  if (read.error) { console.error("[rotation] lookAgainByName", read.error.message); return; }
-  for (const row of (read.data ?? []) as { id: string; title: string; script: Record<string, unknown> & { rotation?: RotationMark & { lookedAgain?: string } } }[]) {
-    const r = row.script.rotation;
-    if (!r || r.lookedAgain || !LOOK_AGAIN_NAMES.some(re => re.test(row.title ?? ""))) continue;
-    // A make-up closed only because Shopee had no match is opened again; one held for its look stays held.
-    if (r.error && !r.error.startsWith("Shopee Affiliate ไม่มีสินค้านี้")) continue;
-    const { shopeeTry: _try, ...rest } = row.script;
-    void _try;
-    const { error: _e, handedAt: _h, ...mark } = r;
-    void _e; void _h;
-    const reopened = r.error ? { ...mark, readyAt: now.toISOString() } : r;
-    const saved = await admin.from("product_link_clips").update({ script: { ...rest, rotation: { ...reopened, lookedAgain: now.toISOString() } } }).eq("owner_id", owner).eq("id", row.id);
-    if (saved.error) console.error("[rotation] lookAgainByName save", row.id, saved.error.message);
-  }
-}
-
 async function lookAgain(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date) {
-  await lookAgainByName(admin, owner, plan, now).catch(e => console.error("[rotation] lookAgainByName", e));
   // ids are uuids: no LIKE on them (09:21: "operator does not exist: uuid ~~ unknown"); prefixes are matched here.
   const read = await admin.from("product_link_clips").select("id,script").eq("owner_id", owner).eq("script->rotation->>plan", plan.id)
     .not("script->rotation->shopeeOnly", "is", null).not("script->rotation->>error", "is", null).limit(100);

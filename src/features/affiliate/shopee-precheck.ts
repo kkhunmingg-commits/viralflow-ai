@@ -11,6 +11,8 @@ export async function readPrecheck(admin: SupabaseClient, owner: string) {
   return readStateFile<Precheck>(admin, path(owner));
 }
 
+const AGAIN_NAMES = [/VILILY/i, /Madame\s*Fin/i, /Q\s*RUSS/i];
+const AGAIN_BEFORE = "2026-12-28T03:20:00Z";
 /** See shopee-precheck-plan.ts. Called by the extension's regular check only when no made clip needs a lookup. */
 export async function claimPrecheck(admin: SupabaseClient, owner: string, now = new Date()) {
   const { readRotation } = await import("./rotation");
@@ -30,6 +32,14 @@ export async function claimPrecheck(admin: SupabaseClient, owner: string, now = 
   const { manyVariants, preferSafeShapes } = await import("./shape-risk");
   const taken = await takenProducts(admin, owner, plan.id, now).catch(() => new Set<string>());
   const todo = preferSafeShapes(ranking.filter(p => needsClip(p) && !furnitureNeedsSize(p.product.title, p.product.category) && !taken.has(p.product.product_id) && !manyVariants(p.product.title)));
+  // 28 Dec 10:20 (coordinator): VILILY, Madame Fin and Q RUSS were looked up ahead with the old words (filler, a page
+  // error); each is due once more with the new ones.
+  for (const p of todo) {
+    const item = state.items[p.product.product_id];
+    if (!item || item.ok || Date.parse(item.at) > Date.parse(AGAIN_BEFORE) || (state.again ?? []).includes(p.product.product_id) || !AGAIN_NAMES.some(re => re.test(p.product.title))) continue;
+    delete state.items[p.product.product_id];
+    state.again = [...(state.again ?? []), p.product.product_id];
+  }
   const next = nextToCheck(todo, state, now.getTime(), deeper ? PRECHECK_AHEAD + PRECHECK_DEEPER : PRECHECK_AHEAD);
   if (!next) {
     await saveStateFile(admin, path(owner), { ...state, pending: undefined, idleUntil: new Date(now.getTime() + PRECHECK_IDLE_MS).toISOString() }, "precheck_not_saved");
@@ -54,7 +64,7 @@ export async function reportPrecheck(admin: SupabaseClient, owner: string, id: s
   const item = parsed?.success && !why ? { at: now.toISOString(), ok: true, match: parsed.data, ...(query ? { query } : {}) }
     : { at: now.toISOString(), ok: false, ...(query ? { query } : {}), error: (why ? "SHOPEE_OTHER_MODEL" : String(result.error ?? "BAD_MATCH")).slice(0, 80),
       ...(why && parsed?.success ? { refused: { title: parsed.data.title.slice(0, 200), price: parsed.data.price, itemId: parsed.data.itemId, why: why.slice(0, 120) } } : {}) };
-  await saveStateFile(admin, path(owner), { items: pruneItems({ ...state.items, [state.pending.productId]: item }), ...(state.deeper ? { deeper: state.deeper } : {}) }, "precheck_not_saved");
+  await saveStateFile(admin, path(owner), { items: pruneItems({ ...state.items, [state.pending.productId]: item }), ...(state.deeper ? { deeper: state.deeper } : {}), ...(state.again ? { again: state.again } : {}) }, "precheck_not_saved");
   return item.ok;
 }
 

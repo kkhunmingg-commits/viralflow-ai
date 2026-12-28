@@ -43,3 +43,25 @@ describe("Shopee lookup turns", () => {
     expect(after.short).toBe(true);
   });
 });
+
+describe("28 Dec 10:20: the search ahead looks VILILY up once more", () => {
+  it("makes an old miss due again once, with the filler-free words", async () => {
+    files.clear();
+    const owner2 = "00000000-0000-4000-8000-000000000006";
+    files.set(`owner/${owner2}/affiliate-rotation.json`, JSON.stringify({ id: "86afc539-0000-4000-8000-000000000009", accounts: ["a"], rounds: 1, roundsStarted: 1, gapHours: 1,
+      lengthSeconds: 15, shotSeconds: 5, device: "PHONE", socials: ["shopee:shop1"], startedAt: "2026-12-27T10:00:00Z", nextRoundAt: "2026-12-27T22:00:00Z" }));
+    files.set(`owner/${owner2}/shopee-precheck.json`, JSON.stringify({ items: { "ahead-1": { at: "2026-12-28T03:07:00Z", ok: false, error: "SHOPEE_OTHER_MODEL" } } }));
+    vi.doMock("@/features/affiliate/auto", () => ({
+      affiliateRanking: async () => [{ product: { id: "p-v", product_id: "ahead-1", title: "ร้านเจ้าของแบรนด์ VILILY White Bloom น้ำหอม 30ml", price: 390 } }], needsClip: () => true,
+    }));
+    vi.resetModules();
+    const { claimPrecheck, reportPrecheck } = await import("@/features/affiliate/shopee-precheck");
+    const admin = fakeDb({ product_link_clips: [] });
+    const got = await claimPrecheck(admin, owner2, new Date("2026-12-28T03:30:00Z"));
+    expect(got?.job).toBe("p-v");
+    expect(got?.query).toMatch(/^VILILY White Bloom/);
+    await reportPrecheck(admin, owner2, "p-v", { ok: false, error: "NO_MATCH" }, new Date("2026-12-28T03:31:00Z"));
+    // Answered again: not made due a second time.
+    expect(await claimPrecheck(admin, owner2, new Date("2026-12-28T03:40:00Z"))).toBeNull();
+  });
+});

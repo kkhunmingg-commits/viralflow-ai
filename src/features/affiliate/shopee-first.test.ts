@@ -112,18 +112,3 @@ describe("28 Dec 09:39: search words", () => {
     expect(shortShopeeQuery("Llamito ผงคาเคาออร์แกนิค 250 กรัม")).toBeNull();
   });
 });
-
-describe("28 Dec 10:16: VILILY looked up once more", () => {
-  it("reopens a make-up closed on no match, by its name", async () => {
-    const { admin, clips } = world(true);
-    clips.push({ id: "c0ffee00-1111-4000-8000-000000000000", owner_id: owner, status: "APPROVED", tiktok_account_id: rosie, final_clip_id: "v-final", external_id: "v", title: "ร้านเจ้าของแบรนด์ VILILY White Bloom 30ml",
-      created_at: "2026-12-28T02:00:00Z", script: { shopeeTry: { at: "2026-12-28T03:00:00Z", error: "SHOPEE_OTHER_MODEL", lookups: 2 },
-        rotation: { plan: planId, round: 0, slot: 0, shopeeOnly: { forJob: "skip-4", account: "shop1" }, handedAt: "2026-12-28T03:05:00Z", error: "Shopee Affiliate ไม่มีสินค้านี้ คลิปชดเชยไม่ได้โพสต์" } } });
-    const { tickRotation } = await import("./rotation");
-    await tickRotation(admin, owner, new Date("2026-12-28T03:20:00Z"));
-    const s = clips[3].script as { rotation: Record<string, unknown>; shopeeTry?: unknown };
-    expect(s.rotation.error).toBeUndefined();
-    expect(s.rotation.lookedAgain).toBeTruthy();
-    expect(s.shopeeTry).toBeUndefined();
-  });
-});
