@@ -86,3 +86,19 @@ describe("28 Dec: a product with no model code (Llamito cacao 250 g)", () => {
   it.each(pairs)("%s clash: %s", (shopee, clash) => expect(modelNameClash(clip, shopee)).toBe(clash));
   it("says why", () => expect(modelClashWhy(clip, "Llamito ผงคาเคาออร์แกนิค 500 กรัม")).toMatch(/another amount/));
 });
+
+describe("28 Dec 10:16: seller filler in the names (VILILY White Bloom)", () => {
+  const clip = "ร้านเจ้าของแบรนด์ VILILY White Bloom น้ำหอมผู้หญิง Eau de Parfum 30ml กลิ่นหอมติดทนนาน";
+  it.each([
+    ["VILILY White Bloom น้ำหอมผู้หญิง Eau de Parfum 30ml กลิ่นหอมติดทนนาน（โปรโมชั่นจำกัดเวลา）", false],
+    ["VILILY Pink Bloom น้ำหอมผู้หญิง Eau de Parfum 30ml กลิ่นหอมติดทนนาน（โปรโมชั่นจำกัดเวลา）", true],
+    ["VILILY White Bloom น้ำหอมผู้หญิง Eau de Parfum 50ml กลิ่นหอมติดทนนาน", true],
+  ])("%s clash: %s", (shopee, clash) => expect(modelNameClash(clip, shopee as string)).toBe(clash));
+  it("keeps LIVE and NEW inside a name, and a search never ends on ขนาด", async () => {
+    const { shopeeQuery, stripFiller } = await import("./shopee-match");
+    expect(stripFiller("LIVE ส่งด่วน Livewell โปรตีน NEW")).toBe("Livewell โปรตีน");
+    const q = shopeeQuery("NEW Package Madame Fin โปรโมชั่นน้ำหอมGlam ขนาด 30 ml หอมติดทน ส่งฟรี");
+    expect(q).toMatch(/^Madame Fin/);
+    expect(q).not.toMatch(/ขนาด$|Package|โปรโมชั่น/);
+  });
+});

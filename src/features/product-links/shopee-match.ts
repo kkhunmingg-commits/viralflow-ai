@@ -96,7 +96,13 @@ export function lineNames(title: string) {
 // 28 Dec (Llamito cacao 250 g: "250 กรัม" on one side, "250g" on the other): an amount reads the same in either language.
 const AMOUNT_UNITS: Array<[RegExp, string]> = [[/กิโลกรัม|กก\.?/g, "kg"], [/กรัม/g, "g"], [/มิลลิลิตร|มล\.?/g, "ml"], [/ลิตร/g, "l"]];
 const sameUnits = (t: string) => AMOUNT_UNITS.reduce((x, [re, unit]) => x.replace(re, unit), t.normalize("NFKC").toLowerCase());
-const plain = (t: string) => sameUnits(t).replace(/[^\p{L}\p{N}]+/gu, "");
+/** 28 Dec 10:16 (VILILY White Bloom refused at 0.74: "ร้านเจ้าของแบรนด์" on TikTok, "（โปรโมชั่นจำกัดเวลา）" on Shopee):
+ * seller words that say nothing about which product it is. LIVE and NEW only as words of their own, in capitals. */
+const FILLER = /ร้านเจ้าของแบรนด์|ร้านค้าทางการ|ร้านค้าอย่างเป็นทางการ|โปรโมชั่น(?:จำกัดเวลา)?|โปรโมชัน(?:จำกัดเวลา)?|จำกัดเวลา|ส่งฟรี|พร้อมส่ง(?:ในไทย|จากไทย)?|ส่งจากไทย|ส่งไว|ส่งด่วน|ส่งเร็ว|ของแท้(?:\s*100\s*%)?|แท้\s*100\s*%|ลดราคา|ราคาพิเศษ|ราคาถูก|แถมฟรี|flash\s*sale|(?:สินค้า)?ขายดี(?:ที่สุด)?|best\s*seller|(?<![\p{L}\p{N}])(?:NEW\s+Package|NEW\s+PACKAGE|LIVE|NEW|HOT|SALE)(?![\p{L}\p{N}])/gu;
+export function stripFiller(t: string) {
+  return t.normalize("NFKC").replace(FILLER, " ").replace(/[\[【(（]\s*[\]】)）]/g, " ").replace(/\s+/g, " ").trim();
+}
+const plain = (t: string) => sameUnits(stripFiller(t)).replace(/[^\p{L}\p{N}]+/gu, "");
 /** 28 Dec: the amounts a name states ("250g", "1.5 l"), in g / ml. */
 export function amountsOf(title: string) {
   const out = new Set<string>();
@@ -140,6 +146,13 @@ export function modelClashWhy(tiktokTitle: string, shopeeTitle: string): string 
   if (!modelCodesOf(tiktokTitle).length && aa.length && ab.length && !aa.some(x => ab.includes(x))) return `another amount (${aa.join("/")} vs ${ab.join("/")})`;
   if (!modelPhrase(tiktokTitle) && !modelName(tiktokTitle) && !modelCodesOf(tiktokTitle).length && !lineNames(tiktokTitle).some(w => new RegExp(`(?<![a-z])${w}(?![a-z])`).test(shopeeTitle.normalize("NFKC").toLowerCase()))
     && nameLikeness(tiktokTitle, shopeeTitle) < SAME_NAME_MIN) return `no model: names too unlike (${nameLikeness(tiktokTitle, shopeeTitle).toFixed(2)} < ${SAME_NAME_MIN})`;
+  // 28 Dec 10:16: a name with no model code whose Latin product words differ on both sides ("White Bloom" / "Pink Bloom").
+  if (!modelCodesOf(tiktokTitle).length) {
+    const words = (t: string) => new Set((stripFiller(t).toLowerCase().match(/[a-z][a-z'-]{2,}/g) ?? []).filter(w => !/^(the|and|for|with|from|new|eau|parfum|edp|edt|perfume|set|size|pcs|free|sale|official|shop|store)$/.test(w)));
+    const wa = words(tiktokTitle), wb = words(shopeeTitle);
+    const onlyA = [...wa].filter(w => !wb.has(w)), onlyB = [...wb].filter(w => !wa.has(w));
+    if ([...wa].some(w => wb.has(w)) && onlyA.length && onlyB.length) return `another product word (${onlyA.join("/")} vs ${onlyB.join("/")})`;
+  }
   const ka = bagKinds(tiktokTitle), kb = bagKinds(shopeeTitle);
   if (ka.length && kb.length && !ka.some(k => kb.includes(k))) return "another kind of bag";
   const ta = threads(tiktokTitle), tb = threads(shopeeTitle);
@@ -183,10 +196,14 @@ export function shortShopeeQuery(title: string) {
   return brand && code ? `${brand} ${code.toUpperCase()}` : null;
 }
 export function shopeeQuery(title: string) {
-  const plain = title.replace(/[\[【(（][^\]】)）]{0,40}[\]】)）]/g, " ").replace(/[^\p{L}\p{M}\p{N}.+\- ]+/gu, " ")
-    .replace(/(ส่งฟรี|พร้อมส่ง(?:ในไทย|จากไทย)?|ส่งจากไทย|ส่งไว|ส่งด่วน|ของแท้|ลดราคา|ราคาถูก|แถมฟรี|flash\s*sale|(?:สินค้า)?ขายดี(?:ที่สุด)?|อันดับ\s*(?:1|หนึ่ง)(?!\d)|no\.?\s*1(?!\d)|best\s*seller)/gi, " ").replace(/\s+/g, " ").trim();
+  const plain = stripFiller(title).replace(/[\[【(（][^\]】)）]{0,40}[\]】)）]/g, " ").replace(/[^\p{L}\p{M}\p{N}.+\- ]+/gu, " ")
+    .replace(/(อันดับ\s*(?:1|หนึ่ง)(?!\d)|no\.?\s*1(?!\d))/gi, " ").replace(/\s+/g, " ").trim();
   const cut = plain.length <= 48 ? plain : plain.slice(0, 48), space = cut.lastIndexOf(" ");
   let query = (plain.length <= 48 || space <= 20 ? cut : cut.slice(0, space)).trim();
+  // 28 Dec 10:16 ("… โปรโมชั่นน้ำหอมGlam ขนาด"): never ends on a word that waits for its number; the size goes in if it fits.
+  query = query.replace(/\s*(ขนาด|รุ่น|สี|แบบ|ปริมาณ|size)$/i, "").trim();
+  const amount = /(\d+(?:[.,]\d+)?\s*(?:ml|มล\.?|g|กรัม|kg|ลิตร|l))(?![\p{L}])/iu.exec(stripFiller(title))?.[1];
+  if (amount && !query.replace(/\s/g, "").toLowerCase().includes(amount.replace(/\s/g, "").toLowerCase()) && query.length + amount.length < 60) query = `${query} ${amount}`;
   // 28 Dec 09:01 (PLAYBOY watch 3535: no match in 77 items): the brand of a "【BRAND】" name and the model numbers stay in
   // the search even when the brackets or the 48-letter cut took them out.
   const low = query.toLowerCase();
