@@ -7,16 +7,21 @@
 const SAFE = /หูฟัง|earbud|earphone|headphone|ผ้าปู|ปลอกผ้านวม|ผ้านวม|ชุดเครื่องนอน|เครื่องนอน|ปลอกหมอน|พาวเวอร์แบงค์|พาวเวอร์แบงก์|power\s?bank|แบตสำรอง|หม้อทอด|air\s?fryer|เครื่องซักผ้า/i;
 const RISKY = /ออกกำลังกาย|ฟิตเนส|fitness|ดัมเบล|dumbbell|twist|ทวิสต์|จักรยาน|ลู่วิ่ง|ไมค์|ไมโครโฟน|microphone|\bmic\b|webcam|เว็บแคม|กล้องเว็บ|ปั๊ม|pump|เครื่องชั่ง|ตาชั่ง|\bscale\b|คีย์บอร์ด|keyboard|รถเข็น|trolley|กระเป๋าเดินทาง|suitcase|luggage|\d\s*ชิ้น|\d\s*pcs|\bset\b|เซ็ต|เซท/i;
 
-/** 0: a common shape, 1: bags, shoes, speakers and the rest, 2: a kind that came out another shape. */
-export function shapeRisk(title: string, category?: string | null): 0 | 1 | 2 {
-  const text = `${title} ${category ?? ""}`;
-  if (SAFE.test(text)) return 0; // bedding sets ("ครบเซ็ต 7 ชิ้น") are bedding first
-  return RISKY.test(text) ? 2 : 1;
-}
+/** 28 Dec 09:49 (coordinator: five of the last six Shopee make-ups held: CAMEL blender, Dr.flash, Navis backpack,
+ * COCOCHIC bag, JisuLife fan; only the PLAYBOY watch was right): simple packaged goods with a printed label first. */
+const PACKAGED = /ขวด|หลอด|ซอง|กระป๋อง|ครีม|เซรั่ม|serum|โลชั่น|lotion|แชมพู|shampoo|ครีมนวด|conditioner|สบู่|\bsoap\b|ยาสีฟัน|toothpaste|วิตามิน|vitamin|อาหารเสริม|supplement|คอลลาเจน|collagen|ผงคา|ผงโกโก้|ผงชา|โกโก้|cocoa|cacao|กาแฟ|coffee|\btea\b|ชาเขียว|ชาไทย|ชานม|ขนม|snack|น้ำผึ้ง|honey|โปรตีน|protein|ซอส|sauce|เครื่องปรุง|น้ำมันมะพร้าว|แคปซูล|capsule|tablet|มาส์ก|กันแดด|sunscreen|น้ำหอม|perfume|โรลออน|deodorant|\bgel\b|เจลอาบน้ำ|ลิปสติก|lipstick|ลิปบาล์ม|แป้งฝุ่น|อาหารแมว|อาหารสุนัข|อาหารสัตว์|pet food|ทิชชู่|tissue|ผงซักฟอก|detergent|น้ำยาซักผ้า|น้ำยาล้างจาน|ปรับผ้านุ่ม|\d+(?:[.,]\d+)?\s*(?:ml|มล|กรัม|g)(?![a-z])/i;
+/** Small appliances and electronics, bags and suitcases: last. */
+const APPLIANCE = /พัดลม|\bfans?\b|ไดร์|hair\s?dryer|เครื่องเป่าผม|เครื่องหนีบผม|เครื่องปั่น|blender|เครื่องซักผ้า|washing|หม้อทอด|air\s?fryer|หม้อหุงข้าว|กาต้มน้ำ|เตารีด|เครื่องดูดฝุ่น|vacuum|ไฟฟ้า|electric|ลำโพง|speaker|นาฬิกาอัจฉริยะ|smart\s?watch|โปรเจคเตอร์|projector|กล้อง|camera|เครื่อง(?!นอน|สำอาง|ประดับ|ดื่ม|เขียน|ปรุง|หอม|แกง)|กระเป๋า|\bbags?\b|backpack|เป้|suitcase|luggage/i;
 
-/** How many places a kind moves back in the ranking: enough to go after the safe ones, not so far that the accounts
- * get only bedding and earphones. */
-const MOVE_BACK = [0, 4, 12] as const;
+/** 0: packaged goods with a printed label, 1: simple one-piece items (bedding, shoes, earphones...), 2: small appliances,
+ * electronics, bags and suitcases, and kinds that came out another shape. */
+export function shapeRisk(title: string, category?: string | null): 0 | 1 | 2 {
+  const text = `${title} ${category ?? ""}`.normalize("NFKC").replace(/\u0e4d\u0e32/g, "\u0e33");
+  if (/ผ้าปู|ผ้านวม|เครื่องนอน|ปลอกหมอน/.test(text)) return 1; // bedding sets ("ครบเซ็ต 7 ชิ้น") are bedding first
+  if (RISKY.test(text) || APPLIANCE.test(text)) return 2;
+  if (SAFE.test(text)) return 1; // earphones came out right 2 of 2
+  return PACKAGED.test(text) ? 0 : 1;
+}
 
 /** 28 Dec 09:01 (COCOCHIC003 chain bag 825b1bd8: a clean photo of one bag, and Meta drew a quilted bag with a luxury
  * brand's interlocking clasp; a luxury logo can bring a counterfeit report): little-known bags in shapes luxury houses
@@ -27,11 +32,11 @@ export function luxuryLookalike(title: string, category?: string | null) {
   return /กระเป๋า|\bbags?\b|handbag|clutch|คลัทช์/i.test(text) && LUXURY_SHAPE.test(text);
 }
 
-/** The ranking with risky shapes moved back (stable; a later preferOnShopee keeps this order inside its tiers), and
- * luxury look-alike bags left out (every pick goes through here). */
+/** The ranking in three groups, in this order (see shapeRisk), the ranking kept inside each; luxury look-alike bags left
+ * out (every pick goes through here). Only an order: a group is used when the ones before it run out. */
 export function preferSafeShapes<T extends { product: { title: string; category?: string | null } }>(todo: T[]): T[] {
-  return todo.filter(p => !luxuryLookalike(p.product.title, p.product.category)).map((p, i) => ({ p, k: i + MOVE_BACK[shapeRisk(p.product.title, p.product.category)] + i / 1e6 }))
-    .sort((a, b) => a.k - b.k).map(x => x.p);
+  return todo.filter(p => !luxuryLookalike(p.product.title, p.product.category))
+    .map((p, i) => ({ p, i, g: shapeRisk(p.product.title, p.product.category) })).sort((a, b) => a.g - b.g || a.i - b.i).map(x => x.p);
 }
 
 /** 28 Dec 08:48 (CAMEL, Dr.flash, Tpartner Navis: three make-ups in a row held, each listing's one photo showing several
