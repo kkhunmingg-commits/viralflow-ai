@@ -1,3 +1,4 @@
+import { isMachineOrVessel } from "./made-for";
 /** Category playbooks: how people in a category usually decide, what stops them scrolling, which moods and
  * looks suit it, and what must never be claimed. Everything here is an editorial HYPOTHESIS about an
  * audience until the account's own results confirm it; it is never presented as measured fact. */
@@ -114,8 +115,15 @@ const MATCHERS: Array<[CategoryFamily, RegExp]> = [
   ["FASHION", /fashion|cloth|apparel|เสื้อ|กางเกง|รองเท้า|กระเป๋า|bag|shoe/i], ["FOOD_SNACK", /food|snack|ขนม|อาหาร|เครื่องดื่ม|drink|coffee|กาแฟ/i],
   ["HEALTH_SUPPLEMENT", /health|supplement|อาหารเสริม|วิตามิน|vitamin/i], ["BABY_TOY", /baby|toy|ของเล่น|เด็ก|kid/i], ["PET", /pet|สัตว์เลี้ยง|แมว|หมา|dog|cat/i],
 ];
+const EATEN: CategoryFamily[] = ["FOOD_SNACK", "HEALTH_SUPPLEMENT"];
+/** A machine or container named after what it makes ("เครื่องชงกาแฟ") is never read as that food. */
+function titleMatch(title: string): [CategoryFamily, RegExp] | undefined {
+  const first = MATCHERS.find(([, re]) => re.test(title));
+  if (!first || !EATEN.includes(first[0]) || !isMachineOrVessel(title)) return first;
+  return MATCHERS.find(([family, re]) => !EATEN.includes(family) && re.test(title)) ?? MATCHERS.find(([family]) => family === "HOME_KITCHEN");
+}
 /** Adapter lookup from the stored category key first, then the title; unknown categories get the general playbook. */
 export function categoryPlaybook(categoryKey: string, title = ""): CategoryPlaybook {
-  const hit = MATCHERS.find(([, re]) => re.test(categoryKey)) ?? MATCHERS.find(([, re]) => re.test(title));
+  const hit = MATCHERS.find(([, re]) => re.test(categoryKey)) ?? titleMatch(title);
   return PLAYBOOKS.find(p => p.family === hit?.[0]) ?? GENERAL;
 }

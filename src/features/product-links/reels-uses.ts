@@ -1,3 +1,4 @@
+import { isMachineOrVessel } from "@/features/creative/made-for";
 import type { RoomId } from "./scene-match";
 
 /**
@@ -67,6 +68,20 @@ export const PRODUCT_USES: ProductUse[] = [
     say: "ฉีกซอง ใส่ถ้วยแล้วเติมน้ำร้อนเลย", show: "opening the product and pouring hot water into a bowl, the pack held with its front facing the camera",
     say2: "รอแป๊บนึง แล้วชิมเลย", show2: "tasting a spoonful from the bowl with a happy face, the pack standing beside it with its front facing the camera", room: "KITCHEN", pack: true },
   // ---- kitchen appliances and cookware
+  { re: /เครื่องบดกาแฟ|ที่บดกาแฟ|coffee\s*grinder/i, noun: "เครื่องบดกาแฟ", problem: "อยากได้กาแฟบดใหม่ ๆ สักแก้ว", problemShow: thinking,
+    say: "ใส่เมล็ดกาแฟลงไปก่อนเลย", show: "pouring coffee beans into the product on the kitchen counter", say2: "บดเสร็จ เทออกมาได้เลย", show2: "grinding with the product and tipping out the ground coffee; the product stays on the counter", room: "KITCHEN" },
+  { re: /เครื่องชงกาแฟ|เครื่องทำกาแฟ|กาชงกาแฟ|coffee\s*(?:machine|maker)|espresso/i, noun: "เครื่องชงกาแฟ", problem: "เช้า ๆ อยากได้กาแฟสดสักแก้ว", problemShow: tired,
+    say: "วางแก้ว แล้วกดชงให้ดูเลย", show: "placing a cup under the spout of the product standing on the counter and pressing its button as fresh coffee flows into the cup", say2: "ได้กาแฟแก้วนึงแล้ว จิบได้เลย", show2: "lifting the filled cup from under the spout and taking a sip, the product standing on the counter with its front facing the camera", room: "KITCHEN" },
+  { re: /เครื่องทำน้ำแข็ง|ice\s*maker/i, noun: "เครื่องทำน้ำแข็ง", problem: "อากาศร้อน ๆ อยากได้น้ำแข็ง", problemShow: thinking,
+    say: "เติมน้ำลงเครื่องก่อนเลย", show: "pouring water into the product on the counter", say2: "ตักน้ำแข็งใส่แก้วได้เลย", show2: "scooping ice cubes from the product into a glass", room: "KITCHEN" },
+  { re: /เครื่องทำขนมปัง|เครื่องปิ้ง|bread\s*maker|toaster/i, noun: "", problem: "เช้า ๆ อยากได้ขนมปังอุ่น ๆ", problemShow: tired,
+    say: "ใส่ลงเครื่องให้ดูเลย", show: "putting bread or dough into the product on the counter", say2: "กดเริ่ม แล้วรอได้เลย", show2: "pressing the product's button and waiting beside it", room: "KITCHEN" },
+  { re: /เครื่องซีล|food\s*sealer|vacuum\s*sealer/i, noun: "เครื่องซีล", problem: "ของกินเปิดแล้ว ยังไม่ได้ปิดถุงเลย", problemShow: thinking,
+    say: "ซีลปากถุงให้ดูเลย", show: "sealing the mouth of a food bag with the product on the counter", say2: "ปิดเรียบร้อย เก็บได้เลย", show2: "holding up the sealed bag beside the product", room: "KITCHEN" },
+  { re: /เครื่องให้อาหาร|ที่ให้อาหาร|ชามอาหาร(?:แมว|หมา|สุนัข)|pet\s*feeder/i, noun: "ที่ให้อาหาร", problem: "ถึงเวลาอาหารของน้องอีกแล้ว", problemShow: thinking,
+    say: "เติมอาหารลงไปให้น้องเลย", show: "pouring pet food into the product on the floor", say2: "น้องมากินแล้ว ดูดิ", show2: "a pet eating from the product while the presenter watches" },
+  { re: /กล่องใส่อาหาร|กล่องถนอมอาหาร|กล่องข้าว|กล่องอาหาร|lunch\s*box|food\s*container/i, noun: "กล่องใส่อาหาร", problem: "ทำกับข้าวไว้ แต่ยังไม่มีที่เก็บ", problemShow: thinking,
+    say: "ใส่อาหารลงกล่องให้ดูเลย", show: "spooning food into the product on the counter", say2: "ปิดฝา แล้วเก็บได้เลย", show2: "closing the product's lid and lifting it", room: "KITCHEN" },
   { re: /หม้อทอด|air\s*fryer/i, noun: "หม้อทอดไร้น้ำมัน", problem: "หิวแล้ว อยากทำอะไรกินง่าย ๆ", problemShow: thinking,
     say: "ใส่อาหารลงตะกร้าก่อน", show: "putting food into the product's basket", say2: "แล้วตั้งเวลาได้เลย", show2: "sliding the basket back in and setting the time on the product's controls", room: "KITCHEN" },
   { re: /เครื่องปั่น|blender|ปั่นน้ำผลไม้|คั้นน้ำ|juicer|น้ำผลไม้/i, noun: "เครื่องปั่น", problem: "เช้า ๆ อยากได้น้ำผลไม้สักแก้ว", problemShow: thinking,
@@ -310,7 +325,10 @@ const NOT_IT = /ปราศจากน้ำหอม|ไม่มีน้ำ
 export function productUse(title: string, category?: string | null, fullTitle?: string): ProductUse {
   const text = `${title} ${category ?? ""}`.replace(NOT_IT, " ");
   // The short name first (no shop talk); a name too short to tell falls back to the whole title.
-  return PRODUCT_USES.find(u => u.re.test(text)) ?? (fullTitle && fullTitle !== title ? productUse(fullTitle, category) : NEUTRAL_USE);
+  // A machine or container named after a food ("เครื่องชงกาแฟ") never takes a food's use (poured, stirred, tasted).
+  const machine = isMachineOrVessel(fullTitle ?? title);
+  const eaten = (u: ProductUse) => !!u.pack && (u.room === "KITCHEN" || u.room === "DINING");
+  return PRODUCT_USES.find(u => !(machine && eaten(u)) && u.re.test(text)) ?? (fullTitle && fullTitle !== title ? productUse(fullTitle, category) : NEUTRAL_USE);
 }
 
 /**

@@ -1,3 +1,4 @@
+import { isMachineOrVessel } from "@/features/creative/made-for";
 import { categoryPlaybook, type AdFormat, type CategoryFamily } from "@/features/creative/category-insight";
 import { shoppingMoment, trendFormatsFor, type TrendFormat } from "@/features/creative/trend-playbook";
 import type { ShopeeMatch } from "./shopee-match";
@@ -1117,6 +1118,8 @@ export function kindOf(title: string): ProductKind | undefined {
       kind = best?.kind;
     }
   }
+  // 28 Dec: "แก้วกาแฟ" is not captioned as coffee.
+  if (kind?.type === "กาแฟ" && isMachineOrVessel(title)) return undefined;
   if (kind && LOOK_ALIKE.some(([type, re]) => kind!.type === type && re.test(title))) return undefined;
   return kind;
 }
