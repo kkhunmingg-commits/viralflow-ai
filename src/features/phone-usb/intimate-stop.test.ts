@@ -1,0 +1,24 @@
+import { describe, expect, it, vi } from "vitest";
+vi.mock("server-only", () => ({}));
+import { fakeDb, type Row } from "@/test/fake-db";
+
+// 28 Dec 14:28 (Lucky: "ไม่เอา ข้ามให้หมด"): QUEENBERRY's Shopee post fa3c62cb.
+const owner = "00000000-0000-4000-8000-000000000031";
+const CAPTION = "QUEENBERRY สเปรย์หอมพกพา ขนาดเล็ก ใช้ง่าย\n#queenberry";
+const job = (status: string): Row => ({ id: "fa3c62cb-0000-4000-8000-000000000001", owner_id: owner, clip_id: "qb-video", platform: "shopee", account: "shop1", caption: CAPTION, live: true,
+  status, created_at: "2026-12-28T07:18:00Z", finished_at: status === "POSTED" ? "2026-12-28T07:30:00Z" : null, product: { title: "QUEENBERRY สเปรย์ฉีดน้องสาว 10ml" } });
+
+describe("28 Dec 14:28: QUEENBERRY's Shopee post", () => {
+  it("is deleted only once it went out, matched by its own caption line and basket", async () => {
+    const posted = [job("POSTED")];
+    const { queueListedDeletions } = await import("./service");
+    await queueListedDeletions(fakeDb({ phone_post_jobs: posted }), owner);
+    const del = posted.find(j => (j.product as { checkOf?: string }).checkOf === posted[0].id);
+    expect((del?.product as { deleteVideo?: { onVideo: string[]; has: string[] } })?.deleteVideo).toMatchObject({ onVideo: ["QUEENBERRY"] });
+    expect((del?.product as { deleteVideo: { has: string[] } }).deleteVideo.has[0]).toMatch(/^QUEENBERRY สเปรย์หอมพกพา/);
+
+    const cancelled = [job("CANCELLED")];
+    await queueListedDeletions(fakeDb({ phone_post_jobs: cancelled }), owner);
+    expect(cancelled).toHaveLength(1);
+  });
+});

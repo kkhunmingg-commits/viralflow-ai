@@ -195,6 +195,25 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
     const { makeShopeeMakeup } = await import("@/features/affiliate/rotation");
     for (const job of otherPin) await makeShopeeMakeup(admin, owner, { jobId: job.id, clipId: job.clip_id, account: (job as { account?: string }).account ?? "" }).catch(() => null);
   }
+  // 28 Dec 14:28 (Lucky: "ไม่เอา ข้ามให้หมด", QUEENBERRY 6690edb9): a waiting post of an intimate product is stopped, its
+  // clip held, and its place gets another product (TikTok: a new clip; Shopee: a Shopee-only clip; a make-up's own place
+  // is filled again by the place pass).
+  const { intimateProduct } = await import("@/features/affiliate/shape-risk");
+  const intimate = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !job.product?.checkOf && intimateProduct(job.product?.title));
+  if (intimate.length) {
+    const why = "ระงับไว้: สินค้าเกี่ยวกับจุดซ่อนเร้น ไม่ลงอัตโนมัติ (ไม่ได้โพสต์)";
+    await admin.from("phone_post_jobs").update({ status: "CANCELLED", note: why, finished_at: now.toISOString(), updated_at: now.toISOString() })
+      .eq("owner_id", owner).eq("status", "QUEUED").in("id", intimate.map(job => job.id));
+    const { replaceFailedClip, makeShopeeMakeup } = await import("@/features/affiliate/rotation");
+    for (const clipId of new Set(intimate.map(job => job.clip_id))) {
+      const row = (await admin.from("product_link_clips").select("id,script").eq("owner_id", owner).eq("final_clip_id", clipId).limit(1).maybeSingle()).data as { id: string; script: { rotation?: Record<string, unknown> } | null } | null;
+      if (row?.script?.rotation && !row.script.rotation.error) await admin.from("product_link_clips").update({ script: { ...row.script, rotation: { ...row.script.rotation, error: why } } }).eq("owner_id", owner).eq("id", row.id);
+      const mine = intimate.filter(job => job.clip_id === clipId);
+      if (mine.some(job => job.platform === "tiktok")) await replaceFailedClip(admin, owner, clipId).catch(() => null);
+      else if (!row?.script?.rotation?.shopeeOnly) for (const job of mine.filter(j => j.platform === "shopee"))
+        await makeShopeeMakeup(admin, owner, { jobId: job.id, clipId, account: (job as { account?: string }).account ?? "" }).catch(() => null);
+    }
+  }
   // 27 Dec 18:37 (JMAX JM-10PRO: the clip's speaker has another colour and logo than the product photo, changing during
   // the clip): its two posts are held and a new clip of another product takes the account's place.
   const looksWrong = waiting.filter(job => HOLD_LOOK.some(p => job.id.startsWith(p)) && !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job));
@@ -593,6 +612,10 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   { job: "fe36365d", onVideo: ["RIFOAM จักรยานออกกำลังกาย"], reach: 45 },
   // 28 Dec: no strip to tell it by, so its caption's own first line is required too.
   { job: "80dab13b", noBasket: true, exact: true, has: ["Century", "แบรนด์เยอรมัน"] },
+  // 28 Dec 14:28 (Lucky: no intimate products, "ไม่เอา ข้ามให้หมด"; the clip shows a big bottle, the product is a 10 ml pen
+  // spray): QUEENBERRY's Shopee post, handed out at 14:18 before the answer, is deleted if it went out; its place gets
+  // another product through the place pass. Nothing happens if the job did not post.
+  { job: "fa3c62cb", exact: true, onVideo: ["QUEENBERRY"] },
 ];
 const LISTED_UNTIL = Date.parse("2026-12-29T17:00:00Z");
 
