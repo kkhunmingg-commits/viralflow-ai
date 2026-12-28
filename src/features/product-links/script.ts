@@ -5,6 +5,7 @@ import { claimIssues } from "@/features/creative/claims";
 import { ACTIONS, SETS, type HandAction, type SetStyle } from "@/features/creative/flow-native";
 import { checkProductTruth } from "@/features/compliance/compliance";
 import { PLATFORM_LABEL, type ProductPlatform } from "./link";
+import { productUse } from "./reels-uses";
 import { ROOMS, roomFor, roomPose, roomSpot, roomSpots, type Room, type RoomId } from "./scene-match";
 
 /**
@@ -129,9 +130,9 @@ const PERSON_ROLES: ShotRole[] = ["PRESENTER", "LIFESTYLE", "PRESENTER_CLOSE"];
  * The 60 s takes are now cut at 9.5 s (REELS_CUT_AT), and their speech runs from about 1 s to 8.6 s, inside the cut:
  * 6 × (9.5 − 0.75 − 0.25 dissolve) + (10 − 0.75) ≈ 60 s.
  */
-export type ReelsBeat = "HOOK" | "INTRO" | "TRY" | "TRY_MORE" | "HIGHLIGHT" | "PROMO" | "CLOSE";
-export const REELS_BEATS: ReelsBeat[] = ["HOOK", "INTRO", "TRY", "TRY_MORE", "HIGHLIGHT", "PROMO", "CLOSE"];
-export const REELS_BEAT_TH: Record<ReelsBeat, string> = { HOOK: "1. เปิดเรื่องดึงคนดู", INTRO: "2. แนะนำสินค้า", TRY: "3. ทดลองใช้สินค้า (1/2)",
+export type ReelsBeat = "PROBLEM" | "INTRO" | "TRY" | "TRY_MORE" | "HIGHLIGHT" | "PROMO" | "CLOSE";
+export const REELS_BEATS: ReelsBeat[] = ["PROBLEM", "INTRO", "TRY", "TRY_MORE", "HIGHLIGHT", "PROMO", "CLOSE"];
+export const REELS_BEAT_TH: Record<ReelsBeat, string> = { PROBLEM: "1. ปัญหาที่เจอ (เปิดเรื่อง)", INTRO: "2. แนะนำสินค้า", TRY: "3. ทดลองใช้สินค้า (1/2)",
   TRY_MORE: "3. ทดลองใช้สินค้า (2/2)", HIGHLIGHT: "4. จุดเด่นที่เห็นชัด", PROMO: "5. บอกโปร / ราคา", CLOSE: "6. ปิดการขาย" };
 /** The camera set-up of each take: the presenter opens, a hands shot introduces, the presenter uses it (two takes), a macro shows the detail, the presenter tells the price and closes. */
 export const REELS_ROLES: ShotRole[] = ["PRESENTER", "HERO", "LIFESTYLE", "LIFESTYLE", "DETAIL", "PRESENTER", "PRESENTER_CLOSE"];
@@ -158,6 +159,18 @@ export function offerLine(offer: Offer | null | undefined) {
 }
 const PROMO_NOTE = "ราคาเปลี่ยนได้นะ เช็กอีกทีก่อนกด";
 const PROMO_NONE = "ส่วนราคากับโปรล่าสุด กดเข้าไปดูได้เลยนะ";
+/** From the problem to the product, in the opening's own words. */
+const PROBLEM_TURNS = ["มาดูตัวนี้กัน", "เลยอยากให้ดูตัวนี้", "ตัวนี้เลย"];
+/** The opening line: the problem, a turn and the name, with a shorter turn (or none) when a long problem would talk past the take. */
+export function problemOpening(problem: string, name: string, seed: number) {
+  const first = pick(PROBLEM_TURNS, seed);
+  const turns = [first, ...[...PROBLEM_TURNS].sort((a, b) => a.length - b.length).filter(t => t !== first), ""];
+  for (const t of turns) {
+    const line = [problem, t, name].filter(Boolean).join(" ");
+    if (speechSeconds(line) <= REELS_SPEECH.max) return line;
+  }
+  return `${problem} ${name}`;
+}
 const TRY_LEADS = ["มาลองใช้ให้ดูกันเลย", "ลองหยิบมาใช้ให้ดูนะ", "มาดูตอนใช้กันนะ"];
 const INTRO_LEADS = ["มาแนะนำให้รู้จัก", "ตัวนี้เลยนะ", "ขอแนะนำ"];
 const HIGHLIGHT_LEADS = ["ที่ชอบสุดคือ", "จุดเด่นเลยคือ", "ที่แอบชอบคือ"];
@@ -167,7 +180,7 @@ const HIGHLIGHT_LEADS = ["ที่ชอบสุดคือ", "จุดเ�
  * 28 Dec (coordinator): the presenter is AI, so the trying takes say how it is used, never long use or personal results.
  */
 export const BEAT_FILLERS: Record<ReelsBeat, string[]> = {
-  HOOK: ["ใครกำลังหาอยู่ ดูให้จบก่อนนะ", "เดี๋ยวเล่าให้ฟังทีละจุดเลย", "อันนี้ต้องมาบอกต่อจริง ๆ"],
+  PROBLEM: ["ใครเป็นแบบนี้บ้าง", "เดี๋ยวเล่าให้ฟังนะ", "ดูให้จบก่อนนะ"],
   INTRO: ["ขอโชว์ให้ดูใกล้ ๆ ก่อน", "ตัวนี้แหละที่จะมาเล่าให้ฟัง"],
   TRY: ["ทำตามนี้ได้เลยนะ", "ง่าย ๆ แบบนี้เลย"],
   TRY_MORE: ["เสร็จแล้ว ง่ายมากอะ", "ขั้นตอนก็มีแค่นี้เลย"],
@@ -176,49 +189,25 @@ export const BEAT_FILLERS: Record<ReelsBeat, string[]> = {
   CLOSE: ["ใครชอบแนวนี้ เก็บไว้ก่อนเลย", "กดดูรายละเอียดเพิ่มได้เลย"],
 };
 /** The general lines a 60 s section may add after its own: opinions only, true of any product, none about looks or use. */
-export const REELS_FILLERS = ["ส่วนตัวคือชอบมากอะ", "ใครชอบแนวนี้ต้องดูเลยนะ", "บอกต่อแบบเพื่อนบอกเพื่อนเลย", "ใครยังไม่รู้จัก ลองดูไว้นะ", "คือดีจนต้องมาเล่า", "เห็นแล้วต้องมาบอกต่อเลย"];
-/**
- * What the trying takes show the product being used for, when the product's kind is known: a concrete use from what the
- * product is (never a result), in two steps (the trying section is two takes), spoken (Thai) and filmed (English, Meta AI).
- * `point` is a true standout for the kind when the listing gives none; `room` the one place all takes are in; `pack` a
- * pack held in one hand.
- */
-interface TryUse { re: RegExp; say: string; show: string; say2: string; show2: string; point?: string; room?: RoomId; pack?: boolean }
-export const TRY_USES: TryUse[] = [
-  { re: /โกโก้|คาเคา|cacao|cocoa/i, say: "ตักผงใส่แก้วนมเย็นก่อนเลย", show: "spooning a little of the powder from the product into a glass of cold milk with ice, the product held in the other hand with its front facing the camera",
-    say2: "คนให้เข้ากัน ได้โกโก้เย็นแก้วนึงแล้ว", show2: "stirring the glass of iced cocoa milk until it is evenly brown, then raising the glass toward the camera, the product standing beside it with its front facing the camera",
-    point: "ใช้ได้ทั้งชงเครื่องดื่มและทำขนม", room: "KITCHEN", pack: true },
-  { re: /ชาเขียว|มัทฉะ|matcha/i, say: "ตักผงใส่แก้วนมเย็นก่อนเลย", show: "spooning a little of the powder from the product into a glass of cold milk with ice, the product held in the other hand with its front facing the camera",
-    say2: "คนให้เข้ากัน ได้ชาเขียวเย็นแก้วนึงแล้ว", show2: "stirring the glass of iced green tea milk until it is evenly green, then raising the glass toward the camera, the product standing beside it with its front facing the camera",
-    point: "ใช้ได้ทั้งชงเครื่องดื่มและทำขนม", room: "KITCHEN", pack: true },
-  { re: /กาแฟ|coffee/i, say: "ใส่กาแฟลงแก้วก่อนเลย", show: "putting coffee from the product into a cup, the product held with its front facing the camera",
-    say2: "เติมน้ำร้อน คนให้เข้ากันก็ได้แล้ว", show2: "pouring hot water into the cup and stirring, a little steam rising, the product standing beside the cup with its front facing the camera", room: "KITCHEN", pack: true },
-  { re: /นาฬิกา|watch/i, say: "ใส่ข้อมือให้ดูเลย", show: "putting the product on the wrist and closing the strap, the watch face turned toward the camera",
-    say2: "ยกข้อมือขึ้นดูเวลา หน้าปัดเห็นชัด", show2: "raising the wrist close to the camera and glancing at the product, its face filling the lower third and turned toward the camera" },
-  { re: /เตารีด|\biron\b/i, say: "รีดเสื้อให้ดูกันเลย", show: "ironing a shirt on an ironing board with the product", say2: "รีดไล่ไปทั้งตัวเสื้อ ดูให้ชัด ๆ", show2: "ironing slowly along the whole shirt with the product" },
-  { re: /กระเป๋า|backpack|\bbag\b/i, say: "ใส่ของลงไปก่อน", show: "putting a few everyday things into the product", say2: "แล้วสะพายให้ดูเลย", show2: "closing the product and carrying it on the shoulder, turning a little so it is fully visible" },
-  { re: /หม้อทอด|air\s*fryer/i, say: "ใส่อาหารลงตะกร้าก่อน", show: "putting food into the product's basket", say2: "แล้วตั้งเวลาได้เลย", show2: "sliding the basket back in and setting the time on the product's controls", room: "KITCHEN" },
-];
-const useOf = (title: string) => TRY_USES.find(u => u.re.test(title));
-/** The room a known use belongs in (a drink is made in the kitchen), and whether the product is a pack held in one hand. */
-export const useRoom = (title: string) => useOf(title)?.room ?? null;
-export const handheldPack = (title: string) => !!useOf(title)?.pack;
+export const REELS_FILLERS = ["ตัวนี้น่าสนใจมากอะ", "ใครชอบแนวนี้ต้องดูเลยนะ", "บอกต่อแบบเพื่อนบอกเพื่อนเลย", "ใครยังไม่รู้จัก ลองดูไว้นะ", "คือดีจนต้องมาเล่า", "เห็นแล้วต้องมาบอกต่อเลย"];
+/** The room a known use belongs in (a drink is made in the kitchen), and whether the product is a pack held in one hand (reels-uses.ts). */
+export const useRoom = (title: string, full?: string) => productUse(title, null, full).room ?? null;
+export const handheldPack = (title: string) => !!productUse(title).pack;
 /** The trying takes' spoken use (Thai): first and second step. */
-export const tryUse = (title: string) => useOf(title)?.say ?? kindOf(title)?.benefit ?? "";
-export const tryUseMore = (title: string) => useOf(title)?.say2 ?? "";
-/** What the presenter is filmed doing in each trying take (English, for Meta AI), when the use is known. */
-export const tryUseShown = (title: string, second = false) => (second ? useOf(title)?.show2 : useOf(title)?.show) ?? "";
-/** What the product is, in plain Thai, for the kinds above (the standout scene's point when the listing gives no feature). */
-const USE_NOUN: Array<[RegExp, string]> = [[/โกโก้|คาเคา|cacao|cocoa/i, "ผงโกโก้"], [/ชาเขียว|มัทฉะ|matcha/i, "ผงชาเขียว"], [/กาแฟ|coffee/i, "กาแฟ"]];
+export const tryUse = (title: string) => productUse(title).say;
+export const tryUseMore = (title: string) => productUse(title).say2;
+/** What the presenter is filmed doing in each trying take (English, for Meta AI). */
+export const tryUseShown = (title: string, second = false) => second ? productUse(title).show2 : productUse(title).show;
 /**
  * 28 Dec (coordinator: scene 4 named nothing): when the listing gives no third feature, the standout scene says
  * something true from the title: what the product is and its pack size ("เป็นผงโกโก้ ขนาด 250 กรัม"), then the kind's point.
  */
 export function titlePoint(title: string) {
-  const noun = USE_NOUN.find(([re]) => re.test(title))?.[1] ?? productNoun(title);
+  const use = productUse(title);
+  const noun = use.noun || productNoun(title);
   const amount = /(\d+(?:\.\d+)?)\s*(กรัม|กิโลกรัม|มล\.?|มิลลิลิตร|ลิตร|ml|g|kg|l)(?![a-z])/i.exec(title);
   const unit = amount ? ({ g: "กรัม", kg: "กิโลกรัม", ml: "มล.", l: "ลิตร" } as Record<string, string>)[amount[2].toLowerCase()] ?? amount[2] : "";
-  return [noun ? `เป็น${noun}` : "", amount ? `ขนาด ${amount[1]} ${unit}` : "", useOf(title)?.point ?? ""].filter(Boolean).join(" ");
+  return [noun ? `เป็น${noun}` : "", amount ? `ขนาด ${amount[1]} ${unit}` : "", use.point ?? ""].filter(Boolean).join(" ");
 }
 /** General fillers that say the presenter has used it for a while or got results: never said in the 60-second scenes (AI presenter). */
 export const PERSONAL_USE = /ใช้ทุกวัน|ใช้ไป|ใช้บ่อย|ชีวิตง่ายขึ้น|ติดใจ|ชอบจริง|ไม่คิดว่าจะชอบ/;
@@ -232,7 +221,8 @@ export function reelsHook(spoken: string, name: string, seed: number) {
 export function reelsLine(beat: ReelsBeat, name: string, facts: string[], seed: number, hook: string, offer: string, use = "", point = "", use2 = "") {
   const f = (i: number) => facts[i];
   switch (beat) {
-    case "HOOK": return shorten(hook, 80);
+    // 28 Dec (Lucky's example ad): the opening is the everyday problem, then the product's name.
+    case "PROBLEM": return fitParts([hook], 90);
     case "INTRO": return fitParts([pick(INTRO_LEADS, seed), name, f(0)], 70);
     // A concrete use: what this kind of product is for, then the listing's next fact.
     case "TRY": return fitParts([pick(TRY_LEADS, seed >> 1), use, f(1)], 70);
@@ -647,7 +637,7 @@ export const ageWords = (presenter?: string) => {
   return age > 25 ? `person aged about ${age}` : "young person aged 20 to 25 (never older)";
 };
 export function shotPrompt(input: { title: string; style: SetStyle; role: ShotRole; position: number; total: number; narration: string; trend?: TrendFormat; setTouch?: string;
-  presenter?: string; pose?: string; nextRole?: ShotRole; shotSeconds?: ShotSeconds; category?: string | null; exactSize?: Dimensions | null; details?: string[]; size?: ProductSize; still?: boolean; reels?: boolean }) {
+  presenter?: string; pose?: string; nextRole?: ShotRole; shotSeconds?: ShotSeconds; category?: string | null; exactSize?: Dimensions | null; details?: string[]; size?: ProductSize; still?: boolean; reels?: boolean; beauty?: boolean; problem?: string }) {
   const take = input.shotSeconds ?? 8, speechEnd = take - 2, cutAt = take - 1;
   if (take === 10) return metaShotPrompt(input);
   const shot = ROLE_SHOT[input.role], s = input.style, first = input.position === 0, last = input.position === input.total - 1;
@@ -892,7 +882,7 @@ const STILL_FRAMING: Partial<Record<ShotRole, string>> = {
   LIFESTYLE: "medium-wide shot showing the whole upper body and the room around the person, the product clearly visible beside the person where it is used",
 };
 export function metaShotPrompt(input: { title: string; style: SetStyle; role: ShotRole; position: number; total: number; narration: string; presenter?: string; pose?: string; nextRole?: ShotRole;
-  category?: string | null; exactSize?: Dimensions | null; details?: string[]; size?: ProductSize; still?: boolean; reels?: boolean }) {
+  category?: string | null; exactSize?: Dimensions | null; details?: string[]; size?: ProductSize; still?: boolean; reels?: boolean; beauty?: boolean; problem?: string }) {
   const shot = ROLE_SHOT[input.role], s = input.style, first = input.position === 0, last = input.position === input.total - 1;
   const person = PERSON_ROLES.includes(input.role) && input.presenter;
   const talking = person && input.role !== "LIFESTYLE";
@@ -910,7 +900,7 @@ export function metaShotPrompt(input: { title: string; style: SetStyle; role: Sh
     talking
       ? `SPEECH, THAI ONLY: the presenter talks to the camera in Thai (ภาษาไทย), lip-synced, natural ${voice} voice with a native Bangkok Thai accent, lively and casual like a young Thai TikToker talking to a friend. The presenter says exactly this Thai line and nothing else: "${input.narration}". Never English or any other language.${pace || " Speak at a relaxed, steady pace from the first second to about second 9.5, filling the whole clip: no long pause, no silence and no laughing at the end."} No music.`
       : `VOICE-OVER, THAI ONLY: a natural ${voice} Thai voice (ภาษาไทย, native Bangkok accent) says exactly this Thai line and nothing else: "${input.narration}". Never English or any other language.${person ? " The person's mouth stays closed." : ""}${input.reels ? pace.replace("Start talking", "The voice starts").replace("and finish by", "and finishes by").replace(", then a calm closed-mouth smile to the end: no laughing", ": no laughing") : " The voice talks at a relaxed, steady pace from the first second to about second 9.5: no long pause, no silence and no laughing at the end."} Soft room sound, no music.`,
-    sizeLine(size, !!person, input.title, input.exactSize),
+    input.problem ? `SIZE: the product is not used yet: it rests at its true size, small and out of focus at the side of the frame.` : sizeLine(size, !!person, input.title, input.exactSize),
     ...(input.details?.length ? [productDetailsLine(input.details)] : []),
     ...(person ? [`PERSON: ${input.presenter}; a real, good-looking ${ageWords(input.presenter)} with an attractive face, natural skin and genuine expressions, not stiff posing.`] : []),
     `PLACE: ${s.set}; only one small prop to the side: ${oneProp(s.props)}. ${s.lighting}; ${s.palette}. A real, tidy place, not a studio backdrop: ${CLEAN_SET}.${size === "LARGE" ? " Open floor space where the product stands at its real size." : ""}`,
@@ -918,8 +908,13 @@ export function metaShotPrompt(input: { title: string; style: SetStyle; role: Sh
     ...(input.reels ? [`ONE PLACE: every shot of this advert is in this exact same place, the same surfaces, wall and light; never another room, a shop or a live-stream room, never the background of a presenter photo earlier in this chat.`] : []),
     ...(input.reels && !person && input.presenter ? [`HANDS: the presenter's own hands and sleeves, face out of frame${clothes ? `, ${clothes}` : ", in the presenter's clothes"}; never another person's hands or clothes.`] : []),
     // 28 Dec (sample: "KAKA CACAO" drawn large at the top in two takes): the printed words keep the photo's layout.
+    // 28 Dec: skin care and make-up never show a before/after.
+    ...(input.beauty ? ["SKIN: the face and skin look exactly the same in every shot: no before/after change, no glow or blemish appearing or disappearing."] : []),
     ...(input.reels ? ["PRINT: the product's printed words keep exactly the photo's layout and sizes (which word is biggest and where); never re-letter it or enlarge the brand name."] : []),
-    size === "LARGE"
+    // 28 Dec (Lucky's example ad, step 1): the presenter tells the problem, the product not in use yet.
+    input.problem
+      ? `SHOT: vertical medium close-up of the presenter from the chest up, face in the upper third; the presenter is ${input.problem}, talking to the camera; the product is not held. Camera: handheld phone-selfie feel at eye level, a slow gentle push-in. Moving from the first frame.`
+      : size === "LARGE"
       ? `SHOT: ${person ? "vertical medium-wide shot, the presenter and the whole product in frame at true scale; the presenter stands or sits beside it, gestures and points toward it while talking to the camera" : "the product standing in its place at full real size, nobody lifting it"}. Camera: a slow, smooth glide past the product at eye level. Moving from the first frame${first ? "; the very first second grabs attention" : ""}.`
       : `SHOT: ${still ? STILL_FRAMING[input.role] ?? shot.framing : input.still && input.role === "LIFESTYLE" ? shot.framing.replace(" in the hands", "") : shot.framing}. ${input.role === "LIFESTYLE" && input.pose ? `The presenter is ${input.pose}.` : still ? `The product rests on the surface where it is used; ${person ? "the presenter's hand" : "a hand"} touches it and points to it${person ? " while talking" : ""}, never lifting it up to the camera.${person ? "" : " Hands only, no face: natural hands, short clean nails."}` : person ? ACTIONS[shot.action].en.replace(/^a hand|^two hands|^one hand/i, "The presenter's hand") + "." : `${ACTIONS[shot.action].en}. Hands only, no face: natural hands, short clean nails.`} Camera: ${shot.camera}. Moving from the first frame${first ? "; the very first second grabs attention" : ""}.`,
     ...(input.total > 1 ? [`Part ${input.position + 1} of ${input.total} of one advert: the same person and clothes, another spot in the same place (not far away)${last ? "; end on a calm smile with the product facing the camera" : ""}.`] : []),
@@ -1186,7 +1181,8 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   // 21 Dec (Lucky): the place comes from what the product is (a washing machine in the bathroom, cookware in the kitchen).
   // 28 Dec (60 s clip): a product whose use is known is filmed where it is used (a drink in the kitchen).
   const reelsLength = input.shotSeconds === 10 && input.lengthSeconds === 60;
-  const knownRoom = reelsLength ? useRoom(mainProductTitle(input.title)) : null;
+  const use = productUse(mainProductTitle(input.title), input.category, input.title);
+  const knownRoom = reelsLength ? (use.room ?? null) : null;
   const room = knownRoom ? ROOMS[knownRoom] : roomFor(mainProductTitle(input.title), input.category, input.sceneSeed ?? seed);
   const style = sceneFor(family, input.sceneSeed ?? seed, room);
   // Beauty, supplements, food, baby and pet names often carry an effect claim ("หน้าใส"): it is not spoken.
@@ -1221,7 +1217,7 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   // 28 Dec (coordinator: scene 1 at an office desk, the rest at a walnut desk): the 60 s clip's six scenes are one place.
   const spots = reels ? roles.map(() => style) : spotsFor(style, family, roles.length, hash(`spots${input.sceneSeed ?? seed}`), room);
   // A pack held in one hand (cocoa, coffee) is filmed as a small item; any other medium product stays where it is used.
-  const shotSize: ProductSize | undefined = reels && size !== "LARGE" && handheldPack(mainProductTitle(input.title)) ? "SMALL" : undefined;
+  const shotSize: ProductSize | undefined = reels && size !== "LARGE" && !!use.pack ? "SMALL" : undefined;
   let slot = 0;
   const presenterIndex = handsOnly || ownText ? null : ownPresenter ?? ((((seed >> 2) % PRESENTERS.length) + PRESENTERS.length) % PRESENTERS.length);
   const presenterText = handsOnly ? null : ownText;
@@ -1233,7 +1229,7 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
     const middle = roles.length > 2 && MIDDLE_ROLES.includes(role);
     const beat = reels ? REELS_BEATS[position] : null;
     // Supplements never get a fact spoken (a benefit is a health claim): their scenes say the name, the price and the close.
-    let line = beat ? reelsLine(beat, said, family === "HEALTH_SUPPLEMENT" ? [] : sayable, seed + position, reelsHook(trend.spoken, said, seed), offer, family === "HEALTH_SUPPLEMENT" ? "" : tryUse(mainProductTitle(input.title)), family === "HEALTH_SUPPLEMENT" ? "" : titlePoint(input.title), family === "HEALTH_SUPPLEMENT" ? "" : tryUseMore(mainProductTitle(input.title)))
+    let line = beat ? reelsLine(beat, said, family === "HEALTH_SUPPLEMENT" ? [] : sayable, seed + position, family === "HEALTH_SUPPLEMENT" ? reelsHook(trend.spoken, said, seed) : problemOpening(use.problem, said, seed), offer, family === "HEALTH_SUPPLEMENT" ? "" : use.say, family === "HEALTH_SUPPLEMENT" ? "" : titlePoint(input.title), family === "HEALTH_SUPPLEMENT" ? "" : use.say2)
       : narrationFor(role, said, sayable, seed, family, roles.length, trend.spoken, middle ? slot++ : undefined, shotSeconds);
     // A large product is never picked up, so its trying scene does not say "หยิบ".
     if (beat === "TRY" && size === "LARGE") line = line.replace("ลองหยิบมาใช้ให้ดูนะ", "มาลองใช้ให้ดูกันเลย");
@@ -1247,6 +1243,8 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
     // 12 Dec (Lucky, TikTok rules): a large product says its rough size right after its name, never cut for length.
     const sizeNumber = spokenSize.match(/\d[\d.]*/)?.[0];
     if (position === 0 && keep && spokenSize && !line.includes(spokenSize) && (!!dims || !(sizeNumber && said.includes(sizeNumber)))) { line = `${keep} ${spokenSize}${line.slice(keep.length)}`; keep = `${keep} ${spokenSize}`; }
+    // The 60 s opening with a long problem drops its turn ("มาดูตัวนี้กัน") so the size still fits before the cut.
+    if (reels && position === 0 && keep.includes(spokenSize) && spokenSize && speechSeconds(keep) > REELS_SPEECH.max && family !== "HEALTH_SUPPLEMENT") { keep = problemOpening(use.problem, `${said} ${spokenSize}`, seed); line = keep; }
     const ending = position === roles.length - 1 ? ctaFor(input.platform, line.includes(CTA_LONG) ? CTA_LONG : CTA_SHORT, seed >> 6) : "";
     // Supplements never get their facts spoken (a benefit is a health claim); the easy-going fillers rotate so no take repeats another.
     const facts = family === "HEALTH_SUPPLEMENT" ? [] : sayable;
@@ -1267,7 +1265,7 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
       // One photo for every take (10 Nov: a different listing photo per take showed a puff, a pink case, a white case).
       imageIndex: 0,
       prompt: shotPrompt({ title: mainProductTitle(input.title).slice(0, 200), style: spot, role, position, total: roles.length, narration, trend: trend.format, setTouch: moment?.setTouch || undefined,
-        presenter, pose: (beat === "TRY" || beat === "TRY_MORE") && tryUseShown(mainProductTitle(input.title), beat === "TRY_MORE") ? tryUseShown(mainProductTitle(input.title), beat === "TRY_MORE") : pose, nextRole: roles[position + 1], shotSeconds, category: input.category, exactSize: dims, ...(reels ? { size: shotSize, still: true, reels: true } : {}),
+        presenter, pose: (beat === "TRY" || beat === "TRY_MORE") && (beat === "TRY_MORE" ? use.show2 : use.show) ? (beat === "TRY_MORE" ? use.show2 : use.show) : pose, nextRole: roles[position + 1], shotSeconds, category: input.category, exactSize: dims, ...(reels ? { size: shotSize, still: true, reels: true, beauty: !!use.beauty, ...(beat === "PROBLEM" && family !== "HEALTH_SUPPLEMENT" ? { problem: use.problemShow } : {}) } : {}),
         details: furniture ? sayable.slice(0, 4) : undefined }) };
   });
   const store = PLATFORM_LABEL[input.platform], tiktok = input.platform === "TIKTOK";

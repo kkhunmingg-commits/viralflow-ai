@@ -6,7 +6,7 @@ const title = "Tefal เตารีดไอน้ำ รุ่น FV2C40 ก�
 const facts = ["กำลังไฟ 2000 วัตต์", "แผ่นความร้อนเคลือบเซรามิก", "ถังน้ำ 270 มล.", "ปล่อยไอน้ำต่อเนื่อง"];
 
 describe("60-second Reels clip (28 Dec)", () => {
-  it("has six scenes: hook, introduce, try, standout, promotion, close", () => {
+  it("has six scenes: problem, introduce, try, standout, promotion, close", () => {
     const s = writeProductClip({ ...base, title, facts, lengthSeconds: 60, offer: { price: 590, originalPrice: 990 } });
     expect(s.shots.map(x => x.roleTh)).toEqual(Object.values(REELS_BEAT_TH));
     for (const shot of s.shots) expect(shot.prompt).toMatch(/ONE PLACE/);
@@ -17,6 +17,9 @@ describe("60-second Reels clip (28 Dec)", () => {
     for (const shot of s.shots) expect(speechSeconds(shot.narration)).toBeLessThanOrEqual(7.6); // talks from ~1 s to ~8.6 s, before the 9.5 s cut
     expect(s.cutAt).toBe(9.5);
     expect(s.shots).toHaveLength(7);
+    // Opens on an everyday problem that fits the product; the product is not held yet.
+    expect(s.shots[0].narration).toContain("เสื้อยังยับ");
+    expect(s.shots[0].prompt).toMatch(/product is not held/);
     // The presenter is AI: no scene claims long use or personal results.
     for (const shot of s.shots) expect(shot.narration).not.toMatch(PERSONAL_USE);
   });
@@ -36,6 +39,22 @@ describe("60-second Reels clip (28 Dec)", () => {
     expect(s.shots[2].narration).toContain("ตักผงใส่แก้วนม");
     expect(s.compliance.status).toBe("PASS");
     for (const shot of s.shots) expect(shot.prompt.length).toBeLessThan(1720); // never cut off at the end
+  });
+  it("gives every kind of product a sensible try scene", () => {
+    const tries: Array<[string, RegExp]> = [
+      ["PURINA ONE อาหารแมว 6.6 กก.", /ชาม/],
+      ["Kapookthong Chicky Sauce ซอสไก่เบบี๋ สำหรับเด็ก 6 เดือน", /ข้าวบด/],
+      ["อินเซ็น น้ำหอมรถยนต์ แบบแขวน", /แขวนในรถ/],
+      ["สเปรย์ปุ๋ยผม ออนแคร์ HAIR TONIC ON CARE SPRAY 30 ml.", /หนังศีรษะ/],
+      ["TIXX เครื่องปั่นน้ำผลไม้ พกพา เหมาะสำหรับเด็ก", /ผลไม้ลงโถ/],
+      ["usmile P10 Electric Toothbrush แปรงสีฟันไฟฟ้า", /แปรง/],
+    ];
+    for (const [t, re] of tries) {
+      const s = writeProductClip({ ...base, title: t, facts: [t], lengthSeconds: 60 });
+      expect(s.shots[2].narration, t).toMatch(re);
+    }
+    const mask = writeProductClip({ ...base, title: "Worshi Angel The Healing facial mask Hyaluron มาส์กหน้า", facts: ["มาส์กหน้า"], lengthSeconds: 60 });
+    for (const shot of mask.shots) expect(shot.prompt).toMatch(/SKIN/); // skin care: no before/after
   });
   it("keeps the shorter clips as they were", () => {
     const s = writeProductClip({ ...base, title, facts, lengthSeconds: 30, offer: { price: 590, originalPrice: 990 } });
