@@ -10,7 +10,7 @@ import { DEFAULT_CLIP_ENGINE, type ClipEngine } from "@/features/flow-farm/meta-
 import { affiliateBoard, MAX_PER_RUN, needsClip, REST_DAYS, type RankedProduct, type RestingProduct } from "@/features/affiliate/auto";
 import { CLOUD_LIMIT_BYTES, CLOUD_LOCAL_BYTES, CLOUD_STOP_BYTES, storageUsedBytes } from "@/features/affiliate/library";
 import { listProductClips, tickProductClips, type ProductClipView } from "@/features/product-links/service";
-import { lengthsFor, scenesFor, SHOT_SECONDS } from "@/features/product-links/script";
+import { lengthsFor, scenesLabel, SHOT_SECONDS } from "@/features/product-links/script";
 import { socialReadiness } from "@/features/social-publish/config";
 import { discountPct } from "@/features/tiktok-shop/best-picks";
 import { fmtCount } from "@/features/tiktok-shop/items";
@@ -158,7 +158,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
     {/* 21 Dec (Lucky: "จัดหน้านี้ใหม่ให้โพสออโต้เด่นๆ"): the multi-account auto-post is the main thing on the page, first. */}
     <RotationPanel accounts={accounts.map(a => ({ id: a.id, label: a.username ? `@${a.username}` : a.display_name }))} viaPhone={viaPhone} view={rotation} presenters={presenters} made={made}
       blocker={phoneMissing ? "ยังไม่เห็นมือถือ: เสียบมือถือ USB ก่อน (ดูขั้นที่ 1 ด้านล่าง)" : full ? "พื้นที่คลาวด์ฟรีใกล้เต็ม ยังเริ่มไม่ได้ เปิดคอมไว้ให้ย้ายคลิปลง D: ก่อน" : null}
-      lengths={lengths.map(l => ({ value: l, label: `${l} วิ · ${scenesFor(l, shotSeconds)} ซีน` }))}
+      lengths={lengths.map(l => ({ value: l, label: `${l} วิ · ${scenesLabel(l, shotSeconds)}` }))}
       phoneTikTok={viaPhone ? phoneTargets(plugged).filter(t => t.platform === "tiktok").map(t => t.account.trim().replace(/^@+/, "").toLowerCase()) : undefined}
       phoneSocials={viaPhone ? phoneTargets(plugged).filter(t => t.platform !== "tiktok").map(t => ({ value: t.value, label: `${phonePlatformLabels[t.platform]} · ${t.account}` })) : undefined} />
     <SocialPlanPanel viaPhone={viaPhone} view={socialPlan} mainRunning={!!rotation && planRunning(rotation.plan)}
@@ -221,11 +221,12 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
             {accounts.length ? <form id="aff-form" action={startAffiliateAction} className="aff-settings">
               <AccountPresenterFields accounts={accounts.map(a => ({ id: a.id, label: a.username ? `@${a.username}` : a.display_name }))} saved={presenters} made={made} />
               <label className="aff-select"><span className="aff-label">ความยาวคลิป</span><select name="lengthSeconds" defaultValue={String(lengths[0])}>
-                {lengths.map(l => <option key={l} value={l}>{l} วิ · {scenesFor(l, shotSeconds)} ซีน</option>)}</select></label>
+                {lengths.map(l => <option key={l} value={l}>{l} วิ · {scenesLabel(l, shotSeconds)}</option>)}</select></label>
               <label className="aff-select"><span className="aff-label">จำนวนคลิป</span><select name="count" defaultValue="1">
                 {Array.from({ length: MAX_PER_RUN }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n} คลิป</option>)}</select></label>
             </form> : <p className="aff-warn">ต้องมีบัญชี TikTok ในระบบก่อน <Link href="/accounts">เชื่อมบัญชี →</Link></p>}
             <p className="aff-scenes">ซีนแรก <b>ดึงคนดู</b> → ซีนกลาง <b>จุดเด่นคนละข้อ</b> → ซีนสุดท้าย <b>ชวนกดตะกร้า</b></p>
+            {shotSeconds === 10 && <p className="aff-scenes">คลิป 60 วิ: <b>ปัญหาที่เจอ</b> → แนะนำสินค้า → <b>ทดลองใช้</b> (2 ช็อต) → จุดเด่น → <b>บอกโปร</b> → ปิดการขาย</p>}
           </div>
           <div className="aff-start-cta">
             {accounts.length > 0 && !full && !phoneMissing ? <StartButton formId="aff-form" lastPull={lastPull} />

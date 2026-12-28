@@ -34,6 +34,11 @@ export function scenesFor(lengthSeconds: number, shotSeconds: ShotSeconds = 8) {
   const seconds = lengthSeconds % shotSeconds === 0 ? shotSeconds : 8;
   return Math.max(1, Math.min(MAX_SCENES[seconds as ShotSeconds] ?? 5, Math.round(lengthSeconds / seconds)));
 }
+/** The 60 s Meta AI clip is six Reels sections filmed in seven takes (trying the product takes two). */
+export const isReelsClip = (lengthSeconds: number, shotSeconds: ShotSeconds) => shotSeconds === 10 && lengthSeconds === 60;
+/** What the length menus say after "N วิ". */
+export const scenesLabel = (lengthSeconds: number, shotSeconds: ShotSeconds) =>
+  isReelsClip(lengthSeconds, shotSeconds) ? "6 ช่วง (7 ช็อต)" : `${scenesFor(lengthSeconds, shotSeconds)} ซีน`;
 export type ShotRole = "HERO" | "HOOK" | "DETAIL" | "IN_USE" | "OVERVIEW" | "CLOSE" | "PRESENTER" | "LIFESTYLE" | "PRESENTER_CLOSE";
 
 export interface ProductShot {

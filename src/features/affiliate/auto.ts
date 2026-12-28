@@ -4,7 +4,7 @@ import { type BestPick, chooseMostSellable } from "@/features/tiktok-shop/best-p
 import { fillShowcaseLinks, sellableShowcase } from "@/features/tiktok-shop/catalog";
 import { factsFromTitle } from "@/features/tiktok-shop/items";
 import { createProductClip, furnitureNeedsSize, queueTikTokSizeLookup, TIKTOK_SIZE_LOOKUP } from "@/features/product-links/service";
-import { scenesFor, type ClipLength, type ShotSeconds } from "@/features/product-links/script";
+import { isReelsClip, scenesFor, type ClipLength, type ShotSeconds } from "@/features/product-links/script";
 import { daySeed, riskyKind, spreadKinds } from "./variety";
 import { lineIndex } from "./product-line";
 import { intimateProduct } from "./shape-risk";
@@ -121,5 +121,5 @@ export async function startAffiliateRun(admin: SupabaseClient, owner: string,
       made++; titles.push(`#${pick.rank} ${p.title.slice(0, 30)}`);
     } catch (error) { failed.push(`#${pick.rank} ${p.title.slice(0, 30)}${error instanceof Error && error.message === "FURNITURE_SIZE_MISSING" ? " (เฟอร์นิเจอร์ไม่มีขนาด ก×ย×ส)" : ""}`); }
   }
-  return { ranked: ranking.length, made, failed, titles, scenes: scenesFor(input.lengthSeconds, input.shotSeconds) };
+  return { ranked: ranking.length, made, failed, titles, scenes: isReelsClip(input.lengthSeconds, input.shotSeconds) ? 7 : scenesFor(input.lengthSeconds, input.shotSeconds) };
 }
