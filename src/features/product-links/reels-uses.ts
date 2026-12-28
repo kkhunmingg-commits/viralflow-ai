@@ -100,7 +100,7 @@ export const PRODUCT_USES: ProductUse[] = [
     say: "หั่นผักให้ดูเลย", show: "slicing vegetables on a board with the product", say2: "หั่นต่ออีกนิด ดูให้ชัด ๆ", show2: "slicing more vegetables slowly with the product, the camera close", room: "KITCHEN" },
   { re: /ขวดน้ำ|กระบอกน้ำ|แก้วเก็บ|tumbler|bottle|แก้วน้ำ|\bmug\b|\bcup\b|แก้วกาแฟ/i, noun: "", problem: "ออกไปข้างนอกทั้งวัน อยากมีน้ำติดตัว", problemShow: thinking,
     say: "เทน้ำใส่ให้ดูเลย", show: "pouring water into the product", say2: "ปิดฝา แล้วพกไปได้เลย", show2: "closing the product's lid and taking a sip, then putting it into a tote bag", pack: true },
-  { re: /เครื่องนวด(?!หน้า)|massager|นวดหลัง|นวดคอ/i, noun: "", problem: "ทำงานมาทั้งวัน ปวดเมื่อยไปหมดเลย", problemShow: tired,
+  { re: /^(?!.*(?:นวดหน้า|face))(?=.*(?:เครื่องนวด|massager|นวดหลัง|นวดคอ))/i, noun: "", problem: "ทำงานมาทั้งวัน ปวดเมื่อยไปหมดเลย", problemShow: tired,
     say: "วางที่พนักเก้าอี้ แล้วพิงให้ดูเลย", show: "placing the product against the back of a chair, switching it on and leaning back on it", say2: "นั่งพักสบาย ๆ เลย", show2: "sitting back on the product with a relaxed face" },
   // ---- pets, kids, others
   // ---- beauty (no skin change, no result)
@@ -342,7 +342,7 @@ export function productUse(title: string, category?: string | null, fullTitle?: 
  * Never an effect on the body, never a claim the title does not carry.
  */
 const amountOf = (title: string, unit: RegExp) => {
-  const m = new RegExp(`(\\d+(?:[.,]\\d+)?)\\s*(?:${unit.source})(?![a-z])`, "i").exec(title);
+  const m = new RegExp(`(?<![A-Za-z0-9-])(\\d+(?:[.,]\\d+)?)\\s*(?:${unit.source})(?![a-z])`, "i").exec(title);
   // "1.5/1.8 ลิตร" lists options: no one size is said.
   if (!m || /\/\s*$/.test(title.slice(0, m.index)) || /\d\s*\/\s*$/.test(title.slice(0, m.index))) return null;
   return Number(m[1].replace(",", ""));
