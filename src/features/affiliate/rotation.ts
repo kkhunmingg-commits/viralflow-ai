@@ -527,8 +527,11 @@ async function freeConfirmed(admin: SupabaseClient, owner: string, plan: Rotatio
 export async function confirmedCandidates(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date, except?: string | null) {
   const precheck = await readPrecheckFor(admin, owner, plan);
   const ok = (id: string) => !!confirmedMatch(precheck, id, now.getTime());
+  // 28 Dec 16:12 (AENXRD bike confirmed as ANCHI): a confirmation saved before a rule that now refuses it is not used.
+  const { brandClashWhy } = await import("@/features/product-links/shopee-match");
+  const still = (p: RankedProduct) => { const m = confirmedMatch(precheck, p.product.product_id, now.getTime()); return !m || !brandClashWhy(p.product.title, m.title); };
   const [ranking, taken, lines] = await Promise.all([affiliateRanking(admin, owner, now, ok).catch(() => [] as RankedProduct[]), takenProducts(admin, owner, plan.id, now), takenLines(admin, owner, plan.id)]);
-  const todo = preferOnShopee(preferSafeShapes(ranking.filter(p => ok(p.product.product_id) && needsClip(p) && !taken.has(p.product.product_id) && p.product.product_id !== except
+  const todo = preferOnShopee(preferSafeShapes(ranking.filter(p => ok(p.product.product_id) && still(p) && needsClip(p) && !taken.has(p.product.product_id) && p.product.product_id !== except
     && !furnitureNeedsSize(p.product.title, p.product.category) && !manyVariants(p.product.title) && !lines(p.product.title).length)), precheck, now.getTime());
   return { todo, precheck };
 }
@@ -565,6 +568,10 @@ async function lookAgain(admin: SupabaseClient, owner: string, plan: RotationPla
 const MAKEUP_COLUMNS = "id,created_at,final_clip_id,status,forJob:script->rotation->shopeeOnly->>forJob,held:script->rotation->>error,handedAt:script->rotation->>handedAt";
 type Makeup = { id: string; created_at: string; final_clip_id: string | null; status: string; forJob: string | null; held: string | null; handedAt: string | null };
 const KEEP_AS_IS = ["a77cb456", "a6d46583"];
+/** 28 Dec 16:12: a make-up whose saved Shopee match a later rule refuses (another brand) is ended unposted; our own
+ * pick's fault, so not a used try of its place. The AENXRD bike 62b7b86c was held by hand for it. */
+export const WRONG_MATCH_HOLD = "ระงับไว้: สินค้าใน Shopee ที่จับคู่ไว้เป็นคนละยี่ห้อ";
+const WRONG_MATCH_MAKEUPS = ["62b7b86c"];
 /** Make-ups made before a make-up needed a confirmed match, that ended with Shopee not having the item: not a used try. */
 const CONFIRMED_ONLY_FROM = "2026-12-28T01:45:00Z";
 const oldMiss = (m: Makeup) => !!m.held?.startsWith("Shopee Affiliate ไม่มีสินค้านี้") && m.created_at < CONFIRMED_ONLY_FROM;
@@ -614,7 +621,7 @@ export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, ski
   // or was held is made once more, and a second failure stops there.
   // A make-up that ended unposted (held, or Shopee had no such product) counts as failed too (27 Dec: Merach).
   // 28 Dec: a make-up skipped only because our own pick doubled a product ("สินค้าซ้ำ") is not a used try; 4 in all at most.
-  const ours = (m: { held: string | null }) => !!m.held?.startsWith(DUPLICATE_HOLD);
+  const ours = (m: { id?: string; held: string | null }) => !!m.held?.startsWith(DUPLICATE_HOLD) || !!m.held?.startsWith(WRONG_MATCH_HOLD) || WRONG_MATCH_MAKEUPS.some(k => !!m.id?.startsWith(k));
   if (!made) return no("อ่านคลิปเติมเดิมไม่ได้");
   if (made.some(m => KEEP_AS_IS.some(k => m.id.startsWith(k)))) return no("ที่นี้คงไว้ตามเดิม");
   const gone = await makeupsGone(admin, owner, made, now);
@@ -808,7 +815,13 @@ async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan,
   // made clips first); Shopee not having it ends the make-up, unposted, so it is never one more skipped post.
   if (clip.rotation.shopeeOnly) {
     const row = (await admin.from("product_link_clips").select("shopee:script->shopee,tried:script->shopeeTry").eq("owner_id", owner).eq("id", clip.id).maybeSingle()).data as
-      { shopee: { link?: string } | null; tried: { at?: string; error?: string; uiTries?: number; lookups?: number } | null } | null;
+      { shopee: { link?: string; title?: string; itemId?: string } | null; tried: { at?: string; error?: string; uiTries?: number; lookups?: number } | null } | null;
+    if (row?.shopee?.link && row.shopee.title && clip.title && (await import("@/features/product-links/shopee-match")).brandClashWhy(clip.title, row.shopee.title)) {
+      await markClip(admin, owner, clip.id, { handedAt: now.toISOString(), socials: [], error: WRONG_MATCH_HOLD }, true).catch(() => false);
+      const job = (await admin.from("phone_post_jobs").select("clip_id").eq("owner_id", owner).eq("id", clip.rotation.shopeeOnly.forJob).maybeSingle()).data as { clip_id: string } | null;
+      if (job) await makeShopeeMakeup(admin, owner, { jobId: clip.rotation.shopeeOnly.forJob, clipId: job.clip_id, account: clip.rotation.shopeeOnly.account }, now).catch(() => null);
+      return;
+    }
     if (!row?.shopee?.link) {
       // 28 Dec 08:09 (coordinator: HAN RIVER 3de97ff4 waited an hour for a match): two lookups without one, or 60 minutes
       // since the clip was ready, end it unposted too; its place is retried with a product confirmed on Shopee.

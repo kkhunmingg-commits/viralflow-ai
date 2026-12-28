@@ -38,3 +38,17 @@ describe("28 Dec 15:45: search words from the phone thread's 59 saved Shopee nam
     expect(shopeeQuery("VILILY น้ำหอม | กลิ่น White Bloom 30ml")).toMatch(/^VILILY .*White Bloom 30ml$/);
   });
 });
+
+describe("28 Dec 16:12: names that lead with different brands", () => {
+  it("refuses AENXRD as ANCHI, keeps two-language brands, a shop name in front and styled letters", async () => {
+    const { brandClashWhy, matchRefused } = await import("./shopee-match");
+    expect(brandClashWhy("AENXRD จักรยานพับได้ 20 นิ้ว เกียร์ 7 สปีด", "ANCHI จักรยานพับได้ 20 นิ้ว เกียร์ 7 สปีด")).toMatch(/another brand/);
+    expect(matchRefused("AENXRD จักรยานพับได้ 20 นิ้ว", { title: "ANCHI จักรยานพับได้ 20 นิ้ว", itemId: "27654680603" })).toBe(true);
+    expect(brandClashWhy("TIME PHORIA - Lunara Frost 3D Lip Gloss 4ML", "Time Phoria Lunara Frost 3D Lip Gloss 4ml ไทม์ฟอเรีย ลูนาร่า ฟรอสต์")).toBeNull();
+    expect(brandClashWhy("ไทม์ฟอเรีย ลิปกลอส ลูนาร่า ฟรอสต์", "Time Phoria Lunara Frost 3D Lip Gloss")).toBeNull();
+    expect(brandClashWhy("usmile P10 แปรงสีฟันไฟฟ้า", "MyShopTH usmile P10 แปรงสีฟันไฟฟ้า")).toBeNull();
+    expect(brandClashWhy("Orsen by Eloop E29 แบตสำรอง", "Eloop E29 Orsen แบตสำรอง 20000mAh")).toBeNull();
+    expect(brandClashWhy("AUTOBOT Scrubbot หุ่นยนต์ขัดพื้น", "𝗔𝗨𝗧𝗢𝗕𝗢𝗧 Scrubbot หุ่นยนต์ถูพื้น")).toBeNull();
+    expect(brandClashWhy("Tpartner Navis กระเป๋าเป้เดินทาง", "Carry On Backpack | Tpartner Navis กระเป๋าเป้เดินทาง")).toBeNull();
+  });
+});

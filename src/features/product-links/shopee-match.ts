@@ -164,8 +164,29 @@ export const itemRefused = (itemId: string | null | undefined) => !!itemId && Ob
 export const matchRefused = (tiktokTitle: string, match: { title?: string | null; itemId?: string | null } | null | undefined) =>
   !!match && (itemRefused(match.itemId) || modelNameClash(tiktokTitle, match.title ?? ""));
 /** Why a Shopee name is not this clip's product (null: no clash). The reason is kept with a refused lookup. */
+/** 28 Dec 16:12 (folding bike 62b7b86c: "AENXRD …" confirmed as "ANCHI …", item 27654680603, names 90% alike, other
+ * frames): the brand each name leads with (in its first three words), when neither name has the other's anywhere. A
+ * brand written in Thai only, a shop name in front of the brand (the other brand then appears later) or a brand in
+ * styled letters (NFKC) do not clash. */
+export function brandClashWhy(tiktokTitle: string, shopeeTitle: string): string | null {
+  const plain = (t: string) => t.normalize("NFKC").replace(/[\[【(（][^\]】)）]{0,40}[\]】)）]/g, " ");
+  const lead = (t: string) => {
+    const brand = brandOfTitle(t.normalize("NFKC"));
+    if (!brand) return null;
+    const first = plain(t).split(/\s+/).filter(Boolean).slice(0, 3).join(" ").toLowerCase();
+    return first.includes(brand.toLowerCase()) ? brand : null;
+  };
+  const a = lead(tiktokTitle), b = lead(shopeeTitle);
+  if (!a || !b || a.toLowerCase() === b.toLowerCase()) return null;
+  const has = (t: string, w: string) => new RegExp(`(?<![A-Za-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9])`, "i").test(plain(t).normalize("NFKD").replace(/\p{M}/gu, ""));
+  if (has(shopeeTitle, a) || has(tiktokTitle, b)) return null;
+  return `another brand (${a} vs ${b})`;
+}
+
 export function modelClashWhy(tiktokTitle: string, shopeeTitle: string): string | null {
   if (nameUnprovable(tiktokTitle)) return "no brand or model in the clip name";
+  const brand = brandClashWhy(tiktokTitle, shopeeTitle);
+  if (brand) return brand;
   if (tierClash(tiktokTitle, shopeeTitle)) return "another tier (pro/max/ultra...)";
   // 28 Dec: a name with no model code: both state an amount and none is the same (250 g is not 500 g).
   const aa = amountsOf(tiktokTitle), ab = amountsOf(shopeeTitle);

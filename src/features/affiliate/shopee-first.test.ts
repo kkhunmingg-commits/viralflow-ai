@@ -246,3 +246,19 @@ describe("28 Dec 14:54: a deleted Shopee post of the old run gets its place fill
     sink.rows = undefined;
   });
 });
+
+describe("28 Dec 16:12: a make-up held for a wrong-brand match is not a used try", () => {
+  it("the place that used the vinegar, the Navis bag (a twin) and the AENXRD bike still gets another product", async () => {
+    const { admin, clips } = world(true);
+    clips[1].created_at = "2026-12-28T05:00:00Z"; // the vinegar: Shopee had no match, a real try
+    const mark = (forJob: string) => ({ plan: planId, round: 0, slot: 0, shopeeOnly: { forJob, account: "shop1" } });
+    clips.push({ id: "navis-row", owner_id: owner, status: "APPROVED", tiktok_account_id: rosie, final_clip_id: "navis", external_id: "navis", created_at: "2026-12-28T08:00:00Z",
+      script: { rotation: { ...mark("skip-1"), handedAt: "2026-12-28T08:30:00Z", error: "ระงับไว้: สินค้าซ้ำกับคลิปอื่นในรอบนี้ · ข้าม Shopee" } } });
+    clips.push({ id: "62b7b86c-0000-4000-8000-000000000001", owner_id: owner, status: "APPROVED", tiktok_account_id: rosie, final_clip_id: "bike", external_id: "bike", created_at: "2026-12-28T08:40:00Z",
+      script: { rotation: { ...mark("skip-1"), handedAt: "2026-12-28T09:05:00Z", error: "ระงับไว้: จักรยานคนละยี่ห้อ" } } });
+    const { makeShopeeMakeup } = await import("./rotation");
+    const made0 = made.length;
+    expect(await makeShopeeMakeup(admin, owner, { jobId: "skip-1", clipId: "orig", account: "shop1" }, new Date("2026-12-28T11:30:00Z"))).toBeTruthy();
+    expect(made.length).toBe(made0 + 1);
+  });
+});
