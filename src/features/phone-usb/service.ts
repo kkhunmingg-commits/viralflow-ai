@@ -1161,7 +1161,11 @@ export async function phoneJobClipUrl(admin: SupabaseClient, owner: string, jobI
 /** 16 Dec: one screen the phone saw (labels + a trimmed layout); only the newest 60 are kept. */
 export async function savePhoneDump(admin: SupabaseClient, owner: string, dump: { name: string; words: string; xml: string }) {
   check(await admin.from("phone_dumps").insert({ owner_id: owner, ...dump }), "phone_dump_not_saved");
-  const old = (await admin.from("phone_dumps").select("id").eq("owner_id", owner).order("created_at", { ascending: false }).range(60, 200)).data as { id: number }[] | null;
+  // 28 Dec 17:02 (coordinator: a drop could not be traced): usb-log rows are kept apart from the screens, the newest 20
+  // (each holds that computer's last 40 lines), so a run of screens never pushes them out.
+  const usb = dump.name === "usb-log";
+  const kept = admin.from("phone_dumps").select("id").eq("owner_id", owner);
+  const old = (await (usb ? kept.eq("name", "usb-log") : kept.neq("name", "usb-log")).order("created_at", { ascending: false }).range(usb ? 20 : 60, 200)).data as { id: number }[] | null;
   if (old?.length) await admin.from("phone_dumps").delete().in("id", old.map(row => row.id));
 }
 

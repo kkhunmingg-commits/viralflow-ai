@@ -21,6 +21,7 @@ import { message, runFarmPass, runLoginPass } from "./farm-core.mjs";
 import { openFlowAccount, openInOwnChrome, openPlainChrome, openShopLogin, readShopPage, signInFlowAccount } from "./farm-driver.mjs";
 import { cutProductClip, ffmpegBinary, inspectVideo, probeBinary } from "./media.mjs";
 import { createHash } from "node:crypto";
+import { hostname } from "node:os";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 await loadEnvFile(join(here, "farm.env"));
@@ -622,6 +623,7 @@ async function phoneWatch(settings) {
     phoneWatchStarted = true;
     if (await access(join(dir, "out", "web-state.json")).then(() => true, () => false)) phoneLastGood = nowMs;
   }
+  if (lines.length) phoneSeenThisRun = true;
   if (states.includes("device")) {
     if (phoneKicks) phoneUsbNote(settings, `back after ${phoneKicks} tries (${process.env.ADB_LIBUSB === "1" ? "libusb" : "normal"})`);
     phoneLastGood = nowMs; phoneDownSince = 0; phoneKicks = 0;
@@ -696,9 +698,17 @@ async function usbDiag() {
   return new Promise(done => execFile("powershell", ["-NoProfile", "-Command", ps], { windowsHide: true, timeout: 20_000 },
     (error, stdout) => done(error ? "diag failed" : String(stdout).trim().slice(0, 300))));
 }
+/**
+ * 28 Dec 17:02 (coordinator: Lucky's PC, which has no phone, wrote "no phone" and "Windows sees no phone" at 16:23, read
+ * as a drop on the notebook): a computer that has seen no phone since this program started writes nothing, and each
+ * line names its computer.
+ */
+let phoneSeenThisRun = false;
+const computerName = (() => { try { return hostname().slice(0, 30); } catch { return "pc"; } })();
 function phoneUsbNote(settings, text) {
+  if (!phoneSeenThisRun) return;
   const stampText = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Bangkok" }).slice(5, 19);
-  phoneUsbLog.push(`${stampText} ${text}`.slice(0, 420));
+  phoneUsbLog.push(`${stampText} [${computerName}] ${text}`.slice(0, 420));
   if (phoneUsbLog.length > 40) phoneUsbLog.shift();
   portalApi(settings).phoneDump({ name: "usb-log", words: phoneUsbLog.join("\n"), xml: "" }).catch(() => {});
 }
