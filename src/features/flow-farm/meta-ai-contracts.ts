@@ -44,3 +44,15 @@ export const metaReportSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("login"), state: z.enum(["READY", "FAILED"]), note: z.string().trim().max(200).optional() }),
 ]);
 export type MetaReport = z.infer<typeof metaReportSchema>;
+
+/**
+ * 28 Dec (two Chrome profiles on one PC take clips for one login, and only one of them works): the two copies of the
+ * extension have their own ids, sent as the Origin of what they report. Only the id is kept.
+ */
+export const extensionId = (origin: string | null | undefined) => /^chrome-extension:\/\/([a-p]{32})$/.exec(origin ?? "")?.[1] ?? null;
+/** The copy that made the last video, and how often others' answers were set aside since. */
+export interface MetaMaker { id: string; at: string; handed: number }
+export const MAX_HANDED = 6;
+/** Another copy made a video in the last 3 hours: this one's "no video" or sign-out is its own, not the login's. */
+export const otherBrowserWorks = (maker: MetaMaker | null | undefined, id: string | null, now = new Date()) =>
+  !!id && !!maker && maker.id !== id && maker.handed < MAX_HANDED && now.getTime() - Date.parse(maker.at) < 3 * 60 * 60_000;
