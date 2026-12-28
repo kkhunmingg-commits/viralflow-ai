@@ -32,10 +32,18 @@ export function luxuryLookalike(title: string, category?: string | null) {
   return /กระเป๋า|\bbags?\b|handbag|clutch|คลัทช์/i.test(text) && LUXURY_SHAPE.test(text);
 }
 
-/** The ranking in three groups, in this order (see shapeRisk), the ranking kept inside each; luxury look-alike bags left
- * out (every pick goes through here). Only an order: a group is used when the ones before it run out. */
+/** 28 Dec 16:58 (จานหมุนเอว 1591258d on lunarissie drawn as a palm-sized gadget held in one hand): gear a person stands
+ * or steps on (twisting boards, balance boards, steppers, treadmills, vibration plates) keeps shrinking to hand size,
+ * so automatic picks leave it out. Hand-held gear (dumbbells, grips, bands) and a kitchen turntable are not this kind. */
+const STAND_ON = /จาน\s?(?:หมุน|บิด|ทวิส(?:ต์)?)\s?(?:ลด|บิด)?\s?(?:เอว|พุง)|จานทวิส(?:ต์)?|ทวิส(?:ต์)?\s?บอร์ด|twist(?:ing)?\s?(?:board|disc|disk|plate)|waist\s?twist|balance\s?board|บาลานซ์\s?บอร์ด|(?:กระดาน|แผ่น|บอร์ด)\s?ทรงตัว|\bsteppers?\b|สเต็ป(?:เปอร์|เปอ)|สเต็ปเปอ|เครื่อง\s?(?:เหยียบ|สเต็ป|ก้าว)|แท่น\s?สเต็ป|step\s?(?:platform|board)|aerobic\s?step|ลู่วิ่ง|treadmill|vibration\s?plate|แผ่นสั่น|เครื่องสั่น.{0,20}แบบยืน/i;
+export function standOnGear(title: string, category?: string | null) {
+  return STAND_ON.test(`${title} ${category ?? ""}`.normalize("NFKC").replace(/\u0e4d\u0e32/g, "\u0e33"));
+}
+
+/** The ranking in three groups, in this order (see shapeRisk), the ranking kept inside each; luxury look-alike bags and
+ * stand-on gear left out (every pick goes through here). Only an order: a group is used when the ones before it run out. */
 export function preferSafeShapes<T extends { product: { title: string; category?: string | null } }>(todo: T[]): T[] {
-  return todo.filter(p => !luxuryLookalike(p.product.title, p.product.category))
+  return todo.filter(p => !luxuryLookalike(p.product.title, p.product.category) && !standOnGear(p.product.title, p.product.category))
     .map((p, i) => ({ p, i, g: shapeRisk(p.product.title, p.product.category) })).sort((a, b) => a.g - b.g || a.i - b.i).map(x => x.p);
 }
 

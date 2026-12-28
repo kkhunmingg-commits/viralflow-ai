@@ -49,3 +49,15 @@ describe("28 Dec 13:23: intimate products stay out of automatic picks", () => {
     ["RIFOAM Vibration Plate 150W", false],
   ])("%s → %s", (title, yes) => expect(intimateProduct(title)).toBe(yes));
 });
+
+describe("28 Dec 16:58: gear a person stands or steps on", () => {
+  it("leaves twisting boards, balance boards, steppers and treadmills out of the picks, but not hand-held gear", async () => {
+    const { standOnGear, preferSafeShapes } = await import("./shape-risk");
+    for (const t of ["จานหมุนเอว ลดพุง เอวคอด", "จานทวิส บิดเอว", "Twisting Board ลดเอว", "Balance board กระดานทรงตัว", "Mini Stepper เครื่องเหยียบ ออกกำลังกาย",
+      "สเต็ปเปอร์ ออกกำลังกาย", "ลู่วิ่งไฟฟ้า พับได้", "แผ่นทรงตัว โยคะ", "เครื่องสั่นสลายไขมัน แบบยืน", "Aerobic step แท่นสเต็ป", "จานบิดเอว"]) expect(standOnGear(t), t).toBe(true);
+    for (const t of ["ดัมเบล 5 kg", "ที่บีบมือ hand grip", "ยางยืดออกกำลังกาย resistance band", "จานหมุนวางอาหาร lazy susan", "ยางรัดผม twist", "ลูกกลิ้งหน้าท้อง",
+      "เชือกกระโดด", "รองเท้าวิ่ง Nike", "ถาดหมุน เครื่องเทศ"]) expect(standOnGear(t), t).toBe(false);
+    const list = [{ product: { title: "จานหมุนเอว ลดพุง" } }, { product: { title: "ดัมเบล 5 kg" } }, { product: { title: "หูฟัง Jeep EW119" } }];
+    expect(preferSafeShapes(list).map(p => p.product.title)).toEqual(["หูฟัง Jeep EW119", "ดัมเบล 5 kg"]);
+  });
+});
