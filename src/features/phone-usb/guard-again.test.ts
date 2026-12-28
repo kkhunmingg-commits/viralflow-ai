@@ -39,4 +39,23 @@ describe("28 Dec 15:17: a TikTok post stopped by the typing guard", () => {
     await phoneFollowUpPass(fakeDb({ phone_post_jobs: jobs }), owner, Date.parse("2026-12-28T09:06:00Z"));
     expect(jobs.filter(j => (j.product as { guardAgainOf?: string }).guardAgainOf)).toHaveLength(1);
   });
+
+  it("fed0be5f (right product refused) goes once more for rev 173, with no new product for its place", async () => {
+    const jobs: Row[] = [{ ...failed(), id: "fed0be5f-0000-4000-8000-000000000009", note: "สินค้าที่ได้จากโชว์เคสไม่ตรงกับคลิป ไม่โพสต์ (ต้องการ '[ 1 ห่อ 30 ซอง ] ปิ๊งปิ๊ง' แต่เจอ '[ Nad+ 1 ห่อ')" }];
+    const { postAgainAfterGuard, phoneFollowUpPass } = await import("./service");
+    const { RAW_CUT_REV } = await import("./contracts");
+    expect(await postAgainAfterGuard(fakeDb({ phone_post_jobs: [...jobs] }), owner, jobs[0].id as string)).toBe(false); // not listed: no
+    await phoneFollowUpPass(fakeDb({ phone_post_jobs: jobs }), owner, Date.parse("2026-12-28T10:00:00Z"));
+    expect(jobs).toHaveLength(2);
+    expect(jobs[1].product).toMatchObject({ guardAgainOf: jobs[0].id, minRev: RAW_CUT_REV });
+  });
+
+  it("tells the phone the other showcase names that start like the clip's", async () => {
+    const { otherStarts } = await import("./service");
+    const db = fakeDb({ tiktok_shop_products: [
+      { owner_id: owner, product_id: "1", in_showcase: true, title: "[ 1 ห่อ 30 ซอง ] ปิ๊งปิ๊ง กรีนที แอปเปิล ไซเดอร์" },
+      { owner_id: owner, product_id: "2", in_showcase: true, title: "[ 1 ห่อ 30 ซอง ] ปิ๊งปิ๊ง ชาไทย" },
+      { owner_id: owner, product_id: "3", in_showcase: true, title: "[ Nad+ 1 ห่อ 30 ซอง ] ปิ๊งปิ๊ง เอ็น บริ้งค์" }] });
+    expect(await otherStarts(db, owner, "[ 1 ห่อ 30 ซอง ] ปิ๊งปิ๊ง กรีนที แอปเปิล ไซเดอร์", "1")).toEqual(["[ 1 ห่อ 30 ซอง ] ปิ๊งปิ๊ง ชาไทย"]);
+  });
 });

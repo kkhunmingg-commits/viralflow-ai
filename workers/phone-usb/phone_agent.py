@@ -1249,7 +1249,7 @@ def tiktok_add_product(d, product: dict, fail) -> None:
         confirm_add_product_dialog(d)
         time.sleep(random.uniform(3, 5)); snap(d, f"tt-prod-4-name{pick}")
         try:
-            verified = verify_tiktok_product(d, title, other if pick < 2 else fail)
+            verified = verify_tiktok_product(d, title, other if pick < 2 else fail, True if product.get("sharedStart") else (product.get("otherStarts") or []))
             break
         except _Other as e:
             last = str(e); log(f"TikTok: result {pick + 1} is another product")
@@ -1369,7 +1369,23 @@ def _screen_texts(d) -> list[str]:
     return out
 
 
-def verify_tiktok_product(d, title: str, fail) -> bool:
+def _raw(t: str) -> str:
+    import unicodedata
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", t or "")).strip()
+
+
+def raw_cut(title: str, shown: str, shared=False) -> bool:
+    """28 Dec 15:59 (ff93a834, ปิ๊งปิ๊ง: the box showed "[ 1 ห่อ 30 ซอง ] ปิ๊งปิ๊ง กรีน", the clip's own title cut at 30
+    letters, but without marks and brackets only 15 letters were left to compare): the box's own text, 25 letters or
+    more, that the clip's title starts with exactly. Not when another showcase product's name starts the same way
+    (shared: True when the web could not tell, else the starts of other showcase names that begin like this one)."""
+    box = _raw(shown).rstrip("…. ")
+    if shared is True or len(box) < 25 or not _raw(title).startswith(box):
+        return False
+    return not any(_raw(o).startswith(box) for o in (shared or []))
+
+
+def verify_tiktok_product(d, title: str, fail, shared=False) -> bool:
     """22 Dec (Lucky: wrong baskets on several posts of the multi-account run): each account has its own showcase, and
     when the clip's product was not in the posting account's showcase, the shorter fallback searches found another
     product and its add button was tapped. The name screen after "เพิ่ม" shows the chosen product's title: post only
@@ -1390,7 +1406,7 @@ def verify_tiktok_product(d, title: str, fail) -> bool:
         # 27 Dec (PLAYBOY 3076: TikTok's name box holds only the first 30 letters, before "รุ่น 3076"): the box's text being
         # the clip's own title cut short is the clip's product too; another shop's look-alike never starts the same way.
         own_cut = lambda t: len(_norm_title(t)) >= 18 and _norm_title(title).startswith(_norm_title(t).rstrip("…."))
-        if any(titles_match(title, t) and (pin_confirmed(title, t) == "right" or own_cut(t)) for t in texts):
+        if any(titles_match(title, t) and (pin_confirmed(title, t) == "right" or own_cut(t) or raw_cut(title, t, shared)) for t in texts):
             log("TikTok: the picked product is the clip's product"); return True
         # 22 Dec 22:00: the name screen fills in a moment after it opens (first read: only the keyboard's clipboard
         # line): a mismatch is read again too, and only a mismatch on every read stops the post.

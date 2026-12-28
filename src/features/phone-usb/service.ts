@@ -168,10 +168,10 @@ export async function phoneFollowUpPass(admin: SupabaseClient, owner: string, no
   await lookAtUnsurePins(admin, owner).catch(() => {});
   await postAgainOnce(admin, owner).catch(e => console.error("[phone] post again", e));
   // 28 Dec 15:20 (coordinator): 9c0cddb1 failed before the guard's follow-up existed; it goes once more like the later ones.
-  for (const g of GUARD_AGAIN_NOW) {
+  for (const g of [...GUARD_AGAIN_NOW, ...PROD_AGAIN_NOW]) {
     const listed = (await admin.from("phone_post_jobs").select("id").eq("owner_id", owner).eq("status", "FAILED").gte("id", `${g}-0000-0000-0000-000000000000`).lte("id", `${g}-ffff-ffff-ffff-ffffffffffff`)
       .is("product->guardAgain", null).limit(2)).data as { id: string }[] | null;
-    for (const row of listed ?? []) await postAgainAfterGuard(admin, owner, row.id).catch(e => console.error("[phone] guard again", e));
+    for (const row of listed ?? []) await postAgainAfterGuard(admin, owner, row.id, PROD_AGAIN_NOW.includes(g)).catch(e => console.error("[phone] guard again", e));
   }
   await queueListedDeletions(admin, owner).catch(e => console.error("[phone] listed deletions", e));
   return true;
@@ -355,6 +355,17 @@ export async function removePhoneDevice(admin: SupabaseClient, owner: string, id
 }
 
 /** Queues a practice run (live = false): the phone goes all the way to the Post button and backs out. */
+/** The starts (first 60 letters) of other showcase names that begin with the same 20 letters as this one, at most 8. */
+export async function otherStarts(admin: SupabaseClient, owner: string, title: string, productId: string | null) {
+  const head = title.normalize("NFC").replace(/\s+/g, " ").trim().slice(0, 20);
+  if (head.length < 20) return [];
+  let q = admin.from("tiktok_shop_products").select("title").eq("owner_id", owner).eq("in_showcase", true).like("title", `${head.replace(/[\\%_]/g, c => `\\${c}`)}%`);
+  if (productId) q = q.neq("product_id", productId);
+  const rows = await q.limit(8);
+  if (rows.error) return null; // unknown: the phone stays unsure, as before
+  return ((rows.data ?? []) as { title: string | null }[]).map(r => (r.title ?? "").normalize("NFC").replace(/\s+/g, " ").trim().slice(0, 60)).filter(Boolean);
+}
+
 export async function queuePhoneJob(admin: SupabaseClient, owner: string, input: { clipId: string; target: string; caption: string }) {
   // 16 Dec: real posting once the owner switched it on (Affiliate phone panel); practice runs until then.
   const live = await import("@/features/flow-farm/meta-ai").then(m => m.clipEngine(admin, owner)).then(e => e.phoneLive, () => false);
@@ -380,6 +391,12 @@ export async function queuePhoneJob(admin: SupabaseClient, owner: string, input:
       ...(made.platform === "TIKTOK" && made.product_url?.startsWith("https://") ? { tiktokUrl: made.product_url.slice(0, 600) } : {}), title: made.title.slice(0, 200), query: shopeeQuery(made.title),
       ...(shopee ? { shopeeItemId: shopee.itemId, shopeeTitle: shopee.title.slice(0, 200), shopeeLink: shopee.link, ...(Number(shopee.price) > 0 ? { shopeePrice: Number(shopee.price) } : {}) } : {}) };
     if (shopee && ["facebook", "instagram", "youtube"].includes(platform)) caption = shopeeSocialText(made.script.caption ?? caption, shopee).caption.slice(0, 2200);
+    // 28 Dec 16:05 (ff93a834): the phone takes TikTok's name box (its first 30 letters) as proof when the clip's title
+    // starts with it exactly, unless another showcase product's name starts with what the box shows.
+    if (platform === "tiktok" && product) {
+      const others = await otherStarts(admin, owner, made.title, made.external_id).catch(() => null);
+      product = { ...product, ...(others === null ? { sharedStart: true } : others.length ? { otherStarts: others } : {}) };
+    }
   }
   // 27 Dec: a Shopee post never carries TikTok's own tag.
   if (platform === "shopee") caption = caption.replace(/[ \t]*#tiktokshop\b/gi, "").replace(/[ \t]+$/gm, "").trim();
@@ -486,11 +503,15 @@ const GUARD_STOPS = ["ช่องที่จะพิมพ์ไม่ได�
 export const guardStop = (note: string | null | undefined) => !!note && GUARD_STOPS.some(g => note.includes(g));
 /** Stopped before posting: the same clip goes once more on the same account, as it was (not counted as a try). */
 const GUARD_AGAIN_NOW = ["9c0cddb1"];
-export async function postAgainAfterGuard(admin: SupabaseClient, owner: string, jobId: string) {
+/** 28 Dec 16:05 (ff93a834, ปิ๊งปิ๊ง on lunarissie: the right product refused, its name box read too short): its third try
+ * fed0be5f goes once more if it fails the same way before rev 173 is live, for an agent on 173 or later. */
+const PROD_AGAIN_NOW = ["fed0be5f"];
+const PROD_REFUSED = "สินค้าที่ได้จากโชว์เคสไม่ตรงกับคลิป";
+export async function postAgainAfterGuard(admin: SupabaseClient, owner: string, jobId: string, listed = false) {
   const job = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,live,status,note,product").eq("owner_id", owner).eq("id", jobId).maybeSingle()).data as
     { id: string; clip_id: string; platform: string; account: string; caption: string; live: boolean; status: string; note: string | null; product: PhoneJobProduct | null } | null;
   const p = job?.product;
-  if (!job || job.platform !== "tiktok" || job.status !== "FAILED" || !guardStop(job.note) || p?.guardAgain || p?.guardAgainOf || p?.checkOf || p?.checkPost || p?.deleteTikTok) return false;
+  if (!job || job.platform !== "tiktok" || job.status !== "FAILED" || !(guardStop(job.note) || (listed && !!job.note?.includes(PROD_REFUSED))) || p?.guardAgain || p?.guardAgainOf || p?.checkOf || p?.checkPost || p?.deleteTikTok) return false;
   // Never a second post: no other job of this clip on this account waits, runs or went out.
   const others = (await admin.from("phone_post_jobs").select("id,status").eq("owner_id", owner).eq("clip_id", job.clip_id).eq("platform", "tiktok").eq("account", job.account)
     .in("status", ["QUEUED", "RUNNING", "POSTED", "DRY_RUN_OK"]).limit(5));
@@ -501,7 +522,7 @@ export async function postAgainAfterGuard(admin: SupabaseClient, owner: string, 
   const { guardAgain: _g, ...product } = p ?? {};
   void _g;
   check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: job.clip_id, platform: "tiktok", account: job.account, caption: job.caption, live: job.live,
-    product: { ...product, guardAgainOf: job.id } }), "phone_job_not_saved");
+    product: { ...product, guardAgainOf: job.id, ...(listed ? { minRev: (await import("./contracts")).RAW_CUT_REV } : {}) } }), "phone_job_not_saved");
   await admin.from("phone_post_jobs").update({ note: `ลงใหม่อีกครั้งที่บัญชีเดิม (หยุดก่อนโพสต์ ไม่นับเป็นครั้งที่ลอง) · ${job.note ?? ""}`.slice(0, 299) }).eq("owner_id", owner).eq("id", job.id);
   return true;
 }
@@ -979,6 +1000,8 @@ export async function tiktokMissing(admin: SupabaseClient, owner: string, now = 
  * (the phone adds the product to that showcase before it posts); it never moves to another account.
  */
 async function retrySameAccount(admin: SupabaseClient, owner: string, job: { id: string; clip_id: string; account: string; caption: string; product: PhoneJobProduct | null }, note: string) {
+  // 28 Dec 16:05: a listed job whose right product was refused goes once more as it was, for rev 173 (no new product).
+  if (PROD_AGAIN_NOW.some(g => job.id.startsWith(g)) && await postAgainAfterGuard(admin, owner, job.id, true)) return;
   const tried = check(await admin.from("phone_post_jobs").select("account,status,note").eq("owner_id", owner).eq("clip_id", job.clip_id).eq("platform", "tiktok").is("product->checkOf", null).is("product->checkPost", null).is("product->checkVideo", null).is("product->deleteVideo", null).is("product->deleteTikTok", null),
     "phone_jobs_unavailable") as { account: string; status: string; note: string | null }[];
   if (tried.some(t => ["QUEUED", "RUNNING", "POSTED", "DRY_RUN_OK"].includes(t.status))) return;

@@ -32,6 +32,8 @@ export const TIKTOK_PIN_REV = 144;
  * comparison): Shopee posts the phone stopped as "can't confirm" (saved as CANCELLED "ข้าม Shopee") that are posted once more on rev 168, in their own place,
  * with no new clip and no used try. */
 export const POST_AGAIN = ["c3eaae39"];
+/** 28 Dec 16:05: the agent that takes TikTok's name box, cut at 30 letters, as the clip's own title (raw_cut). */
+export const RAW_CUT_REV = 173;
 export const PIN_NAME_REV = 168;
 export const UNSURE_PIN_NOTE = "ยืนยันไม่ได้ว่าสินค้าที่เพิ่มเป็นรุ่นเดียวกับคลิป";
 export const phoneAgentCan = (platform: string, agentRev: number) => agentRev >= PHONE_FRONT_REV && (platform !== "shopee" || agentRev >= SHOPEE_AI_LABEL_REV)
@@ -65,7 +67,7 @@ export const phoneJobRefSchema = z.object({ jobId: z.uuid() });
 /** 16 Dec: what the phone's screen showed at a step, so the web side can see the phone (kept: the newest 60). */
 export const phoneDumpSchema = z.object({ name: z.string().max(80), words: z.string().max(4000).default(""), xml: z.string().max(120000).default("") });
 /** The product a phone post carries: TikTok basket, Shopee Video product tag, link in Facebook / Instagram / YouTube. */
-export interface PhoneJobProduct { minRev?: number; againOf?: string; /** 28 Dec 15:17: a TikTok post stopped by the typing guard, queued once more (guardAgain on the stopped one). */ guardAgainOf?: string; guardAgain?: string; postedAgain?: string; tiktokId?: string; tiktokUrl?: string; title?: string; query?: string; shopeeItemId?: string; shopeeTitle?: string; shopeeLink?: string; /** 27 Dec: the confirmed Shopee item's price, so the phone picks that listing among look-alikes. */ shopeePrice?: number; price?: number; image?: string;
+export interface PhoneJobProduct { minRev?: number; againOf?: string; /** 28 Dec 15:17: a TikTok post stopped by the typing guard, queued once more (guardAgain on the stopped one). */ guardAgainOf?: string; guardAgain?: string; /** 28 Dec 16:05: other showcase names that start like this one (sharedStart: not known). */ sharedStart?: boolean; otherStarts?: string[]; postedAgain?: string; tiktokId?: string; tiktokUrl?: string; title?: string; query?: string; shopeeItemId?: string; shopeeTitle?: string; shopeeLink?: string; /** 27 Dec: the confirmed Shopee item's price, so the phone picks that listing among look-alikes. */ shopeePrice?: number; price?: number; image?: string;
   /** 26 Dec: the name the phone read on its screen (never the web's match), and whether it is the clip's product. */
   pinnedTitle?: string; pinCheck?: "right" | "wrong" | "unknown" | "deleted"; pinCheckedAt?: string; basketMisses?: number; inUse?: number;
   /** A look-only check or a deletion of the post made by job checkOf. */

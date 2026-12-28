@@ -136,5 +136,24 @@ def test_search_brand_line_model():
     assert pa._models_of("Tpartner Maxxie PP100%") == ["PP100"]
 
 
+
+def test_raw_cut_name_box():
+    # 28 Dec 15:59 (ff93a834): TikTok's name box holds the clip's own title cut at 30 letters.
+    title = "[ 1 ห่อ 30 ซอง ] ปิ๊งปิ๊ง กรีนที แอปเปิล ไซเดอร์ เวนีก้า ลดพุง หุ่นดี"
+    box = "[ 1 ห่อ 30 ซอง ] ปิ๊งปิ๊ง กรีน"
+    assert pa.raw_cut(title, box) and pa.raw_cut(title, box + "…")
+    assert not pa.raw_cut(title, "[ Nad+ 1 ห่อ 30 ซอง ] ปิ๊งปิ๊ง เอ็น บริ้งค์")
+    assert not pa.raw_cut(title, "[ 1 ห่อ 30 ซอง ] ปิ๊ง")  # too short to tell
+    assert not pa.raw_cut(title, box, True)  # the web could not tell whether another name starts the same way
+    # Another showcase product starts the same way: unsure (FULI, HUAWEI, the shampoo with several variants).
+    for mine, other in [("[ขายดีที่สุด] [รุ่นอัปเกรด] FULI RubyWave ไดร์เป่าผม 1800W", "[ขายดีที่สุด] [รุ่นอัปเกรด] FULI RubyWave เครื่องหนีบผม"),
+                        ("[โค้ดลดเพิ่ม 500] HUAWEI WATCH FIT 5 สมาร์ทวอทช์ สีดำ", "[โค้ดลดเพิ่ม 500] HUAWEI WATCH FIT 5 Pro สมาร์ทวอทช์"),
+                        ("[สูตรใหม่เดี่ยว/คู่] แชมพู/ทรีทเม้นท์ แทงกีโมรี สูตรผมนุ่ม", "[สูตรใหม่เดี่ยว/คู่] แชมพู/ทรีทเม้นท์ แทงกีโมรี สูตรลดผมร่วง")]:
+        cut = pa._raw(mine)[:30]
+        assert pa.raw_cut(mine, cut) and not pa.raw_cut(mine, cut, [pa._raw(other)[:60]]), mine
+    # titles_match still has to agree, and the strict words check is unchanged for other names.
+    assert pa.titles_match(title, box)
+
+
 if __name__ == "__main__":
-    test_typing_box(); test_confirmed_item_searches(); test_search_brand_line_model(); print("typing ok")
+    test_typing_box(); test_confirmed_item_searches(); test_search_brand_line_model(); test_raw_cut_name_box(); print("typing ok")
