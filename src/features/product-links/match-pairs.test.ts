@@ -102,3 +102,13 @@ describe("28 Dec 10:16: seller filler in the names (VILILY White Bloom)", () => 
     expect(q).not.toMatch(/ขนาด$|Package|โปรโมชั่น/);
   });
 });
+
+describe("28 Dec 10:33: ซ / ช only with the same brand and amount", () => {
+  const clip = "Llamito ไซเลี่ยม ฮัสค์ ซีด ผงไซเลี่ยม 200g";
+  it.each([
+    ["Llamito ไชเลี่ยม ฮัสค์ ชีด ผงไชเลี่ยม 200g", false],
+    ["Llamito ไชเลี่ยม ฮัสค์ ชีด ผงไชเลี่ยม 500g", true],
+    ["Natura ไชเลี่ยม ฮัสค์ ชีด ผงไชเลี่ยม 200g", true],
+    ["Llamito ไชเลี่ยม ฮัสค์ ชีด ผงไชเลี่ยม", true],
+  ])("%s clash: %s", (shopee, clash) => expect(modelNameClash(clip, shopee as string)).toBe(clash));
+});

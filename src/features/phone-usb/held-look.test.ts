@@ -37,3 +37,13 @@ describe("a TikTok look held for the eye check", () => {
     expect(jobs).toHaveLength(3);
   });
 });
+
+describe("28 Dec 10:33: a pinned title that is the stored match", () => {
+  it("is the same item, filler and a cut end aside", async () => {
+    const { sameShopeeTitle } = await import("./service");
+    expect(sameShopeeTitle("Withat Parfum น้ำหอม Withat กลิ่น Lovely 30ml ส่งเร็ว", "Withat Parfum น้ำหอม Withat กลิ่น Lovely 30ml")).toBe(true);
+    expect(sameShopeeTitle("Withat Parfum น้ำหอม Withat กลิ่น Lovely 30ml", "Withat Parfum น้ำหอม Withat กลิ่น Lov...")).toBe(true);
+    expect(sameShopeeTitle("Withat Parfum น้ำหอม Withat กลิ่น Lovely 30ml", "Withat Parfum น้ำหอม Withat กลิ่น Sweet 30ml")).toBe(false);
+    expect(sameShopeeTitle(undefined, "Withat")).toBe(false);
+  });
+});

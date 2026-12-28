@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { clipSignedUrl, closeClip, readStateFile, saveStateFile } from "@/features/flow-farm/service";
+import { stripFiller } from "@/features/product-links/shopee-match";
 import { foundByAccount, MISSING_DAYS, missingByAccount, productMissingNote, type TikTokPhoneJob } from "@/features/affiliate/showcase-fit";
 import { addFoundAccounts, leftFromEarlierDay, MAX_QUEUED_PHONE_JOBS, onUnpluggedPhone, phoneAgentCan, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
 
@@ -87,6 +88,13 @@ async function freshCaptions(admin: SupabaseClient, owner: string, jobs: Array<{
 /** 28 Dec: the mark a settled TikTok "gone" / "missing" carries from the phone (rev 166 on, phone_agent.py WALK_SETTLED). */
 /** 28 Dec: when rev 166 (the walk that counts a post only by its caption, date and basket strip) went out. */
 const WALK_FROM = "2026-12-28T00:00:00Z";
+/** The pinned title is the stored Shopee title (a strip may cut the end: 20 letters or more of its start). */
+export function sameShopeeTitle(stored: string | undefined, pinned: string) {
+  if (!stored || !pinned.trim()) return false;
+  const norm = (t: string) => stripFiller(t).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const a = norm(stored), b = norm(pinned.replace(/\.{2,}|…/g, ""));
+  return b.length >= 20 && (a === b || a.startsWith(b) || b.startsWith(a));
+}
 export const WALK_SETTLED = "เดินดูผ่านโพสต์ข้างเคียงแล้ว";
 export const FOCUS_REQUEUED = "ระบบตรวจช่องพิมพ์ผิดเอง ไม่นับเป็นครั้งที่ลอง ส่งโพสต์นี้ใหม่แล้ว";
 
@@ -665,7 +673,10 @@ async function checkShopeePin(admin: SupabaseClient, owner: string, job: ShopeeJ
   const save = (id: string, fields: Partial<PhoneJobProduct>, base: PhoneJobProduct) =>
     admin.from("phone_post_jobs").update({ product: { ...base, ...fields } }).eq("owner_id", owner).eq("id", id);
   if (status === "POSTED" && job.live && !product.checkOf && Date.now() >= Date.parse(CHECK_FROM)) {
-    const pinned = pinnedFrom(note), verdict = pinVerdict(title, pinned);
+    // 28 Dec 10:33 (Withat Parfum c3718b54: "unknown" with the stored match pinned): a name with no model to compare is
+    // right when the pinned title is the Shopee item this clip was matched to (seller filler left out).
+    const pinned = pinnedFrom(note), byModel = pinVerdict(title, pinned);
+    const verdict = byModel === "unknown" && sameShopeeTitle(product.shopeeTitle, pinned) ? "right" : byModel;
     await save(job.id, { pinnedTitle: pinned || undefined, pinCheck: verdict }, product);
     const has = checkPhrases(job.caption);
     if (verdict === "right" || has.length < 2) return;
@@ -694,7 +705,8 @@ async function checkShopeePin(admin: SupabaseClient, owner: string, job: ShopeeJ
     // 27 Dec (PLAYBOY: the product page's name was cut before "3026", the strip had it): both names are judged. Right when
     // one states the model and none another; wrong when one names another and none this one; a conflict is unknown.
     const says = names.map(n => pinVerdict(title, n));
-    const verdict = says.includes("right") ? (says.includes("wrong") ? "unknown" : "right") : says.includes("wrong") ? "wrong" : "unknown";
+    const byModel = says.includes("right") ? (says.includes("wrong") ? "unknown" : "right") : says.includes("wrong") ? "wrong" : "unknown";
+    const verdict = byModel === "unknown" && names.some(n => sameShopeeTitle(original.product?.shopeeTitle ?? product.shopeeTitle, n)) ? "right" : byModel;
     const shown = [...names].sort((a, b) => b.length - a.length)[0] ?? "";
     await save(original.id, { pinnedTitle: shown || original.product?.pinnedTitle, pinCheck: verdict, pinCheckedAt: new Date().toISOString() }, original.product ?? {});
     if (verdict !== "wrong" || !product.checkVideo.has || product.checkVideo.has.length < 2) return;

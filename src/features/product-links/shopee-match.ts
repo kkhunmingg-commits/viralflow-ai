@@ -113,6 +113,14 @@ export function amountsOf(title: string) {
   return [...out];
 }
 /** How much of the shorter name's letter triples the other has (1 = one name contains the other). */
+/** 28 Dec 10:33 (Llamito psyllium 200 g at 0.77: the seller spells ไชเลี่ยม for ไซเลี่ยม): ซ and ช read as one letter, only
+ * when both names have the same brand and the same amount; the 0.8 limit stays. */
+function sameBesidesSpelling(a: string, b: string) {
+  const ba = brandOfTitle(a)?.toLowerCase(), bb = brandOfTitle(b)?.toLowerCase(), aa = amountsOf(a), ab = amountsOf(b);
+  if (!ba || ba !== bb || !aa.length || aa.length !== ab.length || aa.some(x => !ab.includes(x))) return false;
+  const one = (t: string) => t.replace(/ช/g, "ซ");
+  return nameLikeness(one(a), one(b)) >= SAME_NAME_MIN;
+}
 export function nameLikeness(a: string, b: string) {
   const grams = (t: string) => { const n = plain(t), g = new Set<string>(); for (let i = 0; i + 3 <= n.length; i++) g.add(n.slice(i, i + 3)); return g; };
   const x = grams(a), y = grams(b);
@@ -145,7 +153,7 @@ export function modelClashWhy(tiktokTitle: string, shopeeTitle: string): string 
   const aa = amountsOf(tiktokTitle), ab = amountsOf(shopeeTitle);
   if (!modelCodesOf(tiktokTitle).length && aa.length && ab.length && !aa.some(x => ab.includes(x))) return `another amount (${aa.join("/")} vs ${ab.join("/")})`;
   if (!modelPhrase(tiktokTitle) && !modelName(tiktokTitle) && !modelCodesOf(tiktokTitle).length && !lineNames(tiktokTitle).some(w => new RegExp(`(?<![a-z])${w}(?![a-z])`).test(shopeeTitle.normalize("NFKC").toLowerCase()))
-    && nameLikeness(tiktokTitle, shopeeTitle) < SAME_NAME_MIN) return `no model: names too unlike (${nameLikeness(tiktokTitle, shopeeTitle).toFixed(2)} < ${SAME_NAME_MIN})`;
+    && nameLikeness(tiktokTitle, shopeeTitle) < SAME_NAME_MIN && !sameBesidesSpelling(tiktokTitle, shopeeTitle)) return `no model: names too unlike (${nameLikeness(tiktokTitle, shopeeTitle).toFixed(2)} < ${SAME_NAME_MIN})`;
   // 28 Dec 10:16: a name with no model code whose Latin product words differ on both sides ("White Bloom" / "Pink Bloom").
   if (!modelCodesOf(tiktokTitle).length) {
     const words = (t: string) => new Set((stripFiller(t).toLowerCase().match(/[a-z][a-z'-]{2,}/g) ?? []).filter(w => !/^(the|and|for|with|from|new|eau|parfum|edp|edt|perfume|set|size|pcs|free|sale|official|shop|store)$/.test(w)));
