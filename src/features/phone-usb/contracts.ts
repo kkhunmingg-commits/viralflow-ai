@@ -28,6 +28,12 @@ export const SHOPEE_AI_LABEL_REV = 123;
 export const PHONE_FRONT_REV = 137;
 /** 27 Dec: TikTok posts wait for the agent that refuses a look-alike basket and a product TikTok will not sell (rev 144). */
 export const TIKTOK_PIN_REV = 144;
+/** 28 Dec 13:42 (TIME PHORIA c3eaae39: the phone refused the right item, its sales text after "|" spoiled the
+ * comparison): Shopee posts the phone stopped as "can't confirm" (saved as CANCELLED "ข้าม Shopee") that are posted once more on rev 168, in their own place,
+ * with no new clip and no used try. */
+export const POST_AGAIN = ["c3eaae39"];
+export const PIN_NAME_REV = 168;
+export const UNSURE_PIN_NOTE = "ยืนยันไม่ได้ว่าสินค้าที่เพิ่มเป็นรุ่นเดียวกับคลิป";
 export const phoneAgentCan = (platform: string, agentRev: number) => agentRev >= PHONE_FRONT_REV && (platform !== "shopee" || agentRev >= SHOPEE_AI_LABEL_REV)
   && (platform !== "tiktok" || agentRev >= TIKTOK_PIN_REV);
 
@@ -59,7 +65,7 @@ export const phoneJobRefSchema = z.object({ jobId: z.uuid() });
 /** 16 Dec: what the phone's screen showed at a step, so the web side can see the phone (kept: the newest 60). */
 export const phoneDumpSchema = z.object({ name: z.string().max(80), words: z.string().max(4000).default(""), xml: z.string().max(120000).default("") });
 /** The product a phone post carries: TikTok basket, Shopee Video product tag, link in Facebook / Instagram / YouTube. */
-export interface PhoneJobProduct { tiktokId?: string; tiktokUrl?: string; title?: string; query?: string; shopeeItemId?: string; shopeeTitle?: string; shopeeLink?: string; /** 27 Dec: the confirmed Shopee item's price, so the phone picks that listing among look-alikes. */ shopeePrice?: number; price?: number; image?: string;
+export interface PhoneJobProduct { minRev?: number; againOf?: string; postedAgain?: string; tiktokId?: string; tiktokUrl?: string; title?: string; query?: string; shopeeItemId?: string; shopeeTitle?: string; shopeeLink?: string; /** 27 Dec: the confirmed Shopee item's price, so the phone picks that listing among look-alikes. */ shopeePrice?: number; price?: number; image?: string;
   /** 26 Dec: the name the phone read on its screen (never the web's match), and whether it is the clip's product. */
   pinnedTitle?: string; pinCheck?: "right" | "wrong" | "unknown" | "deleted"; pinCheckedAt?: string; basketMisses?: number; inUse?: number;
   /** A look-only check or a deletion of the post made by job checkOf. */

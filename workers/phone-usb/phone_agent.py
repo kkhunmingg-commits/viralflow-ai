@@ -1345,6 +1345,9 @@ def verify_tiktok_product(d, title: str, fail) -> bool:
 _COMMON_WORDS = set("sofa bed with for the and pro max mini plus new set auto smart machine coffee portable wireless bluetooth original official store shop free gift size color black white pink blue green premium style home edition series model version ip hd usb led lcd type-c hdmi ios android".split())
 
 
+_COMMON_WORDS |= {"hot", "sale", "live", "flash", "flashsale", "promo", "bestseller"}  # 28 Dec: "【HOT】" is no brand
+
+
 def _latin_words(t: str) -> list[str]:
     return [w for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9.+-]*", t or "") if len(w) >= 3]
 
@@ -1620,6 +1623,28 @@ def _code_like(x: str, y: str) -> bool:
     return x == y or (min(len(x), len(y)) >= 5 and (x.startswith(y) or y.startswith(x)) and abs(len(x) - len(y)) <= 2)
 
 
+_PROMO_BRACKET = re.compile(r"[【\[(（]\s*(?:hot|new|sale|live|flash\s*sale|best\s*seller|ของแท้\S*|พร้อมส่ง\S*|ส่งฟรี|ส่งไว|ขายดี\S*|โปร\S*[^】\])）]{0,20})\s*[】\])）]", re.I)
+_KEEP_PART = re.compile(r"\d+(?:[.,]\d+)?\s*(?:ml|มล|g|กรัม|kg|กก|l|ลิตร|oz|cm|ซม|mm|นิ้ว|inch)(?![A-Za-z])|กลิ่น|รส(?!ชาติ)|สี(?!สัน)|รุ่น|shade|scent|flavou?r", re.I)
+
+
+def product_name(title: str) -> str:
+    """28 Dec 13:42 (TIME PHORIA Lunara Frost: "unsure" on the full TikTok title, "right" on its name alone): the
+    clip's name without bracketed promo words ("【HOT】") and without the sales text after "|", unless that part names a
+    model, a size, a scent, a colour or a flavour (then it stays)."""
+    t = _PROMO_BRACKET.sub(" ", title or "")
+    parts = [x.strip() for x in t.split("|")]
+    kept = [parts[0]] + [x for x in parts[1:] if _models_of(x) or _KEEP_PART.search(x)]
+    return re.sub(r"\s+", " ", " | ".join(k for k in kept if k)).strip(" -|") or (title or "")
+
+
+def pin_confirmed_named(title: str, shown: str) -> str:
+    """pin_confirmed on the full name and on product_name: "wrong" when either says so, "right" when either proves it."""
+    full, name = pin_confirmed(title, shown), pin_confirmed(product_name(title), shown)
+    if "wrong" in (full, name):
+        return "wrong"
+    return "right" if "right" in (full, name) else "unsure"
+
+
 def pin_confirmed(title: str, shown: str) -> str:
     """27 Dec (the coordinator: an "unknown" pin went out and was another model): "right" only on positive proof, "wrong"
     for another model, else "unsure". Proof: the same model name or number, the clip's own name, or (when neither name
@@ -1660,6 +1685,14 @@ def pin_confirmed(title: str, shown: str) -> str:
         # any shop sells "โต๊ะสแตนเลส โต๊ะครัว".
         size = lambda t: sorted(re.sub(r"\s+", "", x).lower() for x in re.findall(r"\d+(?:[.,x×/]\d+)*\s*(?:ซม\.?|cm|มม\.?|mm|นิ้ว|inch|ลิตร|l\b|ml|มล\.?|กก\.?|kg|กรัม|g\b|w\b|วัตต์)", t or "", re.I))
         return "right" if same_words(title, shown) and size(title) and set(size(title)) <= set(size(shown)) else "unsure"
+    # 28 Dec 13:42 (TIME PHORIA Lunara Frost vs Eclipse Spark were "right"): each name has a Latin name word the other
+    # lacks: another shade, scent or line of the brand, unless shown also lists every word of the clip's name.
+    latin = lambda t: {w for w in re.findall(r"[a-z]{4,}", (t or "").lower()) if w not in _COMMON_WORDS}
+    cut = bool(re.search(r"(…|\.\.\.)\s*$", shown or ""))
+    whole = re.sub(r"\S*\s*(…|\.\.\.)\s*$", "", shown or "") if cut else shown  # a cut word is no word
+    la_, lb_ = latin(product_name(title)), latin(whole)
+    if la_ - lb_ and lb_ - la_:
+        return "unsure"
     if same_words(title, shown):
         return "right"
     words = lambda t: {w for w in re.findall(r"[a-z]{3,}|[\u0e00-\u0e7f]{3,}", _BOILER.sub(" ", t.lower()))}
@@ -1958,7 +1991,12 @@ def shopee_check_picked(d, row: dict, product: dict, fail) -> None:
         texts = _screen_texts(d)
         shown = next((t for t in texts if same_words(row["title"], t)), "")
         if shown:
-            says = pin_confirmed(title, shown)
+            says = pin_confirmed_named(title, shown)
+            # 28 Dec 13:42: the item the web confirmed for this clip (its saved Shopee name) proves it too, when the
+            # tagged name is that item (saved_item_fits) and neither name of the clip calls it another model.
+            saved = product.get("shopeeTitle") or ""
+            if says == "unsure" and saved and saved_item_fits(product, shown) and pin_confirmed(saved, shown) == "right" and pin_confirmed_named(saved, title) != "wrong":
+                says = "right"
             if bag_kinds(title) and bag_kinds(shown) and not (bag_kinds(title) & bag_kinds(shown)):
                 says = "wrong"
             print(f"PINNED: {shown[:200]}", flush=True)

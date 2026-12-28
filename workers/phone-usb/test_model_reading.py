@@ -23,8 +23,24 @@ def test_models_of():
     assert pa._models_of("usmile P10 IPX7 BT5.3 PD3.0 QC3.0") == ["P10"]
 
 
+def test_sales_text_and_promo_brackets():
+    # 28 Dec 13:42 (TIME PHORIA c3eaae39, the real names): the sales text after "|" and "【HOT】" spoiled the comparison.
+    tiktok = "【HOT】TIME PHORIA - Lunara Frost 3D Lip Gloss 4ML | เงาสวยจัด 3D เติมเต็มริมฝีปาก ชุ่มชื้น 24 ชม."
+    shown = "Time Phoria Lunara Frost 3D Lip Gloss 4ml …"
+    assert pa.product_name(tiktok) == "TIME PHORIA - Lunara Frost 3D Lip Gloss 4ML"
+    assert pa._brand_of("【HOT】TIME PHORIA - Lunara Frost") == "TIME"
+    assert pa.pin_confirmed_named(tiktok, shown) == "right"
+    assert pa.pin_confirmed_named("TIME PHORIA - Lunara Frost 3D Lip Gloss 4ML", "TIME PHORIA - Eclipse Spark 3D Lip Gloss 4ML") != "right"
+    assert pa.pin_confirmed_named("TIME PHORIA - Lunara Frost 3D Lip Gloss 4ML", "TIME PHORIA - Eclipse Spark 3D Lip Gloss 4ml …") != "right"
+    # A part after "|" that names a model, size or scent stays.
+    assert pa.product_name("ONKE รองเท้าวิ่ง | รุ่น Elite 13 | ส่งไว") == "ONKE รองเท้าวิ่ง | รุ่น Elite 13"
+    assert pa.product_name("VILILY น้ำหอม | กลิ่น White Bloom 30ml") == "VILILY น้ำหอม | กลิ่น White Bloom 30ml"
+    # The known wrong pairs stay wrong, with promo words and sales text around them too.
+    assert pa.pin_confirmed_named("【HOT】แปรงสีฟันไฟฟ้า usmile P10 Electric กันน้ำ IPX7 | แบตอึด", "[✨แบตอึดสุด 365 วัน] usmile Y1S แปรงสีฟันไฟฟ้า") == "wrong"
+
+
 if __name__ == "__main__":
-    test_pin_confirmed_pairs(); test_models_of(); test_thai_amount_is_not_a_model(); print("ok")
+    test_pin_confirmed_pairs(); test_models_of(); test_thai_amount_is_not_a_model(); test_sales_text_and_promo_brackets(); print("ok")
 
 
 def _xml(*nodes):

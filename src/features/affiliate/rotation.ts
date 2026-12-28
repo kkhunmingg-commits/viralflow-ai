@@ -557,13 +557,16 @@ async function makeupsGone(admin: SupabaseClient, owner: string, rows: Makeup[],
   const handed = rows.filter(m => m.handedAt && m.final_clip_id && !m.held && !["FAILED", "REJECTED"].includes(m.status));
   const gone = new Set<string>();
   if (!handed.length) return gone;
-  const read = await admin.from("phone_post_jobs").select("clip_id,status,deleted:product->>deleted").eq("owner_id", owner).eq("platform", "shopee")
+  const read = await admin.from("phone_post_jobs").select("id,clip_id,status,note,deleted:product->>deleted,postedAgain:product->>postedAgain").eq("owner_id", owner).eq("platform", "shopee")
     .in("clip_id", handed.map(m => m.final_clip_id!)).is("product->checkOf", null).limit(200);
   if (read.error) return gone; // unknown: the make-up still fills its place
-  const jobs = (read.data ?? []) as { clip_id: string; status: string; deleted: string | null }[];
+  const jobs = (read.data ?? []) as { id: string; clip_id: string; status: string; note: string | null; deleted: string | null; postedAgain: string | null }[];
+  const { POST_AGAIN, UNSURE_PIN_NOTE } = await import("@/features/phone-usb/contracts");
   for (const m of handed) {
     const mine = jobs.filter(j => j.clip_id === m.final_clip_id);
-    const up = mine.some(j => ["QUEUED", "RUNNING"].includes(j.status) || (j.status === "POSTED" && j.deleted !== "true"));
+    // 28 Dec 13:42: a post listed to go once more (POST_AGAIN) still fills its place.
+    const again = mine.some(j => ["FAILED", "CANCELLED"].includes(j.status) && !j.postedAgain && POST_AGAIN.some(p => j.id.startsWith(p)) && !!j.note?.includes(UNSURE_PIN_NOTE));
+    const up = again || mine.some(j => ["QUEUED", "RUNNING"].includes(j.status) || (j.status === "POSTED" && j.deleted !== "true"));
     if (!up && (mine.length || now.getTime() - Date.parse(m.handedAt!) > 2 * 3_600_000)) gone.add(m.id);
   }
   return gone;

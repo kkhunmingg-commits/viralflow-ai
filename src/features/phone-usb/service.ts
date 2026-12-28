@@ -235,7 +235,7 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
     walkSlots = !since ? 0 : since.some(r => r.eyeChecked === "true") ? Infinity : since.length ? 0 : 1;
   }
   const walkOk = (j: { product: PhoneJobProduct | null }) => !tiktokWalk(j) || walkSlots-- > 0;
-  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (agentRev >= (job.platform === "shopee" ? 159 : 161) || !["tiktok", "shopee"].includes(job.platform)) && (!(job.product?.deleteTikTok || job.product?.checkPost) || agentRev >= 166) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= (job.product?.checkVideo ? 162 : 156)) && walkOk(job)))).slice(0, 3);
+  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder(queued.filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (agentRev >= (job.platform === "shopee" ? 159 : 161) || !["tiktok", "shopee"].includes(job.platform)) && (!(job.product?.deleteTikTok || job.product?.checkPost) || agentRev >= 166) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= (job.product?.checkVideo ? 162 : 156)) && (!job.product?.minRev || agentRev >= job.product.minRev) && walkOk(job)))).slice(0, 3);
   await addLateShopee(admin, owner, jobs);
   await freshCaptions(admin, owner, jobs).catch(() => {});
   await freshCounts(admin, owner, jobs).catch(() => {});
@@ -420,6 +420,7 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
   if (updated[0]?.platform === "shopee" && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await checkShopeePin(admin, owner, updated[0], input.status, input.note ?? "").catch(() => {});
   if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await checkTikTokPosts(admin, owner, updated[0], input.status, input.note ?? "").catch(() => {});
   if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await lookAtUnsurePins(admin, owner).catch(() => {});
+  if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await postAgainOnce(admin, owner).catch(e => console.error("[phone] post again", e));
   if (updated[0] && ["POSTED", "DRY_RUN_OK", "FAILED"].includes(input.status)) await queueListedDeletions(admin, owner, input.status === "POSTED" && !updated[0].product?.checkOf).catch(() => {});
   if (updated[0]?.platform === "tiktok" && input.status === "DRY_RUN_OK" && updated[0].product?.deleteTikTok && !updated[0].product.deleteTikTok.look && updated[0].product.checkOf
     && input.note?.startsWith("ลบโพสต์ TikTok ที่ผิดแล้ว") && input.note.includes(WALK_SETTLED)) await markDeleted(admin, owner, updated[0].product.checkOf).catch(() => {});
@@ -658,6 +659,29 @@ export async function queueListedDeletions(admin: SupabaseClient, owner: string,
       : { title: original.product?.title, checkOf: original.id, deleteVideo: { has, hasNot: entry.hasNot ?? [], onVideo: entry.onVideo ?? [], postedAt: original.finished_at, allowDays: true, ...(entry.noBasket ? { noBasket: true } : {}), at, ...(entry.reach ? { reach: entry.reach } : {}) } };
     check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: original.clip_id, platform: original.platform, account: original.account, caption: original.caption, live: false, product }), "phone_job_not_saved");
     return; // one at a time
+  }
+}
+
+/** 28 Dec 13:42 (POST_AGAIN): each listed Shopee post the phone failed as "can't confirm" is queued once more, as it was,
+ * for the agent that compares the clip's name without its sales text (PIN_NAME_REV). */
+export async function postAgainOnce(admin: SupabaseClient, owner: string) {
+  const { POST_AGAIN, PIN_NAME_REV, UNSURE_PIN_NOTE } = await import("./contracts");
+  const rows = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,live,product,note").eq("owner_id", owner).eq("platform", "shopee").in("status", ["FAILED", "CANCELLED"])
+    .like("note", `%${UNSURE_PIN_NOTE}%`).gte("created_at", "2026-12-28T00:00:00Z").limit(50)).data as { id: string; clip_id: string; platform: string; account: string; caption: string; live: boolean; product: PhoneJobProduct | null }[] | null;
+  for (const row of (rows ?? []).filter(r => POST_AGAIN.some(p => r.id.startsWith(p)) && !r.product?.postedAgain && !r.product?.againOf)) {
+    // Its place filled meanwhile by another make-up: not posted again (one post per place).
+    const mine = (await admin.from("product_link_clips").select("id,forJob:script->rotation->shopeeOnly->>forJob").eq("owner_id", owner).eq("final_clip_id", row.clip_id).limit(1).maybeSingle()).data as { id: string; forJob: string | null } | null;
+    if (mine?.forJob) {
+      const other = await admin.from("product_link_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("script->rotation->shopeeOnly->>forJob", mine.forJob)
+        .neq("id", mine.id).not("status", "in", "(FAILED,REJECTED)").is("script->rotation->>error", null);
+      if (other.error) continue;
+      if ((other.count ?? 0) > 0) { await admin.from("phone_post_jobs").update({ product: { ...(row.product ?? {}), postedAgain: "filled" } }).eq("owner_id", owner).eq("id", row.id); continue; }
+    }
+    const { pinnedTitle: _p, pinCheck: _c, ...product } = row.product ?? {};
+    void _p; void _c;
+    check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: row.clip_id, platform: row.platform, account: row.account, caption: row.caption, live: row.live,
+      product: { ...product, minRev: PIN_NAME_REV, againOf: row.id } }), "phone_job_not_saved");
+    await admin.from("phone_post_jobs").update({ product: { ...(row.product ?? {}), postedAgain: new Date().toISOString() } }).eq("owner_id", owner).eq("id", row.id);
   }
 }
 
