@@ -112,3 +112,16 @@ describe("28 Dec 10:33: ซ / ช only with the same brand and amount", () => {
     ["Llamito ไชเลี่ยม ฮัสค์ ชีด ผงไชเลี่ยม", true],
   ])("%s clash: %s", (shopee, clash) => expect(modelNameClash(clip, shopee as string)).toBe(clash));
 });
+
+describe("28 Dec 11:14: only variant words refuse a pair; ของแท้/พร้อมส่ง is filler", () => {
+  it("passes KARI with general words, still refuses another colour", () => {
+    expect(modelNameClash("KARI Red Dose 50X Intensive Formula 500 ml", "KARI Red Dose 50X Skin 500ml")).toBe(false);
+    expect(modelNameClash("VILILY White Bloom น้ำหอมผู้หญิง Eau de Parfum 30ml", "VILILY Pink Bloom น้ำหอมผู้หญิง Eau de Parfum 30ml")).toBe(true);
+  });
+  it("drops the filler with its slash, and still needs 0.8 for the rest of the name", () => {
+    const clip = "Q RUSS กาแฟปรุงสำเร็จ คิวรัส 10 ซอง";
+    expect(modelNameClash(clip, "【ของแท้/พร้อมส่ง】Q RUSS กาแฟปรุงสำเร็จ คิวรัส 10 ซอง")).toBe(false);
+    expect(modelNameClash(clip, "ของเเท้ / พร้อม ส่ง Q RUSS กาแฟปรุงสำเร็จ คิวรัส 10 ซอง")).toBe(false);
+    expect(modelNameClash(clip, "ของแท้/พร้อมส่ง Q RUSS กาแฟ มัทฉะ คิวรัส 10 ซอง")).toBe(true);
+  });
+});

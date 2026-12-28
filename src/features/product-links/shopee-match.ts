@@ -100,7 +100,10 @@ const sameUnits = (t: string) => AMOUNT_UNITS.reduce((x, [re, unit]) => x.replac
  * seller words that say nothing about which product it is. LIVE and NEW only as words of their own, in capitals. */
 const FILLER = /ร้านเจ้าของแบรนด์|ร้านค้าทางการ|ร้านค้าอย่างเป็นทางการ|โปรโมชั่น(?:จำกัดเวลา)?|โปรโมชัน(?:จำกัดเวลา)?|จำกัดเวลา|ส่งฟรี|พร้อมส่ง(?:ในไทย|จากไทย)?|ส่งจากไทย|ส่งไว|ส่งด่วน|ส่งเร็ว|ของแท้(?:\s*100\s*%)?|แท้\s*100\s*%|ลดราคา|ราคาพิเศษ|ราคาถูก|แถมฟรี|flash\s*sale|(?:สินค้า)?ขายดี(?:ที่สุด)?|best\s*seller|(?<![\p{L}\p{N}])(?:NEW\s+Package|NEW\s+PACKAGE|LIVE|NEW|HOT|SALE)(?![\p{L}\p{N}])/gu;
 export function stripFiller(t: string) {
-  return t.normalize("NFKC").replace(FILLER, " ").replace(/[\[【(（]\s*[\]】)）]/g, " ").replace(/\s+/g, " ").trim();
+  // 28 Dec 11:14 (Q RUSS at 0.74 with "ของแท้/พร้อมส่ง"): sellers type เเ for แ and "พร้อม ส่ง"; the signs left between
+  // two filler words ("/", "|", "+") go with them.
+  const typed = t.normalize("NFKC").replace(/\u0e40\u0e40/g, "\u0e41").replace(/พร้อม\s+ส่ง/g, "พร้อมส่ง").replace(/ของ\s+แท้/g, "ของแท้");
+  return typed.replace(FILLER, " ").replace(/(^|\s)[\/|+,&]+(?=\s|$)/g, " ").replace(/[\[【(（]\s*[\/|+,&]*\s*[\]】)）]/g, " ").replace(/\s+/g, " ").trim();
 }
 const plain = (t: string) => sameUnits(stripFiller(t)).replace(/[^\p{L}\p{N}]+/gu, "");
 /** 28 Dec: the amounts a name states ("250g", "1.5 l"), in g / ml. */
@@ -145,6 +148,8 @@ export function tierClash(a: string, b: string) {
   return [...ta].some(([n, t]) => tb.has(n) && ![...t].some(x => tb.get(n)!.has(x)));
 }
 
+/** Latin words that name a variant of one product: colours, scents and flavours. */
+const VARIANT_WORD = /^(white|black|pink|red|blue|green|yellow|purple|violet|orange|brown|beige|grey|gray|silver|gold|golden|navy|cream|ivory|nude|coral|peach|mint|rose|lavender|jasmine|vanilla|musk|oud|sakura|lily|lilac|citrus|lemon|lime|ocean|aqua|amber|woody|floral|fruity|chocolate|cocoa|cacao|coffee|espresso|mocha|latte|matcha|strawberry|blueberry|berry|mango|coconut|banana|melon|watermelon|grape|apple|cherry|honey|caramel|milk|cheese|durian|taro)$/;
 /** Why a Shopee name is not this clip's product (null: no clash). The reason is kept with a refused lookup. */
 export function modelClashWhy(tiktokTitle: string, shopeeTitle: string): string | null {
   if (nameUnprovable(tiktokTitle)) return "no brand or model in the clip name";
@@ -159,7 +164,10 @@ export function modelClashWhy(tiktokTitle: string, shopeeTitle: string): string 
     const words = (t: string) => new Set((stripFiller(t).toLowerCase().match(/[a-z][a-z'-]{2,}/g) ?? []).filter(w => !/^(the|and|for|with|from|new|eau|parfum|edp|edt|perfume|set|size|pcs|free|sale|official|shop|store)$/.test(w)));
     const wa = words(tiktokTitle), wb = words(shopeeTitle);
     const onlyA = [...wa].filter(w => !wb.has(w)), onlyB = [...wb].filter(w => !wa.has(w));
-    if ([...wa].some(w => wb.has(w)) && onlyA.length && onlyB.length) return `another product word (${onlyA.join("/")} vs ${onlyB.join("/")})`;
+    // 28 Dec 11:14 (KARI Red Dose 50X 500 ml refused for "intensive/formula vs skin"): only words that name a variant
+    // (a colour, scent or flavour) refuse a pair; general words (skin, intensive, formula, original...) do not.
+    const va = onlyA.filter(w => VARIANT_WORD.test(w)), vb = onlyB.filter(w => VARIANT_WORD.test(w));
+    if ([...wa].some(w => wb.has(w)) && va.length && vb.length) return `another variant word (${va.join("/")} vs ${vb.join("/")})`;
   }
   const ka = bagKinds(tiktokTitle), kb = bagKinds(shopeeTitle);
   if (ka.length && kb.length && !ka.some(k => kb.includes(k))) return "another kind of bag";
