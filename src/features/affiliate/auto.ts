@@ -5,6 +5,7 @@ import { fillShowcaseLinks, sellableShowcase } from "@/features/tiktok-shop/cata
 import { factsFromTitle } from "@/features/tiktok-shop/items";
 import { createProductClip, furnitureNeedsSize, queueTikTokSizeLookup, TIKTOK_SIZE_LOOKUP } from "@/features/product-links/service";
 import { isReelsClip, scenesFor, type ClipLength, type ShotSeconds } from "@/features/product-links/script";
+import { makeDownTheList } from "./make-run";
 import { daySeed, riskyKind, spreadKinds } from "./variety";
 import { lineIndex } from "./product-line";
 import { intimateProduct } from "./shape-risk";
@@ -101,26 +102,19 @@ export async function startAffiliateRun(admin: SupabaseClient, owner: string,
   // 17 Dec (Lucky): a furniture product whose name gives no width × length × height has its size read from its product
   // page first (queueTikTokSizeLookup); one whose page had no size either (its clip failed) is skipped from then on.
   const noSize = (p: RankedProduct) => furnitureNeedsSize(p.product.title, p.product.category);
-  const todo = ranking.filter(p => needsClip(p) && !(noSize(p) && (p.clipStatus || !TIKTOK_SIZE_LOOKUP))).slice(0, Math.max(1, Math.min(MAX_PER_RUN, input.count)));
-  let made = 0; const failed: string[] = []; const titles: string[] = [];
-  if (!TIKTOK_SIZE_LOOKUP) for (const pick of ranking.filter(p => needsClip(p) && noSize(p)).slice(0, 3)) failed.push(`#${pick.rank} ${pick.product.title.slice(0, 30)} (เฟอร์นิเจอร์ไม่มีขนาด ก×ย×ส ข้ามไป)`);
-  for (const pick of todo) {
+  const asked = Math.max(1, Math.min(MAX_PER_RUN, input.count));
+  const titles: string[] = [];
+  const run = await makeDownTheList(ranking.filter(needsClip), asked, p => noSize(p) && (!!p.clipStatus || !TIKTOK_SIZE_LOOKUP), async pick => {
     const p = pick.product;
-    if (noSize(pick)) {
-      try {
-        const job = await queueTikTokSizeLookup(admin, owner, { tiktokAccountId: input.tiktokAccountId, lengthSeconds: input.lengthSeconds, shotSeconds: input.shotSeconds, product: p }, now);
-        await admin.from("tiktok_shop_products").update({ clip_id: job.id, updated_at: now.toISOString() }).eq("owner_id", owner).eq("id", p.id);
-        made++; titles.push(`#${pick.rank} ${p.title.slice(0, 30)} (อ่านขนาดจากหน้าสินค้าก่อน)`);
-      } catch { failed.push(`#${pick.rank} ${p.title.slice(0, 30)}`); }
-      continue;
-    }
-    try {
-      const clip = await createProductClip(admin, owner, { tiktokAccountId: input.tiktokAccountId, platform: "TIKTOK", source: "TIKTOK_SHOP", link: p.product_url,
+    const clip = noSize(pick)
+      ? await queueTikTokSizeLookup(admin, owner, { tiktokAccountId: input.tiktokAccountId, lengthSeconds: input.lengthSeconds, shotSeconds: input.shotSeconds, product: p }, now)
+      : await createProductClip(admin, owner, { tiktokAccountId: input.tiktokAccountId, platform: "TIKTOK", source: "TIKTOK_SHOP", link: p.product_url,
         productUrl: p.product_url, externalId: p.product_id, title: p.title, facts: factsFromTitle(p.title, 6), lengthSeconds: input.lengthSeconds, category: p.category,
         shotSeconds: input.shotSeconds, imageUrls: p.image_url ? [p.image_url] : [], uploads: [], offer: { price: p.price, originalPrice: p.original_price } }, now);
-      await admin.from("tiktok_shop_products").update({ clip_id: clip.id, updated_at: now.toISOString() }).eq("owner_id", owner).eq("id", p.id);
-      made++; titles.push(`#${pick.rank} ${p.title.slice(0, 30)}`);
-    } catch (error) { failed.push(`#${pick.rank} ${p.title.slice(0, 30)}${error instanceof Error && error.message === "FURNITURE_SIZE_MISSING" ? " (เฟอร์นิเจอร์ไม่มีขนาด ก×ย×ส)" : ""}`); }
-  }
-  return { ranked: ranking.length, made, failed, titles, scenes: isReelsClip(input.lengthSeconds, input.shotSeconds) ? 7 : scenesFor(input.lengthSeconds, input.shotSeconds) };
+    await admin.from("tiktok_shop_products").update({ clip_id: clip.id, updated_at: now.toISOString() }).eq("owner_id", owner).eq("id", p.id);
+    titles.push(`#${pick.rank} ${p.title.slice(0, 30)}${noSize(pick) ? " (อ่านขนาดจากหน้าสินค้าก่อน)" : ""}`);
+  });
+  return { ranked: ranking.length, asked, made: run.made.length, titles, skippedNoSize: run.skipped.length,
+    failed: run.failed.map(f => `#${f.item.rank} ${f.item.product.title.slice(0, 30)} (${f.reason})`),
+    scenes: isReelsClip(input.lengthSeconds, input.shotSeconds) ? 7 : scenesFor(input.lengthSeconds, input.shotSeconds) };
 }

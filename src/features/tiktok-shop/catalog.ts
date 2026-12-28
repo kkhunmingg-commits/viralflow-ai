@@ -1,3 +1,4 @@
+import { clipFailReason } from "@/features/affiliate/make-run";
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createProductClip, furnitureNeedsSize, queueTikTokSizeLookup, TIKTOK_SIZE_LOOKUP } from "@/features/product-links/service";
@@ -130,14 +131,14 @@ export async function pickTikTokProducts(admin: SupabaseClient, owner: string, i
     } else if (input.makeClips && !clipId && furnitureNeedsSize(p.title, p.category)) {
       // 17 Dec (Lucky): furniture with no size in its name: its size is read from the product page first.
       try { clipId = (await queueTikTokSizeLookup(admin, owner, { tiktokAccountId: input.tiktokAccountId, lengthSeconds: input.lengthSeconds, product: p }, now)).id; made++; }
-      catch { failed.push(p.title.slice(0, 40)); }
+      catch (error) { failed.push(`${p.title.slice(0, 40)} (${clipFailReason(error)})`); }
     } else if (input.makeClips && !clipId) {
       try {
         const clip = await createProductClip(admin, owner, { tiktokAccountId: input.tiktokAccountId, platform: "TIKTOK", source: "TIKTOK_SHOP", link: p.product_url,
           productUrl: p.product_url, externalId: p.product_id, title: p.title, facts: factsFromTitle(p.title), lengthSeconds: input.lengthSeconds, category: p.category,
           imageUrls: p.image_url ? [p.image_url] : [], uploads: [], offer: { price: p.price, originalPrice: p.original_price } }, now);
         clipId = clip.id; made++;
-      } catch (error) { failed.push(`${p.title.slice(0, 40)}${error instanceof Error && error.message === "FURNITURE_SIZE_MISSING" ? " (เฟอร์นิเจอร์ไม่มีขนาด ก×ย×ส)" : ""}`); }
+      } catch (error) { failed.push(`${p.title.slice(0, 40)} (${clipFailReason(error)})`); }
     }
     const at = now.toISOString();
     await admin.from("tiktok_shop_products").update({ live: true, picked_at: at, updated_at: at, ...(clipId ? { clip_id: clipId } : {}) }).eq("owner_id", owner).eq("id", p.id);

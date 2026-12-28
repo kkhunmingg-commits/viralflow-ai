@@ -57,11 +57,11 @@ const CLIP_CHIP: Record<string, { text: string; tone: string }> = {
 const baht = (n: number | null | undefined) => n == null ? "–" : `฿${n.toLocaleString("th-TH", { maximumFractionDigits: 0 })}`;
 const mb = (bytes: number) => Math.round(bytes / 1_000_000).toLocaleString("th-TH");
 
-export default async function AffiliatePage({ searchParams }: { searchParams: Promise<{ msg?: string } & PickFilter> }) {
+export default async function AffiliatePage({ searchParams }: { searchParams: Promise<{ msg?: string; tone?: string } & PickFilter> }) {
   const client = await createClient();
   const { data, error } = await client.auth.getUser();
   if (error || !data.user) redirect(`/login?next=${BACK}`);
-  const owner = data.user.id, { msg, ...filter } = await searchParams;
+  const owner = data.user.id, { msg, tone, ...filter } = await searchParams;
   const admin = createAdminClient();
   after(() => tickProductClips(admin, owner).catch(() => {}));
   // 25 Dec (Vercel Hobby free CPU): the background tab the extension opens before each auto-post round (?autopull=1)
@@ -152,7 +152,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
     <button id="vf-tt-showcase" type="button" data-url={SHOWCASE_URL} disabled hidden>showcase</button>
     {unmatchedRows.length > 0 && <div hidden aria-hidden="true">{unmatchedRows.map(r => <ShopeeMatchBox key={r.id} jobId={r.id} query={shopeeQuery(r.title)} title={r.title} price={r.external_id ? unmatchedPrice.get(r.external_id) ?? null : null} match={null} />)}</div>}
 
-    {msg && <p className="aff-toast" role="status">{msg.slice(0, 500)}</p>}
+    {msg && <p className={tone === "warn" ? "aff-toast warn" : "aff-toast"} role="status">{msg.slice(0, 500)}</p>}
     <p id="vf-tt-status" className="aff-toast" role="status" hidden />
 
     {/* 21 Dec (Lucky: "จัดหน้านี้ใหม่ให้โพสออโต้เด่นๆ"): the multi-account auto-post is the main thing on the page, first. */}

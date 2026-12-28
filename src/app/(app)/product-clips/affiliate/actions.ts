@@ -9,6 +9,7 @@ import { enforceOwnerMutationRateLimit } from "@/lib/security/rate-limit";
 import { clipEngine, setWorkDevice } from "@/features/flow-farm/meta-ai";
 import { DEFAULT_CLIP_ENGINE } from "@/features/flow-farm/meta-ai-contracts";
 import { MAX_PER_RUN, startAffiliateRun } from "@/features/affiliate/auto";
+import { startMessage } from "@/features/affiliate/make-run";
 import { CLOUD_STOP_BYTES, storageUsedBytes } from "@/features/affiliate/library";
 import { CLIP_LENGTHS, lengthsFor, PRESENTERS, SHOT_SECONDS, type ClipLength } from "@/features/product-links/script";
 import { setAccountPresenter } from "@/features/product-links/presenter-choice";
@@ -21,11 +22,11 @@ import { startRotation, startSocialPlan, stopRotation, stopSocialPlan, tickRotat
 import { ROTATION_MAX_ACCOUNTS, ROTATION_MAX_GAP_HOURS, ROTATION_MAX_ROUNDS, ROTATION_MIN_GAP_HOURS, SOCIAL_PLAN_MAX_CAP, SOCIAL_PLAN_MAX_GAP_HOURS, SOCIAL_PLAN_MIN_GAP_HOURS } from "@/features/affiliate/rotation-plan";
 
 const HOME = "/product-clips/affiliate";
-function done(message: string): never {
+function done(message: string, warn = false): never {
   revalidatePath(HOME);
   revalidatePath("/product-clips");
   revalidatePath("/ai-live");
-  redirect(`${HOME}?msg=${encodeURIComponent(message)}`);
+  redirect(`${HOME}?msg=${encodeURIComponent(message)}${warn ? "&tone=warn" : ""}`);
 }
 
 /** 14 Dec (Lucky): pick the computer or the phone once, at the top of the page. */
@@ -84,10 +85,9 @@ export async function startAffiliateAction(formData: FormData) {
     : parsed.data.lengthSeconds ? lengths.reduce((best, l) => Math.abs(l - parsed.data.lengthSeconds) < Math.abs(best - parsed.data.lengthSeconds) ? l : best, lengths[0]) : lengths[0]) as ClipLength;
   const result = await startAffiliateRun(admin, data.user.id, { tiktokAccountId: parsed.data.tiktokAccountId, count: parsed.data.count, lengthSeconds, shotSeconds });
   if (!result.ranked) done("ยังไม่มีสินค้าที่ได้ค่าคอม กด “เริ่ม” ใน Chrome ที่มีส่วนขยาย ViralFlow และล็อกอิน TikTok ไว้ ระบบจะอ่านโชว์เคสให้ก่อน");
-  done([
-    result.made ? `เข้าคิวทำคลิปแล้ว ${result.made} คลิป (${lengthSeconds} วิ = ${result.scenes} ซีน × ${shotSeconds} วิ): ${result.titles.join(", ")}` : "สินค้าอันดับต้นๆ มีคลิปครบแล้ว",
-    result.failed.length ? `ทำไม่ได้ ${result.failed.length} ตัว (รูปสินค้าโหลดไม่ได้): ${result.failed.join(", ")}` : "",
-  ].filter(Boolean).join(" · "));
+  const note = startMessage({ made: result.made, asked: result.asked, titles: result.titles, failed: result.failed, skippedNoSize: result.skippedNoSize,
+    detail: `${lengthSeconds} วิ = ${result.scenes} ซีน × ${shotSeconds} วิ` });
+  done(note.text, note.warn);
 }
 
 async function ownerFor(bucket: string) {
@@ -113,7 +113,7 @@ export async function pickTikTokProductsAction(formData: FormData) {
   const result = await pickTikTokProducts(createAdminClient(), ownerId, { ids: parsed.data.ids, tiktokAccountId: parsed.data.tiktokAccountId,
     lengthSeconds: parsed.data.lengthSeconds as ClipLength, makeClips: parsed.data.makeClips });
   done([`ใส่ในไลฟ์แพรวแล้ว ${result.picked} สินค้า`, result.made ? `เข้าคิวทำคลิป ${result.made} คลิป` : "",
-    result.failed.length ? `ทำคลิปไม่ได้ ${result.failed.length} ตัว (รูปสินค้าโหลดไม่ได้ กดดึงสินค้าใหม่แล้วลองอีกครั้ง): ${result.failed.join(", ")}` : ""].filter(Boolean).join(" · "));
+    result.failed.length ? `ทำคลิปไม่ได้ ${result.failed.length} ตัว (เหตุผลอยู่ในวงเล็บ): ${result.failed.join(", ")}` : ""].filter(Boolean).join(" · "));
 }
 
 export async function setLiveAction(formData: FormData) {
