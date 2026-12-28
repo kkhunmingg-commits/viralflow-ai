@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.54";
+export const EXTENSION_VERSION = "1.11.55";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
 const SITE_ALIASES = {
   "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
@@ -148,7 +148,9 @@ function background({ portal, sites = [portal], start }) {
     const rest = Date.now() + (60 + Math.floor(Math.random() * 60)) * 1000;
     if (!((await get("metaPauseUntil")) > rest)) await store.set({ metaPauseUntil: rest });
     setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), result.ok ? 3000 : 20000);
-    if (result.ok) setTimeout(poll, 6000);
+    // 28 Dec (a 60 s clip took an hour): a look right after the clip found the rest still on and took nothing, so the next
+    // take waited for the 20-minute alarm. One alarm for the moment the rest (or pause) ends: one request, no polling.
+    chrome.alarms.create("vf-meta-next", { when: Math.max((await get("metaPauseUntil")) || 0, rest) + 1000 });
   }
   async function metaCheck() {
     const job = await get("metaJob");
@@ -358,7 +360,7 @@ function background({ portal, sites = [portal], start }) {
   async function reloadIfUpdated() {
     try {
       const disk = await (await fetch(chrome.runtime.getURL("manifest.json"), { cache: "no-store" })).json();
-      if (disk.version && disk.version !== chrome.runtime.getManifest().version && !(await get("posting"))) { chrome.runtime.reload(); return true; }
+      if (disk.version && disk.version !== chrome.runtime.getManifest().version && !(await get("posting")) && !(await get("metaJob"))) { chrome.runtime.reload(); return true; }
     } catch { /* folder being rewritten: try next minute */ }
     return false;
   }
@@ -371,7 +373,7 @@ function background({ portal, sites = [portal], start }) {
   // again 6-8 s later, and each ViralFlow page that opens (approve, order, paste a link) starts a check at once (vf-kick).
   // 25 Dec (Lucky: Vercel must not fill before 8 Jan): every 20 min.
   ensureAlarm("vf-post", 20);
-  chrome.alarms.onAlarm.addListener(async alarm => { if ((alarm.name === "vf-post" || alarm.name === "vf-post-soon") && !(await reloadIfUpdated())) poll(); });
+  chrome.alarms.onAlarm.addListener(async alarm => { if ((alarm.name === "vf-post" || alarm.name === "vf-post-soon" || alarm.name === "vf-meta-next") && !(await reloadIfUpdated())) poll(); });
   // 1 Dec: Chrome slows timers in a hidden or minimized tab; during a live LIVE Manager is often behind other windows. An alarm
   // here (service worker, not throttled like a page) nudges the LIVE Manager tab every 30 s to run its basket/pin/chat step.
   ensureAlarm("vf-live-tick", 1);

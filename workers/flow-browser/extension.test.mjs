@@ -355,3 +355,11 @@ test("Meta AI never takes the chat's earlier video (with a new link signature) f
   assert.match(src, /!oldOnes\.has\(v\)/);
   assert.doesNotMatch(src, /v === lastOld \|\|/);
 });
+
+test("28 Dec: the next Meta take starts when the rest ends, and an update never reloads in the middle of a take", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(new URL("./extension.mjs", import.meta.url), "utf8");
+  assert.match(src, /alarms\.create\("vf-meta-next", \{ when: Math\.max/);
+  assert.match(src, /alarm\.name === "vf-meta-next"/);
+  assert.match(src, /!\(await get\("metaJob"\)\)\) \{ chrome\.runtime\.reload\(\)/);
+});
