@@ -124,9 +124,15 @@ function sameBesidesSpelling(a: string, b: string) {
   const one = (t: string) => t.replace(/ช/g, "ซ");
   return nameLikeness(one(a), one(b)) >= SAME_NAME_MIN;
 }
+/** The three-letter pieces nameLikeness compares (exported so a long list can keep them). */
+export const nameGrams = (t: string) => { const n = plain(t), g = new Set<string>(); for (let i = 0; i + 3 <= n.length; i++) g.add(n.slice(i, i + 3)); return g; };
+export function gramLikeness(x: Set<string>, y: Set<string>) {
+  let shared = 0;
+  for (const g of x) if (y.has(g)) shared++;
+  return shared / Math.max(1, Math.min(x.size, y.size));
+}
 export function nameLikeness(a: string, b: string) {
-  const grams = (t: string) => { const n = plain(t), g = new Set<string>(); for (let i = 0; i + 3 <= n.length; i++) g.add(n.slice(i, i + 3)); return g; };
-  const x = grams(a), y = grams(b);
+  const x = nameGrams(a), y = nameGrams(b);
   let shared = 0;
   for (const g of x) if (y.has(g)) shared++;
   return shared / Math.max(1, Math.min(x.size, y.size));
