@@ -31,4 +31,16 @@ describe("28 Dec 14:28: QUEENBERRY's Shopee post", () => {
     expect(await phoneFollowUpPass(db, owner, t + 60_000)).toBe(false);
     expect(jobs.filter(j => (j.product as { checkOf?: string }).checkOf === jobs[0].id)).toHaveLength(1);
   });
+
+  it("counts as deleted from 24b7e69a's screens, with no second deletion, and its place waits for the place pass", async () => {
+    const jobs = [job("POSTED"), { id: "24b7e69a-0000-4000-8000-000000000002", owner_id: owner, clip_id: "qb-video", platform: "shopee", account: "shop1", status: "FAILED",
+      created_at: "2026-12-28T07:58:00Z", note: "กดลบแล้ว แต่เช็ครายการคลิปไม่ครบ | NAWANNA", product: { checkOf: "fa3c62cb-0000-4000-8000-000000000001", deleteVideo: { onVideo: ["QUEENBERRY"] } } }];
+    const { queueListedDeletions } = await import("./service");
+    await queueListedDeletions(fakeDb({ phone_post_jobs: jobs }), owner);
+    expect(jobs).toHaveLength(2);
+    expect((jobs[0].product as { deleted?: boolean }).deleted).toBe(true);
+    expect(String(jobs[1].note)).toMatch(/^ลบคลิปที่ปักผิดแล้ว \(ยืนยันจากภาพหน้าจอ\) · ไม่มีคลิปอื่นให้ลงแทน/);
+    await queueListedDeletions(fakeDb({ phone_post_jobs: jobs }), owner);
+    expect(jobs).toHaveLength(2);
+  });
 });

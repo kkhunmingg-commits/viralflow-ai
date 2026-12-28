@@ -476,7 +476,7 @@ async function fillShopeePlacesNow(admin: SupabaseClient, owner: string, plan: R
   const [skips, madeFor, unfilled, waits] = await Promise.all([
     admin.from("phone_post_jobs").select("id,clip_id,account,note,product").eq("owner_id", owner).eq("platform", "shopee").in("status", ["CANCELLED", "FAILED"]).gte("created_at", "2026-12-27T05:00:00Z").limit(500),
     admin.from("product_link_clips").select(MAKEUP_COLUMNS).eq("owner_id", owner).eq("script->rotation->>plan", plan.id).not("script->rotation->shopeeOnly", "is", null).limit(100),
-    admin.from("phone_post_jobs").select("checkOf:product->>checkOf,note").eq("owner_id", owner).eq("platform", "shopee").eq("status", "DRY_RUN_OK").not("product->deleteVideo", "is", null)
+    admin.from("phone_post_jobs").select("checkOf:product->>checkOf,note").eq("owner_id", owner).eq("platform", "shopee").in("status", ["DRY_RUN_OK", "FAILED"]).not("product->deleteVideo", "is", null)
       .like("note", "%ไม่มีคลิปอื่นให้ลงแทน%").gte("created_at", "2026-12-27T15:00:00Z").limit(50),
     // 28 Dec 16:55: this run's places skipped as a twin, or left waiting for a confirmed product.
     admin.from("phone_post_jobs").select("id,clip_id,account,note,product").eq("owner_id", owner).eq("platform", "shopee").in("status", ["CANCELLED", "FAILED"])

@@ -727,7 +727,7 @@ export async function listedTikTokTriesLeft(admin: SupabaseClient, owner: string
   return left;
 }
 
-const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; rowTap?: boolean; walkProved?: boolean; reach?: number; newer?: number; gone?: boolean; why?: string; exact?: boolean; when?: (p: PhoneJobProduct | null) => boolean }> = [
+const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; rowTap?: boolean; walkProved?: boolean; reach?: number; newer?: number; gone?: boolean; provedBy?: string; why?: string; exact?: boolean; when?: (p: PhoneJobProduct | null) => boolean }> = [
   // 28 Dec 03:46 (job ef3d1c62): the usmile P10 clip went out with the Y1S basket ("_models_of" ignored "P10"); deleted
   // and replaced by Lucky's standing rule. First in the list: it sits near the top of the profile.
   { job: "ef3d1c62", onVideo: ["usmile Y1S"], has: ["usmile P10"] },
@@ -775,6 +775,10 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   // spray): QUEENBERRY's Shopee post, handed out at 14:18 before the answer, is deleted if it went out; its place gets
   // another product through the place pass. Nothing happens if the job did not post.
   { job: "fa3c62cb", exact: true, onVideo: ["QUEENBERRY"] },
+  // 28 Dec 15:10 (coordinator, from the phone's screens: QUEENBERRY was gone at 15:05 and the posts below it each moved up
+  // one place; job 24b7e69a ended FAILED only because its check after the tap stayed on NAWANNA): counted as deleted, and
+  // its place gets one replacement through the place pass, between the run's own clips. Never a second deletion.
+  { job: "fa3c62cb", gone: true, provedBy: "24b7e69a", why: "ลบโพสต์นี้แล้ว 28 ธ.ค. 15:05 (งาน 24b7e69a กดลบแล้ว ภาพหน้าจอยืนยันว่าหายไป) หาสินค้าอื่นลงแทน" },
 ];
 const LISTED_UNTIL = Date.parse("2026-12-29T17:00:00Z");
 
@@ -808,6 +812,7 @@ export async function queueListedDeletions(admin: SupabaseClient, owner: string,
     if (!original || original.product?.deleted) continue;
     if (entry.when && !entry.when(original.product)) continue;
     if (original.platform === "tiktok" && heldWalk.length) continue;
+    if (entry.provedBy) { await provedDeleted(admin, owner, original.id, entry.provedBy, entry.why ?? ""); continue; }
     if (entry.gone) { await markDeleted(admin, owner, original.id, entry.why ?? "โพสต์นี้ไม่อยู่ในโปรไฟล์แล้ว (เห็นตอน 22:44) นับเป็นที่ว่าง ทำคลิปใหม่ลงแทน"); continue; }
     const mine = tried.filter(t => t.checkOf === original.id);
     // Two goes each (a look-only TikTok run counts separately from its deletion); then a failure is left for a person to read.
@@ -868,6 +873,18 @@ export async function postAgainOnce(admin: SupabaseClient, owner: string) {
 }
 
 /** A TikTok post the phone deleted: its place is counted as empty again, so the run gives the account another clip. */
+/** A deletion the phone tapped but could not finish checking, proved from its screens: the post counts as deleted and the
+ * deletion job is written as one whose place still waits (the place pass fills it, see rotation.ts fillShopeePlacesNow). */
+async function provedDeleted(admin: SupabaseClient, owner: string, originalId: string, by: string, why: string) {
+  const jobs = (await admin.from("phone_post_jobs").select("id,status,note,product").eq("owner_id", owner).eq("product->>checkOf", originalId).limit(20)).data as
+    { id: string; status: string; note: string | null; product: PhoneJobProduct | null }[] | null;
+  const job = jobs?.find(j => j.id.startsWith(by) && j.status === "FAILED" && !!j.note?.startsWith("กดลบแล้ว") && !!j.product?.deleteVideo);
+  if (!job) return;
+  await markDeleted(admin, owner, originalId, why);
+  await admin.from("phone_post_jobs").update({ note: `ลบคลิปที่ปักผิดแล้ว (ยืนยันจากภาพหน้าจอ) · ไม่มีคลิปอื่นให้ลงแทน (รอช่วงที่รอบว่าง) · ${job.note}`.slice(0, 299),
+    product: { ...(job.product ?? {}), followUp: new Date().toISOString() } }).eq("owner_id", owner).eq("id", job.id);
+}
+
 async function markDeleted(admin: SupabaseClient, owner: string, jobId: string, why = "ลบโพสต์นี้แล้ว (ปักผิด/สคริปต์ผิด) ทำคลิปใหม่ลงแทน") {
   const row = (await admin.from("phone_post_jobs").select("product").eq("owner_id", owner).eq("id", jobId).maybeSingle()).data as { product: PhoneJobProduct | null } | null;
   if (!row) return;

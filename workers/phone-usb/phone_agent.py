@@ -3849,19 +3849,44 @@ def cmd_shopee_delete(_: list[str]) -> None:
     time.sleep(random.uniform(2, 3)); snap(d, "sd-4-confirm", picture=True)
     tap_exact_once(d, ["ลบ", "ลบวิดีโอ", "ยืนยัน", "ตกลง"])
     time.sleep(random.uniform(5, 7)); snap(d, "sd-5-after", picture=True)
-    my_page(); snap(d, "sd-6-me-after", picture=True)
-    now = tiles()
-    for _ in range(page_no):  # back down to where it was
-        if now:
-            further(now); now = tiles()
+    def back_to_place() -> list[tuple]:
+        """My page again, slid down to the page the post was on. 28 Dec 15:05 (24b7e69a): a slide that did not move the
+        list is made once more, a little longer."""
+        my_page()
+        now = tiles()
+        for _ in range(page_no):
+            if not now:
+                break
+            gap = further(now); moved = tiles()
+            if moved == now:
+                d.swipe(w * 0.5, h * 0.9, w * 0.5, h * 0.9 - min(gap * 1.3, h * 0.7), duration=1.8); time.sleep(random.uniform(3, 4)); moved = tiles()
+            now = moved
+        return now
+
+    now = back_to_place(); snap(d, "sd-6-me-after", picture=True)
     if not now:
         fail("check", "กดลบแล้ว แต่เปิดรายการคลิปมาเช็คไม่ได้")
     grid = now
-    for i, box in enumerate(now[max(0, spot - 2):spot + 3]):
+    first = max(0, spot - 2)
+    place = spot - first  # where the deleted post was, among the videos checked
+    read_ok: set[int] = set()
+    i = 0
+    while i < len(now[first:spot + 3]):
+        box = now[first:spot + 3][i]
         if open_and_read(i, box, "sd-7-check"):
             fail("still", "กดลบแล้ว แต่คลิปยังอยู่")
+        read_ok.add(i)
         if not to_list():
-            fail("check", "กดลบแล้ว แต่เช็ครายการคลิปไม่ครบ")
+            # 28 Dec 15:05 (24b7e69a stayed on NAWANNA after the check: back did not reach the list): my page again, at
+            # the same place, and the check goes on from the next video.
+            again = back_to_place() if i + 1 < len(now[first:spot + 3]) else now
+            if not again or len(again) < len(now):
+                # Enough to go by: the post's own place and the one below it now show other videos (the ones below moved up).
+                if {place, place + 1} <= read_ok:
+                    break
+                fail("check", "กดลบแล้ว แต่เช็ครายการคลิปไม่ครบ")
+            now = again
+        i += 1
     d.press("home")
     log("Shopee video deleted: it is no longer among the newest videos")
 
