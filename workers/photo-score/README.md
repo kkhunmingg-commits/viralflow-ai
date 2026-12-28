@@ -18,7 +18,7 @@ D:\vf-photo\venv\Scripts\python.exe -m pip install --upgrade pip
 D:\vf-photo\venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 D:\vf-photo\venv\Scripts\python.exe -m pip install open_clip_torch pillow imagehash
 for /f "delims=" %d in (D:\vf-host\current.txt) do copy /y "%d\workers\photo-score\run.cmd" D:\vf-photo\run.cmd
-schtasks /Create /TN "ViralFlow Photo Score" /SC MINUTE /MO 30 /TR "D:\vf-photo\run.cmd" /F
+schtasks /Create /TN "ViralFlow Photo Score" /SC HOURLY /MO 3 /TR "D:\vf-photo\run.cmd" /F
 ```
 
 The first run downloads the CLIP model (about 600 MB) into `D:\vf-photo\cache`. Without torch / open_clip only the
@@ -27,5 +27,6 @@ picture hash is recorded. What it did: `D:\vf-photo\photo-score.log`.
 - **Off:** create an empty file `D:\vf-photo\OFF` (or `schtasks /Change /TN "ViralFlow Photo Score" /DISABLE`).
 - **Remove:** `schtasks /Delete /TN "ViralFlow Photo Score" /F`, then delete `D:\vf-photo`.
 
-It runs at low priority every 30 minutes, at most 30 pairs a run, one at a time, and never touches the posting host,
+It runs at low priority every 3 hours, at most 30 pairs a run. It reads only the Shopee posts the phone judged since
+the last run (and their clips) plus the precheck file, and loads the picture model only when there is a new pair, one at a time, and never touches the posting host,
 the phone or Vercel. It reads its Supabase address and key from `D:\vf-host\post.env`.

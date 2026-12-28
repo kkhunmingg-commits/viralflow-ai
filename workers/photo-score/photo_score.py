@@ -10,7 +10,7 @@ Two scores for each pair:
 - clip: cosine likeness of the two photos in a small CLIP model (open_clip ViT-B-32), 1.0 = the same; left out when the
   model is not installed.
 
-It runs on the owner's PC only (a Windows scheduled task, see README.md), at low priority, one pair at a time, apart
+It runs on the owner's PC only (a Windows scheduled task every 3 hours, see README.md), at low priority, one pair at a time, apart
 from the posting host: a slow or failed score delays nothing. Off when D:\\vf-photo\\OFF exists. Every file it makes is on
 D:. It reads the precheck file and a few rows, downloads the two photos of each new pair (kept in memory, never saved)
 and writes one small file per run: owner/<owner>/photo-scores.json in the state bucket.
@@ -237,23 +237,46 @@ def tiktok_photo(supa: Supa, owner: str, pair: dict, products: dict[str, str]) -
     raise ValueError("no TikTok photo")
 
 
-def run_owner(supa: Supa, owner: str, scorer: Scorer) -> int:
+def since_of(scores: dict) -> str:
+    """Where this run's reads start: an hour before the last run began (a row written during it is read again), or
+    CLIPS_FROM the first time."""
+    last = scores.get("since")
+    if not last:
+        return CLIPS_FROM
+    t = datetime.strptime(last, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp() - 3600
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def hours_ago(h: float) -> str:
+    return datetime.fromtimestamp(time.time() - h * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def run_owner(supa: Supa, owner: str, scorer_of) -> int:
+    started = now_iso()
     precheck = supa.read_state(f"owner/{owner}/{PRECHECK}")
     if precheck is None:
         return 0
     scores = supa.read_state(f"owner/{owner}/{SCORES}") or {"items": {}}
-    clips = supa.rows("product_link_clips", "select=final_clip_id,external_id,image_paths,shopee:script->shopee"
-                      f"&owner_id=eq.{owner}&created_at=gte.{CLIPS_FROM}&script->shopee->>image=not.is.null&limit=300")
-    ids = [c["final_clip_id"] for c in clips if c.get("final_clip_id")]
+    # 28 Dec (Supabase's free quota): only the Shopee posts the phone judged since the last run, and their clips.
+    since = since_of(scores)
     verdicts: dict[str, str] = {}
+    for j in supa.rows("phone_post_jobs", f"select=clip_id,pin:product->>pinCheck&owner_id=eq.{owner}&platform=eq.shopee&updated_at=gte.{since}"
+                       "&product->>pinCheck=in.(right,wrong,deleted)&limit=500"):
+        if verdicts.get(j["clip_id"]) not in ("wrong", "deleted"):
+            verdicts[j["clip_id"]] = j["pin"]
+    clips: list[dict] = []
+    ids = sorted(verdicts)
     for i in range(0, len(ids), 80):
-        part = ",".join(ids[i:i + 80])
-        for j in supa.rows("phone_post_jobs", f"select=clip_id,pin:product->>pinCheck&owner_id=eq.{owner}&platform=eq.shopee&clip_id=in.({part})&limit=500"):
-            if j.get("pin") in ("right", "wrong", "deleted") and verdicts.get(j["clip_id"]) not in ("wrong", "deleted"):
-                verdicts[j["clip_id"]] = j["pin"]
+        clips += supa.rows("product_link_clips", "select=final_clip_id,external_id,image_paths,shopee:script->shopee"
+                           f"&owner_id=eq.{owner}&final_clip_id=in.({','.join(ids[i:i + 80])})&script->shopee->>image=not.is.null&limit=200")
     todo = to_score(precheck_pairs(precheck) + clip_pairs(clips, verdicts), scores)[:MAX_PAIRS_PER_RUN]
     if not todo:
+        # Nothing new: the file is written only to move the read window on, at most every 6 hours.
+        if since_of(scores) < since_of({"since": started}) and (not scores.get("since") or since < hours_ago(6)):
+            scores["since"] = started
+            supa.save_state(f"owner/{owner}/{SCORES}", scores)
         return 0
+    scorer = scorer_of()  # the picture model is loaded only when there is something to score
     wanted = ",".join(sorted({p["product"] for p in todo}))
     products = {r["product_id"]: r.get("image_url") for r in supa.rows("tiktok_shop_products", f"select=product_id,image_url&owner_id=eq.{owner}&product_id=in.({wanted})&limit=200")}
     done = 0
@@ -267,7 +290,7 @@ def run_owner(supa: Supa, owner: str, scorer: Scorer) -> int:
         done += 1
         time.sleep(1)  # one pair at a time, gently
     scores["items"] = prune(scores["items"])
-    scores.update({"at": now_iso(), "model": "ViT-B-32 laion2b_s34b_b79k" if scorer.model is not None else None, "summary": summary(scores["items"])})
+    scores.update({"at": now_iso(), "since": started, "model": "ViT-B-32 laion2b_s34b_b79k" if scorer.model is not None else None, "summary": summary(scores["items"])})
     supa.save_state(f"owner/{owner}/{SCORES}", scores)
     return done
 
@@ -289,14 +312,17 @@ def main() -> int:
         print("[photo-score] no Supabase address or key in post.env; skipped", flush=True)
         return 0
     try:
-        scorer = Scorer()
+        import PIL  # noqa: F401
+        import imagehash  # noqa: F401
     except ImportError as e:
         print(f"[photo-score] not installed ({e}); skipped", flush=True)
         return 0
+    loaded: list[Scorer] = []
+    scorer_of = lambda: loaded[0] if loaded else (loaded.append(Scorer()) or loaded[0])  # noqa: E731
     supa = Supa(url, key)
     for owner in supa.owners():
         try:
-            print(f"[photo-score] {owner[:8]}: {run_owner(supa, owner, scorer)} pairs scored", flush=True)
+            print(f"[photo-score] {owner[:8]}: {run_owner(supa, owner, scorer_of)} pairs scored", flush=True)
         except Exception as e:
             print(f"[photo-score] {owner[:8]}: {e.__class__.__name__}: {str(e)[:120]}", flush=True)
     return 0

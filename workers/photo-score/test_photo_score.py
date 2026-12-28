@@ -35,3 +35,15 @@ s = ps.summary({"a": {"kind": "wrong", "clip": 0.41, "phash": 30}, "b": {"kind":
 assert s["wrong"] == {"n": 1, "clip": [0.41], "phash": [30]} and s["right"]["n"] == 2, s
 assert ps.parse_env('A=1\n# x\nB="two"\n') == {"A": "1", "B": "two"}
 print("photo ok")
+
+# 28 Dec 12:47: the read window starts an hour before the last run; the model is loaded only with something to score.
+assert ps.since_of({}) == ps.CLIPS_FROM
+assert ps.since_of({"since": "2026-12-28T09:00:00Z"}) == "2026-12-28T08:00:00Z"
+class FakeSupa:
+    def __init__(self): self.saved = []
+    def read_state(self, path): return {"items": {}} if path.endswith("shopee-precheck.json") else None
+    def rows(self, table, query): return []
+    def save_state(self, path, value): self.saved.append(path)
+loads = []
+assert ps.run_owner(FakeSupa(), "o1", lambda: loads.append(1)) == 0 and not loads
+print("window ok")
