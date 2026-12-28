@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { factsFromTitle } from "@/features/tiktok-shop/items";
 import { writeProductClip } from "./script";
-import { failedTake, retryWait, simplePrompt } from "./retry";
+import { failedTake, freeDownload, parkedShot, retryWait, simplePrompt } from "./retry";
 
 const title = "Duchess เครื่องชงกาแฟสด รุ่น CM1480B/W";
 const write = (lengthSeconds: 10 | 60) => writeProductClip({ platform: "TIKTOK", link: "x", imageCount: 1, shotSeconds: 10, variant: 0, title, facts: factsFromTitle(title, 6), lengthSeconds });
@@ -19,8 +19,18 @@ describe("28 Dec: a 60 s clip's retries", () => {
     expect(take(2)).toBe("AGAIN");
     expect(take(3, true)).toBe("WAIT");
     expect(take(3)).toBe("AGAIN");
-    expect(take(4)).toBe("GIVE_UP");
+    expect(take(4)).toBe("PARK");
+    expect(take(4, true)).toBe("WAIT");
     expect(take(3, true, true)).toBe("GIVE_UP");
+  });
+  it("does not count a download failure twice over, and parks the only missing take", () => {
+    expect([0, 1, 2].map(used => freeDownload(true, "META_DOWNLOAD: no playable video", used))).toEqual([true, true, false]);
+    expect(freeDownload(false, "META_DOWNLOAD: no playable video", 0)).toBe(false);
+    const ready = Array(6).fill("READY");
+    expect(parkedShot(true, [...ready, "FAILED"], [1, 1, 1, 1, 1, 1, 4], 3)).toBe(6);
+    expect(parkedShot(true, [...ready, "FAILED"], [1, 1, 1, 1, 1, 1, 3], 3)).toBeNull();
+    expect(parkedShot(true, [...ready, "QUEUED"], [1, 1, 1, 1, 1, 1, 4], 3)).toBeNull();
+    expect(parkedShot(false, [...ready, "FAILED"], [1, 1, 1, 1, 1, 1, 4], 3)).toBeNull();
   });
   it("shortens the prompt and keeps the words, the product, its size and the shot", () => {
     for (const shot of write(60).shots) {

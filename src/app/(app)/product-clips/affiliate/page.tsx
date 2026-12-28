@@ -11,7 +11,7 @@ import { affiliateBoard, MAX_PER_RUN, needsClip, REST_DAYS, type RankedProduct, 
 import { CLOUD_LIMIT_BYTES, CLOUD_LOCAL_BYTES, CLOUD_STOP_BYTES, storageUsedBytes } from "@/features/affiliate/library";
 import { listProductClips, MAX_SHOT_ATTEMPTS, SHOT_RETRY_WAIT_MS, tickProductClips, type ProductClipView } from "@/features/product-links/service";
 import { shotNote } from "@/features/product-links/shot-note";
-import { retryWait } from "@/features/product-links/retry";
+import { parkedShot, retryWait } from "@/features/product-links/retry";
 import { clipEngineAction } from "../../post/clip-engine-actions";
 import { flowErrorLabel } from "@/features/flow-farm/contracts";
 import { metaPauseEnds, type MetaLogin } from "@/features/flow-farm/meta-ai-contracts";
@@ -23,7 +23,7 @@ import { bangkokTime, STATUS_TH } from "../clip-cards";
 import { ShopeeMatchBox } from "./shopee-match-box";
 import { shopeeQuery } from "@/features/product-links/shopee-match";
 import { AffiliateClipCard, BatchSchedule, type PhoneTargetOption } from "./clip-card";
-import { deleteProductClipAction } from "../actions";
+import { deleteProductClipAction, retryProductShotAction } from "../actions";
 import { StartButton } from "./start-button";
 import { AccountPresenterFields } from "./account-presenter";
 import { accountCustomPresenters, accountPresenters } from "@/features/product-links/presenter-choice";
@@ -323,6 +323,9 @@ function Progress({ job, metaLogin }: { job: ProductClipView; metaLogin: MetaLog
       Meta AI พักไว้: {flowErrorLabel(metaLogin?.note) ?? "ล็อกอินไม่สำเร็จ"} จะลองใหม่เวลา {new Date(resumes).toLocaleTimeString("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" })} น.{" "}
       <button className="aff-link" type="submit" name="retry" value="1">{/^META_LOGIN/.test(metaLogin?.note ?? "") ? "ล็อกอิน meta.ai แล้ว ลองใหม่" : "ลองใหม่เลย"}</button></form>}
     {job.error && <p className="aff-warn">{job.error}</p>}
+    {job.status === "PRODUCING" && parkedShot(isReelsClip(job.length_seconds, job.script.shotSeconds ?? 8), job.shots.map(s => s?.status), job.shot_attempts, MAX_SHOT_ATTEMPTS) !== null &&
+      <form action={retryProductShotAction} className="aff-warn"><input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
+        ช็อตที่เหลือยังไม่สำเร็จ คลิปรออยู่ไม่ถูกทิ้ง <button className="aff-link" type="submit">ลองช็อตนี้อีกครั้ง</button></form>}
     {job.status === "PRODUCING" && <form action={deleteProductClipAction}><input type="hidden" name="id" value={job.id} /><input type="hidden" name="back" value={BACK} />
       <button className="aff-link danger" type="submit">ยกเลิก</button></form>}
   </article>;

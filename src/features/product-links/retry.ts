@@ -3,17 +3,33 @@
  * Shorter clips keep the old rules: 3 tries, 10 minutes apart, the same prompt.
  */
 
-/** No 10-minute wait after Meta simply took too long (the rest between takes still applies). */
-export const retryWait = (reels: boolean, error: string | null | undefined, usual: number) => reels && /^META_TIMEOUT/.test(error ?? "") ? 0 : usual;
+/** No 10-minute wait after Meta simply took too long, or made a video that did not download (the rest between takes still applies). */
+export const retryWait = (reels: boolean, error: string | null | undefined, usual: number) => reels && /^META_(TIMEOUT|DOWNLOAD)/.test(error ?? "") ? 0 : usual;
+
+/** 28 Dec (Meta made the take but the extension could not read it): twice per take of a 60 s clip this is no try. */
+export const FREE_DOWNLOADS = 2;
+export const freeDownload = (reels: boolean, error: string | null | undefined, used: number) => reels && /^META_DOWNLOAD/.test(error ?? "") && used < FREE_DOWNLOADS;
+
+/** Only one take of a 60 s clip is missing: the other six are too much to throw away. */
+export const onlyOneMissing = (reels: boolean, statuses: Array<string | undefined>) => reels && statuses.filter(s => s !== "READY").length === 1;
+
+/** The take a 60 s clip waits on the owner for: the only one missing, failed past its last try. */
+export function parkedShot(reels: boolean, statuses: Array<string | undefined>, attempts: number[], max: number) {
+  if (!onlyOneMissing(reels, statuses)) return null;
+  const i = statuses.findIndex(s => s !== "READY");
+  return statuses[i] === "FAILED" && (attempts[i] ?? 1) > max ? i : null;
+}
 
 /**
  * A take that has failed `tries` times: make it again, leave it for now, or give the clip up. Three tries; in a 60 s clip
- * the other takes finish first, and a take that is then the only one missing gets a fourth.
+ * the other takes finish first, and a take that is then the only one missing gets a fourth. After that the clip is not
+ * given up: it waits for the owner's retry button (PARK).
  */
-export function failedTake(t: { reels: boolean; tries: number; max: number; othersUsedUp: boolean; othersPending: boolean }): "AGAIN" | "WAIT" | "GIVE_UP" {
+export function failedTake(t: { reels: boolean; tries: number; max: number; othersUsedUp: boolean; othersPending: boolean }): "AGAIN" | "WAIT" | "PARK" | "GIVE_UP" {
   if (t.tries < t.max) return "AGAIN";
-  if (!t.reels || t.othersUsedUp || t.tries > t.max) return "GIVE_UP";
-  return t.othersPending ? "WAIT" : "AGAIN";
+  if (!t.reels || t.othersUsedUp) return "GIVE_UP";
+  if (t.othersPending) return "WAIT";
+  return t.tries > t.max ? "PARK" : "AGAIN";
 }
 
 /**
