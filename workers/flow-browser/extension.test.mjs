@@ -369,3 +369,11 @@ test("28 Dec: a no-video answer keeps Meta's own sentence", async () => {
   const src = await readFile(new URL("./extension.mjs", import.meta.url), "utf8");
   assert.match(src, /fail\(`META_NO_VIDEO: \$\{text\.slice/);
 });
+
+test("28 Dec: a take that did not load is read again from the same chat, never another video", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(new URL("./extension.mjs", import.meta.url), "utf8");
+  assert.match(src, /msg\.type === "vf-meta-reread"/);
+  assert.match(src, /reread\.includes\(srcKey\(srcOf\(v\)\)\)/);
+  assert.match(src, /!reread && keys\.length && location\.pathname\.length > 2/);
+});

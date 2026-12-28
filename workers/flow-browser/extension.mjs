@@ -693,7 +693,7 @@ function background({ portal, sites = [portal], start }) {
         await store.set({ metaJob: { ...job, started: true } });
         const threads = (await get("metaThreads")) || {};
         const thread = job.clip.thread ? { ...job.clip.thread, url: (threads[job.clip.thread.key] || {}).url || null } : null;
-        return { clip: job.clip, short: !!job.short, oneImage: !!job.oneImage, thread };
+        return { clip: job.clip, short: !!job.short, oneImage: !!job.oneImage, thread, reread: job.reread || null };
       }
       // 24 Dec: the account's Meta AI chat (its address once Meta gave it one), forgotten when it no longer opens.
       if (msg.type === "vf-meta-thread") {
@@ -717,6 +717,14 @@ function background({ portal, sites = [portal], start }) {
         if (job && job.tabId === tabId) await store.set({ metaJob: { ...job, step: String(msg.step || "").slice(0, 120), hidden: !!msg.hidden, submitted: job.submitted || !!msg.submitted, submittedAt: job.submittedAt || (msg.submitted ? Date.now() : undefined) } });
         // 13 Dec: the owner's tab comes back only when someone is using the computer; otherwise Meta AI stays in front.
         if (job && job.tabId === tabId && msg.submitted && !job.submitted && job.back && await userActive()) chrome.tabs.update(job.back, { active: true }).catch(() => {});
+        return { ok: true };
+      }
+      // 28 Dec: the finished video did not load: the same chat is loaded once more and that video read again.
+      if (msg.type === "vf-meta-reread") {
+        const job = await get("metaJob");
+        if (!job || job.tabId !== tabId || job.reread || !Array.isArray(msg.keys) || !msg.keys.length) return { ok: false };
+        await store.set({ metaJob: { ...job, reread: msg.keys.slice(0, 4).map(String), at: Math.max(job.at, Date.now() - META_LIMIT_MS + 4 * 60_000) } });
+        setTimeout(() => chrome.tabs.reload(tabId).catch(() => {}), 300);
         return { ok: true };
       }
       if (msg.type === "vf-meta-video") return metaDeliver(tabId, msg);
@@ -2244,10 +2252,31 @@ function metaPage() {
     await wait(2000);
   }
 
+  /** Picks the most upright take and hands it to the extension. */
+  async function deliver(takes, reread) {
+    let best = null;
+    for (const video of takes.slice(0, 4)) {
+      const meta = await metadata(video).catch(() => null);
+      if (!meta || !meta.width || !meta.height) continue;
+      const off = Math.abs(meta.width / meta.height - 9 / 16);
+      if (!best || off < best.off) best = { video, meta, off };
+    }
+    if (!best) {
+      // Only links that stay the same after a reload can be found again (never the chat's earlier take).
+      const keys = takes.slice(0, 4).map(v => srcKey(srcOf(v))).filter(k => /^https:/.test(k));
+      if (!reread && keys.length && location.pathname.length > 2 && (await send({ type: "vf-meta-reread", keys })).ok) return;
+      fail("META_DOWNLOAD: no playable video");
+    }
+    const src = srcOf(best.video);
+    const payload = { type: "vf-meta-video", width: best.meta.width, height: best.meta.height, duration: best.meta.duration };
+    const answer = await send(/^blob:/.test(src) ? { ...payload, base64: await base64Of(src).catch(() => fail("META_DOWNLOAD: blob")) } : { ...payload, src: new URL(src, location.href).href });
+    step(answer.ok ? "✓ เข้าคลังแล้ว ปิดแท็บนี้ให้เอง" : "✗ ส่งเข้าคลังไม่สำเร็จ: " + (answer.error || ""));
+  }
+
   (async () => {
     // Give the page a moment, then ask whether this tab is one the extension opened for a clip.
     await wait(1500);
-    const { clip, short, oneImage, thread } = await send({ type: "vf-meta-task" });
+    const { clip, short, oneImage, thread, reread } = await send({ type: "vf-meta-task" });
     if (!clip) return;
     showOverlay(clip);
     try {
@@ -2256,6 +2285,12 @@ function metaPage() {
       await wait(2500);
       // Signed out: meta.ai still shows a message box, next to a "Log in" button.
       if (all('[data-testid="login-button"]').some(shown) || all("button,a").some(el => shown(el) && /^(log in|เข้าสู่ระบบ)$/i.test((el.innerText || "").trim()))) fail("META_LOGIN", true);
+      if (reread) {
+        step("อ่านวิดีโอในแชทเดิมอีกครั้ง…", true);
+        const mine = await until(() => { const found = all("video").filter(v => reread.includes(srcKey(srcOf(v)))); return found.length ? found : null; }, 90_000, "META_DOWNLOAD: no playable video");
+        await deliver(mine, true);
+        return;
+      }
       // 24 Dec: the account's chat did not open (deleted, or Meta sent us home): forget it and start a new one here.
       if (thread && thread.url && (location.pathname.length <= 2 || !pageText().length)) { await send({ type: "vf-meta-thread", key: thread.key, url: null }); thread.url = null; }
       if (thread && !thread.url) await introduce(thread);
@@ -2344,18 +2379,7 @@ function metaPage() {
       await wait(6000);
       const takes = newVideos(known).length ? newVideos(known) : found;
       step("ได้วิดีโอแล้ว กำลังส่งเข้าคลัง ViralFlow…", true);
-      let best = null;
-      for (const video of takes.slice(0, 4)) {
-        const meta = await metadata(video).catch(() => null);
-        if (!meta || !meta.width || !meta.height) continue;
-        const off = Math.abs(meta.width / meta.height - 9 / 16);
-        if (!best || off < best.off) best = { video, meta, off };
-      }
-      if (!best) fail("META_DOWNLOAD: no playable video");
-      const src = srcOf(best.video);
-      const payload = { type: "vf-meta-video", width: best.meta.width, height: best.meta.height, duration: best.meta.duration };
-      const answer = await send(/^blob:/.test(src) ? { ...payload, base64: await base64Of(src).catch(() => fail("META_DOWNLOAD: blob")) } : { ...payload, src: new URL(src, location.href).href });
-      step(answer.ok ? "✓ เข้าคลังแล้ว ปิดแท็บนี้ให้เอง" : "✗ ส่งเข้าคลังไม่สำเร็จ: " + (answer.error || ""));
+      await deliver(takes, false);
     } catch (error) {
       const code = error instanceof Stop ? error.message : "META_UI: " + String(error && error.message || error).slice(0, 120);
       step("✗ ไม่สำเร็จ: " + code);
