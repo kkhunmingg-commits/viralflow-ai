@@ -3476,6 +3476,43 @@ def tap_exact_once(d, texts: list[str]) -> bool:
     return False
 
 
+SHOPEE_CREATE = "click top right create icon"
+
+
+def _shopee_create_icon(d):
+    for sel in (d(description=SHOPEE_CREATE), d(descriptionContains="create icon")):
+        if sel.exists:
+            return sel
+    return None
+
+
+def shopee_open_gallery(d, w, h, clock=None) -> bool:
+    """Tap Shopee Video's create (+) and wait for the Gallery button. 17 Dec (seen live): permission questions (camera,
+    mic, ...) can come one after another, some a moment late: answer each ("only this time") for up to 30 s.
+    28 Dec 22:35 (ce660bd9 at 20:46, 5da44b34 at 22:35, dumps 11920 and 12109: still the video feed, the create button
+    on screen as "click top right create icon"): the tap at its usual spot did not take. The button itself is tapped
+    when it can be read, and again, up to three more times, while it is still on the screen."""
+    clock = clock or time.time
+    icon = _shopee_create_icon(d)
+    if icon is not None:
+        icon.click(); log("Shopee: tap create (+)")
+    else:
+        d.click(int(w * 0.926), int(h * 0.077))  # create (+) icon, top-right
+    human_pause("long")
+    end, again, last = clock() + 30, 0, clock()
+    while clock() < end:
+        if tap_any(d, ["เฉพาะครั้งนี้", "Only this time", "ขณะใช้งานแอป", "While using the app"], timeout=2, desc=False):
+            continue
+        if tap_any(d, ["คลังภาพ", "Gallery"], timeout=2, desc=False):
+            return True
+        icon = _shopee_create_icon(d)
+        if icon is not None and again < 3 and clock() - last >= 6:
+            again += 1; last = clock()
+            icon.click(); log(f"Shopee: create (+) still on screen, tapped again ({again})"); human_pause("long")
+            end = max(end, clock() + 12)
+    return False
+
+
 def cmd_shopee_post(args: list[str]) -> None:
     """Shopee Video upload (Live & Video tab). Calibrated 2026-12-14, Thai UI."""
     require_phone_mode()
@@ -3512,15 +3549,7 @@ def cmd_shopee_post(args: list[str]) -> None:
         if not ok:
             fail("tab", "หาแท็บ Live & Video ไม่เจอ")
     time.sleep(random.uniform(6, 12))  # watch a moment like a person
-    d.click(int(w * 0.926), int(h * 0.077)); human_pause("long")  # create (+) icon, top-right
-    # 17 Dec (seen live): permission questions (camera, mic, ...) can come one after another, some a moment late.
-    # Answer every one ("only this time") until the Gallery button shows, for up to 30 s.
-    end, found = time.time() + 30, False
-    while time.time() < end and not found:
-        if tap_any(d, ["เฉพาะครั้งนี้", "Only this time", "ขณะใช้งานแอป", "While using the app"], timeout=2, desc=False):
-            continue
-        found = tap_any(d, ["คลังภาพ", "Gallery"], timeout=2, desc=False)
-    if not found:
+    if not shopee_open_gallery(d, w, h):
         fail("gallery-btn", "หาปุ่มคลังภาพไม่เจอ")
     human_pause("long")
     allow_media(d) or tap_exact(d, ["อนุญาต", "Allow"], timeout=3)

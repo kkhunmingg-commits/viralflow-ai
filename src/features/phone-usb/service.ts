@@ -585,6 +585,7 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
     if (replaced) await admin.from("phone_post_jobs").update({ note: `${replaced} · ${input.note}`.slice(0, 300) }).eq("owner_id", owner).eq("id", input.jobId);
   } else if (input.status === "FAILED" && updated[0]?.platform === "tiktok" && productMissingNote(input.note)) await retrySameAccount(admin, owner, updated[0], input.note ?? "").catch(() => {});
   else if (input.status === "FAILED" && updated[0]?.platform === "tiktok" && guardStop(input.note)) await postAgainAfterGuard(admin, owner, updated[0].id).catch(e => console.error("[phone] guard again", e));
+  else if (input.status === "FAILED" && updated[0]?.platform === "shopee" && shopeeEarlyStop(input.note)) await postAgainAfterGuard(admin, owner, updated[0].id).catch(e => console.error("[phone] shopee again", e));
   return { ok: updated.length > 0 };
 }
 
@@ -592,8 +593,13 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
  * typing guard stops a job before anything is typed or posted. */
 const GUARD_STOPS = ["ช่องที่จะพิมพ์ไม่ได้อยู่ในโฟกัส", "แถบข้อความเด้งทับหน้าจอไม่หายไป", "มีหน้าแชทเปิดขึ้นมาโดยไม่ได้ตั้งใจ"];
 export const guardStop = (note: string | null | undefined) => !!note && GUARD_STOPS.some(g => note.includes(g));
+/** 28 Dec 22:35 (ce660bd9 perfume 83b443f1, 5da44b34 FUNFOOX: "หาปุ่มคลังภาพไม่เจอ", nothing posted): a Shopee post
+ * that stopped before its clip was picked goes once more with the same clip (the phone taps create again from rev 179). */
+const SHOPEE_EARLY_STOPS = ["หาแท็บ Live & Video ไม่เจอ", "หาปุ่มคลังภาพไม่เจอ", "เลือกวิดีโอไม่ได้"];
+export const shopeeEarlyStop = (note: string | null | undefined) => !!note && SHOPEE_EARLY_STOPS.some(g => note.includes(g));
+const SHOPEE_CREATE_REV = 179;
 /** Stopped before posting: the same clip goes once more on the same account, as it was (not counted as a try). */
-const GUARD_AGAIN_NOW = ["9c0cddb1"];
+const GUARD_AGAIN_NOW = ["9c0cddb1", "ce660bd9", "5da44b34"];
 /** 28 Dec 16:05 (ff93a834, ปิ๊งปิ๊ง on lunarissie: the right product refused, its name box read too short): its third try
  * fed0be5f goes once more if it fails the same way before rev 173 is live, for an agent on 173 or later. */
 const PROD_AGAIN_NOW = ["fed0be5f"];
@@ -602,18 +608,24 @@ export async function postAgainAfterGuard(admin: SupabaseClient, owner: string, 
   const job = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,live,status,note,product").eq("owner_id", owner).eq("id", jobId).maybeSingle()).data as
     { id: string; clip_id: string; platform: string; account: string; caption: string; live: boolean; status: string; note: string | null; product: PhoneJobProduct | null } | null;
   const p = job?.product;
-  if (!job || job.platform !== "tiktok" || job.status !== "FAILED" || !(guardStop(job.note) || (listed && !!job.note?.includes(PROD_REFUSED))) || p?.guardAgain || p?.guardAgainOf || p?.checkOf || p?.checkPost || p?.deleteTikTok) return false;
+  const early = job?.platform === "shopee" && shopeeEarlyStop(job.note);
+  if (!job || !(job.platform === "tiktok" || early) || job.status !== "FAILED" || !(guardStop(job.note) || early || (listed && !!job.note?.includes(PROD_REFUSED))) || p?.guardAgain || p?.guardAgainOf || p?.checkOf || p?.checkPost || p?.deleteTikTok || p?.deleteVideo || p?.checkVideo) return false;
   // Never a second post: no other job of this clip on this account waits, runs or went out.
-  const others = (await admin.from("phone_post_jobs").select("id,status").eq("owner_id", owner).eq("clip_id", job.clip_id).eq("platform", "tiktok").eq("account", job.account)
+  const others = (await admin.from("phone_post_jobs").select("id,status").eq("owner_id", owner).eq("clip_id", job.clip_id).eq("platform", job.platform).eq("account", job.account)
     .in("status", ["QUEUED", "RUNNING", "POSTED", "DRY_RUN_OK"]).limit(5));
   if (others.error || (others.data ?? []).length) return false;
+  // A Shopee place already being filled by a make-up is not posted a second time.
+  if (early) {
+    const makeup = await admin.from("product_link_clips").select("id,status,held:script->rotation->>error").eq("owner_id", owner).eq("script->rotation->shopeeOnly->>forJob", job.id).limit(5);
+    if (makeup.error || ((makeup.data ?? []) as { status: string; held: string | null }[]).some(m => !["FAILED", "REJECTED"].includes(m.status) && !m.held)) return false;
+  }
   const at = new Date().toISOString();
   const claimed = (await admin.from("phone_post_jobs").update({ product: { ...(p ?? {}), guardAgain: at } }).eq("owner_id", owner).eq("id", job.id).is("product->guardAgain", null).select("id")).data;
   if (!claimed?.length) return false;
   const { guardAgain: _g, ...product } = p ?? {};
   void _g;
-  check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: job.clip_id, platform: "tiktok", account: job.account, caption: job.caption, live: job.live,
-    product: { ...product, guardAgainOf: job.id, ...(listed ? { minRev: (await import("./contracts")).RAW_CUT_REV } : {}) } }), "phone_job_not_saved");
+  check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: job.clip_id, platform: job.platform, account: job.account, caption: job.caption, live: job.live,
+    product: { ...product, guardAgainOf: job.id, ...(early ? { minRev: Math.max(product.minRev ?? 0, SHOPEE_CREATE_REV) } : listed ? { minRev: (await import("./contracts")).RAW_CUT_REV } : {}) } }), "phone_job_not_saved");
   await admin.from("phone_post_jobs").update({ note: `ลงใหม่อีกครั้งที่บัญชีเดิม (หยุดก่อนโพสต์ ไม่นับเป็นครั้งที่ลอง) · ${job.note ?? ""}`.slice(0, 299) }).eq("owner_id", owner).eq("id", job.id);
   return true;
 }

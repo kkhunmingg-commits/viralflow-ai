@@ -59,3 +59,37 @@ describe("28 Dec 15:17: a TikTok post stopped by the typing guard", () => {
     expect(await otherStarts(db, owner, "[ 1 ห่อ 30 ซอง ] ปิ๊งปิ๊ง กรีนที แอปเปิล ไซเดอร์", "1")).toEqual(["[ 1 ห่อ 30 ซอง ] ปิ๊งปิ๊ง ชาไทย"]);
   });
 });
+
+describe("28 Dec 22:35: a Shopee post that stopped before its clip was picked", () => {
+  const shopee = (id: string, extra: Partial<Row> = {}): Row => ({ id, owner_id: owner, clip_id: "perfume", platform: "shopee", account: "shop1", caption: "น้ำหอม", live: true,
+    status: "FAILED", note: "หาปุ่มคลังภาพไม่เจอ | Live & Video", created_at: "2026-12-28T13:40:00Z", product: { title: "น้ำหอม", shopeeItemId: "1" }, ...extra });
+
+  it("goes once more with the same clip, for the agent that taps create again, and never twice", async () => {
+    const jobs = [shopee("ce660bd9-0000-4000-8000-000000000001")];
+    const { postAgainAfterGuard } = await import("./service");
+    const db = fakeDb({ phone_post_jobs: jobs, product_link_clips: [] });
+    expect(await postAgainAfterGuard(db, owner, jobs[0].id as string)).toBe(true);
+    expect(jobs[1]).toMatchObject({ clip_id: "perfume", platform: "shopee", account: "shop1" });
+    expect(jobs[1].product).toMatchObject({ shopeeItemId: "1", guardAgainOf: jobs[0].id, minRev: 179 });
+    jobs[1].status = "FAILED"; jobs[1].note = "หาปุ่มคลังภาพไม่เจอ";
+    expect(await postAgainAfterGuard(db, owner, jobs[1].id as string)).toBe(false);
+    expect(jobs).toHaveLength(2);
+  });
+
+  it("not when it stopped later (the clip was picked), nor when a make-up already fills its place", async () => {
+    const { postAgainAfterGuard } = await import("./service");
+    const later = [shopee("a1", { note: "หาช่องแคปชันไม่เจอ" })];
+    expect(await postAgainAfterGuard(fakeDb({ phone_post_jobs: later, product_link_clips: [] }), owner, "a1")).toBe(false);
+    const filled = [shopee("a2")];
+    const clips = [{ id: "mk", owner_id: owner, status: "PRODUCING", script: { rotation: { shopeeOnly: { forJob: "a2", account: "shop1" } } } }];
+    expect(await postAgainAfterGuard(fakeDb({ phone_post_jobs: filled, product_link_clips: clips }), owner, "a2")).toBe(false);
+    expect(filled).toHaveLength(1);
+  });
+
+  it("the two of tonight are queued once by the phone's own pass", async () => {
+    const jobs = [shopee("ce660bd9-1111-4000-8000-000000000001"), shopee("5da44b34-1111-4000-8000-000000000002", { clip_id: "funfoox" })];
+    const { phoneFollowUpPass } = await import("./service");
+    await phoneFollowUpPass(fakeDb({ phone_post_jobs: jobs, product_link_clips: [] }), owner, Date.parse("2026-12-28T16:00:00Z"));
+    expect(jobs.filter(j => (j.product as { guardAgainOf?: string }).guardAgainOf).map(j => j.clip_id).sort()).toEqual(["funfoox", "perfume"]);
+  });
+});
