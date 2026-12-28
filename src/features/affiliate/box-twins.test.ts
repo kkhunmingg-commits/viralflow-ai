@@ -1,0 +1,33 @@
+import { describe, expect, it } from "vitest";
+import { boxTwinClashes, listingKey } from "./box-twins";
+
+describe("28 Dec 17:52: listings TikTok's 30-letter name box cannot tell apart", () => {
+  it("leaves out sizes, counts and models that share the first 30 letters, and nothing else", () => {
+    const list = [
+      { product_id: "c45", title: "CAMEL เครื่องซักผ้ามินิ ฝาบน 2 ถัง 4.5/5.5 kg ปั่นแห้ง" },
+      { product_id: "c75", title: "CAMEL เครื่องซักผ้ามินิ ฝาบน 2 ถัง 7.5/8 kg ปั่นแห้ง" },
+      { product_id: "m1", title: "หอยแมลงภู่ดอง น้ำจิ้มซีฟู้ด สูตรเด็ด อร่อย 1 ถุง" },
+      { product_id: "m2", title: "หอยแมลงภู่ดอง น้ำจิ้มซีฟู้ด สูตรเด็ด อร่อย 2 ถุง" },
+      { product_id: "h5", title: "HUAWEI WATCH FIT 5 สมาร์ทวอทช์ หน้าจอใหญ่ สีดำ" },
+      { product_id: "h5p", title: "HUAWEI WATCH FIT 5 สมาร์ทวอทช์ หน้าจอใหญ่ Pro สีดำ" },
+      // The same product twice (Q RUSS-like): the phone may take either, so neither is left out.
+      { product_id: "q1", title: "Q RUSS [แบรนด์คิวรัสส์] กาแฟคิวรัสส์ 3in1 1 ถุง 25 ซอง" },
+      { product_id: "q2", title: "Q RUSS [แบรนด์คิวรัสส์] กาแฟคิวรัสส์ 3in1 1 ถุง 25 ซอง ส่งไว" },
+      // Another product, or a name the box holds whole.
+      { product_id: "fan", title: "CAMEL พัดลมไอเย็น 20 ลิตร" }, { product_id: "short", title: "NIVEA โลชั่น 180 มล." }, { product_id: "short2", title: "NIVEA โลชั่น 525 มล." },
+    ];
+    expect([...boxTwinClashes(list)].sort()).toEqual(["c45", "c75", "h5", "h5p", "m1", "m2"]);
+    expect(listingKey("CAMEL 4.5/5.5 kg")).toBe("4.5kg|5.5kg");
+    expect(listingKey("กระเป๋าเดินทาง 20,25,31 นิ้ว")).toBe("20in|25in|31in");
+    expect(listingKey("SURE 7,000 g 2 In 1")).toBe("7000g");
+  });
+
+  it("the phone thread's list C: a shared promotion in front of another product too; a count of 1 is no other count", () => {
+    const c = (list: string[]) => [...boxTwinClashes(list.map((title, i) => ({ product_id: `p${i}`, title })))].sort();
+    expect(c(["(ตะกร้าหลักบริษัท) สินค้าพร้อมส่ง Pixie Kiss ลิปทรีทเมนต์ บำรุงปาก", "(ตะกร้าหลักบริษัท) สินค้าพร้อมส่งน้ำผลไม้กระสอบ รสส้ม"])).toEqual(["p0", "p1"]);
+    expect(c(["หอยดองแม่กลอง สูตรต้นตำรับ อร่อยเด็ด 1 ถุง", "หอยดองแม่กลอง สูตรต้นตำรับ อร่อยเด็ด 2 ถุง"])).toEqual(["p0", "p1"]);
+    expect(c(["La Roche-Posay Anthelios UVMune 400 Fluid 40 ml", "La Roche-Posay Anthelios UVMune 400 Fluid 100 ml"])).toEqual(["p0", "p1"]);
+    expect(c(["KATHY LIP DUO ลิปดูโอ้ เนื้อแมท สีสวย 1ชิ้น", "KATHY LIP DUO ลิปดูโอ้ เนื้อแมท สีสวย"])).toEqual([]);
+    expect(c(["ANKER Soundcore Liberty 5 หูฟังไร้สาย ตัดเสียงรบกวน", "ANKER Soundcore Liberty 5 หูฟังไร้สาย ตัดเสียงรบกวน"])).toEqual([]);
+  });
+});
