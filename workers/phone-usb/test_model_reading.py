@@ -227,6 +227,8 @@ def test_raw_cut_name_box():
                         ("[สูตรใหม่เดี่ยว/คู่] แชมพู/ทรีทเม้นท์ แทงกีโมรี สูตรผมนุ่ม", "[สูตรใหม่เดี่ยว/คู่] แชมพู/ทรีทเม้นท์ แทงกีโมรี สูตรลดผมร่วง")]:
         cut = pa._raw(mine)[:30]
         assert pa.raw_cut(mine, cut) and not pa.raw_cut(mine, cut, [pa._raw(other)[:60]]), mine
+    # 28 Dec 16:12: Shopee's styled letters ("𝗔𝗨𝗧𝗢𝗕𝗢𝗧") read as plain ones, in either case.
+    assert pa._norm_title("𝗔𝗨𝗧𝗢𝗕𝗢𝗧 Scrubbot") == pa._norm_title("autobot scrubbot")
     # titles_match still has to agree, and the strict words check is unchanged for other names.
     assert pa.titles_match(title, box)
 
