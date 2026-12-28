@@ -363,3 +363,9 @@ test("28 Dec: the next Meta take starts when the rest ends, and an update never 
   assert.match(src, /alarm\.name === "vf-meta-next"/);
   assert.match(src, /!\(await get\("metaJob"\)\)\) \{ chrome\.runtime\.reload\(\)/);
 });
+
+test("28 Dec: a no-video answer keeps Meta's own sentence", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(new URL("./extension.mjs", import.meta.url), "utf8");
+  assert.match(src, /fail\(`META_NO_VIDEO: \$\{text\.slice/);
+});

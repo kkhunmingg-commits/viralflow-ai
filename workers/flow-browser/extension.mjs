@@ -2329,7 +2329,11 @@ function metaPage() {
       const started = Date.now();
       const found = await until(() => {
         const text = pageText();
-        if (count(NO_VIDEO, text) > counts.no) fail("META_NO_VIDEO", true);
+        if (count(NO_VIDEO, text) > counts.no) {
+          // 28 Dec: keep what Meta really wrote (about 200 characters), so the answer can be told from a subscription one.
+          const hit = [...text.matchAll(new RegExp(NO_VIDEO.source, "gi"))].pop();
+          fail(`META_NO_VIDEO: ${text.slice(Math.max(0, hit.index - 80), hit.index + 120).replace(/\s+/g, " ").trim()}`, true);
+        }
         if (count(LIMIT, text) > counts.limit) fail("META_LIMIT", true);
         if (count(BUSY, text) > counts.busy && !newVideos(known).length) fail("META_BUSY", true);
         if (count(REFUSED, text) > counts.refused && Date.now() - started > 8000 && !newVideos(known).length) fail("META_REFUSED");
