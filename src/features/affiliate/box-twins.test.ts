@@ -22,12 +22,22 @@ describe("28 Dec 17:52: listings TikTok's 30-letter name box cannot tell apart",
     expect(listingKey("SURE 7,000 g 2 In 1")).toBe("7000g");
   });
 
-  it("the phone thread's list C: a shared promotion in front of another product too; a count of 1 is no other count", () => {
+  it("the phone thread's list C: a shared promotion in front of another product too; a count of 1 is no other count", async () => {
     const c = (list: string[]) => [...boxTwinClashes(list.map((title, i) => ({ product_id: `p${i}`, title })))].sort();
     expect(c(["(ตะกร้าหลักบริษัท) สินค้าพร้อมส่ง Pixie Kiss ลิปทรีทเมนต์ บำรุงปาก", "(ตะกร้าหลักบริษัท) สินค้าพร้อมส่งน้ำผลไม้กระสอบ รสส้ม"])).toEqual(["p0", "p1"]);
     expect(c(["หอยดองแม่กลอง สูตรต้นตำรับ อร่อยเด็ด 1 ถุง", "หอยดองแม่กลอง สูตรต้นตำรับ อร่อยเด็ด 2 ถุง"])).toEqual(["p0", "p1"]);
     expect(c(["La Roche-Posay Anthelios UVMune 400 Fluid 40 ml", "La Roche-Posay Anthelios UVMune 400 Fluid 100 ml"])).toEqual(["p0", "p1"]);
     expect(c(["KATHY LIP DUO ลิปดูโอ้ เนื้อแมท สีสวย 1ชิ้น", "KATHY LIP DUO ลิปดูโอ้ เนื้อแมท สีสวย"])).toEqual([]);
+    // 18:20: names that differ only by a space or bracket at the start; deals; versions.
+    expect(c(["PLAYBOY นาฬิกาข้อมือผู้หญิง สายสแตนเลส รุ่น 3535", " [PLAYBOY] นาฬิกาข้อมือผู้หญิง สายสแตนเลส รุ่น 8553"])).toEqual(["p0", "p1"]);
+    expect(c(["ชุดเครื่องนอน 6 ชิ้น(ผ้านวม7ฟุต) ลายดอกไม้ สีชมพู", "ชุดเครื่องนอน 6 ชิ้น (ผ้านวม7ฟุต) ลายทาง สีเทา"])).toEqual(["p0", "p1"]);
+    expect(c(["(โปร 4+1 ) ชาเขียวสูตร 2 ปันนี่ ชาเขียวมัทฉะ", "(โปร 4+1) ชาเขียวสูตร 2 ปันนี่ ชาไทยนมสด กลิ่นหอม"])).toEqual(["p0", "p1"]);
+    expect(c(["JOSE Premium Body Oil ออยล์บำรุงผิว 2 แถม 1", "JOSE Premium Body Oil ออยล์บำรุงผิว 1 แถม 1"])).toEqual(["p0", "p1"]);
+    expect(c(["Llamito ผงชาเขียวมัทฉะ ออร์แกนิค 250 กรัม ชงง่าย", "Llamito ผงชาเขียวมัทฉะ ออร์แกนิค 250 กรัม ชงง่าย ส่งไว"])).toEqual([]);
+    const { unpinnable } = await import("./box-twins");
+    expect(unpinnable("(โปร 4+1 ) ปันนี่ ชาเขียว")).toBe(true);
+    expect(unpinnable("D.Dee ครีมกันแดด SPF50+ PA++++")).toBe(true);
+    expect(unpinnable("ANKER Soundcore Liberty 5")).toBe(false);
     expect(c(["ANKER Soundcore Liberty 5 หูฟังไร้สาย ตัดเสียงรบกวน", "ANKER Soundcore Liberty 5 หูฟังไร้สาย ตัดเสียงรบกวน"])).toEqual([]);
   });
 });

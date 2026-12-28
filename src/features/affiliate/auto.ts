@@ -73,8 +73,8 @@ export async function affiliateBoard(admin: SupabaseClient, owner: string, now =
   const NEVER = /RIFOAM.*(เครื่องสั่น|สั่น|vibration)|(เครื่องสั่น|vibration).*RIFOAM/i;
   // 28 Dec 13:23: no intimate product in an automatic pick or the search ahead (intimateProduct).
   // 28 Dec 17:52: nor a product whose first 30 letters another listing of another size, count or model shares (box-twins.ts).
-  const clashes = (await import("./box-twins")).boxTwinClashes(products);
-  const open = products.filter(p => !passedAt(p) && !NEVER.test(p.title ?? "") && !intimateProduct(p.title) && !clashes.has(p.product_id)), safe = open.filter(p => !riskyKind(p.title));
+  const twins = await import("./box-twins"), clashes = twins.boxTwinClashes(products);
+  const open = products.filter(p => !passedAt(p) && !NEVER.test(p.title ?? "") && !intimateProduct(p.title) && !clashes.has(p.product_id) && !twins.unpinnable(p.title)), safe = open.filter(p => !riskyKind(p.title));
   // 28 Dec 11:14 (coordinator: VILILY and Hanky House were confirmed on Shopee, then fell out of the top 30): with only,
   // every product it lets through is ranked, in the usual order, not just the top 30.
   const base = (safe.length >= RANK_SIZE ? safe : open).filter(p => !only || only(p.product_id));

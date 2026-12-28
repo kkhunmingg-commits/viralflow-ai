@@ -26,6 +26,8 @@ export function listingKey(title: string) {
     out.add(`${Number(m[1] ?? m[2] ?? m[3] ?? 2)}times`);
   for (const m of text.matchAll(/(?<![a-z])gen(?:eration)?\s*-?\s*(\d{1,2})(?![0-9])/g)) out.add(`${Number(m[1])}gen`);
   // A count of 1 ("1ชิ้น") is what a name without a count means too (KATHY LIP DUO).
+  // 28 Dec 18:20 (JOSE "2 แถม 1" / "1 แถม 1", tea "(โปร 4+1 )"): a deal's counts.
+  for (const m of text.matchAll(/(?<![0-9.])(\d{1,2})\s*(?:แถม|free|\+)\s*(\d{1,2})(?![0-9.])/g)) { out.add(`${Number(m[1])}buy`); out.add(`${Number(m[2])}free`); }
   for (const one of ["1pc", "1bag", "1pack", "1bottle", "1times"]) out.delete(one);
   for (const code of modelCodesOf(title ?? "")) out.add(`model:${code.toLowerCase().replace(/[\s-]+/g, "")}`);
   for (const m of text.matchAll(TIER)) out.add(`tier:${m[1]}`);
@@ -40,13 +42,34 @@ const plain = (t: string) => (t ?? "").normalize("NFKC").toLowerCase().replace(/
 
 /** The phone's same_product_listing: the same size, count, model and tier, the same name words, and names that share
  * most of what comes after the box's 30 letters. The same name twice is the same product (two prices). */
+/** Numbers outside brackets that are no size, count, deal, percent or part of a code ("palette 1", "สูตร 2"). */
+export function bareNumbers(title: string) {
+  let text = (title ?? "").normalize("NFKC").toLowerCase().replace(/[\[【(（{][^\]】)）}]{0,40}[\]】)）}]/g, " ").replace(/(?<=\d),(?=\d{3}(?!\d))/g, "")
+    .replace(/(?<![a-z0-9])\d+\s*in\s*\d+(?![0-9])/g, " ").replace(/(?<![0-9.])\d{1,2}\s*(?:แถม|free|\+)\s*\d{1,2}(?![0-9.])/g, " ");
+  for (const [, units] of UNITS) text = text.replace(new RegExp(`\\d+(?:\\.\\d+)?(?:\\s*[/,]\\s*\\d+(?:\\.\\d+)?)*\\s*(?:${units})(?![a-z0-9])`, "g"), " ");
+  return [...new Set([...text.matchAll(/(?<![a-z0-9.])\d+(?:\.\d+)?(?![a-z0-9.%])/g)].map(m => m[0]))].sort().join("|");
+}
+
+/** Letter-pair likeness of two names without marks and spaces (the phone's _dice). */
+export function dice(a: string, b: string) {
+  const pairs = (t: string) => { const x = flatName(t), m = new Map<string, number>(); for (let i = 0; i < x.length - 1; i++) m.set(x.slice(i, i + 2), (m.get(x.slice(i, i + 2)) ?? 0) + 1); return m; };
+  const pa = pairs(a), pb = pairs(b);
+  let both = 0, all = 0;
+  for (const [k, n] of pa) { both += Math.min(n, pb.get(k) ?? 0); all += n; }
+  for (const n of pb.values()) all += n;
+  return (2 * both) / Math.max(1, all);
+}
+/** The phone's _norm_title: NFKC, lower case, letters and digits only (Thai marks dropped, as Python's isalnum does). */
+const flatName = (t: string) => [...(t ?? "").normalize("NFKC").toLowerCase()].filter(c => /[\p{L}\p{N}]/u.test(c)).join("");
+
 export function sameListing(a: string, b: string) {
   if (plain(a) === plain(b)) return true;
   if (listingKey(a) !== listingKey(b)) return false;
   const la = latin(a), lb = latin(b);
   if ([...la].some(w => !lb.has(w)) && [...lb].some(w => !la.has(w))) return false;
   const ta = tail(a), tb = tail(b);
-  return !(ta.size && tb.size && [...ta].filter(w => tb.has(w)).length / Math.min(ta.size, tb.size) < 0.5);
+  if (ta.size && tb.size && [...ta].filter(w => tb.has(w)).length / Math.min(ta.size, tb.size) < 0.5) return false;
+  return bareNumbers(a) === bareNumbers(b) && dice(a, b) >= 0.85;
 }
 
 const head = (title: string) => (title ?? "").normalize("NFC").replace(/\s+/g, " ").trim().slice(0, 30);
@@ -56,8 +79,10 @@ const head = (title: string) => (title ?? "").normalize("NFC").replace(/\s+/g, "
 export function boxTwinClashes(products: { product_id: string; title: string | null }[]) {
   const byHead = new Map<string, { id: string; title: string }[]>();
   for (const p of products) {
-    const h = head(p.title ?? "");
-    if (h.length < 30) continue; // a whole name fits the box: the box tells it apart
+    // 28 Dec 18:20 (two PLAYBOY watches, two bedding sets: the names differ only by a space or bracket at the start):
+    // grouped by the box's letters without marks and spaces, as the phone compares them.
+    if (head(p.title ?? "").length < 30) continue; // a whole name fits the box: the box tells it apart
+    const h = flatName(head(p.title ?? "")).slice(0, 18);
     byHead.set(h, [...(byHead.get(h) ?? []), { id: p.product_id, title: p.title ?? "" }]);
   }
   const out = new Set<string>();
@@ -67,3 +92,8 @@ export function boxTwinClashes(products: { product_id: string; title: string | n
   }
   return out;
 }
+
+/** 28 Dec 18:20 (the phone thread's check of the 1,995 names): products no pin check can pass yet (their box shows only
+ * the deal, or another listing's name): the two ปันนี่ 4+1 teas and D.Dee SPF50+. */
+const UNPINNABLE = [/ปันนี่.*4\s*\+\s*1|4\s*\+\s*1.*ปันนี่/, /D\.?\s?Dee.*SPF\s?50/i];
+export const unpinnable = (title: string | null | undefined) => UNPINNABLE.some(r => r.test((title ?? "").normalize("NFKC")));
