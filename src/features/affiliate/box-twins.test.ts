@@ -36,7 +36,10 @@ describe("28 Dec 17:52: listings TikTok's 30-letter name box cannot tell apart",
     expect(c(["Llamito ผงชาเขียวมัทฉะ ออร์แกนิค 250 กรัม ชงง่าย", "Llamito ผงชาเขียวมัทฉะ ออร์แกนิค 250 กรัม ชงง่าย ส่งไว"])).toEqual([]);
     const { unpinnable } = await import("./box-twins");
     expect(unpinnable("(โปร 4+1 ) ปันนี่ ชาเขียว")).toBe(true);
-    expect(unpinnable("D.Dee ครีมกันแดด SPF50+ PA++++")).toBe(true);
+    expect(unpinnable("D.Dee ครีมกันแดด SPF50+ PA++++")).toBe(false);
+    // 18:25: products that differ inside the box are no clash (Tpartner suitcases, Edifier speakers).
+    expect(c(["Tpartner กระเป๋าเดินทาง รุ่น Navis 24 นิ้ว ล้อลาก", "Tpartner กระเป๋าเดินทาง รุ่น Orion 20 นิ้ว ล้อลาก"])).toEqual([]);
+    expect(c(["[รับประกัน12เดือน] Edifier MR4 ลำโพงมอนิเตอร์", "[รับประกัน12เดือน] Edifier MP85 ลำโพงบลูทูธ พกพา"])).toEqual([]);
     expect(unpinnable("ANKER Soundcore Liberty 5")).toBe(false);
     expect(c(["ANKER Soundcore Liberty 5 หูฟังไร้สาย ตัดเสียงรบกวน", "ANKER Soundcore Liberty 5 หูฟังไร้สาย ตัดเสียงรบกวน"])).toEqual([]);
   });

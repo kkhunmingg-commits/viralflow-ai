@@ -77,23 +77,19 @@ const head = (title: string) => (title ?? "").normalize("NFC").replace(/\s+/g, "
 /** Product ids whose name's first 30 letters another listing shares while it is another product, size, count or model
  * (or the shared start is only a promotion in front of another product). */
 export function boxTwinClashes(products: { product_id: string; title: string | null }[]) {
-  const byHead = new Map<string, { id: string; title: string }[]>();
-  for (const p of products) {
-    // 28 Dec 18:20 (two PLAYBOY watches, two bedding sets: the names differ only by a space or bracket at the start):
-    // grouped by the box's letters without marks and spaces, as the phone compares them.
-    if (head(p.title ?? "").length < 30) continue; // a whole name fits the box: the box tells it apart
-    const h = flatName(head(p.title ?? "")).slice(0, 18);
-    byHead.set(h, [...(byHead.get(h) ?? []), { id: p.product_id, title: p.title ?? "" }]);
-  }
+  // 28 Dec 18:25 (the phone thread's check: grouping by 18 letters left out 81 right products, the box holds 21 to 26):
+  // a product is left out when another listing's whole name, without marks and spaces, starts with every letter of this
+  // product's box and the two are not the same listing. Bucketed by the first 10 letters, so this stays cheap.
+  const rows = products.map(p => ({ id: p.product_id, title: p.title ?? "", box: flatName(head(p.title ?? "")), flat: flatName(p.title ?? "") })).filter(r => r.box.length >= 10);
+  const bucket = new Map<string, typeof rows>();
+  for (const r of rows) bucket.set(r.flat.slice(0, 10), [...(bucket.get(r.flat.slice(0, 10)) ?? []), r]);
   const out = new Set<string>();
-  for (const group of byHead.values()) {
-    if (group.length < 2) continue;
-    for (const p of group) if (group.some(o => o.id !== p.id && !sameListing(p.title, o.title))) out.add(p.id);
-  }
+  for (const r of rows)
+    if ((bucket.get(r.box.slice(0, 10)) ?? []).some(o => o.id !== r.id && o.flat.startsWith(r.box) && !sameListing(r.title, o.title))) out.add(r.id);
   return out;
 }
 
 /** 28 Dec 18:20 (the phone thread's check of the 1,995 names): products no pin check can pass yet (their box shows only
- * the deal, or another listing's name): the two ปันนี่ 4+1 teas and D.Dee SPF50+. */
-const UNPINNABLE = [/ปันนี่.*4\s*\+\s*1|4\s*\+\s*1.*ปันนี่/, /D\.?\s?Dee.*SPF\s?50/i];
+ * the deal): the two ปันนี่ 4+1 teas. (D.Dee SPF50+ passes from rev 177.) */
+const UNPINNABLE = [/ปันนี่.*4\s*\+\s*1|4\s*\+\s*1.*ปันนี่/];
 export const unpinnable = (title: string | null | undefined) => UNPINNABLE.some(r => r.test((title ?? "").normalize("NFKC")));
