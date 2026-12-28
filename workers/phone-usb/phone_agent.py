@@ -937,6 +937,61 @@ def _tap_exact(d, texts: list[str], timeout: float) -> bool:
     return False
 
 
+def _focused_edit(d) -> dict | None:
+    try:
+        pkg = d.app_current().get("package") or ""
+        return next((b for b in edit_boxes(d.dump_hierarchy(), pkg) if b["focused"]), None)
+    except Exception:
+        return None
+
+
+def search_box_holds(d, q: str) -> bool:
+    """The focused search box holds what was typed (its first word at least; a box that cannot be read is let pass)."""
+    b = _focused_edit(d)
+    if b is None:
+        return False
+    head = _norm_title(q.split()[0] if q.split() else q)
+    return not head or head in _norm_title(b["text"])
+
+
+def focus_search_box(d, box, tries: int = 3) -> bool:
+    """28 Dec 15:17 (9c0cddb1): a banner over the top is swiped up or waited out, never tapped, and nothing is typed or
+    entered meanwhile. Then the search box is tapped (its X first when it holds another search's word) until it has the
+    focus, a few times. False when it never did: the typing guard then stops the job as before."""
+    w, h = d.window_size()
+    for k in range(10):
+        if _banner(d, h) is None:
+            break
+        if k < 2:
+            log("search: a message banner is over the box: swiped up, not tapped")
+            d.swipe(w * 0.5, int(0.12 * h), w * 0.5, 5, duration=0.15)
+        time.sleep(2.5)
+    for k in range(tries):
+        b = _focused_edit(d)
+        if b is not None:
+            return True
+        try:
+            info = box.info
+            text, bounds = (info.get("text") or "").strip(), info["bounds"]
+        except Exception:
+            text, bounds = "", None
+        if k and text and bounds:  # another search's word stays in the box: its X (right end of the box) clears it
+            for sel in (d(descriptionMatches="(?i).*(clear|ล้าง).*"), d(resourceIdMatches="(?i).*(clear|delete).*")):
+                if sel.exists:
+                    try:
+                        sb = sel.info["bounds"]
+                        if abs((sb["top"] + sb["bottom"]) / 2 - (bounds["top"] + bounds["bottom"]) / 2) < 80:
+                            sel[0].click(); log("search: cleared another search's word with X"); time.sleep(1.5); break
+                    except Exception:
+                        pass
+        try:
+            box.click()
+        except Exception:
+            pass
+        human_pause(); time.sleep(1)
+    return _focused_edit(d) is not None
+
+
 def search_and_pick(d, query: str, add_words: list[str], tag: str, fail, scopes: list[str] | None = None) -> None:
     """Type the product name in the screen's search box, then tap the first result's add button."""
     def got_it():  # 16 Dec: TikTok sometimes lays a one-time tips sheet ("เข้าใจแล้ว") over the product list
@@ -964,8 +1019,13 @@ def search_and_pick(d, query: str, add_words: list[str], tag: str, fail, scopes:
         for q in tries:  # 16 Dec (Shopee): the long name finds nothing, a shorter one does
             box = d(className="android.widget.EditText")
             if box.wait(timeout=8):
-                box.click(); human_pause()
+                # 28 Dec 15:17 (9c0cddb1: a message banner lay over the box, then the page showed another search's results,
+                # "Jeep EW119", with no focus): the banner is waited out, the box focused and checked before the word goes in.
+                focus_search_box(d, box)
                 d.send_keys(q, clear=True); human_pause()
+                if not search_box_holds(d, q):
+                    log("the search box does not hold the word typed: cleared and typed once more")
+                    focus_search_box(d, box); d.send_keys(q, clear=True); human_pause()
                 d.press("enter"); time.sleep(random.uniform(4, 6))
             if not (d(textContains="ไม่พบผลการค้นหา").exists or d(textContains="No results").exists):
                 found = True; break

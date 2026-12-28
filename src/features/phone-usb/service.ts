@@ -167,6 +167,12 @@ export async function phoneFollowUpPass(admin: SupabaseClient, owner: string, no
   lastFollowUp.set(owner, now);
   await lookAtUnsurePins(admin, owner).catch(() => {});
   await postAgainOnce(admin, owner).catch(e => console.error("[phone] post again", e));
+  // 28 Dec 15:20 (coordinator): 9c0cddb1 failed before the guard's follow-up existed; it goes once more like the later ones.
+  for (const g of GUARD_AGAIN_NOW) {
+    const listed = (await admin.from("phone_post_jobs").select("id").eq("owner_id", owner).eq("status", "FAILED").gte("id", `${g}-0000-0000-0000-000000000000`).lte("id", `${g}-ffff-ffff-ffff-ffffffffffff`)
+      .is("product->guardAgain", null).limit(2)).data as { id: string }[] | null;
+    for (const row of listed ?? []) await postAgainAfterGuard(admin, owner, row.id).catch(e => console.error("[phone] guard again", e));
+  }
   await queueListedDeletions(admin, owner).catch(e => console.error("[phone] listed deletions", e));
   return true;
 }
@@ -470,7 +476,34 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
     const replaced = await replaceFailedClip(admin, owner, updated[0].clip_id).catch(() => null);
     if (replaced) await admin.from("phone_post_jobs").update({ note: `${replaced} · ${input.note}`.slice(0, 300) }).eq("owner_id", owner).eq("id", input.jobId);
   } else if (input.status === "FAILED" && updated[0]?.platform === "tiktok" && productMissingNote(input.note)) await retrySameAccount(admin, owner, updated[0], input.note ?? "").catch(() => {});
+  else if (input.status === "FAILED" && updated[0]?.platform === "tiktok" && guardStop(input.note)) await postAgainAfterGuard(admin, owner, updated[0].id).catch(e => console.error("[phone] guard again", e));
   return { ok: updated.length > 0 };
+}
+
+/** 28 Dec 15:17 (9c0cddb1, ปิ๊งปิ๊ง on lunarissie: a banner, then another search in the box with no focus): the phone's
+ * typing guard stops a job before anything is typed or posted. */
+const GUARD_STOPS = ["ช่องที่จะพิมพ์ไม่ได้อยู่ในโฟกัส", "แถบข้อความเด้งทับหน้าจอไม่หายไป", "มีหน้าแชทเปิดขึ้นมาโดยไม่ได้ตั้งใจ"];
+export const guardStop = (note: string | null | undefined) => !!note && GUARD_STOPS.some(g => note.includes(g));
+/** Stopped before posting: the same clip goes once more on the same account, as it was (not counted as a try). */
+const GUARD_AGAIN_NOW = ["9c0cddb1"];
+export async function postAgainAfterGuard(admin: SupabaseClient, owner: string, jobId: string) {
+  const job = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,live,status,note,product").eq("owner_id", owner).eq("id", jobId).maybeSingle()).data as
+    { id: string; clip_id: string; platform: string; account: string; caption: string; live: boolean; status: string; note: string | null; product: PhoneJobProduct | null } | null;
+  const p = job?.product;
+  if (!job || job.platform !== "tiktok" || job.status !== "FAILED" || !guardStop(job.note) || p?.guardAgain || p?.guardAgainOf || p?.checkOf || p?.checkPost || p?.deleteTikTok) return false;
+  // Never a second post: no other job of this clip on this account waits, runs or went out.
+  const others = (await admin.from("phone_post_jobs").select("id,status").eq("owner_id", owner).eq("clip_id", job.clip_id).eq("platform", "tiktok").eq("account", job.account)
+    .in("status", ["QUEUED", "RUNNING", "POSTED", "DRY_RUN_OK"]).limit(5));
+  if (others.error || (others.data ?? []).length) return false;
+  const at = new Date().toISOString();
+  const claimed = (await admin.from("phone_post_jobs").update({ product: { ...(p ?? {}), guardAgain: at } }).eq("owner_id", owner).eq("id", job.id).is("product->guardAgain", null).select("id")).data;
+  if (!claimed?.length) return false;
+  const { guardAgain: _g, ...product } = p ?? {};
+  void _g;
+  check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: job.clip_id, platform: "tiktok", account: job.account, caption: job.caption, live: job.live,
+    product: { ...product, guardAgainOf: job.id } }), "phone_job_not_saved");
+  await admin.from("phone_post_jobs").update({ note: `ลงใหม่อีกครั้งที่บัญชีเดิม (หยุดก่อนโพสต์ ไม่นับเป็นครั้งที่ลอง) · ${job.note ?? ""}`.slice(0, 299) }).eq("owner_id", owner).eq("id", job.id);
+  return true;
 }
 
 /**
@@ -946,10 +979,11 @@ export async function tiktokMissing(admin: SupabaseClient, owner: string, now = 
  * (the phone adds the product to that showcase before it posts); it never moves to another account.
  */
 async function retrySameAccount(admin: SupabaseClient, owner: string, job: { id: string; clip_id: string; account: string; caption: string; product: PhoneJobProduct | null }, note: string) {
-  const tried = check(await admin.from("phone_post_jobs").select("account,status").eq("owner_id", owner).eq("clip_id", job.clip_id).eq("platform", "tiktok").is("product->checkOf", null).is("product->checkPost", null).is("product->checkVideo", null).is("product->deleteVideo", null).is("product->deleteTikTok", null),
-    "phone_jobs_unavailable") as { account: string; status: string }[];
+  const tried = check(await admin.from("phone_post_jobs").select("account,status,note").eq("owner_id", owner).eq("clip_id", job.clip_id).eq("platform", "tiktok").is("product->checkOf", null).is("product->checkPost", null).is("product->checkVideo", null).is("product->deleteVideo", null).is("product->deleteTikTok", null),
+    "phone_jobs_unavailable") as { account: string; status: string; note: string | null }[];
   if (tried.some(t => ["QUEUED", "RUNNING", "POSTED", "DRY_RUN_OK"].includes(t.status))) return;
-  if (tried.filter(t => t.account === job.account).length >= 2) {
+  // 28 Dec 15:20: a stop by the typing guard (nothing typed or posted) is not a try.
+  if (tried.filter(t => t.account === job.account && !guardStop(t.note)).length >= 2) {
     const { replaceFailedClip } = await import("@/features/affiliate/rotation");
     const replaced = await replaceFailedClip(admin, owner, job.clip_id).catch(() => null);
     await admin.from("phone_post_jobs").update({ note: `${replaced ?? "ลองที่บัญชีนี้ 2 ครั้งแล้ว สินค้ายังไม่เข้าโชว์เคส คลิปนี้ไม่ถูกโพสต์"} · ${note}`.slice(0, 300) }).eq("owner_id", owner).eq("id", job.id);
