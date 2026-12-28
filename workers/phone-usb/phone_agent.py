@@ -1703,13 +1703,20 @@ def pin_confirmed(title: str, shown: str) -> str:
 
 
 _TIER = r"ultra|pro|max|plus|mini|lite|air|neo|prime|se"
+# 28 Dec 13:49 (Zinney ZNPAC-12A "Portable air conditioner" refused as another tier): "air" that names the machine's kind
+# (portable air, air conditioner / cooler / purifier / fryer…, beside แอร์) is no tier; "iPad Air", "Buds Air" still are.
+_AIR_NOT_TIER = re.compile(r"(?i)(?<=portable)(\s+)air(?![A-Za-z])|(?<![A-Za-z])air(?=\s*(?:-\s*)?(?:conditioner|conditioning|cooler|cooling|purifier|fryer|pump|filter|cushion|mattress|bed|flow|freshener|humidifier|compressor|duster|blower|cond)\b)|(?<![A-Za-z])air(?=\s*แอร์)|(?<=แอร์)(\s*)air(?![A-Za-z])")
+
+
+def _tier_text(t: str) -> str:
+    return _AIR_NOT_TIER.sub(lambda m: (m.group(1) or m.group(2) or "") + "_", t or "")
 
 
 def tier_off(title: str, shown: str) -> bool:
     """27 Dec: "Space 2" vs "Space 2 Pro", "E29" vs "E29 Ultra": a tier word on one side only is another model. A listing of
     several ("E29 / E29 Ultra / E73") still has the clip's model when it names the clip's code with the clip's own tier
     (plain "E29" there). The web's check-ahead (extension.mjs tierOff) uses the same rule."""
-    words = lambda t: set(w.lower() for w in re.findall(r"(?<![A-Za-z])(" + _TIER + r")(?![A-Za-z])", _BOILER.sub(" ", t or ""), re.I))
+    words = lambda t: set(w.lower() for w in re.findall(r"(?<![A-Za-z])(" + _TIER + r")(?![A-Za-z])", _tier_text(_BOILER.sub(" ", t or "")), re.I))
     if words(title) == words(shown):
         return False
     codes = set(re.findall(r"(?<![A-Za-z0-9])([A-Za-z]{1,4}-?\d{1,5}[A-Za-z]?)(?![A-Za-z0-9])", title or ""))
@@ -1722,7 +1729,7 @@ def _tiers(text: str, code: str) -> set:
     if not body:
         return {""}
     found = [(m.group(1) or "").lower() + ("+" if m.group(2) else "")
-             for m in re.finditer(r"(?<![A-Za-z0-9])" + body + r"(?![0-9])(?:[\s-]*(" + _TIER + r")(?![A-Za-z]))?(\+)?", text or "", re.I)]
+             for m in re.finditer(r"(?<![A-Za-z0-9])" + body + r"(?![0-9])(?:[\s-]*(" + _TIER + r")(?![A-Za-z]))?(\+)?", _tier_text(text), re.I)]
     return set(found) or {""}
 
 

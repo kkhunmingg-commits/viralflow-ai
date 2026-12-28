@@ -39,8 +39,18 @@ def test_sales_text_and_promo_brackets():
     assert pa.pin_confirmed_named("【HOT】แปรงสีฟันไฟฟ้า usmile P10 Electric กันน้ำ IPX7 | แบตอึด", "[✨แบตอึดสุด 365 วัน] usmile Y1S แปรงสีฟันไฟฟ้า") == "wrong"
 
 
+
+def test_air_is_a_kind_not_a_tier():
+    # 28 Dec 13:49 (Zinney ZNPAC-12A, 2131611c: "prod-wrong" with the tagged name the saved one).
+    assert not pa.tier_off("Zinney แอร์เคลื่อนที่ Portable air conditioner 12000 BTU ZNPAC-12A", "Zinney แอร์เคลื่อนที่ 12000BTU รุ่น ZNPAC-12A")
+    assert not pa.tier_off("แอร์ air 9000 BTU", "แอร์ 9000 BTU")
+    assert pa.tier_off("Apple iPad Air 11 นิ้ว", "Apple iPad 11 นิ้ว") and pa.tier_off("Buds Air 6", "Buds 6")
+    product = {"title": "Zinney แอร์เคลื่อนที่ Portable air conditioner 12000 BTU ZNPAC-12A", "shopeeTitle": "Zinney แอร์เคลื่อนที่ 12000BTU รุ่น ZNPAC-12A ประหยัดไฟ"}
+    assert pa.saved_item_fits(product, "Zinney แอร์เคลื่อนที่ 12000BTU รุ่น ZNPAC-12A ประหยัดไฟ")
+
+
 if __name__ == "__main__":
-    test_pin_confirmed_pairs(); test_models_of(); test_thai_amount_is_not_a_model(); test_sales_text_and_promo_brackets(); print("ok")
+    test_pin_confirmed_pairs(); test_models_of(); test_thai_amount_is_not_a_model(); test_sales_text_and_promo_brackets(); test_air_is_a_kind_not_a_tier(); print("ok")
 
 
 def _xml(*nodes):
@@ -69,6 +79,16 @@ def test_typing_box():
     chat = ("android.widget.EditText", TT, "ส่งข้อความ...", True, "[40,2000][900,2100]")
     assert pa.chat_box(pa.typing_box(_xml(KEY, chat), TT, None, True))
     assert not pa.chat_box({"text": "ทักแชทมาได้เลย สินค้าดีมาก ราคาถูก ส่งไว ของแท้ 100%"})
+
+
+
+def test_air_is_a_kind_not_a_tier():
+    # 28 Dec 13:49 (Zinney ZNPAC-12A, 2131611c: "prod-wrong" with the tagged name the saved one).
+    assert not pa.tier_off("Zinney แอร์เคลื่อนที่ Portable air conditioner 12000 BTU ZNPAC-12A", "Zinney แอร์เคลื่อนที่ 12000BTU รุ่น ZNPAC-12A")
+    assert not pa.tier_off("แอร์ air 9000 BTU", "แอร์ 9000 BTU")
+    assert pa.tier_off("Apple iPad Air 11 นิ้ว", "Apple iPad 11 นิ้ว") and pa.tier_off("Buds Air 6", "Buds 6")
+    product = {"title": "Zinney แอร์เคลื่อนที่ Portable air conditioner 12000 BTU ZNPAC-12A", "shopeeTitle": "Zinney แอร์เคลื่อนที่ 12000BTU รุ่น ZNPAC-12A ประหยัดไฟ"}
+    assert pa.saved_item_fits(product, "Zinney แอร์เคลื่อนที่ 12000BTU รุ่น ZNPAC-12A ประหยัดไฟ")
 
 
 if __name__ == "__main__":

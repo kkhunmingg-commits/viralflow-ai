@@ -757,7 +757,9 @@ async function checkShopeePin(admin: SupabaseClient, owner: string, job: ShopeeJ
     // Deleted only when the product page's own name (never the strip, cut at about 60 letters) states another model, and
     // the strip is known: the phone deletes a video only while that wrong strip is on it, so an older post of the same
     // product with the same caption and the right tag is never the one deleted.
-    const sure = Boolean(seen.item && seen.basket) && pinVerdict(title, seen.item) === "wrong";
+    // 28 Dec 13:49 (Zinney ZNPAC-12A: "air" read as a tier): a post whose page shows the very item the web confirmed
+    // for the clip is never deleted by itself.
+    const sure = Boolean(seen.item && seen.basket) && pinVerdict(title, seen.item) === "wrong" && !sameShopeeTitle(original.product?.shopeeTitle ?? product.shopeeTitle, seen.item);
     const today = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).not("product->deleteVideo", "is", null)
       .gte("created_at", new Date(Date.now() - 86_400_000).toISOString());
     if (!sure || !AUTO_DELETE_WRONG_PIN || !original.finished_at || original.finished_at < AUTO_DELETE_FROM || today.error || (today.count ?? 0) >= AUTO_DELETE_PER_DAY + LISTED_DELETIONS.length) {

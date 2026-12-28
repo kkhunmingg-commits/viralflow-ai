@@ -135,3 +135,11 @@ describe("28 Dec 12:39: a refused Shopee item", () => {
     expect(matchRefused(title, { title, itemId: "11111111" })).toBe(false);
   });
 });
+
+describe("28 Dec 13:49: 'air' naming the machine's kind is no tier", () => {
+  it("passes Zinney's portable air conditioner, still tells iPad Air apart", async () => {
+    const { tierClash } = await import("./shopee-match");
+    expect(tierClash("Zinney ZNPAC-12A air conditioner", "Zinney ZNPAC-12A แอร์เคลื่อนที่")).toBe(false);
+    expect(tierClash("Buds 6 Air", "Buds 6")).toBe(true);
+  });
+});

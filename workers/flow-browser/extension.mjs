@@ -2421,9 +2421,13 @@ function shopeeAffiliatePage() {
     // 27 Dec (Orsen E29: confirmed here, refused by the phone): the phone's rule (phone_agent.py tier_off). A tier word on one
     // side only ("E29 Ultra", "Space 2 Pro") is another model, unless the listing also names the clip's code with its own tier.
     const TIER = "ultra|pro|max|plus|mini|lite|air|neo|prime|se";
-    const tierWords = v => new Set([...String(v || "").matchAll(new RegExp(`(?<![A-Za-z])(${TIER})(?![A-Za-z])`, "gi"))].map(m => m[1].toLowerCase()));
+    // 28 Dec 13:49 (Zinney "Portable air conditioner"): "air" naming the machine's kind is no tier (phone_agent.py _AIR_NOT_TIER).
+    const airKind = "conditioner|conditioning|cooler|cooling|purifier|fryer|pump|filter|cushion|mattress|bed|flow|freshener|humidifier|compressor|duster|blower";
+    const tierText = v => String(v || "").replace(/(portable\s+)air(?![A-Za-z])/gi, "$1_").replace(new RegExp(`(?<![A-Za-z])air(?=\\s*(?:-\\s*)?(?:${airKind})\\b)`, "gi"), "_")
+      .replace(/(?<![A-Za-z])air(?=\s*แอร์)/gi, "_").replace(/(แอร์\s*)air(?![A-Za-z])/gi, "$1_");
+    const tierWords = v => new Set([...tierText(v).matchAll(new RegExp(`(?<![A-Za-z])(${TIER})(?![A-Za-z])`, "gi"))].map(m => m[1].toLowerCase()));
     const tiersAt = (v, code) => { const body = code.replace(/[\s-]+/g, "").split("").map(ch => ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[\\s-]?");
-      const got = [...String(v || "").matchAll(new RegExp(`(?<![A-Za-z0-9])${body}(?![0-9])(?:[\\s-]*(${TIER})(?![A-Za-z]))?`, "gi"))].map(m => (m[1] || "").toLowerCase());
+      const got = [...tierText(v).matchAll(new RegExp(`(?<![A-Za-z0-9])${body}(?![0-9])(?:[\\s-]*(${TIER})(?![A-Za-z]))?`, "gi"))].map(m => (m[1] || "").toLowerCase());
       return new Set(got.length ? got : [""]); };
     const ta = tierWords(title), tb = tierWords(item.title);
     const tierOff = (ta.size !== tb.size || [...ta].some(w => !tb.has(w))) && ![...String(title).matchAll(/(?<![A-Za-z0-9])([A-Za-z]{1,4}-?\d{1,5}[A-Za-z]?)(?![A-Za-z0-9])/g)].map(m => m[1])

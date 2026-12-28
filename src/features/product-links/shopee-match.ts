@@ -144,7 +144,7 @@ export const SAME_NAME_MIN = 0.8;
 /** 28 Dec ("Liberty 5" is not "Liberty 5 Pro"): the tier words right after each number or code of a name. */
 function tiersOf(title: string) {
   const out = new Map<string, Set<string>>();
-  for (const m of title.normalize("NFKC").toLowerCase().matchAll(/(?<![\p{L}\p{N}.,])([a-z]*\d+[a-z]*)(?![\p{N}.,])(?:\s*(pro|max|plus|ultra|lite|neo|air)(?![a-z]))?/gu))
+  for (const m of title.normalize("NFKC").toLowerCase().matchAll(/(?<![\p{L}\p{N}.,])([a-z]*\d+[a-z]*)(?![\p{N}.,])(?:\s*(pro|max|plus|ultra|lite|neo|air(?!\s*-?\s*(?:conditioner|conditioning|cooler|cooling|purifier|fryer|pump|filter|cushion|mattress|bed|flow|freshener|humidifier|compressor|duster|blower)\b)(?!\s*แอร์))(?![a-z]))?/gu))
     if (!/^\d+(w|v|mah|gb|tb|hz|mm|cm|kg|g|l|ml|k|p)$/.test(m[1])) out.set(m[1], (out.get(m[1]) ?? new Set<string>()).add(m[2] ?? ""));
   return out;
 }
