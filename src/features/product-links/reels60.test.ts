@@ -56,6 +56,18 @@ describe("60-second Reels clip (28 Dec)", () => {
     const mask = writeProductClip({ ...base, title: "Worshi Angel The Healing facial mask Hyaluron มาส์กหน้า", facts: ["มาส์กหน้า"], lengthSeconds: 60 });
     for (const shot of mask.shots) expect(shot.prompt).toMatch(/SKIN/); // skin care: no before/after
   });
+  it("speaks whole sentences: no stacked particles, no result claims, names cut at a sensible word", () => {
+    const t = "CareAngela มาส์กหน้าไฮโดรเจล Hydrogel Mask เติมความสดใสให้ผิวหน้า ชุ่มชื้น 5 แผ่น/กล่อง";
+    const s = writeProductClip({ ...base, title: t, facts: [t, "เติมความสดใสให้ผิวหน้า", "5 แผ่น/กล่อง"], lengthSeconds: 60, offer: { price: 199, originalPrice: 398 } });
+    const all = s.shots.map(x => x.narration).join(" ");
+    expect(all).not.toMatch(/ดีย์มาก|(?:อะ|นะ) (?:อะ|นะ)(?: |$)|จริง ๆ นะ|ก่อนกด อะ/);
+    expect(all).not.toMatch(/สดใส|ชุ่มชื้น/);
+    expect(all).toContain("กล่องละ 5 แผ่น");
+    expect(s.shots[2].prompt).toMatch(/its box or sachet as in the photo is the product/);
+    expect(s.shots[2].prompt).not.toMatch(/never the banner, a box|pouch/);
+    const w = writeProductClip({ ...base, title: "Worshi Angel The Healing facial mask Hyaluron มาส์กหน้า", facts: ["มาส์กหน้า"], lengthSeconds: 60 });
+    expect(w.shots[1].narration).not.toMatch(/The(?: |$)|Healing/);
+  });
   it("keeps the shorter clips as they were", () => {
     const s = writeProductClip({ ...base, title, facts, lengthSeconds: 30, offer: { price: 590, originalPrice: 990 } });
     expect(s.shots).toHaveLength(3);

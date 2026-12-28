@@ -304,7 +304,8 @@ describe("affiliate auto lengths (9 Dec)", () => {
       const script = writeProductClip({ ...input, title: "YOOLE 5 in 1 High-Speed Air Styler ไดร์เป่าผม", lengthSeconds: length, shotSeconds: 10 });
       const lines = script.shots.map(s => s.narration);
       // 28 Dec: the 60 s takes talk from about 1 s to 8.6 s (cut at 9.5 s after the 0.75 s trim).
-      const [min, max] = length === 60 ? [7.0, 7.5] : [9.0, 9.5];
+      // 28 Dec (dry run): a 60 s take may end early and let the action play rather than stack filler words.
+      const [min, max] = length === 60 ? [2, 7.5] : [9.0, 9.5];
       for (const line of lines) { expect(speechSeconds(line)).toBeGreaterThanOrEqual(min); expect(speechSeconds(line)).toBeLessThanOrEqual(max); }
       expect(lines[0]).toContain("YOOLE");
       expect(lines.at(-1)).toMatch(/ตะกร้า[^ ]*$/);
@@ -324,7 +325,7 @@ describe("affiliate auto lengths (9 Dec)", () => {
       for (const shot of script.shots) {
         const phrases = shot.narration.split(/\s+(?!ๆ)/);
         expect(new Set(phrases).size, `repeats in: ${shot.narration}`).toBe(phrases.length);
-        expect(speechSeconds(shot.narration), `${title} ${length}: ${shot.narration}`).toBeGreaterThanOrEqual(length === 60 ? 7.0 : 9.0);
+        expect(speechSeconds(shot.narration), `${title} ${length}: ${shot.narration}`).toBeGreaterThanOrEqual(length === 60 ? 2 : 9.0);
         expect(speechSeconds(shot.narration), `${title} ${length}: ${shot.narration}`).toBeLessThanOrEqual(length === 60 ? 7.5 : 9.5);
       }
       expect(speechSeconds(speakableName(script.shortName))).toBeLessThanOrEqual(2.4);

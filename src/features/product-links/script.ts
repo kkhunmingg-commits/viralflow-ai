@@ -166,8 +166,11 @@ export function problemOpening(problem: string, name: string, seed: number) {
   const first = pick(PROBLEM_TURNS, seed);
   const turns = [first, ...[...PROBLEM_TURNS].sort((a, b) => a.length - b.length).filter(t => t !== first), ""];
   for (const t of turns) {
-    const line = [problem, t, name].filter(Boolean).join(" ");
-    if (speechSeconds(line) <= REELS_SPEECH.max) return line;
+    // "ใครเป็นแบบนี้บ้าง" follows the problem, never the name.
+    for (const ask of ["ใครเป็นแบบนี้บ้าง", ""]) {
+      const line = [problem, ask, t, name].filter(Boolean).join(" ");
+      if (speechSeconds(line) <= REELS_SPEECH.max && chars(line) <= 90) return line;
+    }
   }
   return `${problem} ${name}`;
 }
@@ -180,13 +183,14 @@ const HIGHLIGHT_LEADS = ["ที่ชอบสุดคือ", "จุดเ�
  * 28 Dec (coordinator): the presenter is AI, so the trying takes say how it is used, never long use or personal results.
  */
 export const BEAT_FILLERS: Record<ReelsBeat, string[]> = {
-  PROBLEM: ["ใครเป็นแบบนี้บ้าง", "เดี๋ยวเล่าให้ฟังนะ", "ดูให้จบก่อนนะ"],
-  INTRO: ["ขอโชว์ให้ดูใกล้ ๆ ก่อน", "ตัวนี้แหละที่จะมาเล่าให้ฟัง"],
-  TRY: ["ทำตามนี้ได้เลยนะ", "ง่าย ๆ แบบนี้เลย"],
-  TRY_MORE: ["เสร็จแล้ว ง่ายมากอะ", "ขั้นตอนก็มีแค่นี้เลย"],
-  HIGHLIGHT: ["ซูมให้เห็นชัด ๆ เลยนะ", "ตรงนี้แหละที่อยากให้ดู"],
-  PROMO: ["ใครรอจังหวะอยู่ ลองดูราคานี้ก่อน", "กดดูราคาล่าสุดได้เลยนะ"],
-  CLOSE: ["ใครชอบแนวนี้ เก็บไว้ก่อนเลย", "กดดูรายละเอียดเพิ่มได้เลย"],
+  // 28 Dec (dry run: three stacked fillers in a take): one short line at most; the rest of the take is the action, no talk.
+  PROBLEM: ["ดูให้จบก่อนนะ"],
+  INTRO: ["ขอโชว์ให้ดูใกล้ ๆ นะ"],
+  TRY: ["ดูกันชัด ๆ นะ"],
+  TRY_MORE: ["เป็นแบบนี้เลย"],
+  HIGHLIGHT: ["ซูมให้เห็นชัด ๆ เลยนะ"],
+  PROMO: ["ใครรอจังหวะอยู่ ลองดูราคานี้ก่อน"],
+  CLOSE: ["ใครชอบแนวนี้ เก็บไว้ก่อนเลย"],
 };
 /** The general lines a 60 s section may add after its own: opinions only, true of any product, none about looks or use. */
 export const REELS_FILLERS = ["ตัวนี้น่าสนใจมากอะ", "ใครชอบแนวนี้ต้องดูเลยนะ", "บอกต่อแบบเพื่อนบอกเพื่อนเลย", "ใครยังไม่รู้จัก ลองดูไว้นะ", "คือดีจนต้องมาเล่า", "เห็นแล้วต้องมาบอกต่อเลย"];
@@ -209,6 +213,8 @@ export function titlePoint(title: string) {
   const unit = amount ? ({ g: "กรัม", kg: "กิโลกรัม", ml: "มล.", l: "ลิตร" } as Record<string, string>)[amount[2].toLowerCase()] ?? amount[2] : "";
   return [noun ? `เป็น${noun}` : "", amount ? `ขนาด ${amount[1]} ${unit}` : "", use.point ?? ""].filter(Boolean).join(" ");
 }
+/** Result words from a listing that skin care, supplements and health goods never say (whitening, fewer wrinkles, treats...). */
+export const RESULT_CLAIM = /ไวท์เทนนิ่ง|whiten|bright|ขาวใส|หน้าใส|ผิวใส|ใสขึ้น|กระจ่าง|ออร่า|aura|ริ้วรอย|wrinkle|สดใส|รักษา|สิว|acne|ฝ้า|จุดด่างดำ|ชุ่มชื้น|moistur|อ่อนเยาว์|ต่อต้าน|anti|ยกกระชับ|กระชับ|lifting|เนียน|ฟื้นฟู|repair|healing|ผิวดี|glow|ลดเลือน|ผลัดเซลล์|ภูมิคุ้มกัน|ลดน้ำหนัก|ผอม|detox|ดีท็อกซ์/i;
 /** General fillers that say the presenter has used it for a while or got results: never said in the 60-second scenes (AI presenter). */
 export const PERSONAL_USE = /ใช้ทุกวัน|ใช้ไป|ใช้บ่อย|ชีวิตง่ายขึ้น|ติดใจ|ชอบจริง|ไม่คิดว่าจะชอบ/;
 /** The 60-second clip's opening: the trend's casual hook unless it claims personal use ("ติดใจ"), then the next casual one. */
@@ -581,12 +587,23 @@ export function speechSyllables(text: string) {
 export const speechSeconds = (text: string) =>
   speechSyllables(text) / SYLLABLES_PER_SECOND + Math.max(0, text.trim().split(/\s+(?!ๆ)/).length - 1) * 0.06;
 /** The brand and model as spoken: whole words from the start of the short name while they fit about 2.4 s. */
-export function speakableName(name: string, seconds = 2.4) {
-  const words = name.replace(/[^\p{L}\p{M}\p{N}\s.+-]/gu, " ").split(/\s+/).filter(Boolean);
+/** "5 แผ่น/กล่อง" is said "กล่องละ 5 แผ่น" (28 Dec dry run: "5 แผ่น กล่อง"). */
+export const naturalAmounts = (text: string) =>
+  text.replace(/(\d+)\s*(แผ่น|ชิ้น|ซอง|ขวด|เม็ด|แคปซูล|ก้อน|หลอด|คู่)\s*(?:\/|ต่อ|\s)\s*(กล่อง|แพ็ค|แพ็ก|ห่อ|ถุง|ชุด|กระปุก)/g, "$3ละ $1 $2");
+/** A name never ends on a joining word ("Worshi Angel The"). */
+const NAME_END_STOP = /^(?:the|a|an|of|and|for|with|by|in|&|\+|-|รุ่น|สำหรับ|แบบ|ขนาด|และ|กับ|ที่|ของ|เพื่อ)$/i;
+export function speakableName(name: string, seconds = 2.4, reels = false) {
+  const words = (reels ? naturalAmounts(name) : name).replace(/[^\p{L}\p{M}\p{N}\s.+-]/gu, " ").split(/\s+/).filter(Boolean);
   let out = words[0] ?? name;
   while (speechSeconds(out) > seconds && [...out].length > 4) out = [...out].slice(0, -1).join("");
   for (const w of words.slice(1)) { if (speechSeconds(`${out} ${w}`) > seconds) break; out = `${out} ${w}`; }
-  return out.trim() || name;
+  if (!reels) return out.trim() || name;
+  // 60 s clip only (the 10-30 s clips stay as they are).
+  let parts = out.trim().split(" ");
+  while (parts.length > 1 && NAME_END_STOP.test(parts[parts.length - 1])) parts = parts.slice(0, -1);
+  // An amount cut in half ("5 แผ่น" without its "กล่องละ") is dropped whole.
+  if (parts.length > 1 && /^\d+$/.test(parts[parts.length - 1])) parts = parts.slice(0, -1);
+  return parts.join(" ") || name;
 }
 /** A 10 s Meta AI take talks for 9.0-9.5 s (Lucky's clips end speech at 9.2-9.8 s); Google Flow's 8 s takes finish by second 6. */
 export const lineTarget = (take: ShotSeconds) => take === 10 ? { min: 9.0, max: 9.5 } : { min: 5.3, max: 6.0 };
@@ -595,7 +612,7 @@ export const lineTarget = (take: ShotSeconds) => take === 10 ? { min: 9.0, max: 
  * end; too short, the extras (unspoken facts, then easy-going lines, then short top-ups) are added. The ending (the
  * relaxed call to the basket) always stays last.
  */
-export function fillLine(line: string, take: ShotSeconds, extras: string[], ending = "", keep = "", target?: { min: number; max: number }, topupFrom = 0) {
+export function fillLine(line: string, take: ShotSeconds, extras: string[], ending = "", keep = "", target?: { min: number; max: number }, topups: string[] = TOPUPS) {
   const { min, max } = target ?? lineTarget(take);
   const tail = ending && line.endsWith(ending) ? ending : "";
   let body = (tail ? line.slice(0, -tail.length) : line).trim();
@@ -609,12 +626,11 @@ export function fillLine(line: string, take: ShotSeconds, extras: string[], endi
   while (parts.length > (head ? 0 : 1) && speechSeconds(join(parts)) > max) parts = parts.slice(0, -1);
   body = join(parts);
   const spoken = () => new Set([...split(head), ...parts, ...split(tail)]);
-  // 28 Dec: the 60 s scenes start their top-ups at different words, so "ดีย์มาก" is not said in every scene.
-  const topups = [...TOPUPS.slice(topupFrom % TOPUPS.length), ...TOPUPS.slice(0, topupFrom % TOPUPS.length)];
+  // 28 Dec (dry run: "ทำตามนี้ได้เลยนะ อะ นะ"): the 60 s scenes pass no top-ups; a short line is a pause, never stacked particles.
   for (const extra of [...extras, ...topups]) {
     if (speechSeconds(body) >= min) break;
     // A short top-up ("นะ") may already sit inside a word; only the same whole phrase twice is skipped.
-    if (!extra || split(extra).some(p => spoken().has(p)) || (!TOPUPS.includes(extra) && body.includes(extra))) continue;
+    if (!extra || split(extra).some(p => spoken().has(p)) || (!topups.includes(extra) && body.includes(extra))) continue;
     const next = [head, ...parts, extra, tail].filter(Boolean).join(" ");
     if (speechSeconds(next) <= max) { parts = [...parts, ...split(extra)]; body = next; }
   }
@@ -639,7 +655,7 @@ export const ageWords = (presenter?: string) => {
   return age > 25 ? `person aged about ${age}` : "young person aged 20 to 25 (never older)";
 };
 export function shotPrompt(input: { title: string; style: SetStyle; role: ShotRole; position: number; total: number; narration: string; trend?: TrendFormat; setTouch?: string;
-  presenter?: string; pose?: string; nextRole?: ShotRole; shotSeconds?: ShotSeconds; category?: string | null; exactSize?: Dimensions | null; details?: string[]; size?: ProductSize; still?: boolean; reels?: boolean; beauty?: boolean; problem?: string }) {
+  presenter?: string; pose?: string; nextRole?: ShotRole; shotSeconds?: ShotSeconds; category?: string | null; exactSize?: Dimensions | null; details?: string[]; size?: ProductSize; still?: boolean; reels?: boolean; beauty?: boolean; problem?: string; boxed?: boolean }) {
   const take = input.shotSeconds ?? 8, speechEnd = take - 2, cutAt = take - 1;
   if (take === 10) return metaShotPrompt(input);
   const shot = ROLE_SHOT[input.role], s = input.style, first = input.position === 0, last = input.position === input.total - 1;
@@ -884,7 +900,7 @@ const STILL_FRAMING: Partial<Record<ShotRole, string>> = {
   LIFESTYLE: "medium-wide shot showing the whole upper body and the room around the person, the product clearly visible beside the person where it is used",
 };
 export function metaShotPrompt(input: { title: string; style: SetStyle; role: ShotRole; position: number; total: number; narration: string; presenter?: string; pose?: string; nextRole?: ShotRole;
-  category?: string | null; exactSize?: Dimensions | null; details?: string[]; size?: ProductSize; still?: boolean; reels?: boolean; beauty?: boolean; problem?: string }) {
+  category?: string | null; exactSize?: Dimensions | null; details?: string[]; size?: ProductSize; still?: boolean; reels?: boolean; beauty?: boolean; problem?: string; boxed?: boolean }) {
   const shot = ROLE_SHOT[input.role], s = input.style, first = input.position === 0, last = input.position === input.total - 1;
   const person = PERSON_ROLES.includes(input.role) && input.presenter;
   const talking = person && input.role !== "LIFESTYLE";
@@ -953,10 +969,13 @@ export function metaShotPrompt(input: { title: string; style: SetStyle; role: Sh
     p => p.startsWith("ONE PLACE: ") ? "ONE PLACE: this exact same place in every shot." : p,
     p => p.startsWith("PRINT: ") ? "" : p,
   ];
-  let kept = parts, text = parts.join("\n");
+  // 28 Dec (dry run: the photo shows the box, the prompt said "never a box"): a pack's box or sachet is the product when pictured.
+  const boxed = (p: string) => !input.boxed ? p : p.replace("never the banner, a box or a printed card.", "never the banner or a printed card; its box or sachet as in the photo is the product.")
+    .replace("never the banner or a box.", "never the banner; its box or sachet as in the photo is the product.").replace(", a box or package,", ",");
+  let kept = parts.map(boxed), text = kept.join("\n");
   for (const cut of cuts) {
     if (text.length <= META_PROMPT_MAX) break;
-    kept = kept.map(cut).filter(Boolean);
+    kept = kept.map(cut).map(boxed).filter(Boolean);
     text = kept.join("\n");
   }
   return text.length > META_PROMPT_MAX ? text.slice(0, META_PROMPT_MAX) : text;
@@ -1188,11 +1207,11 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   const room = knownRoom ? ROOMS[knownRoom] : roomFor(mainProductTitle(input.title), input.category, input.sceneSeed ?? seed);
   const style = sceneFor(family, input.sceneSeed ?? seed, room);
   // Beauty, supplements, food, baby and pet names often carry an effect claim ("หน้าใส"): it is not spoken.
-  const name = EFFECT_FAMILIES.includes(family)
-    ? shorten(mainProductTitle(input.title).split(" ").filter(w => !EFFECT.test(w)).join(" "), 34) || shortProductName(input.title) : shortProductName(mainProductTitle(input.title));
+  const name = EFFECT_FAMILIES.includes(family) || (reelsLength && use.beauty)
+    ? shorten(mainProductTitle(input.title).split(" ").filter((w, i, all) => !EFFECT.test(w) && !(reelsLength && (RESULT_CLAIM.test(w) || (/^the$/i.test(w) && RESULT_CLAIM.test(all[i + 1] ?? ""))))).join(" "), 34) || shortProductName(input.title) : shortProductName(mainProductTitle(input.title));
   // 12 Dec (Lucky: every product must fit its 10 s): the spoken name is the brand and model, at most about 2.4 s.
   // 12 Dec (TikTok rules): a body-effect word in the name ("สลายไขมัน") is not spoken, it is a health claim.
-  const said = speakableName(name.replace(/สลายไขมัน|ลดไขมัน|ลดน้ำหนัก|ลดพุง|เผาผลาญ(?:ไขมัน)?|กระชับสัดส่วน/g, " ").replace(/\s+/g, " ").trim() || name);
+  const said = speakableName(name.replace(/สลายไขมัน|ลดไขมัน|ลดน้ำหนัก|ลดพุง|เผาผลาญ(?:ไขมัน)?|กระชับสัดส่วน/g, " ").replace(/\s+/g, " ").trim() || name, 2.4, reelsLength);
   const size = productSize(input.title, input.category);
   // 17 Dec (Lucky, flagged furniture clips): furniture says its listed width × length × height, clearly.
   const furniture = isFurniture(input.title, input.category);
@@ -1203,7 +1222,8 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
   const dropped = screened.dropped;
   // The size is kept as the first fact, so a remake of the clip finds it again.
   const kept = sizeFact ? [sizeFact, ...screened.kept].slice(0, 5) : screened.kept;
-  const sayable = kept.filter(f => f !== sizeFact);
+  // 28 Dec (dry run: "เติมความสดใสให้ผิวหน้า"): skin care, supplements and health goods never speak a result from the listing.
+  const sayable = kept.filter(f => f !== sizeFact && !(reelsLength && (use.beauty || EFFECT_FAMILIES.includes(family)) && RESULT_CLAIM.test(f))).map(f => reelsLength ? naturalAmounts(f) : f);
   // Supplements stay hands only; every other family gets the presenter plan, and one variant in four keeps the
   // hands-only look so a product's remakes do not all look alike.
   // An account with its own presenter (10 Dec, single-presenter channels) always shows that person.
@@ -1253,11 +1273,12 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
     // The facts the later middle takes will speak are kept for them, so no take repeats the next one.
     const laterFacts = reels ? REELS_BEATS.slice(position + 1).flatMap(b => BEAT_FACTS[b] ?? []).map(i => sayable[i]).filter(Boolean) : sayable.slice(slot, roles.filter(r => roles.length > 2 && MIDDLE_ROLES.includes(r)).length);
     // A large product is never held, so no line says it is handy ("ถือแล้วกำลังดี").
-    const pool = reels ? REELS_FILLERS : FILLERS;
+    // 60 s: one general line at most, only in the introduce and standout scenes.
+    const pool = reels ? (beat === "INTRO" || beat === "HIGHLIGHT" ? [REELS_FILLERS[(seed + position) % REELS_FILLERS.length]] : []) : FILLERS;
     const fillers = pool.map((_, i) => pool[(i + position * 3 + seed) % pool.length])
       .filter(f => size !== "LARGE" || !/ถือ|หยิบ|ใกล้ตัว/.test(f)).filter(f => !reels || !PERSONAL_USE.test(f));
     const own = beat ? BEAT_FILLERS[beat].filter(f => size !== "LARGE" || !/ถือ|หยิบ|ใกล้ตัว/.test(f)) : [];
-    const narration = fillLine(ctaFor(input.platform, line, seed >> 6), shotSeconds, [...[...(beat === "PROMO" || beat === "CLOSE" ? [] : facts.filter(t => !laterFacts.includes(t))), ...own, ...fillers].filter(t => !saidAlready.has(t)), ...fillers], ending, keep, reels ? REELS_SPEECH : undefined, reels ? position : 0);
+    const narration = fillLine(ctaFor(input.platform, line, seed >> 6), shotSeconds, [...[...(beat === "PROMO" || beat === "CLOSE" ? [] : facts.filter(t => !laterFacts.includes(t))), ...own, ...fillers].filter(t => !saidAlready.has(t)), ...fillers], ending, keep, reels ? REELS_SPEECH : undefined, reels ? [] : TOPUPS);
     for (const t of [...facts, ...pool, ...own]) if (narration.includes(t)) saidAlready.add(t);
     const spot = spots[position];
     const shot = ROLE_SHOT[role];
@@ -1267,7 +1288,7 @@ export function writeProductClip(input: ScriptInput): ProductClipScript {
       // One photo for every take (10 Nov: a different listing photo per take showed a puff, a pink case, a white case).
       imageIndex: 0,
       prompt: shotPrompt({ title: mainProductTitle(input.title).slice(0, 200), style: spot, role, position, total: roles.length, narration, trend: trend.format, setTouch: moment?.setTouch || undefined,
-        presenter, pose: (beat === "TRY" || beat === "TRY_MORE") && (beat === "TRY_MORE" ? use.show2 : use.show) ? (beat === "TRY_MORE" ? use.show2 : use.show) : pose, nextRole: roles[position + 1], shotSeconds, category: input.category, exactSize: dims, ...(reels ? { size: shotSize, still: true, reels: true, beauty: !!use.beauty, ...(beat === "PROBLEM" && family !== "HEALTH_SUPPLEMENT" ? { problem: use.problemShow } : {}) } : {}),
+        presenter, pose: (beat === "TRY" || beat === "TRY_MORE") && (beat === "TRY_MORE" ? use.show2 : use.show) ? (beat === "TRY_MORE" ? use.show2 : use.show) : pose, nextRole: roles[position + 1], shotSeconds, category: input.category, exactSize: dims, ...(reels ? { size: shotSize, still: true, reels: true, beauty: !!use.beauty, boxed: !!use.pack, ...(beat === "PROBLEM" && family !== "HEALTH_SUPPLEMENT" ? { problem: use.problemShow } : {}) } : {}),
         details: furniture ? sayable.slice(0, 4) : undefined }) };
   });
   const store = PLATFORM_LABEL[input.platform], tiktok = input.platform === "TIKTOK";
