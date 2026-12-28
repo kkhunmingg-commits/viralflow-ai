@@ -1508,8 +1508,8 @@ def shopee_searches(product: dict) -> list[str]:
     """What to type, best first. 28 Dec (Lucky: brand plus model): the brand with the model or line name the confirmed
     Shopee item's own name carries ("ONKE Faymar"), then with a model code, then the name itself without brackets, cut
     only between words; then the brand with what the product is. Never the brand alone, never half a word."""
-    main = product.get("shopeeTitle") or product.get("query") or product.get("title") or ""
-    full = product.get("title") or main
+    main = _no_offer(product.get("shopeeTitle") or product.get("query") or product.get("title") or "")
+    full = _no_offer(product.get("title") or main)
     plain_main = re.sub(r"[【】\[\]]", " ", main)
     words = plain_main.split()
     head = _word_cut(plain_main, 60)
@@ -1540,7 +1540,42 @@ def shopee_searches(product: dict) -> list[str]:
             out.append(machine)
     if models:
         out.append(models[0])
+    # 28 Dec 15:26 (cf1d2533, ปิ๊งปิ๊ง green tea vinegar: the item was confirmed, but "Foundercolly ปิ๊งปิ๊ง" lists the
+    # brand's every product and the name led with "1 ห่อ แถมแก้ว"): with a confirmed item, after the brand with its line
+    # or model, its own name's first words, the words the web's search ahead found it with, and (no line, no model) the
+    # brand with the word that tells the variant; then the rest. At most five searches.
+    if product.get("shopeeItemId") and product.get("shopeeTitle"):
+        lead = [q for q in out if (line and q == f"{brand} {line}") or (models and q == f"{brand} {models[0]}")]
+        tell = _telling_words(main)
+        ahead = re.sub(r"\s+", " ", _no_offer(product.get("query") or "")).strip()
+        more = [re.sub(r"\s*(ขนาด|รุ่นที่|รุ่น|สี|แบบ|ปริมาณ|size)$", "", " ".join(tell[:4]), flags=re.I) if len(tell) >= 2 else "", ahead]
+        rest = [w for w in tell if w.lower() not in {b.lower() for b in brand.split()}]
+        if brand and not line and not models and len(rest) >= 2 and len(rest[1]) >= 3 and not re.match(r"(รุ่น|สี|ขนาด|แบบ|กลิ่น|รส)", rest[1]):
+            more.append(f"{brand} {rest[1]}")
+            # The brand with its brand-wide name lists all its products ("Foundercolly ปิ๊งปิ๊ง"): left out then.
+            out = [q for q in out if q != f"{brand} {rest[0]}"]
+        return list(dict.fromkeys(q for q in lead + more + out if len(q) >= 3))[:5]
     return list(dict.fromkeys(q for q in out if len(q) >= 3))
+
+
+# 28 Dec 15:26: bracketed offer text ("[ 1 ห่อ แถมแก้ว ]", "[1 แถม 1]", "【HOT】") says nothing about the product.
+_OFFER_BRACKET = re.compile(r"[【\[(（][^】\])）]{0,40}?(?:แถม|ห่อ|ฟรี|โปร|ลดราคา|ส่วนลด|ส่งไว|ส่งฟรี|พร้อมส่ง|คูปอง|ขายดี|ของแท้|\bsale\b|\bhot\b|\bnew\b|\blive\b)[^】\])）]{0,40}[】\])）]", re.I)
+
+
+def _no_offer(title: str) -> str:
+    return re.sub(r"\s+", " ", _OFFER_BRACKET.sub(" ", title or "")).strip()
+
+
+def _telling_words(name: str) -> list[str]:
+    """The words of a name that say which product it is: no offer brackets, no "|" text, no pack counts or amounts."""
+    t = re.sub(r"[【】\[\]()（）]", " ", _no_offer(name).split("|")[0])
+    t = re.sub(r"(?<![\w])\d+(?:[.,]\d+)?\s*(?:ห่อ|ซอง|ชิ้น|กล่อง|ขวด|แพ็ค|pcs|ml|มล\.?|g|กรัม|kg|ลิตร)(?![A-Za-z])", " ", t, flags=re.I)
+    out = []
+    for w in t.split():
+        if re.fullmatch(r"[^\w\u0E00-\u0E7F]+", w):
+            continue
+        out.append(w)
+    return out
 
 
 def _grams(t: str) -> set[str]:

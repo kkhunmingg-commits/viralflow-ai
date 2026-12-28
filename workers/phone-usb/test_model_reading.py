@@ -91,5 +91,27 @@ def test_air_is_a_kind_not_a_tier():
     assert pa.saved_item_fits(product, "Zinney แอร์เคลื่อนที่ 12000BTU รุ่น ZNPAC-12A ประหยัดไฟ")
 
 
+def test_confirmed_item_searches():
+    # 28 Dec 15:26 (cf1d2533: the item 42231809569 was confirmed; the phone searched "1 ห่อ แถมแก้ว ปิ๊งปิ๊ง ..." and
+    # "Foundercolly ปิ๊งปิ๊ง", which lists the brand's gluta, Thai tea and mixed sets).
+    saved = "[ 1 ห่อ แถมแก้ว ] ปิ๊งปิ๊ง กรีนที แอปเปิล ไซเดอร์ เวนีก้า Foundercolly 10 ซอง"
+    product = {"title": "Foundercolly ปิ๊งปิ๊ง [1 แถม 1] กรีนที แอปเปิล ไซเดอร์ เวนีก้า น้ำส้มสายชูหมักชาเขียว", "shopeeTitle": saved,
+               "shopeeItemId": "42231809569", "query": "Foundercolly ปิ๊งปิ๊ง กรีนที แอปเปิล ไซเดอร์ เวนีก้า"}
+    searches = pa.shopee_searches(product)
+    assert searches[0] == "ปิ๊งปิ๊ง กรีนที แอปเปิล ไซเดอร์" and "Foundercolly กรีนที" in searches and len(searches) >= 3
+    assert not any("แถม" in q or "ห่อ" in q for q in searches) and "Foundercolly ปิ๊งปิ๊ง" not in searches
+    # Offer brackets go from every search, confirmed or not; brand brackets stay.
+    assert not any("แถม" in q for q in pa.shopee_searches({"title": "[1 แถม 1] VILILY น้ำหอม กลิ่น White Bloom 30ml"}))
+    assert pa._no_offer("【PLAYBOY】 นาฬิกา 3535 [ส่งฟรี]") == "【PLAYBOY】 นาฬิกา 3535"
+    # The pick stays as strict: only the saved item, never the Thai tea one.
+    assert pa.saved_item_fits(product, saved)
+    assert not pa.saved_item_fits(product, "[ 1 ห่อ แถมแก้ว ] ปิ๊งปิ๊ง ชาไทย Foundercolly 10 ซอง")
+    # Today's right pins keep their searches.
+    assert pa.shopee_searches({"title": "ONKE รองเท้า Faymar รุ่นที่ 3", "shopeeTitle": "ONKE Faymar รุ่นที่ 3 รองเท้าวิ่ง", "shopeeItemId": "1"})[0] == "ONKE Faymar"
+    assert pa.shopee_searches({"title": "แปรงสีฟันไฟฟ้า usmile P10", "shopeeTitle": "usmile P10 แปรงสีฟันไฟฟ้า", "shopeeItemId": "2"})[0] == "usmile P10"
+    zinney = pa.shopee_searches({"title": "Zinney แอร์เคลื่อนที่ 12000 BTU ZNPAC-12A", "shopeeTitle": "Zinney แอร์เคลื่อนที่ 12000BTU รุ่น ZNPAC-12A ประหยัดไฟ", "shopeeItemId": "3"})
+    assert zinney[0] == "Zinney ZNPAC-12A" and not any(q.endswith("รุ่น") for q in zinney) and len(zinney) <= 5
+
+
 if __name__ == "__main__":
-    test_typing_box(); print("typing ok")
+    test_typing_box(); test_confirmed_item_searches(); print("typing ok")
