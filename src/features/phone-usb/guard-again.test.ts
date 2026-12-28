@@ -86,11 +86,12 @@ describe("28 Dec 22:35: a Shopee post that stopped before its clip was picked", 
     expect(filled).toHaveLength(1);
   });
 
-  it("the two of tonight are queued once by the phone's own pass", async () => {
+  it("tonight's stopped posts are not queued again when the fix goes live (Lucky: no extra posts)", async () => {
     const jobs = [shopee("ce660bd9-1111-4000-8000-000000000001"), shopee("5da44b34-1111-4000-8000-000000000002", { clip_id: "funfoox" }),
       shopee("a9d4bcc4-1111-4000-8000-000000000003", { clip_id: "deerma", note: "กดเพิ่มสินค้าแล้วหน้าเลือกสินค้าไม่เปิด | แตะเพื่อเพิ่มสินค้า" })];
     const { phoneFollowUpPass } = await import("./service");
     await phoneFollowUpPass(fakeDb({ phone_post_jobs: jobs, product_link_clips: [] }), owner, Date.parse("2026-12-28T16:00:00Z"));
-    expect(jobs.filter(j => (j.product as { guardAgainOf?: string }).guardAgainOf).map(j => j.clip_id).sort()).toEqual(["deerma", "funfoox", "perfume"]);
+    expect(jobs.filter(j => (j.product as { guardAgainOf?: string }).guardAgainOf).map(j => j.clip_id)).toEqual([]);
+    expect(jobs).toHaveLength(3);
   });
 });

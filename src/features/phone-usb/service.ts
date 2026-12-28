@@ -600,7 +600,9 @@ const SHOPEE_EARLY_STOPS = ["หาแท็บ Live & Video ไม่เจอ"
 export const shopeeEarlyStop = (note: string | null | undefined) => !!note && SHOPEE_EARLY_STOPS.some(g => note.includes(g));
 const SHOPEE_CREATE_REV = 179;
 /** Stopped before posting: the same clip goes once more on the same account, as it was (not counted as a try). */
-const GUARD_AGAIN_NOW = ["9c0cddb1", "ce660bd9", "5da44b34", "a9d4bcc4"];
+// 29 Dec 00:55 (Lucky: "ลงตัวแก้อย่างเดียว"): the fixes go live with no extra posts; tonight's stopped Shopee posts
+// (ce660bd9 perfume, 5da44b34 FUNFOOX, a9d4bcc4 Deerma) are not listed here and are never queued again by this.
+const GUARD_AGAIN_NOW = ["9c0cddb1"];
 /** 28 Dec 16:05 (ff93a834, ปิ๊งปิ๊ง on lunarissie: the right product refused, its name box read too short): its third try
  * fed0be5f goes once more if it fails the same way before rev 173 is live, for an agent on 173 or later. */
 const PROD_AGAIN_NOW = ["fed0be5f"];

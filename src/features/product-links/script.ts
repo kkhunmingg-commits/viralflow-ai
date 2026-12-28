@@ -893,7 +893,8 @@ export function scaleFor(title: string) {
   }
   const inch = [...text.matchAll(/(\d+(?:\.\d+)?)\s*(?:นิ้ว|inch|")/gi)].filter(m => !/ใส่|laptop|แล็ปท็อป|แล็ปท้อป|โน้ตบุ๊ก|notebook/i.test(text.slice(Math.max(0, m.index! - 14), m.index))).map(m => Number(m[1]));
   const list = text.match(/(\d+(?:\/\d+)+)\s*(?:นิ้ว|inch)/i);
-  if (/ทีวี|โทรทัศน์|\btv\b|จอ|monitor|มอนิเตอร์/i.test(text) && inch.length) {
+  // 28 Dec 22:45 (c9a65bfd): a TV stand, wall mount or remote is not the screen it holds.
+  if (/ทีวี|โทรทัศน์|\btv\b|จอ|monitor|มอนิเตอร์/i.test(text) && inch.length && !/^(?:ขา|ชั้น|ตู้|โต๊ะ|รีโม|แท่น|เคส|ฟิล์ม|กระจก|ฝา|สาย)/.test(productNoun(text))) {
     const wide = Math.round(Math.max(...inch) * 2.54 * 0.87 / 5) * 5;
     return `The ${Math.max(...inch)}-inch screen is about ${wide} cm wide, ${wide >= 90 ? "far wider than her shoulders" : "wider than her shoulders"}.`;
   }
@@ -1085,13 +1086,24 @@ const NOUNS = `ผ้าเทนเซล เทนเซล ผ้า_Tencel �
 จักรยานไฟฟ้า จักรยาน ลู่วิ่งไฟฟ้า ลู่วิ่ง เครื่องสั่น เครื่องเขย่า ดัมเบล เสื่อโยคะ เสื้อยืด เสื้อ กางเกง เดรส กระโปรง ชุดชั้นใน
 ถุงเท้า หมวก แว่นตา ของเล่น ตุ๊กตา ผ้าปู กันแดด จอมอนิเตอร์ ซาวด์การ์ด เตาแม่เหล็กไฟฟ้า เตาปิ้งย่าง เครื่องตีไข่ น้ำสลัด มัทฉะ
 ชาเขียว ชุดชงมัทฉะ ข้าวหอม ชุดบิกินี่ ชุดว่ายน้ำ แปรงพรีเมียม เครื่องพิมพ์ เครื่องปริ้น ปริ้นเตอร์ ปั๊มน้ำ ปั๊มลม ปั๊ม ไมค์ ผ้าแพร
-จานหมุนออกกำลังกาย จานหมุน เครื่องม้าโยก ม้าโยก สครับ`.split(/\s+/).filter(Boolean).map(n => n.replace(/_/g, " ")).sort((a, b) => b.length - a.length);
+จานหมุนออกกำลังกาย จานหมุน เครื่องม้าโยก ม้าโยก สครับ
+ขาตั้งทีวี ขาแขวนทีวี ขาแขวน ขาตั้ง ชั้นวางทีวี ตู้วางทีวี โต๊ะวางทีวี รีโมททีวี รีโมท รีโมต เคส ฟิล์มกันรอย ฟิล์ม กระจกกันรอย ไส้กรอง แผ่นกรอง
+กาต้มน้ำไฟฟ้า กาต้มน้ำ แก้วกาแฟ ถุงเก็บฝุ่น หัวแปรง แท่นวาง แท่นชาร์จ ซองใส่ สายคล้อง ฝาครอบ อะไหล่ อะแดปเตอร์ อแดปเตอร์ ตัวแปลง`.split(/\s+/).filter(Boolean).map(n => n.replace(/_/g, " ")).sort((a, b) => b.length - a.length);
+
+/** The words a listing puts before the things its product fits ("ขาตั้งทีวี รองรับ TCL LG", "เคส สำหรับ iPad"). */
+const FITS = "รองรับ|เช่น|สำหรับ|สําหรับ|ใช้กับ|ใส่กับ|ใช้ได้กับ|ใช้ได้ทั้ง|เข้ากันได้กับ|compatible\\s*with";
+const FITS_BEFORE = new RegExp(`(?:${FITS})[\\s:]*$`, "i");
+/** A word that opens a list of fitted things, alone or with the device it names ("รองรับ", "สำหรับทีวี"). */
+const FITS_WORD = new RegExp(`^(?:${FITS}|for)(?:ทีวี|จอ|มือถือ|โทรศัพท์|ไอแพด|ไอโฟน|แท็บเล็ต|โน้ตบุ๊ก|รถ(?:ยนต์)?|รุ่น)?:?$`, "i");
 
 /** The product noun named first in the title (see NOUNS), or "". */
 export function productNoun(title: string) {
   // 27 Dec (KULTHIRA "… พิเศษหมอน 4 ใบ!!"): a noun right after "พิเศษ", "แถม" or "ฟรี" (not "ส่งฟรี") is a gift, not the
   // product; it is taken only when the name has no other noun ("พิเศษ! กระเป๋าเดินทาง …").
-  const gift = (text: string, at: number) => /(?:พิเศษ|แถม|(?<!ส่ง)ฟรี)[!\s]*$/.test(text.slice(Math.max(0, at - 12), at));
+  // 28 Dec 22:45 (c9a65bfd, a wheeled TV stand captioned "สมาร์ททีวี TCL LG 75 นิ้ว"): a noun right after "รองรับ",
+  // "เช่น", "สำหรับ" or "ใช้กับ" is the thing the product fits, not the product, on the same terms.
+  const gift = (text: string, at: number) => /(?:พิเศษ|แถม|(?<!ส่ง)ฟรี)[!\s]*$/.test(text.slice(Math.max(0, at - 12), at))
+    || FITS_BEFORE.test(text.slice(Math.max(0, at - 16), at));
   const first = (text: string) => {
     let best: { noun: string; at: number } | undefined, any: { noun: string; at: number } | undefined;
     for (const noun of NOUNS) {
@@ -1158,7 +1170,16 @@ export function productCaption(input: { title: string; facts: string[]; family: 
   const kind = base.type === "รองเท้า" && !/ผ้าใบ|sneaker/i.test(input.title) ? { ...base, tags: base.tags.filter(t => t !== "#รองเท้าผ้าใบ") } : base;
   const words = main.split(/[\s—–]+/).filter(Boolean);
   const latin = (w: string) => /^[A-Za-z][A-Za-z0-9'&.-]*$/.test(w);
-  let at = words.findIndex(w => latin(w) && w.length >= 3 && !NOT_BRAND.test(w));
+  // 28 Dec 22:45 (c9a65bfd, "… รองรับ TCL LG …" on a TV stand): the brands a product fits are never its own brand; the
+  // head says them after "สำหรับ" ("ขาตั้งทีวี สำหรับ TCL LG Samsung").
+  const fitted = new Set<number>();
+  words.forEach((w, i) => {
+    if (!FITS_WORD.test(w)) return;
+    // The run opens with a Latin name; its model numbers belong to it ("iPad Air 5 Gen 10").
+    for (let j = i + 1; j < words.length && (latin(words[j]) || (j > i + 1 && /^\d[\w.-]*$/.test(words[j]))) && !FITS_WORD.test(words[j]); j++) fitted.add(j);
+  });
+  const fits = [...fitted].sort((a, b) => a - b).map(i => words[i]).slice(0, 3);
+  let at = words.findIndex((w, i) => !fitted.has(i) && latin(w) && w.length >= 3 && !NOT_BRAND.test(w));
   const brandWords: string[] = [];
   if (at >= 0) {
     brandWords.push(words[at]);
@@ -1171,8 +1192,8 @@ export function productCaption(input: { title: string; facts: string[]; family: 
   let model = named ? `รุ่น ${named[1]}` : "";
   if (!model && at >= 0) {
     const run: string[] = [];
-    for (const w of words.slice(at + 1)) {
-      if (/[฀-๿]/.test(w) || run.length >= 3) break;
+    for (const [k, w] of words.slice(at + 1).entries()) {
+      if (/[฀-๿]/.test(w) || run.length >= 3 || fitted.has(at + 1 + k)) break;
       if (/^(high-speed|air|styler|front|open|carry|laptop|vibration|plate|smart|tv)$/i.test(w)) break;
       run.push(w);
     }
@@ -1195,7 +1216,8 @@ export function productCaption(input: { title: string; facts: string[]; family: 
     if (!brand) sized = "";
   }
   // Never only a size or a fragment ("29L", "150 กรัม"): with no noun, a brand is needed, else the start of the name.
-  const head = (type || brand ? [type, brand, model, sized].filter(Boolean).join(" ") : shorten(main, 40)).replace(/\s+/g, " ").trim()
+  const fitsSaid = fits.length && type ? `สำหรับ ${fits.join(" ")}` : "";
+  const head = (type || brand ? [type, brand, model, fitsSaid, sized].filter(Boolean).join(" ") : shorten(main, 40)).replace(/\s+/g, " ").trim()
     .replace(/\s*(?:สำหรับ|สําหรับ|และ|กับ|ที่|เพื่อ)$/, "");
   // Facts that only repeat the name, the brand or a warranty fragment say nothing new.
   // 17 Dec (Lucky): furniture shows its width × length × height on its own line, right under the name.
