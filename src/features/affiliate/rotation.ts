@@ -234,13 +234,29 @@ async function readPrecheckFor(admin: SupabaseClient, owner: string, plan: Rotat
  * last minutes. The showcase read is cached for a while, so a product just given a clip still looks free in it. */
 const justPicked = new Map<string, number>();
 export const notePicked = (productId: string, now: Date) => { justPicked.set(productId, now.getTime()); };
+/** 28 Dec 10:54 (coordinator: no make-up from 10:19 on, the notes said 0 free): a product whose clip could not be made
+ * was counted as picked for 15 minutes. Its pick is undone and the error kept; one that failed twice in 3 hours is left
+ * out, so one product cannot block the places. */
+const failedMakes = new Map<string, { why: string; title: string; count: number; at: number }>();
+export function noteMakeFailed(productId: string, title: string, why: string, now: Date) {
+  justPicked.delete(productId);
+  const was = failedMakes.get(productId);
+  failedMakes.set(productId, { why, title, count: (was && now.getTime() - was.at < 3 * 3_600_000 ? was.count : 0) + 1, at: now.getTime() });
+  console.error("[rotation] clip not made", productId, title.slice(0, 60), why);
+}
+/** The last clip that could not be made in the past hour, for the notes. */
+export function lastMakeFailure(now: Date) {
+  const last = [...failedMakes.values()].filter(f => now.getTime() - f.at < 60 * 60_000).sort((a, b) => b.at - a.at)[0];
+  return last ? `ทำคลิปไม่สำเร็จ: ${last.title.slice(0, 40)} (${last.why.slice(0, 60)})` : "";
+}
 /** The products that already have a live clip in this run (made, being made or waiting), plus those picked moments ago. */
 export async function takenProducts(admin: SupabaseClient, owner: string, planId: string, now: Date) {
   const held = await heldProducts(admin, owner, planId);
   const rows = (await admin.from("product_link_clips").select("external_id").eq("owner_id", owner).eq("script->rotation->>plan", planId)
     .in("status", ["PRODUCING", "ASSEMBLING", "REVIEW", "APPROVED"]).is("script->rotation->>error", null).limit(300)).data as { external_id: string | null }[] | null;
   for (const [id, at] of justPicked) if (now.getTime() - at > 15 * 60_000) justPicked.delete(id);
-  return new Set([...(rows ?? []).map(r => r.external_id).filter((v): v is string => !!v), ...justPicked.keys(), ...held]);
+  const twice = [...failedMakes].filter(([, f]) => f.count >= 2 && now.getTime() - f.at < 3 * 3_600_000).map(([id]) => id);
+  return new Set([...(rows ?? []).map(r => r.external_id).filter((v): v is string => !!v), ...justPicked.keys(), ...held, ...twice]);
 }
 
 /** 28 Dec (coordinator: DELTON, MAIGA, the CAMEL blender, LUKA held for shape): a product whose clip in this run was held
@@ -252,10 +268,11 @@ export async function heldProducts(admin: SupabaseClient, owner: string, planId:
 }
 
 async function makeRotationClip(admin: SupabaseClient, owner: string, plan: RotationPlan, accountId: string, p: RankedProduct["product"], rotation: RotationMark, now: Date, precheck: Precheck | null = null) {
-  notePicked(p.product_id, now);
+  notePicked(p.product_id, now); // before the await, so a pass running beside this one cannot take it too
   const clip = await createProductClip(admin, owner, { tiktokAccountId: accountId, platform: "TIKTOK", source: "TIKTOK_SHOP", link: p.product_url, productUrl: p.product_url,
     externalId: p.product_id, title: p.title, facts: factsFromTitle(p.title, 6), lengthSeconds: plan.lengthSeconds as ClipLength, category: p.category,
-    shotSeconds: plan.shotSeconds as ShotSeconds, imageUrls: p.image_url ? [p.image_url] : [], uploads: [] }, now);
+    shotSeconds: plan.shotSeconds as ShotSeconds, imageUrls: p.image_url ? [p.image_url] : [], uploads: [] }, now)
+    .catch((e: unknown) => { noteMakeFailed(p.product_id, p.title, e instanceof Error ? e.message : String(e), now); throw e; });
   await admin.from("tiktok_shop_products").update({ clip_id: clip.id, updated_at: now.toISOString() }).eq("owner_id", owner).eq("id", p.id);
   // 27 Dec: a product confirmed on Shopee ahead is made with its Shopee product set (the same check as a later lookup).
   const found = confirmedMatch(precheck, p.product_id, now.getTime());
@@ -374,10 +391,15 @@ async function fillShopeePlacesNow(admin: SupabaseClient, owner: string, plan: R
   if (!places.length) return false;
   // 28 Dec 09:21 (the reasons were cut off at the end of full notes): the reason goes first, in place of the old one,
   // and is written only when it changed.
+  // 28 Dec 10:54: with the time of the pass, rewritten when the reason changes or once an hour.
   const note = async (job: Place, reason: string) => {
-    const head = `เติมที่ว่างไม่ได้: ${reason.slice(0, 150)} ¦ `, before = job.note ?? "";
-    if (before.startsWith(head)) return;
+    const said = `เติมที่ว่างไม่ได้: ${reason.slice(0, 140)}`, before = job.note ?? "";
+    const at = /^เติมที่ว่างไม่ได้: [^¦]*? \[(\d\d:\d\d)\] ¦ /.exec(before)?.[1];
+    const fresh = at && (() => { const d = new Date(now.getTime() + 7 * 3_600_000); const [h, m] = at.split(":").map(Number);
+      const mins = (d.getUTCHours() * 60 + d.getUTCMinutes() - h * 60 - m + 1440) % 1440; return mins < 60; })();
+    if (before.startsWith(`${said} [`) && fresh) return;
     const rest = before.replace(/^เติมที่ว่างไม่ได้: [^¦]*¦ /, "").replace(/ · เติมที่ว่างไม่ได้: .*$/, "");
+    const head = `${said} [${new Date(now.getTime() + 7 * 3_600_000).toISOString().slice(11, 16)}] ¦ `;
     const saved = await admin.from("phone_post_jobs").update({ note: `${head}${rest}`.slice(0, 299) }).eq("owner_id", owner).eq("id", job.id);
     if (saved.error) console.error("[rotation] place note", job.id, saved.error.message);
   };
@@ -388,7 +410,8 @@ async function fillShopeePlacesNow(admin: SupabaseClient, owner: string, plan: R
   if (busy) { for (const job of places) await note(job, `รอคลิปชดเชย ${busy.id.slice(0, 8)} ที่ Meta กำลังทำให้เสร็จก่อน · ${count}`); return true; }
   if (!free) {
     await (await import("./shopee-precheck")).askDeeperPrecheck(admin, owner, now).catch(() => {});
-    for (const job of places) await note(job, `${count} (ค้นสินค้าถัดไปอีก 10 ชิ้นอยู่)`);
+    const failed = lastMakeFailure(now);
+    for (const job of places) await note(job, `${failed ? `${failed} · ` : ""}${count} (ค้นสินค้าถัดไปอีก 10 ชิ้นอยู่)`);
     return true; // the run waits for the search ahead (until 19:00), it is not done
 
   }

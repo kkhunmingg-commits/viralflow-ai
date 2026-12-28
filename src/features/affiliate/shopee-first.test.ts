@@ -10,8 +10,11 @@ vi.mock("@/features/flow-farm/service", () => ({
   claimStateFile: async (_: unknown, path: string, value: unknown) => (files.has(path) ? false : (files.set(path, JSON.stringify(value)), true)),
 }));
 const made: string[] = [];
+const failing = { left: 0 };
 vi.mock("@/features/product-links/service", () => ({
-  createProductClip: async (_a: unknown, _o: unknown, input: { externalId: string }) => { made.push(input.externalId); return { id: `new-${made.length}`, script: {} }; },
+  createProductClip: async (_a: unknown, _o: unknown, input: { externalId: string }) => {
+    if (failing.left > 0) { failing.left--; throw new Error("NO_USABLE_IMAGE"); }
+    made.push(input.externalId); return { id: `new-${made.length}`, script: {} }; },
   furnitureNeedsSize: () => false, uiRetry: () => false, postProductClipToTikTok: async () => null, reviewProductClip: async () => null,
 }));
 vi.mock("./auto", () => ({
@@ -110,5 +113,27 @@ describe("28 Dec 09:39: search words", () => {
     expect(shortShopeeQuery(title)).toBe("PLAYBOY 3535");
     expect(brandOfTitle("【New Balance】รองเท้าวิ่ง 574")).toBe("New Balance");
     expect(shortShopeeQuery("Llamito ผงคาเคาออร์แกนิค 250 กรัม")).toBeNull();
+  });
+});
+
+describe("28 Dec 10:54: a clip that could not be made does not count as taken", () => {
+  it("keeps the error in the note, frees the product, and leaves it out only after a second failure", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { admin, jobs } = world(true);
+    const { tickRotation, takenProducts } = await import("./rotation");
+    failing.left = 1;
+    await tickRotation(admin, owner, new Date("2026-12-28T03:30:00Z"));
+    expect(made).toEqual([]);
+    const note = String(jobs.find(j => j.id === "skip-1")!.note);
+    expect(note).toMatch(/^เติมที่ว่างไม่ได้: ทำคลิปไม่สำเร็จ.*NO_USABLE_IMAGE.* \[10:30\] ¦ /);
+    expect((await takenProducts(admin, owner, planId, new Date("2026-12-28T03:31:00Z"))).has("cocoa-2")).toBe(false);
+    await tickRotation(admin, owner, new Date("2026-12-28T03:36:00Z"));
+    expect(made).toEqual(["cocoa-2"]);
+    failing.left = 2; made.length = 0;
+    const { noteMakeFailed } = await import("./rotation");
+    noteMakeFailed("other", "x", "SCRIPT_REJECTED", new Date("2026-12-28T03:40:00Z"));
+    noteMakeFailed("other", "x", "SCRIPT_REJECTED", new Date("2026-12-28T03:41:00Z"));
+    expect((await takenProducts(admin, owner, planId, new Date("2026-12-28T03:42:00Z"))).has("other")).toBe(true);
+    failing.left = 0;
   });
 });
