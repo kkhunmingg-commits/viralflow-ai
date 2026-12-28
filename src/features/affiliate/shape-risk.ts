@@ -40,10 +40,31 @@ export function standOnGear(title: string, category?: string | null) {
   return STAND_ON.test(`${title} ${category ?? ""}`.normalize("NFKC").replace(/\u0e4d\u0e32/g, "\u0e33"));
 }
 
-/** The ranking in three groups, in this order (see shapeRisk), the ranking kept inside each; luxury look-alike bags and
- * stand-on gear left out (every pick goes through here). Only an order: a group is used when the ones before it run out. */
+/**
+ * 28 Dec (night run, drawn wrong by Meta): a robot vacuum with its base (Lefant L12 PRO), a glass-box air fryer (Ninja
+ * Crispi), a pack of gel tubs (SURE, drawn as one bottle of liquid) and a 3-bottle perfume set (drawn as one bottle).
+ * Meta draws one ordinary piece, so automatic picks leave out these three narrow kinds; a deal alone ("2 แถม 1") and
+ * bedding sets are not this.
+ */
+const ROBOT_VACUUM = /หุ่น\s?ยนต์\s?ดูดฝุ่น|robot(?:ic)?\s?vacuum|robot\s?cleaner/i;
+const ROBOT_BASE = /แท่น|ฐาน|สถานี|\bdock|\bstation|ถังเก็บฝุ่นอัตโนมัติ|เทฝุ่นอัตโนมัติ|self[-\s]?empty/i;
+const CARE_ITEM = /น้ำหอม|perfume|parfum|\bedp\b|\bedt\b|เจล|\bgel\b|ครีม|cream|โลชั่น|lotion|เซรั่ม|serum|บาล์ม|balm|ลิป|\blip|สครับ|scrub|โฟม|foam|ระงับกลิ่นกาย|deodorant|โรลออน|roll[-\s]?on|แป้ง|สบู่|soap/i;
+const PIECES = /(?<![\d.,])(?:[2-9]|1\d)\s?(?:ขวด|กระปุก|หลอด|ตลับ|ชิ้น|แท่ง|bottles?|tubs?|jars?|pcs|pieces)(?![a-z])|(?:เซ็ต|เซท|gift\s?set|box\s?set)|(?:^|[\s(])x\s?[2-6](?![\d])|แพ็[คก]\s?[2-9](?!\d)|pack\s?(?:of\s?)?[2-9](?!\d)/i;
+const GLASS_COOKER = /(?:หม้อทอด|เตาอบ|air\s?fryer|oven)\S{0,20}\s?(?:กระจก|glass)|(?:กระจก|glass)\S{0,10}\s?(?:หม้อทอด|air\s?fryer)|\bcrispi\b/i;
+/** Which of the three it is, or "" (see above). */
+export function manyPieceShape(title: string, category?: string | null): "" | "robot-base" | "care-set" | "glass-cooker" {
+  const text = `${title} ${category ?? ""}`.normalize("NFKC").replace(/\u0e4d\u0e32/g, "\u0e33");
+  if (ROBOT_VACUUM.test(text) && ROBOT_BASE.test(text)) return "robot-base";
+  if (GLASS_COOKER.test(text)) return "glass-cooker";
+  if (CARE_ITEM.test(text) && PIECES.test(text.replace(/\d+\s?(?:แถม|\+|free)\s?\d+/gi, " ")) && !/ผ้าปู|ผ้านวม|เครื่องนอน|ปลอกหมอน/.test(text)) return "care-set";
+  return "";
+}
+
+/** The ranking in three groups, in this order (see shapeRisk), the ranking kept inside each; luxury look-alike bags,
+ * stand-on gear and the three many-piece shapes left out (every pick goes through here). Only an order: a group is used when the ones before it run out. */
 export function preferSafeShapes<T extends { product: { title: string; category?: string | null } }>(todo: T[]): T[] {
-  return todo.filter(p => !luxuryLookalike(p.product.title, p.product.category) && !standOnGear(p.product.title, p.product.category))
+  return todo.filter(p => !luxuryLookalike(p.product.title, p.product.category) && !standOnGear(p.product.title, p.product.category)
+    && !manyPieceShape(p.product.title, p.product.category))
     .map((p, i) => ({ p, i, g: shapeRisk(p.product.title, p.product.category) })).sort((a, b) => a.g - b.g || a.i - b.i).map(x => x.p);
 }
 

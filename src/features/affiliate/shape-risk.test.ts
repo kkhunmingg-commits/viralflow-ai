@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { intimateProduct, manyVariants, preferSafeShapes, shapeRisk } from "./shape-risk";
+import { intimateProduct, manyPieceShape, manyVariants, preferSafeShapes, shapeRisk } from "./shape-risk";
 
 describe("shapeRisk", () => {
   it("puts packaged goods first, simple items next, appliances, electronics and bags last", () => {
@@ -60,4 +60,33 @@ describe("28 Dec 16:58: gear a person stands or steps on", () => {
     const list = [{ product: { title: "จานหมุนเอว ลดพุง" } }, { product: { title: "ดัมเบล 5 kg" } }, { product: { title: "หูฟัง Jeep EW119" } }];
     expect(preferSafeShapes(list).map(p => p.product.title)).toEqual(["หูฟัง Jeep EW119", "ดัมเบล 5 kg"]);
   });
+});
+
+describe("28 Dec night: shapes of several pieces are left out of automatic picks", () => {
+  it.each([
+    ["Lefant L12 PRO หุ่นยนต์ดูดฝุ่น พร้อมแท่นเทฝุ่นอัตโนมัติ", "robot-base"],
+    ["Robot Vacuum with Self-Empty Station 4000Pa", "robot-base"],
+    ["Ninja Crispi หม้อทอดไร้น้ำมัน ตัวกระจก 4 ลิตร", "glass-cooker"],
+    ["หม้อทอดไร้น้ำมันกระจก มองเห็นอาหาร 5L", "glass-cooker"],
+    ["Glass Air Fryer 4.5L", "glass-cooker"],
+    ["SURE เจลหอมปรับอากาศ 3 กระปุก", "care-set"],
+    ["Madame Fin น้ำหอม เซ็ต 3 ขวด 30ml", "care-set"],
+    ["น้ำหอมผู้หญิง gift set 3 pcs", "care-set"],
+    ["ครีมทาผิว 200 มล. แพ็ค 3", "care-set"],
+  ])("%s", (title, kind) => {
+    expect(manyPieceShape(title)).toBe(kind);
+    expect(preferSafeShapes([{ product: { title } }])).toEqual([]);
+  });
+  it.each([
+    "หุ่นยนต์ดูดฝุ่น Xiaomi S10",
+    "หม้อทอดไร้น้ำมัน 5 ลิตร",
+    "เตาอบไฟฟ้า 30 ลิตร",
+    "Madame Fin น้ำหอม 50ml",
+    "น้ำหอม 2 แถม 1 ขนาด 30ml",
+    "เจลอาบน้ำ 500ml",
+    "ชุดเครื่องนอน ครบเซ็ต 6 ชิ้น ผ้าปู ผ้านวม",
+    "หม้อสแตนเลส เซ็ต 5 ชิ้น",
+    "แผ่นมาส์กหน้า 10 ชิ้น",
+    "ลำโพง JBL x3",
+  ])("keeps %s", title => expect(manyPieceShape(title)).toBe(""));
 });
