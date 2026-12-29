@@ -75,6 +75,14 @@ def test_sign_in_page_stops():
     assert phone.taps == [] and phone.keys[-1] == "home"
 
 
+def test_welcome_back_page_is_sign_in_not_the_list():
+    # 29 Dec: "ยินดีต้อนรับกลับมา" / "เพิ่มบัญชีอื่น" / "สร้างบัญชี": stopped, never Back-and-tap as if it were the list.
+    phone = Phone(stuck=5, sign_in=True)
+    assert "ยินดีต้อนรับกลับมา" in pa.TIKTOK_SIGN_IN and "สร้างบัญชี" in pa.TIKTOK_SIGN_IN
+    assert stops(lambda: pa._tiktok_profile_tab(phone))
+    assert phone.taps == [] and phone.keys == ["back", "home"]
+
+
 def test_ticked_row():
     class Row:
         def __init__(self, info):
@@ -83,5 +91,5 @@ def test_ticked_row():
 
 
 if __name__ == "__main__":
-    test_list_closed_before_profile_tab(); test_list_that_stays_open_stops_without_a_tap(); test_sign_in_page_stops(); test_ticked_row()
+    test_list_closed_before_profile_tab(); test_list_that_stays_open_stops_without_a_tap(); test_sign_in_page_stops(); test_welcome_back_page_is_sign_in_not_the_list(); test_ticked_row()
     print("account list ok")

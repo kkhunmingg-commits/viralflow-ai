@@ -798,7 +798,7 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   // was held, is deleted if it went out; nothing happens if it did not post.
   // 29 Dec 16:19 (3ff73307 never reached the profile: the account list stayed open, then the sign-in page): one more
   // go, only for the agent that closes the list first (ACCOUNT_LIST_REV), until the same end as Lefant's.
-  { job: "c49f2e1b", exact: true, onVideo: ["Liquid Kera"], maxGoes: 3, minRev: 180, until: Date.parse("2026-12-30T17:00:00Z") },
+  { job: "c49f2e1b", exact: true, onVideo: ["Liquid Kera"], maxGoes: 3, minRev: 181, until: Date.parse("2026-12-30T17:00:00Z") },
   // 29 Dec 16:15 (coordinator: Lefant robot vacuum, Shopee post of 28 Dec 23:56: the clip shows another robot's shape, the
   // pinned item is right; Lucky was told it would be deleted and replaced): matched by its caption's first line and the
   // pinned name, never by place; its place gets one Shopee replacement, made held for a look.

@@ -2627,7 +2627,9 @@ def _tiktok_clear_screen(d) -> None:
 
 TIKTOK_ACCOUNT_LIST = ("เพิ่มบัญชี", "Add account")
 TIKTOK_SIGN_IN = ("เข้าสู่ระบบ TikTok", "Log in to TikTok", "สมัครใช้งาน TikTok", "Sign up for TikTok",
-                  "ใช้โทรศัพท์/อีเมล/ชื่อผู้ใช้", "Use phone / email / username", "ดำเนินการต่อด้วย Google", "Continue with Google")
+                  "ใช้โทรศัพท์/อีเมล/ชื่อผู้ใช้", "Use phone / email / username", "ดำเนินการต่อด้วย Google", "Continue with Google",
+                  # 29 Dec (3ff73307's last screen): "เพิ่มบัญชีอื่น" on it holds "เพิ่มบัญชี", so this is looked for first
+                  "ยินดีต้อนรับกลับมา", "Welcome back", "สร้างบัญชี", "Create account")
 
 
 def _on_screen(d, words) -> bool:
@@ -2645,6 +2647,7 @@ def _tiktok_stop_if_sign_in(d) -> None:
 def _tiktok_close_account_list(d) -> None:
     """The account list (it carries "เพิ่มบัญชี") is closed with Back before anything at the bottom is tapped; one that
     stays open stops the run (the bottom right of the list is "เพิ่มบัญชี", never the Profile tab)."""
+    _tiktok_stop_if_sign_in(d)
     for _ in range(2):
         if not _on_screen(d, TIKTOK_ACCOUNT_LIST):
             return
@@ -2658,8 +2661,8 @@ def _tiktok_profile_tab(d) -> None:
     """Tap TikTok's bottom Profile tab: by its label's position when the reader sees it, else by where the tab sits
     (bottom right). 21 Dec: right after an account switch a plain tap on the label left the Home feed on screen.
     29 Dec (3ff73307): never while the account list is open, and a sign-in page after it stops the run."""
-    _tiktok_close_account_list(d)
     _tiktok_stop_if_sign_in(d)
+    _tiktok_close_account_list(d)
     w, h = d.window_size()
     for sel in (d(text="โปรไฟล์"), d(text="Profile"), d(description="โปรไฟล์"), d(description="Profile")):
         if sel.exists:
@@ -2850,8 +2853,8 @@ def ensure_tiktok_account(d, username: str) -> None:
     else:
         acct.click(); time.sleep(random.uniform(6, 10))
     snap(d, "tt-switch-after")
-    _tiktok_close_account_list(d)
     _tiktok_stop_if_sign_in(d)
+    _tiktok_close_account_list(d)
     # 25 Dec (TECNO): on a phone it does not know, TikTok asks the account owner to verify by e-mail or SMS. Only the
     # owner may do that: stop here and say so.
     if any(d(textContains=t).exists for t in ("ตรวจสอบยืนยันว่าเป็นคุณ", "วิธีการตรวจสอบยืนยัน", "Verify it", "Verify your identity")):
