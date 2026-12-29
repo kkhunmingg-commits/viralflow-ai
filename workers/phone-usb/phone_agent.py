@@ -2625,9 +2625,41 @@ def _tiktok_clear_screen(d) -> None:
     _dismiss_tiktok_prompts(d)
 
 
+TIKTOK_ACCOUNT_LIST = ("เพิ่มบัญชี", "Add account")
+TIKTOK_SIGN_IN = ("เข้าสู่ระบบ TikTok", "Log in to TikTok", "สมัครใช้งาน TikTok", "Sign up for TikTok",
+                  "ใช้โทรศัพท์/อีเมล/ชื่อผู้ใช้", "Use phone / email / username", "ดำเนินการต่อด้วย Google", "Continue with Google")
+
+
+def _on_screen(d, words) -> bool:
+    return any(d(textContains=t).exists or d(descriptionContains=t).exists for t in words)
+
+
+def _tiktok_stop_if_sign_in(d) -> None:
+    """29 Dec 16:19 (Kera deletion 3ff73307 ended on TikTok's sign-in page): the sign-in or add-account page is never
+    gone through; the run backs out and stops, nothing else is tapped."""
+    if _on_screen(d, TIKTOK_SIGN_IN):
+        snap(d, "tt-sign-in", picture=True); d.press("back"); time.sleep(1); d.press("home")
+        sys.exit("TikTok เปิดหน้าเข้าสู่ระบบ/เพิ่มบัญชี ระบบหยุดไว้ก่อน ไม่ได้กดอะไรต่อ")
+
+
+def _tiktok_close_account_list(d) -> None:
+    """The account list (it carries "เพิ่มบัญชี") is closed with Back before anything at the bottom is tapped; one that
+    stays open stops the run (the bottom right of the list is "เพิ่มบัญชี", never the Profile tab)."""
+    for _ in range(2):
+        if not _on_screen(d, TIKTOK_ACCOUNT_LIST):
+            return
+        log("TikTok: account list still open, closing it"); d.press("back"); time.sleep(2)
+    if _on_screen(d, TIKTOK_ACCOUNT_LIST):
+        snap(d, "tt-list-open", picture=True); d.press("home")
+        sys.exit("รายการสลับบัญชี TikTok ปิดไม่ได้ ระบบหยุดไว้ก่อน ไม่ได้กดอะไรต่อ")
+
+
 def _tiktok_profile_tab(d) -> None:
     """Tap TikTok's bottom Profile tab: by its label's position when the reader sees it, else by where the tab sits
-    (bottom right). 21 Dec: right after an account switch a plain tap on the label left the Home feed on screen."""
+    (bottom right). 21 Dec: right after an account switch a plain tap on the label left the Home feed on screen.
+    29 Dec (3ff73307): never while the account list is open, and a sign-in page after it stops the run."""
+    _tiktok_close_account_list(d)
+    _tiktok_stop_if_sign_in(d)
     w, h = d.window_size()
     for sel in (d(text="โปรไฟล์"), d(text="Profile"), d(description="โปรไฟล์"), d(description="Profile")):
         if sel.exists:
@@ -2639,6 +2671,7 @@ def _tiktok_profile_tab(d) -> None:
             except Exception:
                 pass
     human_pause(); d.click(int(w * 0.9), int(h * 0.912)); log("tap Profile tab (by position)")
+    time.sleep(1.5); _tiktok_stop_if_sign_in(d)
 
 
 def _tiktok_profile_is(d, username: str) -> bool:
@@ -2704,6 +2737,15 @@ def _tiktok_switch_via_settings(d, username: str):
             return None
         d.swipe(w * 0.5, h * 0.8, w * 0.5, h * 0.3, duration=0.3); time.sleep(1.2)
     return None
+
+
+def _row_ticked(row) -> bool:
+    """An account row the list marks as the current one (checked or selected)."""
+    try:
+        info = row.info
+    except Exception:
+        return False
+    return bool(info.get("checked") or info.get("selected"))
 
 
 def ensure_tiktok_account(d, username: str) -> None:
@@ -2802,8 +2844,14 @@ def ensure_tiktok_account(d, username: str) -> None:
         d.press("back")
         sys.exit(f"บัญชี @{username} ยังไม่ได้ล็อกอินใน TikTok ของมือถือนี้ (กด 'เพิ่มบัญชี' ในแอปครั้งแรกครั้งเดียว)")
     snap(d, "tt-switch-list")
-    acct.click(); time.sleep(random.uniform(6, 10))
+    if _row_ticked(acct):
+        # 29 Dec 16:18 (3ff73307): the list opened with @username already ticked; tapping it left the list open.
+        log(f"TikTok: @{username} already ticked in the list, closing it")
+    else:
+        acct.click(); time.sleep(random.uniform(6, 10))
     snap(d, "tt-switch-after")
+    _tiktok_close_account_list(d)
+    _tiktok_stop_if_sign_in(d)
     # 25 Dec (TECNO): on a phone it does not know, TikTok asks the account owner to verify by e-mail or SMS. Only the
     # owner may do that: stop here and say so.
     if any(d(textContains=t).exists for t in ("ตรวจสอบยืนยันว่าเป็นคุณ", "วิธีการตรวจสอบยืนยัน", "Verify it", "Verify your identity")):

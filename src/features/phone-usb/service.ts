@@ -742,7 +742,7 @@ export async function listedTikTokTriesLeft(admin: SupabaseClient, owner: string
   return left;
 }
 
-const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; rowTap?: boolean; walkProved?: boolean; reach?: number; newer?: number; gone?: boolean; provedBy?: string; why?: string; exact?: boolean; until?: number; when?: (p: PhoneJobProduct | null) => boolean }> = [
+const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; rowTap?: boolean; walkProved?: boolean; reach?: number; newer?: number; gone?: boolean; provedBy?: string; why?: string; exact?: boolean; until?: number; minRev?: number; when?: (p: PhoneJobProduct | null) => boolean }> = [
   // 28 Dec 03:46 (job ef3d1c62): the usmile P10 clip went out with the Y1S basket ("_models_of" ignored "P10"); deleted
   // and replaced by Lucky's standing rule. First in the list: it sits near the top of the profile.
   { job: "ef3d1c62", onVideo: ["usmile Y1S"], has: ["usmile P10"] },
@@ -796,7 +796,9 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   // 29 Dec 15:15 (coordinator: BioActive+ Liquid Kera clip 3d92a003 shows one box of another design and glass vials,
   // the listing sells five boxes of plastic tubes): the TikTok post c49f2e1b on lunarissie, already running when it
   // was held, is deleted if it went out; nothing happens if it did not post.
-  { job: "c49f2e1b", exact: true, onVideo: ["Liquid Kera"] },
+  // 29 Dec 16:19 (3ff73307 never reached the profile: the account list stayed open, then the sign-in page): one more
+  // go, only for the agent that closes the list first (ACCOUNT_LIST_REV), until the same end as Lefant's.
+  { job: "c49f2e1b", exact: true, onVideo: ["Liquid Kera"], maxGoes: 3, minRev: 180, until: Date.parse("2026-12-30T17:00:00Z") },
   // 29 Dec 16:15 (coordinator: Lefant robot vacuum, Shopee post of 28 Dec 23:56: the clip shows another robot's shape, the
   // pinned item is right; Lucky was told it would be deleted and replaced): matched by its caption's first line and the
   // pinned name, never by place; its place gets one Shopee replacement, made held for a look.
@@ -871,7 +873,8 @@ export async function queueListedDeletions(admin: SupabaseClient, owner: string,
       : original.platform === "tiktok"
       ? { title: original.product?.title, checkOf: original.id, deleteTikTok: { has, basket: entry.onVideo ?? [], look: entry.look, ...(entry.menuOnly ? { menuOnly: true, ...(entry.menuRun ? { menuRun: entry.menuRun } : {}) } : {}), ...(entry.rowTap ? { rowTap: true, checkFirst: true } : {}), newer: entry.newer ?? 6 } }
       : { title: original.product?.title, checkOf: original.id, deleteVideo: { has, hasNot: entry.hasNot ?? [], onVideo: entry.onVideo ?? [], postedAt: original.finished_at, allowDays: true, ...(entry.noBasket ? { noBasket: true } : {}), at, ...(entry.reach ? { reach: entry.reach } : {}) } };
-    check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: original.clip_id, platform: original.platform, account: original.account, caption: original.caption, live: false, product }), "phone_job_not_saved");
+    check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: original.clip_id, platform: original.platform, account: original.account, caption: original.caption, live: false,
+      product: entry.minRev ? { ...product, minRev: entry.minRev } : product }), "phone_job_not_saved");
     return; // one at a time
   }
 }
