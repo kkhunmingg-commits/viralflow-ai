@@ -18,7 +18,7 @@ export type PracticeJob = { id: string; clip_id: string; platform: "tiktok"; acc
  */
 export type PracticeClipJob = { id: string; kind: "metaClip"; live: false; prompt: string; photoUrl: string; question: string; created_at: string; status: "QUEUED" | "RUNNING" | "DONE" | "CHECKED" | "FAILED";
   note?: string; clip?: { kept: "phone"; seconds: number; width: number; height: number };
-  check?: { word: string; ok: boolean; why: string; answer: string }; updated_at: string };
+  title: string; check?: { form: "joined"; word: string; ok: boolean; why: string; answer: string }; updated_at: string };
 type Phone = { owner: string; serial: string };
 const KEEP_MS = 24 * 3600_000;
 /** One file per phone: two phones reporting together never overwrite each other. */
@@ -53,7 +53,7 @@ export async function queuePracticeClip(admin: SupabaseClient, phone: Phone, inp
   if (!made || !take?.prompt || !photo || !SHOP_PHOTO.test(photo)) throw new Error("TAKE_NOT_FOUND");
   const { checkQuestion } = await import("@/features/affiliate/meta-check");
   const at = now.toISOString();
-  const job: PracticeClipJob = { id: crypto.randomUUID(), kind: "metaClip", live: false, prompt: take.prompt, photoUrl: photo, question: checkQuestion(made.title), created_at: at, status: "QUEUED", updated_at: at };
+  const job: PracticeClipJob = { id: crypto.randomUUID(), kind: "metaClip", live: false, title: made.title.slice(0, 160), prompt: take.prompt, photoUrl: photo, question: checkQuestion(made.title, "joined"), created_at: at, status: "QUEUED", updated_at: at };
   await put(admin, phone, job);
   return job;
 }
@@ -94,17 +94,25 @@ export async function practiceCall(admin: SupabaseClient, phone: Phone, action: 
   return { ok: true };
 }
 
+/** The phone's one-picture answers, kept apart for that form's own trial: the newest 60 of one phone. */
+export type JoinedCheck = { jobId: string; at: string; title: string; word: string; ok: boolean; why: string; answer: string };
+const checksPath = (phone: Phone) => path(phone).replace(/\.json$/, "-checks.json");
+export const joinedChecks = async (admin: SupabaseClient, phone: Phone) => await readStateFile<JoinedCheck[]>(admin, checksPath(phone)) ?? [];
+
 async function clipReport(admin: SupabaseClient, phone: Phone, job: PracticeClipJob, body: unknown, now: Date) {
   const input = clipJobSchema.parse(body);
   const save = (change: Partial<PracticeClipJob>) => saveStateFile(admin, path(phone), { ...job, ...change, updated_at: now.toISOString() } satisfies PracticeClipJob, "practice_not_saved");
+  const { checkVerdict, JOINED_ENFORCE } = await import("@/features/affiliate/meta-check");
   // The app repeats a report it got no answer to: the same answer, and a made or checked clip never goes back.
-  if (job.status === "CHECKED") return input.status === "CHECKED" ? { ok: true, word: job.check?.word, pass: job.check?.ok === true } : input.status === "DONE" ? { ok: true } : null;
+  if (job.status === "CHECKED") return input.status === "CHECKED" ? { ok: true, word: job.check?.word, pass: JOINED_ENFORCE && job.check?.ok === true, trial: !JOINED_ENFORCE } : input.status === "DONE" ? { ok: true } : null;
   if (input.status === "CHECKED") {
     if (job.status !== "DONE") return null;
-    const { checkVerdict } = await import("@/features/affiliate/meta-check");
-    const verdict = checkVerdict(input.answer);
-    await save({ status: "CHECKED", check: { ...verdict, answer: input.answer.slice(-2000) } });
-    return { ok: true, word: verdict.word, pass: verdict.ok };
+    const verdict = checkVerdict(input.answer), answer = input.answer.slice(-2000);
+    const kept = (await joinedChecks(admin, phone)).filter(c => c.jobId !== job.id);
+    await saveStateFile(admin, checksPath(phone), [{ jobId: job.id, at: now.toISOString(), title: job.title, ...verdict, answer }, ...kept].slice(0, 60), "practice_not_saved");
+    await save({ status: "CHECKED", check: { form: "joined", ...verdict, answer } });
+    // Until this form has had its own trial its answer neither passes nor holds a clip.
+    return { ok: true, word: verdict.word, pass: JOINED_ENFORCE && verdict.ok, trial: !JOINED_ENFORCE };
   }
   if (job.status === "DONE") return input.status === "DONE" ? { ok: true } : null;
   await save({ status: input.status, note: input.note, ...(input.status === "DONE" ? { clip: { kept: input.kept, seconds: input.seconds, width: input.width, height: input.height } } : {}) });

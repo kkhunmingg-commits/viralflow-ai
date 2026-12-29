@@ -19,7 +19,7 @@ vi.mock("./service", () => ({
 import { fakeDb } from "@/test/fake-db";
 import { authorizePhone, makePairCode, pairPhone, pairedPhones, unpairPhone } from "./phone-auth";
 import { checkQuestion } from "@/features/affiliate/meta-check";
-import { queuePractice, queuePracticeClip } from "./phone-practice";
+import { joinedChecks, queuePractice, queuePracticeClip } from "./phone-practice";
 import { phoneAppCall, phoneAppState } from "./phone-app";
 
 const owner = "00000000-0000-4000-8000-000000000001", serial = "app-abcdef123456", none = {} as never;
@@ -92,17 +92,18 @@ describe("30 Dec: a phone with the app signs in with its own token", () => {
     const start = async () => { const job = await queuePracticeClip(admin, phone, { clipId: final }); return (body: object, action = "phone-job") => phoneAppCall(admin, phone, action, { jobId: job.id, ...body }); };
     const done = { status: "DONE", kept: "phone", seconds: 10, width: 720, height: 1280 };
     let send = await start();
-    expect((await phoneAppState(admin, phone, 188)).body).toMatchObject({ jobs: [{ kind: "metaClip", live: false, prompt: "make it", photoUrl: photo, question: checkQuestion("Fan 2 pcs") }] });
+    expect((await phoneAppState(admin, phone, 188)).body).toMatchObject({ jobs: [{ kind: "metaClip", live: false, prompt: "make it", photoUrl: photo, question: checkQuestion("Fan 2 pcs", "joined") }] });
     expect((await send({ status: "RUNNING" })).body).toEqual({ ok: true });
     expect((await send({ status: "CHECKED", answer: "RESULT- SAME" })).status).toBe(403); // no clip yet
     for (const action of ["phone-clip", "phone-hold", "phone-clip-upload"]) expect((await send({}, action)).status).toBe(403);
     expect((await send(done)).body).toEqual({ ok: true });
     expect((await send(done)).body).toEqual({ ok: true });
     expect((await send({ status: "QUEUED" })).status).toBe(403);
-    expect((await send({ status: "CHECKED", answer: "Set of 2 pieces: NOT SHOWN\nRESULT- SAME" })).body).toEqual({ ok: true, word: "UNSURE", pass: false });
-    expect((await send({ status: "CHECKED", answer: "RESULT- SAME" })).body).toEqual({ ok: true, word: "UNSURE", pass: false }); // the first answer stands
+    expect((await send({ status: "CHECKED", answer: "Set of 2 pieces: NOT SHOWN\nRESULT- SAME" })).body).toEqual({ ok: true, word: "UNSURE", pass: false, trial: true });
+    expect((await send({ status: "CHECKED", answer: "RESULT- SAME" })).body).toEqual({ ok: true, word: "UNSURE", pass: false, trial: true }); // the first answer stands
     send = await start();
     await send({ status: "RUNNING" }); await send(done);
-    expect((await send({ status: "CHECKED", answer: "Brand: YES\nRESULT- SAME" })).body).toEqual({ ok: true, word: "SAME", pass: true });
+    expect((await send({ status: "CHECKED", answer: "Brand: YES\nRESULT- SAME" })).body).toEqual({ ok: true, word: "SAME", pass: false, trial: true });
+    expect((await joinedChecks(admin, phone)).map(c => [c.word, c.title])).toEqual([["SAME", "Fan 2 pcs"], ["UNSURE", "Fan 2 pcs"]]);
   });
 });
