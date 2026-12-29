@@ -14,7 +14,7 @@ Run (Python 3.10+, standard library only; Pillow is used when present to put bot
   environment. It is never printed. (A token with "Workers AI: Read" and "Billing: Read" only; Billing is for the Free-plan check.
   If the model call is refused (403), Cloudflare wants "Workers AI: Edit" for runs: add it, nothing else.)
   python clip_check_test.py cases.jsonl [--model @cf/meta/llama-3.2-11b-vision-instruct] [--tally-only]
-  Meta AI, same clips: --meta-prompt prints each clip's question; its replies, one {"id","reply"} a line, are scored
+  Meta AI, same clips: --meta-prompt [--v2: feature by feature from the listing name] prints each clip's question; its replies, one {"id","reply"} a line, are scored
   with --meta-answers meta-replies.jsonl
 
 cases.jsonl, one clip a line:
@@ -151,6 +151,21 @@ META_PROMPT = ("Picture 1: frames of a short advertising video. Picture 2: the r
                "SAME, DIFFERENT or UNSURE, then one short reason. Do not make a picture or a video.")
 
 
+# 30 Dec 00:25 (first Meta run: 10 of 15 wrong caught, 12 of 28 good stopped; the five it let through were details read
+# from the listing's name: corded vs cordless, a set of 2, open-heel vs loafer, a box with no brownies): the question
+# goes feature by feature from the listing's name, and small look differences are said to pass.
+META_PROMPT_V2 = (
+    "Picture 1: frames of a short advertising video. Picture 2: the real photo from the shop listing. Listing name: "
+    "\"{title}\".\n"
+    "Step 1. From the listing name and photo, write the 3 features a buyer cares about most (for example: brand, kind "
+    "of product, corded or cordless, how many pieces in the set, shoe style, what is in the box).\n"
+    "Step 2. For each feature, does the video show the same? Answer YES, NO or NOT SHOWN.\n"
+    "Step 3. Reply RESULT- and one word. DIFFERENT if the brand is different, or it is another kind of product or model, "
+    "or a feature from step 1 is clearly NO (it would mislead a buyer). SAME if they match and only small things differ "
+    "(colour shade, pattern, angle, light, background, button places, a slightly different bottle shape). UNSURE only if "
+    "the pictures cannot tell. Do not make a picture or a video.")
+
+
 def meta_word(reply: str) -> str:
     found = re.findall(r"RESULT-\s*(SAME|DIFFERENT|UNSURE)", (reply or "").upper())
     return found[-1] if found else "UNSURE"
@@ -195,9 +210,11 @@ def main(argv: list[str]) -> None:
     if "--tally-only" in argv:
         return
     if "--meta-prompt" in argv:
+        v2 = "--v2" in argv
         for c in cases:
             title = f' ("{c.get("title", "")[:80]}")' if c.get("title") else ""
-            print(json.dumps({"id": c.get("id"), "sheet": c.get("sheet"), "photo": c.get("photo"), "prompt": META_PROMPT.format(title=title)}, ensure_ascii=False))
+            prompt = META_PROMPT_V2.format(title=(c.get("title") or "")[:160]) if v2 else META_PROMPT.format(title=title)
+            print(json.dumps({"id": c.get("id"), "sheet": c.get("sheet"), "photo": c.get("photo"), "prompt": prompt}, ensure_ascii=False))
         return
     if "--meta-answers" in argv:
         score_meta(cases, argv[argv.index("--meta-answers") + 1])

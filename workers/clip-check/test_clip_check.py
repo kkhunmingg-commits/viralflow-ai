@@ -65,3 +65,6 @@ with tempfile.TemporaryDirectory() as d:
     open(a, "w", encoding="utf-8").write('{"id": "wrong-1", "reply": "RESULT-DIFFERENT the frame differs"}\n{"id": "good-1", "reply": "RESULT-SAME"}\n')
     cc.score_meta(cases, a)
 print("meta ok")
+assert cc.meta_word(cc.META_PROMPT_V2.format(title="x")) == "UNSURE"
+assert "RESULT-" in cc.META_PROMPT_V2 and "{title}" not in cc.META_PROMPT_V2.format(title="หวีไฟฟ้าไร้สาย")
+print("v2 ok")
