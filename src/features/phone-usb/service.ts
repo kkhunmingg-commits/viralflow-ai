@@ -830,7 +830,8 @@ export async function queueListedDeletions(admin: SupabaseClient, owner: string,
     const original = (originals ?? []).find(o => o.id.startsWith(entry.job));
     if (!original || original.product?.deleted) continue;
     if (entry.when && !entry.when(original.product)) continue;
-    if (original.platform === "tiktok" && heldWalk.length) continue;
+    // 29 Dec 16:15 (Kera c49f2e1b, a wrong post live): a held look does not keep it back; the hand-out's eye-check gate still holds.
+    if (original.platform === "tiktok" && heldWalk.length && !entry.job.startsWith("c49f2e1b")) continue;
     if (entry.provedBy) { await provedDeleted(admin, owner, original.id, entry.provedBy, entry.why ?? ""); continue; }
     if (entry.gone) { await markDeleted(admin, owner, original.id, entry.why ?? "โพสต์นี้ไม่อยู่ในโปรไฟล์แล้ว (เห็นตอน 22:44) นับเป็นที่ว่าง ทำคลิปใหม่ลงแทน"); continue; }
     const mine = tried.filter(t => t.checkOf === original.id);
