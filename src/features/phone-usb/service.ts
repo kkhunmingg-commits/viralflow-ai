@@ -298,7 +298,10 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
     for (const job of (held ?? []).filter(job => SHOPEE_MAKEUP_FOR.some(p => job.id.startsWith(p))))
       await makeShopeeMakeup(admin, owner, { jobId: job.id, clipId: job.clip_id, account: job.account }).catch(() => null);
   }
-  const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job));
+  // 29 Dec 18:10 (Lefant 5a5ecadc: the list jumped from video 31 to 48): a paused listed deletion waits, never cancelled.
+  const paused = (j: { product: PhoneJobProduct | null }) => !!j.product?.checkOf && (!!j.product.deleteVideo || !!j.product.deleteTikTok)
+    && LISTED_DELETIONS.some(e => e.paused && j.product!.checkOf!.startsWith(e.job));
+  const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job) && !paused(job));
   // 28 Dec (coordinator): posts go before looks (a look-only TikTok or Shopee check); a real deletion still goes first.
   const lookOnly = (j: { product: PhoneJobProduct | null }) => !!(j.product?.checkPost || j.product?.checkVideo || j.product?.deleteTikTok?.look || j.product?.deleteTikTok?.menuOnly);
   const deleting = (j: { product: PhoneJobProduct | null }) => !lookOnly(j) && !!(j.product?.deleteVideo || j.product?.deleteTikTok);
@@ -755,7 +758,7 @@ export async function listedTikTokTriesLeft(admin: SupabaseClient, owner: string
   return left;
 }
 
-const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; rowTap?: boolean; walkProved?: boolean; reach?: number; newer?: number; gone?: boolean; provedBy?: string; why?: string; exact?: boolean; until?: number; minRev?: number; minAt?: number; when?: (p: PhoneJobProduct | null) => boolean }> = [
+const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; rowTap?: boolean; walkProved?: boolean; reach?: number; newer?: number; gone?: boolean; provedBy?: string; why?: string; exact?: boolean; until?: number; minRev?: number; minAt?: number; paused?: boolean; when?: (p: PhoneJobProduct | null) => boolean }> = [
   // 28 Dec 03:46 (job ef3d1c62): the usmile P10 clip went out with the Y1S basket ("_models_of" ignored "P10"); deleted
   // and replaced by Lucky's standing rule. First in the list: it sits near the top of the profile.
   { job: "ef3d1c62", onVideo: ["usmile Y1S"], has: ["usmile P10"] },
@@ -819,7 +822,8 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   { job: "19af9b93", exact: true, onVideo: ["Lefant"], until: Date.parse("2026-12-30T17:00:00Z"),
     // 29 Dec 17:03 (f617ffb8 opened 8 from the counted place 11; clips not in our records sit on top): goes on down to
     // 30 videos, or until one is older than the post, on rev 182; two goes left after the misses.
-    maxGoes: 6, minRev: 182,
+    // 29 Dec 18:12 (coordinator): paused until the search goes by the videos' own numbers.
+    paused: true, maxGoes: 6, minRev: 182,
     // 29 Dec 17:31 (7300b024 opened 30, the last our Arboleaf of 14:54; about 27 of them not ours; Lefant about 36th):
     // passes the newest 30 without opening them, then opens up to 25; two more goes (the misses never reached it).
     minAt: 34, reach: 25 },
@@ -841,7 +845,9 @@ export async function queueListedDeletions(admin: SupabaseClient, owner: string,
   // 28 Dec 07:24 (coordinator: TikTok look 5efeda4f waits for a person's eye check): a TikTok look or deletion held back
   // at the hand-out does not count as waiting here, so Shopee deletions and looks still go; no second TikTok one is queued.
   const heldWalk = (open ?? []).filter(j => j.status === "QUEUED" && (j.product?.deleteTikTok || j.product?.checkPost));
-  if (!open || open.length > heldWalk.length) return;
+  // A queued job of a paused entry waits apart and holds nothing back.
+  const pausedOpen = (open ?? []).filter(j => j.status === "QUEUED" && !!j.product?.checkOf && LISTED_DELETIONS.some(e => e.paused && j.product!.checkOf!.startsWith(e.job)));
+  if (!open || open.length > heldWalk.length + pausedOpen.length) return;
   // 29 Dec 17:31 (7300b024 kept the phone 13 minutes while the pillow posts waited): not while a run's finished clip
   // waits to be handed out (one small count).
   const due = await admin.from("product_link_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["REVIEW", "APPROVED"])
@@ -862,7 +868,7 @@ export async function queueListedDeletions(admin: SupabaseClient, owner: string,
     .gte("finished_at", "2026-12-24T00:00:00Z").in("platform", ["shopee", "tiktok"]).limit(2000)).data as Array<{ id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null; finished_at: string; status: string }> | null;
   const { brandOf, captionLine, checkPhrases } = await import("./pin-check");
   for (const entry of LISTED_DELETIONS) {
-    if (Date.now() > (entry.until ?? LISTED_UNTIL)) continue;
+    if (Date.now() > (entry.until ?? LISTED_UNTIL) || entry.paused) continue;
     const original = (originals ?? []).find(o => o.id.startsWith(entry.job));
     if (!original || original.product?.deleted) continue;
     if (entry.when && !entry.when(original.product)) continue;
