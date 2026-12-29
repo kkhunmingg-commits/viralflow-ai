@@ -1,0 +1,40 @@
+name: Phone app (test APK)
+
+on:
+  push:
+    branches: ['claude/phone-app']
+    paths: ['android/**', '.github/workflows/phone-app.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: phone-app
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - name: Build test APK
+        working-directory: android
+        run: gradle --no-daemon assembleDebug
+      - name: Name it
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk ViralFlowPhone-test.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: ViralFlowPhone-test, path: ViralFlowPhone-test.apk, retention-days: 14 }
+      # One fixed pre-release, replaced on every build, so the phone always downloads the newest test APK from the same link.
+      - name: Publish to the phone-test pre-release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release delete phone-test --yes --cleanup-tag || true
+          gh release create phone-test ViralFlowPhone-test.apk --prerelease --target "$GITHUB_SHA" \
+            --title "ViralFlow Phone (test build, posts nothing)" \
+            --notes "Test build ${GITHUB_SHA::7}. Install on Android 7+, allow ViralFlow Phone in Accessibility, then run the Meta AI test. It never presses Post."

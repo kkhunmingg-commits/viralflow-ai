@@ -1,0 +1,99 @@
+package ai.viralflow.phone
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.view.accessibility.AccessibilityNodeInfo
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Proof step 1 (29 Dec): make one clip in the Meta AI app, save it to the phone, post nothing. Mirrors phone_agent meta-clip. */
+class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) {
+    private val metaPackages = listOf("com.facebook.stella", "com.meta.ai", "com.facebook.metaai")
+    private val svc get() = VfAccessibility.me ?: throw IllegalStateException("ยังไม่ได้เปิดสิทธิ์ ViralFlow Phone ในการช่วยเหลือพิเศษ")
+    private val w get() = ctx.resources.displayMetrics.widthPixels
+    private val h get() = ctx.resources.displayMetrics.heightPixels
+
+    private fun find(labels: List<String>, contains: Boolean = false): AccessibilityNodeInfo? =
+        svc.nodes().firstOrNull { n -> val l = Guard.label(n); l.isNotEmpty() && labels.any { if (contains) l.contains(it) else l == it } }
+
+    private fun waitFor(ms: Long, step: Long = 700, test: () -> AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        val end = System.currentTimeMillis() + ms
+        while (System.currentTimeMillis() < end) { test()?.let { return it }; Thread.sleep(step) }
+        return null
+    }
+
+    private fun pause(lo: Long = 900, hi: Long = 1800) = Thread.sleep(lo + (Math.random() * (hi - lo)).toLong())
+
+    private fun fail(step: String, msg: String): Nothing {
+        val file = saveDump("meta-$step")
+        throw IllegalStateException("$msg (บันทึกหน้าจอไว้ที่ $file)")
+    }
+
+    fun saveDump(name: String): String {
+        val text = try { svc.dump() } catch (e: Exception) { "dump failed: $e" }
+        val fname = "vf-$name-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())}.txt"
+        return try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                val v = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, fname); put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ViralFlow")
+                }
+                val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)!!
+                ctx.contentResolver.openOutputStream(uri)!!.use { it.write(text.toByteArray()) }
+                "Download/ViralFlow/$fname"
+            } else {
+                val f = File(ctx.getExternalFilesDir(null), fname); f.writeText(text); f.path
+            }
+        } catch (e: Exception) { "(save failed: $e)" }
+    }
+
+    private fun newestVideoSince(sec: Long): String? {
+        val cols = arrayOf(MediaStore.Video.Media.DISPLAY_NAME, MediaStore.Video.Media.DATE_ADDED)
+        return try {
+            ctx.contentResolver.query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cols, "${MediaStore.Video.Media.DATE_ADDED} >= ?",
+                arrayOf(sec.toString()), "${MediaStore.Video.Media.DATE_ADDED} DESC")?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        } catch (e: SecurityException) { "(no permission to look at videos)" }
+    }
+
+    fun run(prompt: String) {
+        val started = System.currentTimeMillis() / 1000 - 5
+        val pkg = metaPackages.firstOrNull { ctx.packageManager.getLaunchIntentForPackage(it) != null }
+            ?: throw IllegalStateException("ไม่พบแอป Meta AI ในมือถือ")
+        say("เปิดแอป Meta AI ($pkg)")
+        ctx.startActivity(ctx.packageManager.getLaunchIntentForPackage(pkg)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        Thread.sleep(9000)
+        if (find(listOf("เข้าสู่ระบบ", "Log in")) != null) fail("login", "แอป Meta AI ยังไม่ได้ล็อกอิน")
+        find(listOf("แชทใหม่", "New chat"))?.let { svc.tapNode(it); pause() }
+        val box = waitFor(15000) { svc.nodes().firstOrNull { it.className?.contains("EditText") == true } } ?: fail("no-input", "หาช่องพิมพ์ไม่เจอ")
+        svc.tapNode(box); pause()
+        val text = if (prompt.lowercase().startsWith("create") || prompt.lowercase().startsWith("animate") || prompt.startsWith("สร้าง")) prompt else "Create a vertical video: $prompt"
+        if (!svc.type(box, text)) fail("type", "พิมพ์คำสั่งไม่ได้")
+        say("พิมพ์คำสั่งแล้ว"); pause()
+        val send = waitFor(6000) { find(listOf("ส่ง", "Send")) } ?: fail("send", "หาปุ่มส่งไม่เจอ")
+        svc.tapNode(send)
+        say("ส่งคำสั่งแล้ว รอวิดีโอ (สูงสุด 5 นาที)")
+        val label = waitFor(5 * 60_000, 5000) { svc.nodes().firstOrNull { Regex("^\\d:\\d\\d$").matches(Guard.label(it)) } }
+            ?: fail("timeout", "รอนานแล้วยังไม่ได้วิดีโอ (Meta AI อาจตอบเป็นรูปหรือข้อความ)")
+        say("ได้วิดีโอแล้ว เปิดดู"); pause(2000, 3500)
+        val r = android.graphics.Rect().also { label.getBoundsInScreen(it) }
+        svc.tapAt(maxOf(w * 0.2f, r.left - w * 0.25f), maxOf(h * 0.3f, r.top - h * 0.35f)); pause(2500, 4000)
+        var save = find(listOf("บันทึก", "Save", "ดาวน์โหลด", "Download"))
+        if (save == null) {  // newer app: Menu > Save
+            find(listOf("เมนู", "Menu", "ตัวเลือกเพิ่มเติม", "More options", "More"))?.let { svc.tapNode(it); pause(1500, 2500) }
+            save = waitFor(6000) { find(listOf("บันทึก", "Save", "ดาวน์โหลด", "Download", "บันทึกวิดีโอ", "Save video")) }
+        }
+        if (save == null) fail("save", "เปิดวิดีโอแล้วหาปุ่มบันทึกไม่เจอ")
+        svc.tapNode(save); say("กดบันทึกแล้ว"); Thread.sleep(7000)
+        val file = newestVideoSince(started)
+        saveDump("meta-done")
+        svc.back(); pause(); svc.back()
+        if (file == null) throw IllegalStateException("กดบันทึกแล้วแต่ไม่พบวิดีโอใหม่ในเครื่อง")
+        say("สำเร็จ: วิดีโอใหม่ในเครื่องชื่อ $file (ไม่ได้โพสต์อะไร)")
+    }
+}

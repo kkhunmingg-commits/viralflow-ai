@@ -1,0 +1,88 @@
+package ai.viralflow.phone
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.content.Intent
+import android.graphics.Path
+import android.graphics.Rect
+import android.os.Bundle
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+
+/** The phone's own hands: reads the screen of the app in front and taps or types in it. No root, no PC. */
+class VfAccessibility : AccessibilityService() {
+    companion object {
+        @Volatile var me: VfAccessibility? = null
+    }
+
+    override fun onServiceConnected() { me = this }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onInterrupt() {}
+    override fun onUnbind(intent: Intent?): Boolean { me = null; return super.onUnbind(intent) }
+    override fun onDestroy() { me = null; super.onDestroy() }
+
+    fun nodes(): List<AccessibilityNodeInfo> {
+        val out = ArrayList<AccessibilityNodeInfo>()
+        val root = rootInActiveWindow ?: return out
+        val stack = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }
+        while (stack.isNotEmpty() && out.size < 4000) {
+            val n = stack.removeLast()
+            out.add(n)
+            for (i in n.childCount - 1 downTo 0) n.getChild(i)?.let { stack.add(it) }
+        }
+        return out
+    }
+
+    fun tapNode(n: AccessibilityNodeInfo): Boolean {
+        Guard.check(Guard.label(n))
+        var c: AccessibilityNodeInfo? = n
+        while (c != null && !c.isClickable) c = c.parent
+        if (c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        val r = Rect().also { n.getBoundsInScreen(it) }
+        return tapAt(r.exactCenterX(), r.exactCenterY())
+    }
+
+    fun tapAt(x: Float, y: Float): Boolean {
+        for (n in nodes()) {  // never tap where a forbidden button is
+            val r = Rect().also { n.getBoundsInScreen(it) }
+            if (r.contains(x.toInt(), y.toInt()) && Guard.forbidden(Guard.label(n))) throw Guard.Refused("แตะตรงปุ่ม '${Guard.label(n)}' ไม่ได้")
+        }
+        val p = Path().apply { moveTo(x, y) }
+        return dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 80)).build(), null, null)
+    }
+
+    fun swipeUp(w: Int, h: Int): Boolean {
+        val p = Path().apply { moveTo(w * 0.5f, h * 0.8f); lineTo(w * 0.5f, h * 0.35f) }
+        return dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 450)).build(), null, null)
+    }
+
+    fun type(n: AccessibilityNodeInfo, text: String): Boolean {
+        n.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val b = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+        return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b)
+    }
+
+    fun back() = performGlobalAction(GLOBAL_ACTION_BACK)
+    fun home() = performGlobalAction(GLOBAL_ACTION_HOME)
+
+    /** One line per node, for calibrating a new app or phone. */
+    fun dump(): String = buildString {
+        for (n in nodes()) {
+            val r = Rect().also { n.getBoundsInScreen(it) }
+            val t = n.text?.toString()?.replace("\n", " ") ?: ""
+            val d = n.contentDescription?.toString()?.replace("\n", " ") ?: ""
+            if (t.isEmpty() && d.isEmpty() && !n.isClickable && n.className?.contains("EditText") != true) continue
+            append("${n.packageName} | ${n.className?.toString()?.substringAfterLast('.')} | t=$t | d=$d | id=${n.viewIdResourceName ?: ""} | $r${if (n.isClickable) " | click" else ""}\n")
+        }
+    }
+}
+
+/** Test builds never post or add anything: these buttons are refused, by label and by position. */
+object Guard {
+    class Refused(msg: String) : Exception(msg)
+    private val exact = setOf("โพสต์", "Post", "แชร์", "Share", "เผยแพร่", "Publish", "เพิ่ม", "Add", "ยืนยัน", "Confirm", "เสร็จ", "Done", "เลือก")
+    private val starts = listOf("โพสต์เลย", "Post now", "เพิ่มสินค้า (", "แชร์ไปยัง", "Share to")
+    fun label(n: AccessibilityNodeInfo): String = (n.text ?: n.contentDescription ?: "").toString().trim()
+    fun forbidden(label: String): Boolean = label in exact || starts.any { label.startsWith(it) }
+    fun check(label: String) { if (forbidden(label)) throw Refused("ไม่กดปุ่ม '$label' (รุ่นทดลองไม่โพสต์)") }
+}
