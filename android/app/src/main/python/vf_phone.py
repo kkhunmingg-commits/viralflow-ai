@@ -326,40 +326,35 @@ def jobs_once(say) -> int:
         sys.stdout, sys.stderr = out, err
 
 
-def _put(url: str, path: str, kind: str) -> None:
-    with open(path, "rb") as f:
-        data = f.read()
-    req = urllib.request.Request(url, method="PUT", data=data, headers={"content-type": kind})
-    with urllib.request.urlopen(req, timeout=300) as r:
-        r.read()
-
 
 def clip_job(job: dict, say) -> None:
-    """30 Dec: a web clip job. Make one Meta AI clip from the job's own photo and prompt (sent word for word), upload it
-    with its one-frame-per-second sheet, post nothing."""
+    """30 Dec: a web clip job. One Meta AI clip from the job's own photo and prompt (word for word), kept on this phone
+    (the same phone posts it later; nothing is uploaded), then the central product check through Meta AI on the phone."""
+    import shutil
     jid = job["id"]
     if _web_call("phone-job", {"jobId": jid, "status": "RUNNING"}).get("ok") is False:
         print(f"งานคลิป {jid[:8]} มีเครื่องอื่นรับไปแล้ว"); return
     print(f"งานทำคลิป {jid[:8]}: เริ่ม")
     try:
-        clip, sheet, secs, w, h = [str(x) for x in B.metaClip(job.get("prompt") or "", job.get("photoUrl") or "", say)]
+        clip, sheet, secs, w, h, photo = [str(x) for x in B.metaClip(job.get("prompt") or "", job.get("photoUrl") or "", say)]
+        keep = Path(str(B.filesDir())) / "clips"
+        keep.mkdir(parents=True, exist_ok=True)
+        clip = shutil.move(clip, keep / f"{jid}.mp4"); sheet = shutil.move(sheet, keep / f"{jid}-sheet.jpg")
+        photo = shutil.copy(photo, keep / f"{jid}-photo.jpg")
     except Exception as e:
         msg = str(e).splitlines()[0][:250] if str(e) else type(e).__name__
         print(f"ทำคลิปไม่สำเร็จ: {msg}")
         _web_call("phone-job", {"jobId": jid, "status": "FAILED", "note": f"ทำคลิปบนมือถือไม่สำเร็จ: {msg}"}); return
+    _web_call("phone-job", {"jobId": jid, "status": "DONE", "kept": "phone", "seconds": int(secs), "width": int(w), "height": int(h)})
+    print(f"✅ ได้คลิป {int(secs)} วิ {w}x{h} เก็บไว้ในเครื่อง ไม่ได้โพสต์")
+    question = job.get("question") or ""
+    if not question:
+        print("งานนี้ไม่มีคำถามตรวจสินค้า: คลิปยังไม่ผ่านการตรวจ"); return
     try:
-        for attempt in range(2):
-            up = _web_call("phone-clip-upload", {"jobId": jid, "bytes": os.path.getsize(clip)})
-            _put(up["uploadUrl"], clip, "video/mp4")
-            try:
-                _put(up["sheetUrl"], sheet, "image/jpeg")
-            except Exception as e:
-                print(f"ส่งภาพรวมคลิปไม่สำเร็จ ({e}) แต่คลิปส่งแล้ว")
-            done = _web_call("phone-job", {"jobId": jid, "status": "DONE", "seconds": int(secs), "width": int(w), "height": int(h)})
-            if done.get("ok") is not False:
-                print(f"✅ ส่งคลิปขึ้นเว็บแล้ว ({int(secs)} วิ {w}x{h}) ไม่ได้โพสต์อะไร"); return
-            print(f"เว็บยังไม่เห็นคลิป ({done.get('error')}) ส่งอีกครั้ง")
-        raise RuntimeError("เว็บยังไม่เห็นคลิปหลังส่ง 2 ครั้ง")
+        answer = str(B.productCheck(question, str(sheet), str(photo), say))
     except Exception as e:
-        print(f"ส่งคลิปไม่สำเร็จ: {e}")
-        _web_call("phone-job", {"jobId": jid, "status": "FAILED", "note": f"ทำคลิปได้แต่ส่งขึ้นเว็บไม่สำเร็จ: {str(e)[:200]}"})
+        print(f"ตรวจสินค้าไม่สำเร็จ: {e} (คลิปยังไม่ผ่านการตรวจ)"); return
+    if not answer.strip():
+        print("Meta AI ไม่ตอบ: คลิปยังไม่ผ่านการตรวจ"); return
+    r = _web_call("phone-job", {"jobId": jid, "status": "CHECKED", "answer": answer[:8000]})
+    print(f"ผลตรวจสินค้า: {r.get('word')} · {'ผ่าน' if r.get('pass') else 'ไม่ผ่าน'}")

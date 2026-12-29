@@ -95,8 +95,11 @@ object Bridge {
         val t = MetaClipTest(ctx) { say.say(it) }
         t.run(prompt, t.photoFrom(photoUrl), exact = true)
         val clip = t.copyNewestVideo(t.lastStarted)
-        return arrayOf(clip.path, *t.clipSheet(clip))
+        return arrayOf(clip.path, *t.clipSheet(clip), File(ctx.cacheDir, "share/vf-product.jpg").path)
     }
+
+    @JvmStatic fun productCheck(question: String, sheet: String, photo: String, say: Agent.Say): String =
+        MetaClipTest(ctx) { say.say(it) }.productCheck(question, sheet, photo)
     @JvmStatic fun setPractice(on: Boolean) { Guard.practice = on }
     @JvmStatic fun filesDir(): String = ctx.filesDir.path
     @JvmStatic fun tempPath(name: String): String = File(ctx.cacheDir, name).path

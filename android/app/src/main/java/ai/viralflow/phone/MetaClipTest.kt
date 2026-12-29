@@ -85,6 +85,60 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
         return f
     }
 
+    /** 30 Dec: the central product check on the phone. Picture 1 the clip's sheet, picture 2 the shop photo, the server's
+     *  question word for word; returns Meta's whole answer, or "" when none came (the clip then stays unchecked). */
+    fun productCheck(question: String, sheetPath: String, photoPath: String): String {
+        val pkg = metaPackages.firstOrNull { ctx.packageManager.getLaunchIntentForPackage(it) != null }
+            ?: throw IllegalStateException("ไม่พบแอป Meta AI ในมือถือ")
+        val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
+        val one = File(dir, "vf-check-1.jpg").also { File(sheetPath).copyTo(it, overwrite = true) }
+        val two = File(dir, "vf-check-2.jpg").also { File(photoPath).copyTo(it, overwrite = true) }
+        val uris = arrayListOf(ShareFiles.uri(one), ShareFiles.uri(two))
+        uris.forEach { ctx.grantUriPermission(pkg, it, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        ctx.startActivity(Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "image/jpeg"; setPackage(pkg); putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            clipData = android.content.ClipData.newRawUri("sheet", uris[0]).apply { addItem(android.content.ClipData.Item(uris[1])) }
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        })
+        say("ตรวจสินค้า: แชร์ภาพคลิปและรูปร้านให้ Meta AI แล้ว รออัปโหลด")
+        waitUploaded()
+        val box = waitFor(15000) { svc.nodes().firstOrNull { it.className?.contains("EditText") == true } } ?: fail("check-input", "หาช่องพิมพ์ไม่เจอ")
+        svc.tapNode(box); pause()
+        if (!svc.type(box, question)) fail("check-type", "พิมพ์คำถามไม่ได้")
+        pause()
+        val before = svc.nodes().map { Guard.label(it) }.toSet()
+        val send = waitFor(6000) { find(listOf("ส่ง", "Send")) } ?: fail("check-send", "หาปุ่มส่งไม่เจอ")
+        svc.tapNode(send)
+        say("ส่งคำถามแล้ว รอคำตอบ (สูงสุด 3 นาที)")
+        var answer = ""; var same = 0
+        val end = System.currentTimeMillis() + 180_000
+        while (System.currentTimeMillis() < end) {
+            Thread.sleep(3000)
+            val now = svc.nodes().map { Guard.label(it) }.filter { it.isNotEmpty() && it !in before && it != question && it.length > 1 }
+                .distinct().joinToString("\n")
+            if (now.isNotEmpty() && now == answer) same++ else same = 0
+            answer = now
+            if (answer.contains("RESULT-") && same >= 2) break
+            if (answer.isNotEmpty() && same >= 5) break
+        }
+        saveDump("meta-check")
+        svc.back(); pause(); svc.back()
+        say(if (answer.isEmpty()) "Meta AI ไม่ตอบ" else "ได้คำตอบแล้ว (${answer.length} ตัวอักษร)")
+        return answer.take(8000)
+    }
+
+    private fun waitUploaded() {
+        waitFor(20000) { find(listOf("รูปภาพ, รายการที่", "Image, item", "Photo, item"), contains = true) } ?: fail("share", "Meta AI ไม่แสดงรูปที่แชร์")
+        val done = waitFor(90_000, 1000) {
+            val ns = svc.nodes()
+            val ring = ns.any { it.className?.contains("ProgressBar") == true }
+            val uploaded = ns.any { Guard.label(it).let { l -> l.contains("อัพโหลดรูปภาพแล้ว") || l.contains("อัปโหลดรูปภาพแล้ว") || l.lowercase().contains("image uploaded") } }
+            if (!ring && uploaded) ns.first() else null
+        }
+        if (done == null) fail("upload", "รูปยังอัปโหลดไม่เสร็จใน 90 วินาที")
+        say("อัปโหลดรูปเสร็จแล้ว")
+    }
+
     /** Shares one photo to Meta AI and waits until its upload is done (the loading ring gone). */
     private fun sharePhoto(pkg: String, photo: File) {
         val u = ShareFiles.uri(photo)
@@ -95,15 +149,7 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         })
         say("แชร์รูปสินค้าให้ Meta AI แล้ว รออัปโหลด")
-        waitFor(20000) { find(listOf("รูปภาพ, รายการที่", "Image, item", "Photo, item"), contains = true) } ?: fail("share", "Meta AI ไม่แสดงรูปที่แชร์")
-        val done = waitFor(90_000, 1000) {
-            val ns = svc.nodes()
-            val ring = ns.any { it.className?.contains("ProgressBar") == true }
-            val uploaded = ns.any { Guard.label(it).let { l -> l.contains("อัพโหลดรูปภาพแล้ว") || l.contains("อัปโหลดรูปภาพแล้ว") || l.lowercase().contains("image uploaded") } }
-            if (!ring && uploaded) ns.first() else null
-        }
-        if (done == null) fail("upload", "รูปยังอัปโหลดไม่เสร็จใน 90 วินาที")
-        say("อัปโหลดรูปเสร็จแล้ว")
+        waitUploaded()
     }
 
     /** `exact`: a web job's own prompt (the clip thread's), sent word for word. Otherwise a photo always gets the
