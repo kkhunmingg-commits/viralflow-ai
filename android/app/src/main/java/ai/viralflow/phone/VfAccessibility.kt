@@ -95,12 +95,18 @@ class VfAccessibility : AccessibilityService() {
 /** Test builds never post or add anything: these buttons are refused, by label and by position. */
 object Guard {
     class Refused(msg: String) : Exception(msg)
-    private val exact = setOf("โพสต์", "Post", "แชร์", "Share", "เผยแพร่", "Publish", "เพิ่ม", "Add", "ยืนยัน", "Confirm", "เสร็จ", "Done", "เลือก")
-    private val starts = listOf("โพสต์เลย", "Post now", "เพิ่มสินค้า (", "แชร์ไปยัง", "Share to")
+    /** 30 Dec: on only while a web job marked practice runs. Then the steps before posting (add, pick, done, confirm) may be
+     *  pressed; posting, buying, sharing, following, liking and deleting never are. */
+    @Volatile var practice = false
+    private val always = setOf("โพสต์", "Post", "แชร์", "Share", "เผยแพร่", "Publish")
+    private val outsidePractice = setOf("เพิ่ม", "Add", "ยืนยัน", "Confirm", "เสร็จ", "Done", "เลือก")
+    private val alwaysStarts = listOf("โพสต์เลย", "Post now", "แชร์ไปยัง", "Share to")
+    private val startsOutsidePractice = listOf("เพิ่มสินค้า (")
     fun label(n: AccessibilityNodeInfo): String = (n.text ?: n.contentDescription ?: "").toString().trim()
     // 30 Dec: Shopee's own buttons, some with English descriptions only ("click video product card buynow",
     // "click video share icon"). Buying, cart, following, liking and sharing are never pressed, in either language.
-    private val anywhere = listOf("ลบ", "delete", "ซื้อ", "รถเข็น", "ติดตาม", "ถูกใจ", "แชร์", "buynow", "buy now", "buy", "cart", "follow", "like", "share", "heart")
-    fun forbidden(label: String): Boolean = label in exact || starts.any { label.startsWith(it) } || label.lowercase().let { l -> anywhere.any { it in l } }
+    private val anywhere = listOf("ลบ", "delete", "ซื้อเลย", "ซื้อทันที", "ซื้อสินค้า", "รถเข็น", "ติดตาม", "ถูกใจ", "แชร์", "buynow", "buy now", "buy", "cart", "follow", "like", "share", "heart")
+    fun forbidden(label: String): Boolean = label in always || alwaysStarts.any { label.startsWith(it) } ||
+        (!practice && (label in outsidePractice || startsOutsidePractice.any { label.startsWith(it) })) || label.lowercase().let { l -> anywhere.any { it in l } }
     fun check(label: String) { if (forbidden(label)) throw Refused("ไม่กดปุ่ม '$label' (รุ่นทดลองไม่โพสต์)") }
 }

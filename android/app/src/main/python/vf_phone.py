@@ -305,7 +305,11 @@ def jobs_once(say) -> int:
         pa.WEB_STATE.parent.mkdir(parents=True, exist_ok=True)
         pa.WEB_STATE.write_text(json.dumps({"jobs": jobs}, ensure_ascii=False), encoding="utf-8")
         print(f"รับงาน {len(jobs)} งานจากเว็บ")
-        pa.cmd_web_run([])
+        B.setPractice(True)  # only practice and look-only jobs are left here; Post itself stays refused by the app
+        try:
+            pa.cmd_web_run([])
+        finally:
+            B.setPractice(False)
         return len(jobs)
     except Exception as e:
         print(f"รับงานไม่สำเร็จ: {e}"); return 0
