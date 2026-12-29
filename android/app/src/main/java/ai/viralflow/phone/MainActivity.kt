@@ -154,6 +154,7 @@ class MainActivity : Activity() {
             add(big("▶ ทำคลิปจากรูปสินค้า แล้วบันทึกลงเครื่อง (ไม่โพสต์)") {
                 runTest { val t = MetaClipTest(this, ::say); t.run(photoPrompt.text.toString(), t.photoFrom(photoUrl.text.toString())) }
             })
+            add(big("▶ แชร์ 2 รูป (ภาพรวมคลิป + รูปร้าน) ให้ Meta AI (หยุดก่อนส่ง)") { runTest { MetaClipTest(this, ::say).twoPictureTest(photoUrl.text.toString()) } })
             add(big("▶ แชร์รูปสินค้าให้ Meta AI แล้วพิมพ์คำสั่ง (หยุดก่อนส่ง)") { runTest { MetaClipTest(this, ::say).shareTest("a hand slowly lifts the mug, soft morning light, close-up") } })
             add(big("▶ ดูวิธีใส่รูปสินค้าใน Meta AI (ดูอย่างเดียว ไม่ส่ง)") { runTest { MetaClipTest(this, ::say).photoProbe() } })
             add(TextView(this).apply { text = "ทดสอบระบบโพสต์ตัวเดียวกับคอม (ดูอย่างเดียว ไม่โพสต์)"; textSize = 15f; setPadding(0, (12 * dp).toInt(), 0, 0) })

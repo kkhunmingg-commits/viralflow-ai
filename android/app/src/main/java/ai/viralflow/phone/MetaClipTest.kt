@@ -254,4 +254,42 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
         say("พิมพ์คำสั่งแล้ว: " + saveDump("meta-share-typed"))
         say("หยุดก่อนกดส่ง (ไม่ได้ส่งอะไร) · เห็นปุ่มส่ง: " + (if (find(listOf("ส่ง", "Send")) != null) "ใช่" else "ไม่"))
     }
+
+    /** 30 Dec test: two pictures in one share, in order (1: the clip's sheet, 2: the shop photo), as the central product
+     *  check needs. Types a stand-in question, saves the screens and stops before Send. */
+    fun twoPictureTest(photoLink: String) {
+        val pkg = metaPackages.firstOrNull { ctx.packageManager.getLaunchIntentForPackage(it) != null }
+            ?: throw IllegalStateException("ไม่พบแอป Meta AI ในมือถือ")
+        val shareDir = File(ctx.cacheDir, "share").apply { mkdirs() }
+        val sheet = File(shareDir, "vf-1-sheet.jpg")
+        try {
+            File(clipSheet(copyNewestVideo(System.currentTimeMillis() / 1000 - 14 * 86400))[0]).copyTo(sheet, overwrite = true)
+            say("ภาพที่ 1: ภาพรวมจากคลิปล่าสุดในเครื่อง")
+        } catch (e: Exception) {
+            samplePhoto().copyTo(sheet, overwrite = true); say("ไม่มีคลิปในเครื่อง ใช้รูปแก้วแทนภาพที่ 1")
+        }
+        val photo = File(shareDir, "vf-2-photo.jpg"); photoFrom(photoLink).copyTo(photo, overwrite = true)
+        val uris = arrayListOf(ShareFiles.uri(sheet), ShareFiles.uri(photo))
+        val send = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "image/jpeg"; setPackage(pkg)
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            clipData = android.content.ClipData.newRawUri("sheet", uris[0]).apply { addItem(android.content.ClipData.Item(uris[1])) }
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        }
+        val handlers = ctx.packageManager.queryIntentActivities(send, 0).map { it.activityInfo.name.substringAfterLast('.') }
+        say("Meta AI รับหลายรูปทางแชร์: ${if (handlers.isEmpty()) "ไม่รับ" else handlers.joinToString()}")
+        if (handlers.isEmpty()) throw IllegalStateException("Meta AI ไม่รับหลายรูปในการแชร์ครั้งเดียว")
+        uris.forEach { ctx.grantUriPermission(pkg, it, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        ctx.startActivity(send)
+        Thread.sleep(10000)
+        val items = svc.nodes().map { Guard.label(it) }.filter { it.contains("รายการที่") || it.lowercase().contains(", item") }
+        say("เห็นรูปแนบ: ${if (items.isEmpty()) "ไม่เห็น" else items.joinToString(" | ")}")
+        say("หลังแชร์: " + saveDump("meta-two"))
+        val box = waitFor(10000) { svc.nodes().firstOrNull { it.className?.contains("EditText") == true } }
+        if (box == null) { say("ไม่เห็นช่องพิมพ์ (ดูไฟล์ meta-two)"); return }
+        svc.tapNode(box); pause()
+        svc.type(box, "Picture 1 is frames of a clip. Picture 2 is the real shop photo. Is it the same product? (test, not sent)"); pause(4000, 6000)
+        say("พิมพ์แล้ว: " + saveDump("meta-two-typed"))
+        say("หยุดก่อนกดส่ง (ไม่ได้ส่งอะไร)")
+    }
 }
