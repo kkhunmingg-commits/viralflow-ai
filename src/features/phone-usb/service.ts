@@ -110,6 +110,7 @@ async function freshCounts(admin: SupabaseClient, owner: string, jobs: Array<{ p
     // 28 Dec: a listed deletion's hasNot is the list's newest, also for a job queued before it was added.
     const checkOf = p?.checkOf ?? "";
     const listed = p?.deleteVideo && checkOf ? LISTED_DELETIONS.find(e => checkOf.startsWith(e.job) && e.hasNot?.length) : undefined;
+    const listedJob = !!(p?.deleteVideo && checkOf && LISTED_DELETIONS.some(e => checkOf.startsWith(e.job)));
     if (p?.deleteVideo && listed) job.product = p = { ...p, deleteVideo: { ...p.deleteVideo, hasNot: [...new Set([...(p.deleteVideo.hasNot ?? []), ...listed.hasNot!])] } };
     if (!p || !of) continue;
     const original = (await admin.from("phone_post_jobs").select("platform,account,finished_at").eq("owner_id", owner).eq("id", of).maybeSingle()).data as
@@ -135,7 +136,7 @@ async function freshCounts(admin: SupabaseClient, owner: string, jobs: Array<{ p
     }
     if (p.checkPost) job.product = { ...p, checkPost: { ...p.checkPost, newer: n, near } };
     else if (p.deleteTikTok) job.product = { ...p, deleteTikTok: { ...p.deleteTikTok, newer: Math.max(n, p.deleteTikTok.newer ?? 0), near } };
-    else if (p.deleteVideo) job.product = { ...p, deleteVideo: { ...p.deleteVideo, at: n + 1 } };
+    else if (p.deleteVideo) job.product = { ...p, deleteVideo: { ...p.deleteVideo, at: n + 1, ...(listedJob && !p.deleteVideo.reach ? { reach: LISTED_SHOPEE_REACH } : {}) } };
     else if (p.checkVideo) job.product = { ...p, checkVideo: { ...p.checkVideo, at: n + 1 } };
   }
 }
@@ -802,10 +803,16 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   // 29 Dec 16:15 (coordinator: Lefant robot vacuum, Shopee post of 28 Dec 23:56: the clip shows another robot's shape, the
   // pinned item is right; Lucky was told it would be deleted and replaced): matched by its caption's first line and the
   // pinned name, never by place; its place gets one Shopee replacement, made held for a look.
-  { job: "19af9b93", exact: true, onVideo: ["Lefant"], until: Date.parse("2026-12-30T17:00:00Z") },
+  { job: "19af9b93", exact: true, onVideo: ["Lefant"], until: Date.parse("2026-12-30T17:00:00Z"),
+    // 29 Dec 17:03 (f617ffb8 opened 8 from the counted place 11; clips not in our records sit on top): goes on down to
+    // 30 videos, or until one is older than the post, on rev 182; two goes left after the misses.
+    maxGoes: 4, minRev: 182 },
   { job: "fa3c62cb", gone: true, provedBy: "24b7e69a", why: "ลบโพสต์นี้แล้ว 28 ธ.ค. 15:05 (งาน 24b7e69a กดลบแล้ว ภาพหน้าจอยืนยันว่าหายไป) หาสินค้าอื่นลงแทน" },
 ];
 const LISTED_UNTIL = Date.parse("2026-12-29T17:00:00Z");
+/** 29 Dec (Lefant f617ffb8): how far down a listed Shopee deletion goes from its counted place (rev 182 stops sooner
+ * once a video is older than the post). */
+const LISTED_SHOPEE_REACH = 30;
 
 export async function queueListedDeletions(admin: SupabaseClient, owner: string, afterPost = false) {
   // 29 Dec: an entry may run later than the list (its own until).
@@ -872,7 +879,7 @@ export async function queueListedDeletions(admin: SupabaseClient, owner: string,
       ? { title: original.product?.title, checkOf: original.id, checkVideo: { has, hasNot: entry.hasNot ?? [], basket: brandOf(original.product?.title ?? ""), at } }
       : original.platform === "tiktok"
       ? { title: original.product?.title, checkOf: original.id, deleteTikTok: { has, basket: entry.onVideo ?? [], look: entry.look, ...(entry.menuOnly ? { menuOnly: true, ...(entry.menuRun ? { menuRun: entry.menuRun } : {}) } : {}), ...(entry.rowTap ? { rowTap: true, checkFirst: true } : {}), newer: entry.newer ?? 6 } }
-      : { title: original.product?.title, checkOf: original.id, deleteVideo: { has, hasNot: entry.hasNot ?? [], onVideo: entry.onVideo ?? [], postedAt: original.finished_at, allowDays: true, ...(entry.noBasket ? { noBasket: true } : {}), at, ...(entry.reach ? { reach: entry.reach } : {}) } };
+      : { title: original.product?.title, checkOf: original.id, deleteVideo: { has, hasNot: entry.hasNot ?? [], onVideo: entry.onVideo ?? [], postedAt: original.finished_at, allowDays: true, ...(entry.noBasket ? { noBasket: true } : {}), at, reach: entry.reach ?? LISTED_SHOPEE_REACH } };
     check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: original.clip_id, platform: original.platform, account: original.account, caption: original.caption, live: false,
       product: entry.minRev ? { ...product, minRev: entry.minRev } : product }), "phone_job_not_saved");
     return; // one at a time

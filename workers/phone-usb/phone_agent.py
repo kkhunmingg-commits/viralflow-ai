@@ -3726,6 +3726,27 @@ def shown_age_matches(words: str, posted_at: str, allow_days: bool = False) -> b
     return abs(want - n * 3600) <= 3600
 
 
+def shown_age_seconds(words: str):
+    """29 Dec: the age a video page shows, in seconds (rough for days and weeks), or None when none is shown."""
+    m = re.search(r"(\d+)\s*(วินาที|นาที|ชั่วโมง|วัน|สัปดาห์|เดือน)\s*ที่แล้ว", words)
+    if not m:
+        return 0 if re.search(r"(เมื่อสักครู่|เมื่อกี้)", words) else None
+    return int(m.group(1)) * {"วินาที": 1, "นาที": 60, "ชั่วโมง": 3600, "วัน": 86400, "สัปดาห์": 604800, "เดือน": 2592000}[m.group(2)]
+
+
+def past_post_age(age, posted_at: str) -> bool:
+    """29 Dec 17:03 (Lefant f617ffb8: a batch of clips not in our records sat on top, so the counted place was short):
+    a video older than the post by more than two days means the list went past where the post can be."""
+    from datetime import timezone
+    if age is None or not posted_at:
+        return False
+    try:
+        want = (datetime.now(timezone.utc) - datetime.fromisoformat(posted_at.replace("Z", "+00:00"))).total_seconds()
+    except ValueError:
+        return False
+    return age > want + 2 * 86400
+
+
 def cmd_shopee_delete(_: list[str]) -> None:
     """26 Dec (Lucky: "ลบเลยฉันหาไม่เจอ"): delete ONE own Shopee video that went out with the wrong product. The job names
     phrases its page must show and must not show; without a certain match nothing is deleted."""
@@ -3772,6 +3793,8 @@ def cmd_shopee_delete(_: list[str]) -> None:
     grid = tiles()
     if not grid:
         fail("grid", "อ่านรายการคลิปของฉันไม่ได้")
+    seen_age = {"s": None}
+
     def open_and_read(i: int, box: tuple, shots: str) -> bool:
         """Open one video, unfold its caption (Shopee shows it whole in the comment panel) and say whether it is the one."""
         d.click((box[0] + box[2]) // 2, (box[1] + box[3]) // 2); time.sleep(random.uniform(5, 7))
@@ -3780,6 +3803,7 @@ def cmd_shopee_delete(_: list[str]) -> None:
                 d.click(n["box"][2] - 40, n["box"][3] - 20); time.sleep(2.5); break
         snap(d, f"{shots}{i + 1}", picture=True)
         words = page_words()
+        seen_age["s"] = shown_age_seconds(words)
         if not video_is_the_one(words, want):
             return False
         if look:
@@ -3825,9 +3849,12 @@ def cmd_shopee_delete(_: list[str]) -> None:
     # past the videos before it without opening them, opens from about 3 before, at most 8, within 5 minutes.
     target = int(want.get("at") or 0)
     skip = max(0, target - 4) if target else 0
+    # 29 Dec (Lefant f617ffb8): clips not in our records can sit above it, so the counted place is only where to start:
+    # a listed deletion names a reach and goes on down until a video is older than the post (past_post_age).
     if target:
-        most, limit = 8, 5 * 60
-    passed = 0
+        most = max(8, int(want.get("reach") or 8))
+        limit = (15 if most > 8 else 5) * 60
+    passed, past = 0, False
     while not found and opened < most and time.time() - start < limit:
         done = last
         for spot, box in enumerate(grid):
@@ -3840,10 +3867,15 @@ def cmd_shopee_delete(_: list[str]) -> None:
             if open_and_read(opened, box, "sd-2-video"):
                 found = True; break
             opened += 1
+            past = past_post_age(seen_age["s"], want.get("postedAt") or "")
             if not to_list():
                 fail("back", "กลับหน้ารายการคลิปไม่ได้")
+            if past:
+                log(f"Shopee delete: video {opened} is older than the post: past where it can be"); break
             if opened >= most or time.time() - start > limit:
                 break
+        if past:
+            break
         if not found:
             slid += further(grid); page_no += 1
             grid = tiles()
