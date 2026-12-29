@@ -309,7 +309,18 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
     const running = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("status", "RUNNING");
     surveyOk = !running.error && surveyMayGo(queuedAll, running.count ?? 1);
   }
-  const queued = queuedAll.filter(job => !job.product?.surveyVideos || surveyOk);
+  // 29 Dec 18:35 (coordinator): after two not-confirmed Shopee posts in a row today, no Shopee post is handed out until
+  // midnight Thai time; TikTok, looks and deletions go on. The waiting ones stay queued (cancelled the next day as usual).
+  const shopeePost = (j: { platform: string; product: PhoneJobProduct | null }) => j.platform === "shopee" && !j.product?.checkOf && !j.product?.checkVideo && !j.product?.deleteVideo && !j.product?.surveyVideos;
+  let shopeeWall = false;
+  if (queuedAll.some(shopeePost)) {
+    const { shopeeWallToday, thaiMidnight } = await import("./contracts");
+    const today = await admin.from("phone_post_jobs").select("status,note").eq("owner_id", owner).eq("platform", "shopee").eq("live", true).in("status", ["POSTED", "FAILED"])
+      .is("product->checkOf", null).gte("finished_at", thaiMidnight(now).toISOString()).order("finished_at", { ascending: false }).limit(20);
+    shopeeWall = !today.error && shopeeWallToday((today.data ?? []) as { status: string; note: string | null }[]);
+    if (shopeeWall) console.warn("[phone] Shopee paused until midnight: two posts in a row not confirmed");
+  }
+  const queued = queuedAll.filter(job => (!job.product?.surveyVideos || surveyOk) && !(shopeeWall && shopeePost(job)));
   // 28 Dec (coordinator): posts go before looks (a look-only TikTok or Shopee check); a real deletion still goes first.
   const lookOnly = (j: { product: PhoneJobProduct | null }) => !!(j.product?.surveyVideos || j.product?.checkPost || j.product?.checkVideo || j.product?.deleteTikTok?.look || j.product?.deleteTikTok?.menuOnly);
   const deleting = (j: { product: PhoneJobProduct | null }) => !lookOnly(j) && !!(j.product?.deleteVideo || j.product?.deleteTikTok);
@@ -843,7 +854,7 @@ const LISTED_UNTIL = Date.parse("2026-12-29T17:00:00Z");
  * there): one look-only pass over that account's Shopee list, videos 40 to 90, reading each one's number, caption and
  * age. It has no way to the delete menu (phone_agent.py cmd_shopee_survey), is queued once, and goes out only when
  * nothing else waits or runs. */
-export const SHOPEE_SURVEY = { of: "19af9b93", from: 40, to: 90, minRev: 184, until: Date.parse("2026-12-31T17:00:00Z") };
+export const SHOPEE_SURVEY = { of: "19af9b93", after: "c49f2e1b", afterFrom: "2026-12-29T11:30:00Z", from: 40, to: 90, minRev: 184, until: Date.parse("2026-12-31T17:00:00Z") };
 let surveyQueued = false;
 
 export async function queueShopeeSurvey(admin: SupabaseClient, owner: string, now = Date.now()) {
@@ -855,6 +866,10 @@ export async function queueShopeeSurvey(admin: SupabaseClient, owner: string, no
       .gte("id", `${of}-0000-0000-0000-000000000000`).lte("id", `${of}-ffff-ffff-ffff-ffffffffffff`).limit(1)]);
   if (mine.error || original.error) return;
   if (mine.data?.length) { surveyQueued = true; return; }
+  // 29 Dec 18:35 (coordinator): after Kera's deletion has had its turn, when one is waiting.
+  const kera = await admin.from("phone_post_jobs").select("status").eq("owner_id", owner).like("product->>checkOf", `${SHOPEE_SURVEY.after}%`)
+    .not("product->deleteTikTok", "is", null).gte("created_at", SHOPEE_SURVEY.afterFrom).limit(20);
+  if (kera.error || ((kera.data ?? []) as { status: string }[]).some(r => ["QUEUED", "RUNNING"].includes(r.status))) return;
   const row = original.data?.[0] as { id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null } | undefined;
   if (!row) return;
   check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: row.clip_id, platform: "shopee", account: row.account, caption: "", live: false,

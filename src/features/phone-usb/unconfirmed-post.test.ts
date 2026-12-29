@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import { fakeDb, type Row } from "@/test/fake-db";
-import { UNCONFIRMED_POST_NOTE, unconfirmedPost } from "./contracts";
+import { UNCONFIRMED_POST_NOTE, shopeeWallToday, thaiMidnight, unconfirmedPost } from "./contracts";
 
 // 29 Dec (coordinator): nine of 28 Dec's Shopee posts were still on the caption page after Post and never showed.
 const owner = "00000000-0000-4000-8000-000000000033";
@@ -30,5 +30,24 @@ describe("29 Dec: a Shopee post tapped but not confirmed", () => {
 
   it("still holds its place, so no make-up replaces it", () => {
     expect(readFileSync("src/features/affiliate/rotation.ts", "utf8")).toMatch(/j\.status === "FAILED" && unconfirmedPost\(j\.note\)/);
+  });
+
+  it("two in a row today pause Shopee; a confirmed one in between, or other failures, do not count", () => {
+    const no = { status: "FAILED", note }, ok = { status: "POSTED", note: "โพสต์จริงแล้ว" }, other = { status: "FAILED", note: "หาปุ่มคลังภาพไม่เจอ" };
+    expect(shopeeWallToday([no])).toBe(false);
+    expect(shopeeWallToday([no, no])).toBe(true);
+    expect(shopeeWallToday([no, other, no, ok])).toBe(true);
+    expect(shopeeWallToday([no, ok, no])).toBe(false);
+    expect(shopeeWallToday([ok, no, no])).toBe(false);
+    expect(thaiMidnight(new Date("2026-12-29T11:34:00Z")).toISOString()).toBe("2026-12-28T17:00:00.000Z");
+    expect(thaiMidnight(new Date("2026-12-29T17:30:00Z")).toISOString()).toBe("2026-12-29T17:00:00.000Z");
+  });
+
+  it("the survey goes only as the sole job with nothing running", async () => {
+    const { surveyMayGo } = await import("./service");
+    const sv = { product: { surveyVideos: { from: 40, to: 90 } } }, post = { product: { title: "x" } };
+    expect(surveyMayGo([sv], 0)).toBe(true);
+    expect(surveyMayGo([sv, post], 0)).toBe(false);
+    expect(surveyMayGo([sv], 1)).toBe(false);
   });
 });
