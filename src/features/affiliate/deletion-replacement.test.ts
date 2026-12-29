@@ -58,6 +58,14 @@ describe("28 Dec 12:19: a confirmed TikTok deletion after the top-ups stopped", 
     expect(made).toHaveLength(1);
   });
 
+  it("29 Dec: Kera's replacement (c49f2e1b) is made held, for a look before it goes out", async () => {
+    const { admin, clips, jobs } = world("2026-12-28T07:30:00Z");
+    jobs[0].id = "c49f2e1b-post"; (jobs[1].product as { checkOf: string }).checkOf = "c49f2e1b-post";
+    const { replaceDeletedTikTok } = await import("./rotation");
+    expect(await replaceDeletedTikTok(admin, owner, plan("86afc539-0000-4000-8000-000000000002") as never, new Date("2026-12-28T09:00:00Z"))).toBe(true);
+    expect((clips.at(-1)?.script as { rotation: { forDeleted?: string; hold?: boolean } }).rotation).toMatchObject({ forDeleted: "c49f2e1b-post", hold: true });
+  });
+
   it("leaves a deletion in the top-up window to the top-ups", async () => {
     const { admin, jobs } = world("2026-12-28T05:30:00Z");
     const { replaceDeletedTikTok } = await import("./rotation");

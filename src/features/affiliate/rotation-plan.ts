@@ -143,14 +143,14 @@ export const TOPUP_WINDOW_MS = 6 * 3_600_000;
 const JUST_NOW_MS = 10 * 60_000;
 export interface TopupClip { id: string; status: string; tiktok_account_id: string; final_clip_id: string | null; rotation: RotationMark }
 export interface TopupJob {
-  clip_id: string; status: string; updated_at: string; deleted?: string | null;
+  clip_id: string; status: string; updated_at: string; deleted?: string | null; id?: string;
   /** product.checkOf / checkPost / checkVideo / deleteVideo / deleteTikTok, when the row is a look or a deletion. */
   checkOf?: string | null; checkPost?: string | null; checkVideo?: string | null; deleteVideo?: string | null; deleteTikTok?: string | null;
 }
 /** 28 Dec (f7a2500a: two DRY_RUN_OK looks of a deleted post counted as a post): a look or a deletion is never a post. */
 export const isLookJob = (job: Partial<TopupJob>) => !!(job.checkOf || job.checkPost || job.checkVideo || job.deleteVideo || job.deleteTikTok);
 /** The columns a TopupJob is read with. */
-export const TOPUP_JOB_COLUMNS = "clip_id,status,updated_at,deleted:product->>deleted,checkOf:product->>checkOf,checkPost:product->>checkPost,checkVideo:product->>checkVideo,deleteVideo:product->>deleteVideo,deleteTikTok:product->>deleteTikTok";
+export const TOPUP_JOB_COLUMNS = "id,clip_id,status,updated_at,deleted:product->>deleted,checkOf:product->>checkOf,checkPost:product->>checkPost,checkVideo:product->>checkVideo,deleteVideo:product->>deleteVideo,deleteTikTok:product->>deleteTikTok";
 
 /**
  * 25 Dec (Lucky: "จำไว้ว่าบัญชีต้องลงสินค้าเท่ากัน"): phone runs only. Once every round has started, each account must reach

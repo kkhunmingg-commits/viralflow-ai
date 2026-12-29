@@ -181,7 +181,9 @@ export async function replaceDeletedTikTok(admin: SupabaseClient, owner: string,
     const slot = plan.accounts.indexOf(clip.tiktok_account_id);
     for (const pick of products.slice(0, 3)) {
       try {
-        await makeRotationClip(admin, owner, plan, clip.tiktok_account_id, pick.product, { plan: plan.id, round: same ? clip.rotation!.round : Math.max(0, plan.roundsStarted - 1), slot, replaces: 1, forDeleted: original.id }, now);
+        await makeRotationClip(admin, owner, plan, clip.tiktok_account_id, pick.product, { plan: plan.id, round: same ? clip.rotation!.round : Math.max(0, plan.roundsStarted - 1), slot, replaces: 1, forDeleted: original.id,
+          // 29 Dec 15:16 (coordinator: Kera c49f2e1b): its replacement waits for a full-length look before it is handed out.
+          ...(HOLD_REPLACEMENT_OF.some(p => original.id.startsWith(p)) ? { hold: true } : {}) }, now);
         break;
       } catch { /* next product */ }
     }
@@ -248,7 +250,9 @@ async function topUpAccounts(admin: SupabaseClient, owner: string, plan: Rotatio
     products ??= preferSafeShapes((await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[])).filter(p => needsClip(p) && !held!.has(p.product.product_id) && !furnitureNeedsSize(p.product.title, p.product.category)));
     for (let tries = 0; tries < 3 && products.length; tries++) {
       // replaces: 1 = TikTok only, like any clip that makes up for a failed one.
-      try { await makeRotationClip(admin, owner, plan, account.accountId, products.shift()!.product, { plan: plan.id, round: plan.rounds + account.topups, slot: account.slot, replaces: 1, topup: true }, now); break; }
+      try { await makeRotationClip(admin, owner, plan, account.accountId, products.shift()!.product, { plan: plan.id, round: plan.rounds + account.topups, slot: account.slot, replaces: 1, topup: true,
+        // 29 Dec 15:16 (Kera c49f2e1b): an account short by a listed post's deletion gets its top-up held for a look.
+        ...(jobs.some(j => j.deleted === "true" && HOLD_REPLACEMENT_OF.some(p => j.id?.startsWith(p)) && clips.some(c => c.final_clip_id === j.clip_id && c.tiktok_account_id === account.accountId)) ? { hold: true } : {}) }, now); break; }
       catch { /* next product */ }
     }
   }
@@ -701,6 +705,8 @@ async function retryFailedMakeups(admin: SupabaseClient, owner: string, planId: 
 /** 28 Dec: 5f7db70b (rosierachel._, round 13) was held while still being made, before such a clip was replaced: it is
  * replaced once now, unless a clip for the same account and place was made after it was held. */
 const REPLACE_LATE = ["5f7db70b"];
+/** Deleted posts whose replacement clip is made held (rotation.hold, no reason): it is handed out once a person clears the hold. */
+const HOLD_REPLACEMENT_OF = ["c49f2e1b"];
 const lateDone = new Set<string>();
 async function replaceLate(admin: SupabaseClient, owner: string, planId: string, now: Date) {
   if (now.getTime() > Date.parse("2026-12-28T06:00:00Z")) return;

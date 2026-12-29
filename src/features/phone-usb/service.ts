@@ -796,7 +796,7 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   // 29 Dec 15:15 (coordinator: BioActive+ Liquid Kera clip 3d92a003 shows one box of another design and glass vials,
   // the listing sells five boxes of plastic tubes): the TikTok post c49f2e1b on lunarissie, already running when it
   // was held, is deleted if it went out; nothing happens if it did not post.
-  { job: "c49f2e1b", onVideo: ["Liquid Kera"] },
+  { job: "c49f2e1b", onVideo: ["Liquid Kera"], has: ["BioActive"] },
   { job: "fa3c62cb", gone: true, provedBy: "24b7e69a", why: "ลบโพสต์นี้แล้ว 28 ธ.ค. 15:05 (งาน 24b7e69a กดลบแล้ว ภาพหน้าจอยืนยันว่าหายไป) หาสินค้าอื่นลงแทน" },
 ];
 const LISTED_UNTIL = Date.parse("2026-12-29T17:00:00Z");
@@ -852,7 +852,8 @@ export async function queueListedDeletions(admin: SupabaseClient, owner: string,
     // 28 Dec: where the post should be on its Shopee list (1 = newest): its own account's later posts that are still up.
     const at = original.platform === "shopee" ? 1 + (originals ?? []).filter(o => o.platform === "shopee" && o.account === original.account && o.finished_at > original.finished_at && !o.product?.deleted).length : 0;
     // 28 Dec (coordinator): other TikTok deletions wait until the suitcase's row tap has deleted a post.
-    if (original.platform === "tiktok" && !entry.look && !entry.menuOnly && !entry.job.startsWith("5a4c9bc5")
+    // 29 Dec: Kera's (c49f2e1b) does not wait for the suitcase.
+    if (original.platform === "tiktok" && !entry.look && !entry.menuOnly && !entry.job.startsWith("5a4c9bc5") && !entry.job.startsWith("c49f2e1b")
       && !tried.some(t => t.status === "DRY_RUN_OK" && t.checkOf?.startsWith("5a4c9bc5") && kind(t) === "delete")) continue;
     const line = entry.exact ? captionLine(original.caption) : "";
     if (entry.exact && !line) continue;
