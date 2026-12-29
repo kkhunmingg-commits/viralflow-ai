@@ -90,3 +90,17 @@ describe("28 Dec night: shapes of several pieces are left out of automatic picks
     "ลำโพง JBL x3",
   ])("keeps %s", title => expect(manyPieceShape(title)).toBe(""));
 });
+
+describe("29 Dec: packs of several of anything are left out too", () => {
+  it.each([
+    ["[Promotion Kera 5 กล่อง ] BioActive+ Concentrated Liquid Kera 5 กล่อง 50 หลอด", "pack"],
+    ["ก๋วยเตี๋ยวเรือเจฟฟี่ 24 น. 10 แถม 2 ห่อ", "pack"],
+    ["SURE เจลหอม 3 กระปุก", "care-set"],
+    ["กาแฟสำเร็จรูป 3in1 แพ็ค 2", "pack"],
+  ])("%s", (title, kind) => expect(manyPieceShape(title)).toBe(kind));
+  it.each([
+    "CBG Medical IPL Classic SONA II White", "Philips เครื่องนวดเท้าอัตโนมัติ PPM6331", "Arboleaf เครื่องชั่งน้ำหนักอัจฉริยะ CS10P",
+    "Daeng Gi Meo Ri Glamo Shampoo เดี่ยว 300ml", "MAPLE'S หมอนหนุนซิป ขนห่านเทียม", "Ruren (X) Sigma EAU DE PARFUM น้ำหอม 50ml",
+    "สเปรย์หอมฉีดผ้าเรียบวิทแทท 250ml withat", "VORMOR Z6 อุปกรณ์แปลภาษา", "ชุดเครื่องนอน 6 ฟุต 5 ชิ้น", "กาแฟ 1 ห่อ 500 กรัม", "แบตเตอรี่ 2.5 กล่อง",
+  ])("keeps %s", title => expect(manyPieceShape(title)).toBe(""));
+});

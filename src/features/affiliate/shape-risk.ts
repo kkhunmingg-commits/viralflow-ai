@@ -51,12 +51,16 @@ const ROBOT_BASE = /แท่น|ฐาน|สถานี|\bdock|\bstation|ถ�
 const CARE_ITEM = /น้ำหอม|perfume|parfum|\bedp\b|\bedt\b|เจล|\bgel\b|ครีม|cream|โลชั่น|lotion|เซรั่ม|serum|บาล์ม|balm|ลิป|\blip|สครับ|scrub|โฟม|foam|ระงับกลิ่นกาย|deodorant|โรลออน|roll[-\s]?on|แป้ง|สบู่|soap/i;
 const PIECES = /(?<![\d.,])(?:[2-9]|1\d)\s?(?:ขวด|กระปุก|หลอด|ตลับ|ชิ้น|แท่ง|bottles?|tubs?|jars?|pcs|pieces)(?![a-z])|(?:เซ็ต|เซท|gift\s?set|box\s?set)|(?:^|[\s(])x\s?[2-6](?![\d])|แพ็[คก]\s?[2-9](?!\d)|pack\s?(?:of\s?)?[2-9](?!\d)/i;
 const GLASS_COOKER = /(?:หม้อทอด|เตาอบ|air\s?fryer|oven)\S{0,20}\s?(?:กระจก|glass)|(?:กระจก|glass)\S{0,10}\s?(?:หม้อทอด|air\s?fryer)|\bcrispi\b/i;
-/** Which of the three it is, or "" (see above). */
-export function manyPieceShape(title: string, category?: string | null): "" | "robot-base" | "care-set" | "glass-cooker" {
+/** 29 Dec (Kera "5 กล่อง 50 หลอด" drawn as one box, Jeffy "10 แถม 2 ห่อ" drawn with another pack): a product sold as
+ * several boxes, sachets, packs, bottles or tubs of anything (2 to 99), as the showcase count of 29 Dec measured (about 7 %). */
+const PACK_ANY = /(?<![\d.,])(?:[2-9]|[1-9]\d)\s?(?:กล่อง|ซอง|ห่อ|แพ็[คก]|ขวด|หลอด|กระปุก|ตลับ|ถุง|boxes|sachets|packs?)(?![a-z])|แพ็[คก]\s?(?:[2-9]|[1-9]\d)(?![\d.])|pack\s?(?:of\s?)?(?:[2-9]|[1-9]\d)(?![\d.])/i;
+/** Which of the kinds it is, or "" (see above). */
+export function manyPieceShape(title: string, category?: string | null): "" | "robot-base" | "care-set" | "glass-cooker" | "pack" {
   const text = `${title} ${category ?? ""}`.normalize("NFKC").replace(/\u0e4d\u0e32/g, "\u0e33");
   if (ROBOT_VACUUM.test(text) && ROBOT_BASE.test(text)) return "robot-base";
   if (GLASS_COOKER.test(text)) return "glass-cooker";
   if (CARE_ITEM.test(text) && PIECES.test(text.replace(/\d+\s?(?:แถม|\+|free)\s?\d+/gi, " ")) && !/ผ้าปู|ผ้านวม|เครื่องนอน|ปลอกหมอน/.test(text)) return "care-set";
+  if (PACK_ANY.test(text) && !/ผ้าปู|ผ้านวม|เครื่องนอน/.test(text)) return "pack";
   return "";
 }
 
