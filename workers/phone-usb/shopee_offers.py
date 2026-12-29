@@ -162,11 +162,15 @@ def rank(rows: list[dict], cfg: dict, history: dict, today: date, top: int) -> l
 POST_COMMANDS = ("tiktok-post", "shopee-post", "fb-post", "ig-post", "yt-post", "shopee-delete", "post-as", "web-run", "meta-clip")
 
 
+FROM_WEB = False  # 29 Dec 19:45: started by the web-run for its own job (that job and that run are not "busy")
+
+
 def queued_jobs() -> int:
     try:
-        return len(json.loads(pa.WEB_STATE.read_text(encoding="utf-8")).get("jobs", []))
+        jobs = json.loads(pa.WEB_STATE.read_text(encoding="utf-8")).get("jobs", [])
     except (FileNotFoundError, ValueError):
         return 0
+    return len([j for j in jobs if not (FROM_WEB and "shopeeOffers" in (j.get("product") or {}))])
 
 
 def running_posts() -> list[str]:
@@ -177,7 +181,8 @@ def running_posts() -> list[str]:
                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30).stdout
     except Exception:
         return []
-    return [l.strip() for l in out.splitlines() if "phone_agent" in l and any(f" {c}" in l for c in POST_COMMANDS)]
+    return [l.strip() for l in out.splitlines() if "phone_agent" in l and any(f" {c}" in l for c in POST_COMMANDS)
+            and not (FROM_WEB and " web-run" in l)]
 
 
 def phone_busy() -> str:
@@ -264,6 +269,8 @@ def main(argv: list[str]) -> int:
             opts[a[2:]] = next(it, "")
     if "device" in opts:
         pa.SERIAL = opts["device"]
+    global FROM_WEB
+    FROM_WEB = "from-web" in opts
     out = Path(opts.get("out", r"D:\vf-shopee-picks")); out.mkdir(parents=True, exist_ok=True)
     cfg = dict(DEFAULTS)
     if (out / "config.json").exists():
@@ -300,6 +307,12 @@ def main(argv: list[str]) -> int:
               "minutes": round((time.time() - started) / 60, 1), "rows": rows, "picks": picks,
               "note": "rateUpTo = ค่าคอมสูงสุด (the most it can pay); names may be cut; picks need the web lookup for full name, photos and link"}
     (out / f"offers-{today.isoformat()}.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+    if FROM_WEB:  # to the web, which keeps it for PC Luck (owner/<owner>/shopee-offers/<date>.json)
+        try:
+            pa.web_call("phone-dump", {"name": f"shopee-offers {today.isoformat()}", "words": "; ".join(p["title"][:40] for p in picks)[:4000],
+                                       "xml": json.dumps(result, ensure_ascii=False)[:120000]})
+        except Exception as e:
+            pa.log(f"Shopee offers: upload failed ({e}); the file stays on this computer")
     print(f"read {len(rows)} rows in {result['minutes']} min, picked {len(picks)}")
     return 0
 

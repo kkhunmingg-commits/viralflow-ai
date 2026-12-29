@@ -188,6 +188,7 @@ export async function phoneFollowUpPass(admin: SupabaseClient, owner: string, no
   }
   await queueListedDeletions(admin, owner).catch(e => console.error("[phone] listed deletions", e));
   await queueShopeeSurvey(admin, owner).catch(e => console.error("[phone] shopee survey", e));
+  await queueShopeeOffers(admin, owner).catch(e => console.error("[phone] shopee offers", e));
   return true;
 }
 
@@ -305,7 +306,8 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   const queuedAll = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job) && !paused(job));
   // 29 Dec 18:25: the look-only Shopee survey waits while any other job waits or runs.
   let surveyOk = false;
-  if (queuedAll.some(j => j.product?.surveyVideos)) {
+  const { quietLook } = await import("./contracts");
+  if (queuedAll.some(j => quietLook(j.product))) {
     const running = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("status", "RUNNING");
     surveyOk = !running.error && surveyMayGo(queuedAll, running.count ?? 1);
   }
@@ -320,9 +322,9 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
     shopeeWall = !today.error && shopeeWallToday((today.data ?? []) as { status: string; note: string | null }[]);
     if (shopeeWall) console.warn("[phone] Shopee paused until midnight: two posts in a row not confirmed");
   }
-  const queued = queuedAll.filter(job => (!job.product?.surveyVideos || surveyOk) && !(shopeeWall && shopeePost(job)));
+  const queued = queuedAll.filter(job => (!quietLook(job.product) || surveyOk) && !(shopeeWall && shopeePost(job)));
   // 28 Dec (coordinator): posts go before looks (a look-only TikTok or Shopee check); a real deletion still goes first.
-  const lookOnly = (j: { product: PhoneJobProduct | null }) => !!(j.product?.surveyVideos || j.product?.checkPost || j.product?.checkVideo || j.product?.deleteTikTok?.look || j.product?.deleteTikTok?.menuOnly);
+  const lookOnly = (j: { product: PhoneJobProduct | null }) => !!(quietLook(j.product) || j.product?.checkPost || j.product?.checkVideo || j.product?.deleteTikTok?.look || j.product?.deleteTikTok?.menuOnly);
   const deleting = (j: { product: PhoneJobProduct | null }) => !lookOnly(j) && !!(j.product?.deleteVideo || j.product?.deleteTikTok);
   const deletingFirst = <T extends { product: PhoneJobProduct | null }>(list: T[]) => [...list.filter(deleting), ...list.filter(j => !deleting(j) && !lookOnly(j)), ...list.filter(lookOnly)];
   // 28 Dec (coordinator: the rev 164 walk counted a post it never moved to): on rev 166 one TikTok look or deletion goes
@@ -877,9 +879,38 @@ export async function queueShopeeSurvey(admin: SupabaseClient, owner: string, no
   surveyQueued = true;
 }
 
+/** 29 Dec 19:45 (coordinator; Lucky: "shopee ก็ดึงสินค้าขายดี shopee", read from the app): one look-only read of Shopee's
+ * best sellers (phone_agent.py runs shopee_offers.py, which never adds or posts). Queued only after the survey has
+ * ended and no Kera deletion waits, late in the evening (22:00-23:40 Thai) or early in the morning (05:00-09:00 Thai),
+ * and handed out only as the sole job with nothing running (surveyMayGo). One that ends well is never made again;
+ * at most three in all. */
+export const SHOPEE_OFFERS = { screens: 6, minRev: 185, from: Date.parse("2026-12-29T15:00:00Z"), until: Date.parse("2026-12-31T17:00:00Z") };
+let offersDone = false;
+
+export function offersWindow(now: number) {
+  const thai = new Date(now + 7 * 3_600_000), m = thai.getUTCHours() * 60 + thai.getUTCMinutes();
+  return (m >= 22 * 60 && m < 23 * 60 + 40) || (m >= 5 * 60 && m < 9 * 60);
+}
+
+export async function queueShopeeOffers(admin: SupabaseClient, owner: string, now = Date.now()) {
+  if (offersDone || now < SHOPEE_OFFERS.from || now > SHOPEE_OFFERS.until || !offersWindow(now)) return;
+  const [mine, survey, kera] = await Promise.all([
+    admin.from("phone_post_jobs").select("status").eq("owner_id", owner).not("product->shopeeOffers", "is", null).limit(10),
+    admin.from("phone_post_jobs").select("clip_id,account,status,checkOf:product->>checkOf").eq("owner_id", owner).not("product->surveyVideos", "is", null).limit(1),
+    admin.from("phone_post_jobs").select("status").eq("owner_id", owner).like("product->>checkOf", `${SHOPEE_SURVEY.after}%`).in("status", ["QUEUED", "RUNNING"]).limit(1)]);
+  if (mine.error || survey.error || kera.error) return;
+  const runs = (mine.data ?? []) as { status: string }[];
+  if (runs.some(r => r.status === "DRY_RUN_OK") || runs.length >= 3) { offersDone = true; return; }
+  if (runs.some(r => ["QUEUED", "RUNNING"].includes(r.status)) || kera.data?.length) return;
+  const sv = (survey.data ?? [])[0] as { clip_id: string; account: string; status: string; checkOf: string | null } | undefined;
+  if (!sv || !["DRY_RUN_OK", "FAILED", "CANCELLED"].includes(sv.status) || !sv.checkOf) return;
+  check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: sv.clip_id, platform: "shopee", account: sv.account, caption: "", live: false, status: "QUEUED",
+    product: { title: "อ่านสินค้าขายดี Shopee (แค่ดู)", checkOf: sv.checkOf, shopeeOffers: { screens: SHOPEE_OFFERS.screens }, minRev: SHOPEE_OFFERS.minRev } }), "phone_job_not_saved");
+}
+
 /** The survey goes out only as the sole job, with no job running for the owner (it gives way to every post). */
 export function surveyMayGo(queued: { product: PhoneJobProduct | null }[], running: number) {
-  return running === 0 && queued.length > 0 && queued.every(j => !!j.product?.surveyVideos);
+  return running === 0 && queued.length > 0 && queued.every(j => !!(j.product?.surveyVideos || j.product?.shopeeOffers));
 }
 /** 29 Dec (Lefant f617ffb8): how far down a listed Shopee deletion goes from its counted place (rev 182 stops sooner
  * once a video is older than the post). */
@@ -898,7 +929,7 @@ export async function queueListedDeletions(admin: SupabaseClient, owner: string,
   const heldWalk = (open ?? []).filter(j => j.status === "QUEUED" && (j.product?.deleteTikTok || j.product?.checkPost));
   // A queued job of a paused entry waits apart and holds nothing back.
   // So does the look-only Shopee survey (29 Dec 18:25), which waits until nothing else does.
-  const pausedOpen = (open ?? []).filter(j => j.status === "QUEUED" && !!j.product?.checkOf && (!!j.product.surveyVideos || LISTED_DELETIONS.some(e => e.paused && j.product!.checkOf!.startsWith(e.job))));
+  const pausedOpen = (open ?? []).filter(j => j.status === "QUEUED" && !!j.product?.checkOf && (!!j.product.surveyVideos || !!j.product.shopeeOffers || LISTED_DELETIONS.some(e => e.paused && j.product!.checkOf!.startsWith(e.job))));
   if (!open || open.length > heldWalk.length + pausedOpen.length) return;
   // 29 Dec 17:31 (7300b024 kept the phone 13 minutes while the pillow posts waited): not while a run's finished clip
   // waits to be handed out (one small count).
@@ -1278,6 +1309,11 @@ export async function phoneJobClipUrl(admin: SupabaseClient, owner: string, jobI
 /** 16 Dec: one screen the phone saw (labels + a trimmed layout); only the newest 60 are kept. */
 export async function savePhoneDump(admin: SupabaseClient, owner: string, dump: { name: string; words: string; xml: string }) {
   check(await admin.from("phone_dumps").insert({ owner_id: owner, ...dump }), "phone_dump_not_saved");
+  // 29 Dec 19:45: the best-seller read made on the laptop is kept where PC Luck's server reads it (not pushed out with old screens).
+  if (/^shopee-offers \d{4}-\d{2}-\d{2}$/.test(dump.name) && /^[0-9a-f-]{36}$/i.test(owner)) {
+    const parsed = (() => { try { return JSON.parse(dump.xml) as unknown; } catch { return null; } })();
+    if (parsed) await (await import("@/features/flow-farm/service")).saveStateFile(admin, `owner/${owner}/shopee-offers/${dump.name.slice(14)}.json`, parsed, "offers_not_saved").catch(e => console.error("[phone] offers", e));
+  }
   // 28 Dec 17:02 (coordinator: a drop could not be traced): usb-log rows are kept apart from the screens, the newest 20
   // (each holds that computer's last 40 lines), so a run of screens never pushes them out.
   const usb = dump.name === "usb-log";

@@ -51,3 +51,35 @@ describe("29 Dec: a Shopee post tapped but not confirmed", () => {
     expect(surveyMayGo([sv], 1)).toBe(false);
   });
 });
+
+describe("29 Dec 19:45: the look-only best-seller read", () => {
+  it("is queued late evening or early morning Thai time only", async () => {
+    const { offersWindow } = await import("./service");
+    expect(offersWindow(Date.parse("2026-12-29T15:30:00Z"))).toBe(true);   // 22:30 Thai
+    expect(offersWindow(Date.parse("2026-12-29T16:50:00Z"))).toBe(false);  // 23:50 Thai
+    expect(offersWindow(Date.parse("2026-12-29T23:00:00Z"))).toBe(true);   // 06:00 Thai
+    expect(offersWindow(Date.parse("2026-12-29T12:45:00Z"))).toBe(false);  // 19:45 Thai
+  });
+
+  it("waits for the survey to end and for Kera, then is made once, and goes only alone", async () => {
+    const { queueShopeeOffers, surveyMayGo } = await import("./service");
+    const owner2 = "00000000-0000-4000-8000-000000000034";
+    const at = Date.parse("2026-12-29T15:30:00Z");
+    const survey: Row = { id: "sv", owner_id: owner2, clip_id: "lefant", platform: "shopee", account: "shop1", status: "QUEUED", note: null, created_at: "2026-12-29T12:00:00Z",
+      product: { checkOf: "19af9b93-0000-4000-8000-000000000001", surveyVideos: { from: 40, to: 90 } } };
+    const jobs: Row[] = [survey];
+    await queueShopeeOffers(fakeDb({ phone_post_jobs: jobs }), owner2, at);
+    expect(jobs).toHaveLength(1);                                     // the survey has not ended
+    survey.status = "DRY_RUN_OK";
+    await queueShopeeOffers(fakeDb({ phone_post_jobs: jobs }), owner2, Date.parse("2026-12-29T12:45:00Z"));
+    expect(jobs).toHaveLength(1);                                     // not at 19:45
+    await queueShopeeOffers(fakeDb({ phone_post_jobs: jobs }), owner2, at);
+    expect(jobs).toHaveLength(2);
+    expect(jobs[1]).toMatchObject({ platform: "shopee", account: "shop1", live: false });
+    expect(jobs[1].product).toMatchObject({ shopeeOffers: { screens: 6 }, minRev: 185 });
+    await queueShopeeOffers(fakeDb({ phone_post_jobs: jobs }), owner2, at);
+    expect(jobs).toHaveLength(2);                                     // one waits already
+    expect(surveyMayGo([{ product: jobs[1].product as never }], 0)).toBe(true);
+    expect(surveyMayGo([{ product: jobs[1].product as never }, { product: { title: "post" } }], 0)).toBe(false);
+  });
+});

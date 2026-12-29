@@ -52,6 +52,8 @@ export function shopeeWallToday(results: { status: string; note: string | null }
 }
 /** Midnight Thai time (UTC+7, no daylight saving) before `now`. */
 export const thaiMidnight = (now: Date) => new Date(Math.floor((now.getTime() + 7 * 3_600_000) / 86_400_000) * 86_400_000 - 7 * 3_600_000);
+/** The look-only runs that go out only when nothing else waits or runs: the list survey and the best-seller read. */
+export const quietLook = (p: PhoneJobProduct | null | undefined) => !!(p?.surveyVideos || p?.shopeeOffers);
 export const UNSURE_PIN_NOTE = "ยืนยันไม่ได้ว่าสินค้าที่เพิ่มเป็นรุ่นเดียวกับคลิป";
 export const phoneAgentCan = (platform: string, agentRev: number) => agentRev >= PHONE_FRONT_REV && (platform !== "shopee" || agentRev >= SHOPEE_AI_LABEL_REV)
   && (platform !== "tiktok" || agentRev >= TIKTOK_PIN_REV);
@@ -90,6 +92,8 @@ export interface PhoneJobProduct { minRev?: number; /** 28 Dec 19:50: the saved 
   /** A look-only check or a deletion of the post made by job checkOf. */
   /** 29 Dec 18:25 (coordinator): look-only pass over the own Shopee list, videos `from` to `to` (0 = newest): number, caption and age of each, nothing tapped but the video and "ดูเพิ่มเติม". */
   surveyVideos?: { from: number; to: number };
+  /** 29 Dec 19:45 (Lucky: Shopee clips from Shopee's own best sellers): look-only read of the add-product page's "สินค้าขายดี" list (shopee_offers.py). */
+  shopeeOffers?: { screens: number };
   checkOf?: string; checkVideo?: { has: string[]; hasNot: string[]; basket: string; reach?: number; at?: number }; deleteVideo?: { has: string[]; hasNot: string[]; onVideo: string[]; postedAt?: string; allowDays?: boolean; noBasket?: boolean; at?: number; reach?: number };
   /** 27 Dec: delete one wrong TikTok post (phone agent rev 146): its caption phrases and basket words; look = only find it. */
   deleteTikTok?: { has: string[]; basket: string[]; newer?: number; near?: string[]; look?: boolean; menuOnly?: boolean; menuRun?: number; rowTap?: boolean; checkFirst?: boolean }; deleted?: boolean;

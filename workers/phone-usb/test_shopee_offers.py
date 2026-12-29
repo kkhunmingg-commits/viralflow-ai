@@ -112,5 +112,21 @@ class GivingWay(unittest.TestCase):
             O.queued_jobs, O.running_posts = old
 
 
+def test_from_web_is_not_busy_with_itself():
+    import json as _json, tempfile, pathlib as _pl
+    import shopee_offers as so
+    tmp = _pl.Path(tempfile.mkdtemp()) / "web-state.json"
+    tmp.write_text(_json.dumps({"jobs": [{"product": {"shopeeOffers": {"screens": 6}}}]}), encoding="utf-8")
+    so.pa.WEB_STATE = tmp
+    so.FROM_WEB = False
+    assert so.queued_jobs() == 1
+    so.FROM_WEB = True
+    assert so.queued_jobs() == 0
+    tmp.write_text(_json.dumps({"jobs": [{"product": {"shopeeOffers": {}}}, {"product": {"title": "post"}}]}), encoding="utf-8")
+    assert so.queued_jobs() == 1
+    print("from web ok")
+
+
 if __name__ == "__main__":
+    test_from_web_is_not_busy_with_itself()
     unittest.main()

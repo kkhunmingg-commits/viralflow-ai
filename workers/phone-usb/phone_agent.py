@@ -5514,6 +5514,25 @@ def phone_idle_seconds(serial: str):
         return None
 
 
+def run_offers(job: dict, serial: str, report) -> None:
+    """29 Dec 19:45: the look-only read of Shopee's best sellers (shopee_offers.py: never adds, never posts). Its file
+    stays on this computer's D: and goes to the web as one screen named "shopee-offers <date>", which the server keeps."""
+    screens = str(int((job.get("product") or {}).get("shopeeOffers", {}).get("screens") or 6))
+    try:
+        r = subprocess.run([sys.executable, str(Path(__file__).with_name("shopee_offers.py")), "--device", serial, "--screens", screens, "--from-web", "1"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15 * 60)
+    except subprocess.TimeoutExpired:
+        adb("-s", serial, "shell", "input", "keyevent", "KEYCODE_HOME")
+        report("FAILED", "อ่านสินค้าขายดี Shopee นานเกิน 15 นาที หยุดไว้ (แค่ดู ไม่ได้เพิ่มหรือโพสต์อะไร)"); return
+    last = next((l for l in reversed(r.stdout.splitlines()) if l.strip()), f"exit {r.returncode}")
+    if r.returncode == 0:
+        report("DRY_RUN_OK", f"อ่านสินค้าขายดี Shopee แล้ว (แค่ดู ไม่ได้เพิ่มหรือโพสต์อะไร) · {last}"[:300])
+    elif r.returncode in (4, 5):
+        report("QUEUED", f"อ่านสินค้าขายดี Shopee รอก่อน: {last}"[:300])
+    else:
+        report("FAILED", f"อ่านสินค้าขายดี Shopee ไม่สำเร็จ (แค่ดู ไม่ได้เพิ่มหรือโพสต์อะไร) · {last}"[:300])
+
+
 def dropped_before_any_tap(output: str) -> bool:
     """25 Dec: the phone fell off USB before anything was tapped in the app, so nothing can have been posted."""
     lost = re.search(r"device '?[\w.:-]+'? (not found|not online|offline)|device offline|no devices/emulators found|ไม่พบมือถือ", output)
@@ -5564,6 +5583,8 @@ def cmd_web_run(_: list[str]) -> None:
         if not report("RUNNING"):
             log(f"web: job {job['id'][:8]} was cancelled on the web or its start could not be saved, skipped"); continue
         surveying = platform == "shopee" and "surveyVideos" in (job.get("product") or {})  # 29 Dec: look-only list pass
+        if platform == "shopee" and "shopeeOffers" in (job.get("product") or {}):  # 29 Dec 19:45: look-only best-seller read
+            run_offers(job, serial, report); continue
         deleting = platform == "shopee" and bool({"deleteVideo", "checkVideo", "surveyVideos"} & set(job.get("product") or {}))
         tt_check = platform == "tiktok" and "checkPost" in (job.get("product") or {})  # 26 Dec: look-only profile check
         tt_delete = platform == "tiktok" and "deleteTikTok" in (job.get("product") or {})  # 27 Dec: delete one wrong post
