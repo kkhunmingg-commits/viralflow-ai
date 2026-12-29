@@ -90,6 +90,13 @@ object Bridge {
 
     @JvmStatic fun deviceInfo(): Array<String> = arrayOf(Build.MANUFACTURER, Build.MODEL, Build.VERSION.SDK_INT.toString(), Build.VERSION.RELEASE)
 
+    /** A web clip job: the job's own photo and prompt, word for word. Returns [clip, sheet, seconds, width, height]. */
+    @JvmStatic fun metaClip(prompt: String, photoUrl: String, say: Agent.Say): Array<String> {
+        val t = MetaClipTest(ctx) { say.say(it) }
+        t.run(prompt, t.photoFrom(photoUrl), exact = true)
+        val clip = t.copyNewestVideo(t.lastStarted)
+        return arrayOf(clip.path, *t.clipSheet(clip))
+    }
     @JvmStatic fun setPractice(on: Boolean) { Guard.practice = on }
     @JvmStatic fun filesDir(): String = ctx.filesDir.path
     @JvmStatic fun tempPath(name: String): String = File(ctx.cacheDir, name).path

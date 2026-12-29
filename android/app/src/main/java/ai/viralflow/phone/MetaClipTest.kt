@@ -72,7 +72,15 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
             val buf = ByteArray(65536); var n = 0L
             while (true) { val k = i.read(buf); if (k < 0) break; n += k; require(n <= 10_000_000) { "รูปใหญ่เกิน 10 MB" }; o.write(buf, 0, k) }
         } }
-        require(android.graphics.BitmapFactory.decodeFile(f.path) != null) { "ลิงก์นี้ไม่ใช่รูป" }
+        // A shop's own picture can be large: shrink it to at most 1600 px on the long side.
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(f.path, o)
+        require(o.outWidth > 0) { "ลิงก์นี้ไม่ใช่รูป" }
+        var sample = 1; while (maxOf(o.outWidth, o.outHeight) / (sample * 2) >= 1600) sample *= 2
+        val bmp = android.graphics.BitmapFactory.decodeFile(f.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+        val scale = minOf(1f, 1600f / maxOf(bmp.width, bmp.height))
+        val out = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true) else bmp
+        f.outputStream().use { out.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
         say("ได้รูปสินค้าแล้ว (${f.length() / 1024} KB)")
         return f
     }
@@ -141,6 +149,46 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
         svc.back(); pause(); svc.back()
         if (file == null) throw IllegalStateException("กดบันทึกแล้วแต่ไม่พบวิดีโอใหม่ในเครื่อง")
         say("สำเร็จ: วิดีโอใหม่ในเครื่องชื่อ $file (ไม่ได้โพสต์อะไร)")
+        lastStarted = started
+    }
+
+    var lastStarted = 0L
+
+    /** The clip just saved, copied into the app's own folder (for the upload). */
+    fun copyNewestVideo(since: Long): File {
+        val cols = arrayOf(MediaStore.Video.Media._ID)
+        val id = ctx.contentResolver.query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cols, "${MediaStore.Video.Media.DATE_ADDED} >= ?",
+            arrayOf(since.toString()), "${MediaStore.Video.Media.DATE_ADDED} DESC")?.use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+            ?: throw IllegalStateException("ไม่พบคลิปใหม่ในเครื่อง")
+        val f = File(ctx.cacheDir, "meta-clip.mp4")
+        ctx.contentResolver.openInputStream(android.content.ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id))!!
+            .use { i -> f.outputStream().use { i.copyTo(it) } }
+        return f
+    }
+
+    /** One frame per second, 240 px wide, 6 across: the clip can be checked without downloading it. Returns
+     *  [sheet path, seconds, width, height]. */
+    fun clipSheet(clip: File): Array<String> {
+        val r = android.media.MediaMetadataRetriever().apply { setDataSource(clip.path) }
+        try {
+            val ms = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong() ?: 0
+            var w = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toInt() ?: 0
+            var h = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toInt() ?: 0
+            val rot = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toInt() ?: 0
+            if (rot == 90 || rot == 270) { val t = w; w = h; h = t }
+            val n = maxOf(1, (ms / 1000).toInt()); val cw = 240; val ch = if (w > 0) cw * h / w else 427
+            val cols = minOf(6, n); val rows = (n + 5) / 6
+            val sheet = android.graphics.Bitmap.createBitmap(cw * cols, ch * rows, android.graphics.Bitmap.Config.RGB_565)
+            val c = android.graphics.Canvas(sheet)
+            for (i in 0 until n) {
+                val fr = r.getFrameAtTime(i * 1_000_000L + 500_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: continue
+                c.drawBitmap(fr, null, android.graphics.Rect((i % 6) * cw, (i / 6) * ch, (i % 6 + 1) * cw, (i / 6 + 1) * ch), null)
+                fr.recycle()
+            }
+            val out = File(ctx.cacheDir, "meta-clip-sheet.jpg")
+            out.outputStream().use { sheet.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }
+            return arrayOf(out.path, ((ms + 500) / 1000).toString(), w.toString(), h.toString())
+        } finally { r.release() }
     }
 
     /** 30 Dec, look-only: how Meta AI takes a product photo. Opens a new chat, saves the screen, taps the button that

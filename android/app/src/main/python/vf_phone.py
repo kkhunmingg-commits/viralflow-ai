@@ -297,13 +297,19 @@ def jobs_once(say) -> int:
             print("บอกเว็บว่ามีมือถือเครื่องนี้แล้ว: ใส่ชื่อบัญชีของเครื่องนี้ที่หน้าเว็บ /phones แล้วกดรับงานอีกครั้ง")
             return 0
         jobs = state.get("jobs") or []
+        clips = [j for j in jobs if j.get("kind") == "metaClip"]
+        jobs = [j for j in jobs if j.get("kind") != "metaClip"]
+        for j in clips:
+            clip_job(j, say)
         # 30 Dec: deletions are real even though they post nothing: not in this version either.
         live = [j for j in jobs if j.get("live") or {"deleteVideo", "deleteTikTok"} & set(j.get("product") or {})]
         jobs = [j for j in jobs if j not in live]
         if live:
             print(f"มีงานโพสต์จริงหรืองานลบ {len(live)} งาน: รุ่นนี้ยังไม่ทำ ปล่อยไว้ในคิว")
         if not jobs:
-            print("ไม่มีงานซ้อมหรืองานดูอย่างเดียวรออยู่"); return 0
+            if not clips:
+                print("ไม่มีงานซ้อมหรืองานดูอย่างเดียวรออยู่")
+            return len(clips)
         pa.WEB_STATE.parent.mkdir(parents=True, exist_ok=True)
         pa.WEB_STATE.write_text(json.dumps({"jobs": jobs}, ensure_ascii=False), encoding="utf-8")
         print(f"รับงาน {len(jobs)} งานจากเว็บ")
@@ -318,3 +324,42 @@ def jobs_once(say) -> int:
     finally:
         sys.stdout.flush()
         sys.stdout, sys.stderr = out, err
+
+
+def _put(url: str, path: str, kind: str) -> None:
+    with open(path, "rb") as f:
+        data = f.read()
+    req = urllib.request.Request(url, method="PUT", data=data, headers={"content-type": kind})
+    with urllib.request.urlopen(req, timeout=300) as r:
+        r.read()
+
+
+def clip_job(job: dict, say) -> None:
+    """30 Dec: a web clip job. Make one Meta AI clip from the job's own photo and prompt (sent word for word), upload it
+    with its one-frame-per-second sheet, post nothing."""
+    jid = job["id"]
+    if _web_call("phone-job", {"jobId": jid, "status": "RUNNING"}).get("ok") is False:
+        print(f"งานคลิป {jid[:8]} มีเครื่องอื่นรับไปแล้ว"); return
+    print(f"งานทำคลิป {jid[:8]}: เริ่ม")
+    try:
+        clip, sheet, secs, w, h = [str(x) for x in B.metaClip(job.get("prompt") or "", job.get("photoUrl") or "", say)]
+    except Exception as e:
+        msg = str(e).splitlines()[0][:250] if str(e) else type(e).__name__
+        print(f"ทำคลิปไม่สำเร็จ: {msg}")
+        _web_call("phone-job", {"jobId": jid, "status": "FAILED", "note": f"ทำคลิปบนมือถือไม่สำเร็จ: {msg}"}); return
+    try:
+        for attempt in range(2):
+            up = _web_call("phone-clip-upload", {"jobId": jid, "bytes": os.path.getsize(clip)})
+            _put(up["uploadUrl"], clip, "video/mp4")
+            try:
+                _put(up["sheetUrl"], sheet, "image/jpeg")
+            except Exception as e:
+                print(f"ส่งภาพรวมคลิปไม่สำเร็จ ({e}) แต่คลิปส่งแล้ว")
+            done = _web_call("phone-job", {"jobId": jid, "status": "DONE", "seconds": int(secs), "width": int(w), "height": int(h)})
+            if done.get("ok") is not False:
+                print(f"✅ ส่งคลิปขึ้นเว็บแล้ว ({int(secs)} วิ {w}x{h}) ไม่ได้โพสต์อะไร"); return
+            print(f"เว็บยังไม่เห็นคลิป ({done.get('error')}) ส่งอีกครั้ง")
+        raise RuntimeError("เว็บยังไม่เห็นคลิปหลังส่ง 2 ครั้ง")
+    except Exception as e:
+        print(f"ส่งคลิปไม่สำเร็จ: {e}")
+        _web_call("phone-job", {"jobId": jid, "status": "FAILED", "note": f"ทำคลิปได้แต่ส่งขึ้นเว็บไม่สำเร็จ: {str(e)[:200]}"})
