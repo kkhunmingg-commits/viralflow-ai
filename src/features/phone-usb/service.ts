@@ -103,7 +103,7 @@ export const FOCUS_REQUEUED = "ระบบตรวจช่องพิมพ�
  * and said "missing"): how far down the profile a look or deletion goes is worked out when the job is handed out, from
  * the posts of that account that went out after the one it looks for (TikTok "newer", Shopee "at").
  */
-async function freshCounts(admin: SupabaseClient, owner: string, jobs: Array<{ product: PhoneJobProduct | null }>) {
+export async function freshCounts(admin: SupabaseClient, owner: string, jobs: Array<{ product: PhoneJobProduct | null }>) {
   for (const job of jobs) {
     let p = job.product;
     const of = p?.checkPost?.of ?? (p?.deleteTikTok || p?.deleteVideo?.at || p?.checkVideo?.at ? p?.checkOf : undefined);
@@ -135,7 +135,14 @@ async function freshCounts(admin: SupabaseClient, owner: string, jobs: Array<{ p
       }
     }
     if (p.checkPost) job.product = { ...p, checkPost: { ...p.checkPost, newer: n, near } };
-    else if (p.deleteTikTok) job.product = { ...p, deleteTikTok: { ...p.deleteTikTok, newer: Math.max(n, p.deleteTikTok.newer ?? 0), near } };
+    // 29 Dec 17:57 (Kera 435c6729: 3rd newest, the walk began at the 5th because of a floor of 6): a listed deletion
+    // walks from its real count, raised only by its own entry's newer (the suitcase's 6), never by an older stored floor.
+    else if (p.deleteTikTok) {
+      const entry = LISTED_DELETIONS.find(e => checkOf.startsWith(e.job));
+      // The entry's basket words too, for a job queued before they changed.
+      job.product = { ...p, deleteTikTok: { ...p.deleteTikTok, newer: entry ? Math.max(n, entry.newer ?? 0) : Math.max(n, p.deleteTikTok.newer ?? 0), near,
+        ...(entry?.onVideo?.length ? { basket: entry.onVideo } : {}) } };
+    }
     else if (p.deleteVideo) {
       // 29 Dec: a listed entry may say the post is further down than our records count (minAt) and how far to open (reach).
       const entry = LISTED_DELETIONS.find(e => checkOf.startsWith(e.job));
@@ -802,9 +809,10 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   // 29 Dec 15:15 (coordinator: BioActive+ Liquid Kera clip 3d92a003 shows one box of another design and glass vials,
   // the listing sells five boxes of plastic tubes): the TikTok post c49f2e1b on lunarissie, already running when it
   // was held, is deleted if it went out; nothing happens if it did not post.
+  // 29 Dec 18:00 (435c6729: the strip reads "[Promotion Kera 5 กล่อง ] BioA…"): the basket word is what the strip shows.
   // 29 Dec 16:19 (3ff73307 never reached the profile: the account list stayed open, then the sign-in page): one more
   // go, only for the agent that closes the list first (ACCOUNT_LIST_REV), until the same end as Lefant's.
-  { job: "c49f2e1b", exact: true, onVideo: ["Liquid Kera"], maxGoes: 3, minRev: 181, until: Date.parse("2026-12-30T17:00:00Z") },
+  { job: "c49f2e1b", exact: true, onVideo: ["Promotion Kera"], maxGoes: 4, minRev: 181, until: Date.parse("2026-12-30T17:00:00Z") },
   // 29 Dec 16:15 (coordinator: Lefant robot vacuum, Shopee post of 28 Dec 23:56: the clip shows another robot's shape, the
   // pinned item is right; Lucky was told it would be deleted and replaced): matched by its caption's first line and the
   // pinned name, never by place; its place gets one Shopee replacement, made held for a look.
@@ -892,7 +900,7 @@ export async function queueListedDeletions(admin: SupabaseClient, owner: string,
     const product: PhoneJobProduct = original.platform === "shopee" && entry.look
       ? { title: original.product?.title, checkOf: original.id, checkVideo: { has, hasNot: entry.hasNot ?? [], basket: brandOf(original.product?.title ?? ""), at } }
       : original.platform === "tiktok"
-      ? { title: original.product?.title, checkOf: original.id, deleteTikTok: { has, basket: entry.onVideo ?? [], look: entry.look, ...(entry.menuOnly ? { menuOnly: true, ...(entry.menuRun ? { menuRun: entry.menuRun } : {}) } : {}), ...(entry.rowTap ? { rowTap: true, checkFirst: true } : {}), newer: entry.newer ?? 6 } }
+      ? { title: original.product?.title, checkOf: original.id, deleteTikTok: { has, basket: entry.onVideo ?? [], look: entry.look, ...(entry.menuOnly ? { menuOnly: true, ...(entry.menuRun ? { menuRun: entry.menuRun } : {}) } : {}), ...(entry.rowTap ? { rowTap: true, checkFirst: true } : {}), newer: entry.newer ?? 0 } }
       : { title: original.product?.title, checkOf: original.id, deleteVideo: { has, hasNot: entry.hasNot ?? [], onVideo: entry.onVideo ?? [], postedAt: original.finished_at, allowDays: true, ...(entry.noBasket ? { noBasket: true } : {}), at, reach: entry.reach ?? LISTED_SHOPEE_REACH } };
     check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: original.clip_id, platform: original.platform, account: original.account, caption: original.caption, live: false,
       product: entry.minRev ? { ...product, minRev: entry.minRev } : product }), "phone_job_not_saved");
