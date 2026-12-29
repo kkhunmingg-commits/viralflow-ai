@@ -35,6 +35,11 @@ describe("29 Dec: the hour's deletion turn", () => {
     const menuRun: Row = { id: "m1", owner_id: owner, clip_id: kera.clip_id, platform: "tiktok", account: "lunarissie", status: "DRY_RUN_OK", created_at: new Date(Date.now() - 2 * 3_600_000).toISOString(),
       note: "เปิดเมนูโพสต์ที่จะลบแล้ว (แค่เปิดเมนู ยังไม่ลบ) · เห็นปุ่มลบ", product: { checkOf: kera.id, deleteTikTok: { has: ["a", "b"], basket: [], menuOnly: true, menuRun: 3 } } };
     const jobs: Row[] = [kera, menuRun];
+    // 29 Dec 22:35: not before a person has read that run's screens.
+    await queueListedDeletions(fakeDb({ phone_post_jobs: jobs }), owner);
+    expect(jobs).toHaveLength(2);
+    resetDeletionTurn();
+    (menuRun.product as Record<string, unknown>).eyeChecked = true;
     await queueListedDeletions(fakeDb({ phone_post_jobs: jobs }), owner);
     const added = jobs.slice(2);
     expect(added).toHaveLength(1);

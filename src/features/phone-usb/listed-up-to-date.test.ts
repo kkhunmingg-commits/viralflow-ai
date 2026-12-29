@@ -16,11 +16,20 @@ describe("29 Dec 22:30: a queued Kera deletion at the hand-out", () => {
     expect(job.product).toMatchObject({ minRev: 187, deleteTikTok: { menuOnly: true, menuRun: 3, newer: 2 } });
   });
 
+  it("a menu run that saw ลบ but was not read by a person: still the menu-only run", async () => {
+    const { listedUpToDate } = await import("./service");
+    const job = queued();
+    const seen: Row = { id: "m0", owner_id: owner, clip_id: "k", platform: "tiktok", account: "lunarissie", status: "DRY_RUN_OK", created_at: new Date().toISOString(),
+      note: "เปิดเมนูโพสต์ที่จะลบแล้ว (แค่เปิดเมนู ยังไม่ลบ) · เห็นปุ่มลบ", product: { checkOf: kera, deleteTikTok: { has: [], basket: [], menuOnly: true } } };
+    await listedUpToDate(fakeDb({ phone_post_jobs: [job, seen] }), owner, [job] as never);
+    expect(job.product).toMatchObject({ deleteTikTok: { menuOnly: true } });
+  });
+
   it("after a menu run saw ลบ: keeps the real deletion, with rowTap and the new version", async () => {
     const { listedUpToDate } = await import("./service");
     const job = queued();
     const seen: Row = { id: "m1", owner_id: owner, clip_id: "k", platform: "tiktok", account: "lunarissie", status: "DRY_RUN_OK", created_at: new Date().toISOString(),
-      note: "เปิดเมนูโพสต์ที่จะลบแล้ว (แค่เปิดเมนู ยังไม่ลบ) · เห็นปุ่มลบ", product: { checkOf: kera, deleteTikTok: { has: [], basket: [], menuOnly: true } } };
+      note: "เปิดเมนูโพสต์ที่จะลบแล้ว (แค่เปิดเมนู ยังไม่ลบ) · เห็นปุ่มลบ", product: { checkOf: kera, eyeChecked: true, deleteTikTok: { has: [], basket: [], menuOnly: true } } };
     const jobs = [job, seen];
     await listedUpToDate(fakeDb({ phone_post_jobs: jobs }), owner, [job] as never);
     expect(job.product).toMatchObject({ minRev: 187, deleteTikTok: { rowTap: true, checkFirst: true } });

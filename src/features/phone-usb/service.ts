@@ -810,7 +810,7 @@ export async function listedTikTokTriesLeft(admin: SupabaseClient, owner: string
 
 /** 29 Dec 22:30: the agent whose TikTok delete keeps the menu row's height and knows more of its labels. */
 export const KERA_ROW_REV = 187;
-export const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; rowTap?: boolean; walkProved?: boolean; reach?: number; newer?: number; gone?: boolean; provedBy?: string; why?: string; exact?: boolean; until?: number; minRev?: number; minAt?: number; paused?: boolean; when?: (p: PhoneJobProduct | null) => boolean }> = [
+export const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; menuEye?: boolean; maxGoes?: number; rowTap?: boolean; walkProved?: boolean; reach?: number; newer?: number; gone?: boolean; provedBy?: string; why?: string; exact?: boolean; until?: number; minRev?: number; minAt?: number; paused?: boolean; when?: (p: PhoneJobProduct | null) => boolean }> = [
   // 28 Dec 03:46 (job ef3d1c62): the usmile P10 clip went out with the Y1S basket ("_models_of" ignored "P10"); deleted
   // and replaced by Lucky's standing rule. First in the list: it sits near the top of the profile.
   { job: "ef3d1c62", onVideo: ["usmile Y1S"], has: ["usmile P10"] },
@@ -820,14 +820,14 @@ export const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: st
   // 23:49: the deletion found the post but no menu button; this run opens the menu ("แชร์วิดีโอ…" at the right edge) and stops before ลบ.
   // 28 Dec 00:36: the menu opened on the right post but ลบ is further along the sheet's bottom row: a second menu-only run
   // swipes that row; the real deletion goes only after it reports that it saw ลบ.
-  { job: "5a4c9bc5", until: Date.parse("2026-12-30T17:00:00Z"), menuOnly: true, menuRun: 2, onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
+  { job: "5a4c9bc5", paused: true, until: Date.parse("2026-12-30T17:00:00Z"), menuOnly: true, menuRun: 2, onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
   // 28 Dec 01:27: the real run stopped safely at TikTok's own "ลบ" sheet (two rows); rev 151 presses only its red ลบ row.
   // 28 Dec 02:17 (19d97f6e tapped the red ลบ word, the post stayed): one more go only, opened afresh, looking first, then
   // tapping the clickable row and saving the screen 1, 3 and 6 s after; if it stays, no more goes until those are read.
   // 28 Dec 03:15 (17d265f9 stopped at a two-button "ลบ"/"ยกเลิก" sheet, nothing tapped): a fifth go, which accepts that
   // form too (rev 157). 28 Dec 06:20 (d04e9ba7: the post was 7th, below the first screen): a sixth go on rev 164, which
   // walks the account's posts in the player; the last one for this post.
-  { job: "5a4c9bc5", until: Date.parse("2026-12-30T17:00:00Z"), afterMenu: true, maxGoes: 7, rowTap: true, walkProved: true, onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
+  { job: "5a4c9bc5", paused: true, until: Date.parse("2026-12-30T17:00:00Z"), afterMenu: true, maxGoes: 7, rowTap: true, walkProved: true, onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
   // 27 Dec (the phone thread): look-only reads of the baskets of two posts whose Shopee or TikTok item may be another model.
   // 28 Dec 01:56 (3d906aaf stopped at the 18th video, still on "1 วันที่แล้ว"; the post went up 25 Dec 20:31): a Shopee
   // look-only run (checkVideo: nothing is deleted) that goes 60 videos down and needs the caption's own first line, as
@@ -867,11 +867,12 @@ export const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: st
   // 29 Dec 18:00 (435c6729: the strip reads "[Promotion Kera 5 กล่อง ] BioA…"): the basket word is what the strip shows.
   // 29 Dec 16:19 (3ff73307 never reached the profile: the account list stayed open, then the sign-in page): one more
   // go, only for the agent that closes the list first (ACCOUNT_LIST_REV), until the same end as Lefant's.
+  // 29 Dec 22:35: the suitcase (above) is paused again until Kera's menu-only screens have been read.
   // 29 Dec 22:30 (coordinator: 9c23dcc8 found the post twice, but the menu row walk stopped before ลบ): on rev 187 (the
   // row's height kept, more of its labels), one menu-only run first, which swipes to ลบ, saves the screen and presses
   // nothing (not a go); the last real go only once that run saw ลบ, tapping its row (rowTap) like the suitcase.
   { job: "c49f2e1b", exact: true, onVideo: ["Promotion Kera"], menuOnly: true, menuRun: 3, minRev: KERA_ROW_REV, until: Date.parse("2026-12-30T17:00:00Z") },
-  { job: "c49f2e1b", exact: true, onVideo: ["Promotion Kera"], afterMenu: true, rowTap: true, maxGoes: 4, minRev: KERA_ROW_REV, until: Date.parse("2026-12-30T17:00:00Z") },
+  { job: "c49f2e1b", exact: true, onVideo: ["Promotion Kera"], afterMenu: true, menuEye: true, rowTap: true, maxGoes: 4, minRev: KERA_ROW_REV, until: Date.parse("2026-12-30T17:00:00Z") },
   // 29 Dec 16:15 (coordinator: Lefant robot vacuum, Shopee post of 28 Dec 23:56: the clip shows another robot's shape, the
   // pinned item is right; Lucky was told it would be deleted and replaced): matched by its caption's first line and the
   // pinned name, never by place; its place gets one Shopee replacement, made held for a look.
@@ -987,8 +988,8 @@ export async function queueListedDeletions(admin: SupabaseClient, owner: string,
     if ((due.count ?? 0) > 0) { turn = await deletionTurnDue(admin, owner); if (!turn) return; }
   }
   const busy = !turn && open.length > heldWalk.length + pausedOpen.length; // (false here: kept for the rule below)
-  const tried = (await admin.from("phone_post_jobs").select("status,checkOf:product->>checkOf,look:product->deleteTikTok->>look,menu:product->deleteTikTok->>menuOnly,menuRun:product->deleteTikTok->>menuRun,seen:product->>checkVideo,note,created_at").eq("owner_id", owner)
-    .or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null,product->checkVideo.not.is.null").gte("created_at", "2026-12-27T15:00:00Z").limit(100)).data as { status: string; checkOf: string | null; look: string | null; menu: string | null; menuRun: string | null; seen: string | null; note: string | null; created_at: string }[] | null;
+  const tried = (await admin.from("phone_post_jobs").select("status,checkOf:product->>checkOf,look:product->deleteTikTok->>look,menu:product->deleteTikTok->>menuOnly,menuRun:product->deleteTikTok->>menuRun,seen:product->>checkVideo,eye:product->>eyeChecked,note,created_at").eq("owner_id", owner)
+    .or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null,product->checkVideo.not.is.null").gte("created_at", "2026-12-27T15:00:00Z").limit(100)).data as { status: string; checkOf: string | null; look: string | null; menu: string | null; menuRun: string | null; seen: string | null; eye?: string | null; note: string | null; created_at: string }[] | null;
   if (!tried) return;
   // 29 Dec 22:16: a job the day-end clean-up cancelled before it was handed out was never a go.
   const dayEnd = (t: { status: string; note: string | null }) => t.status === "CANCELLED" && !!t.note?.startsWith("งานค้างจากวันก่อน");
@@ -1019,7 +1020,9 @@ export async function queueListedDeletions(admin: SupabaseClient, owner: string,
     const kind = (t: { look: string | null; menu: string | null; menuRun: string | null; seen: string | null }) => t.look === "true" || t.seen ? "look" : t.menu === "true" ? `menu${t.menuRun ?? ""}` : "delete";
     const goes = mine.filter(t => kind(t) === (entry.look ? "look" : entry.menuOnly ? `menu${entry.menuRun ?? ""}` : "delete"));
     // A deletion that waits for a menu-only run: only once that run saw ลบ on this post's menu.
-    if (entry.afterMenu && !mine.some(t => t.menu === "true" && t.status === "DRY_RUN_OK" && t.note?.includes("เห็นปุ่มลบ") && !t.note.includes("ไม่เห็นปุ่มลบ"))) continue;
+    // 29 Dec 22:35 (coordinator: the phone thread reads the menu-only screens first): with menuEye, only once a person
+    // marked that run eyeChecked.
+    if (entry.afterMenu && !mine.some(t => t.menu === "true" && t.status === "DRY_RUN_OK" && t.note?.includes("เห็นปุ่มลบ") && !t.note.includes("ไม่เห็นปุ่มลบ") && (!entry.menuEye || t.eye === "true"))) continue;
     if (goes.length >= (entry.maxGoes ?? 2) || goes.some(t => t.status !== "FAILED")) continue;
     // 28 Dec (coordinator): ลบ tapped and the post still there (or not seen again for sure) ends the tries for that post.
     if (goes.some(t => t.created_at >= "2026-12-27T23:00:00Z" && t.note?.startsWith("กดลบแล้ว"))) continue;
@@ -1066,9 +1069,9 @@ export async function listedUpToDate(admin: SupabaseClient, owner: string, queue
     if (!real) continue;
     let next: PhoneJobProduct = p!;
     if (real.afterMenu && menu) {
-      const runs = (await admin.from("phone_post_jobs").select("status,note,menu:product->deleteTikTok->>menuOnly").eq("owner_id", owner).eq("product->>checkOf", of).eq("status", "DRY_RUN_OK").limit(20)).data as { status: string; note: string | null; menu: string | null }[] | null;
+      const runs = (await admin.from("phone_post_jobs").select("status,note,menu:product->deleteTikTok->>menuOnly,eye:product->>eyeChecked").eq("owner_id", owner).eq("product->>checkOf", of).eq("status", "DRY_RUN_OK").limit(20)).data as { status: string; note: string | null; menu: string | null; eye: string | null }[] | null;
       if (!runs) continue;
-      const seen = runs.some(r => r.menu === "true" && !!r.note?.includes("เห็นปุ่มลบ") && !r.note.includes("ไม่เห็นปุ่มลบ"));
+      const seen = runs.some(r => r.menu === "true" && !!r.note?.includes("เห็นปุ่มลบ") && !r.note.includes("ไม่เห็นปุ่มลบ") && (!real.menuEye || r.eye === "true"));
       if (!seen) {
         const { rowTap: _r, checkFirst: _c, ...rest } = dt;
         void _r; void _c;
