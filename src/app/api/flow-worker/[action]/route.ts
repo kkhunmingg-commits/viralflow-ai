@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { after } from "next/server";
 import { secondaryPaused, tickDue, TICK_MS } from "@/lib/tick-throttle";
@@ -32,8 +33,47 @@ function postingHost(owner: string) {
 }
 let bundleCache: { body: { version: string } & Record<string, unknown>; until: number } | null = null;
 
+/**
+ * 30 Dec: ViralFlow Phone, the app that posts from the phone itself. phone-pair trades a code from /phones for the phone's own
+ * token; with that token only the calls in phone-app.ts work. null: a computer is calling, go on as before.
+ */
+async function phoneApp(request: Request, action: string) {
+  const pairing = request.method === "POST" && action === "phone-pair";
+  if (!pairing && !(request.headers.get("authorization") ?? "").startsWith("Bearer vfp_")) return null;
+  try {
+    const { authorizePhone, pairPhone, phonePairSchema } = await import("@/features/phone-usb/phone-auth");
+    if (pairing) {
+      const { enforceRateLimit } = await import("@/lib/security/rate-limit");
+      const from = createHash("sha256").update((request.headers.get("x-forwarded-for") ?? "").split(",")[0].trim()).digest("hex");
+      await enforceRateLimit({ scope: "phone-pair", keyHash: from, limit: 10, windowSeconds: 60 });
+      const input = phonePairSchema.parse(await request.json().catch(() => null)), admin = createAdminClient();
+      const paired = await pairPhone(admin, input);
+      if (!paired) return reply({ error: "code_not_valid" }, 404);
+      // On the /phones list at once, where the owner fills in its accounts or takes it off again.
+      const { syncPhoneDevices } = await import("@/features/phone-usb/service");
+      await syncPhoneDevices(admin, paired.owner, [{ serial: input.serial, model: input.model ?? null, connected: true }], new Date(), input.serial);
+      const { siteOrigin } = await import("@/lib/site-origin");
+      return reply({ token: paired.token, addresses: [...new Set([postingHost(paired.owner), siteOrigin(request)].filter(address => address.startsWith("https:")))] });
+    }
+    const phone = await authorizePhone(request, createAdminClient);
+    if (!phone) return reply({ error: "unauthorized" }, 401);
+    const { phoneAppCall, phoneAppState } = await import("@/features/phone-usb/phone-app");
+    const answer = request.method === "GET"
+      ? action === "phone-state" ? await phoneAppState(createAdminClient(), phone, Number(request.headers.get("x-phone-agent")) || 0) : { body: { error: "forbidden" }, status: 403 }
+      : await phoneAppCall(createAdminClient(), phone, action, await request.json().catch(() => ({})));
+    return reply(answer.body, answer.status);
+  } catch (error) {
+    if (error && typeof error === "object" && "issues" in error) return reply({ error: "invalid_request" }, 400);
+    if (error instanceof Error && error.name === "RequestSecurityError") return reply({ error: "too_many" }, 429);
+    const code = error instanceof Error ? error.message : "";
+    return KNOWN.has(code) ? reply({ error: code }, 409) : reply({ error: "server_error" }, 500);
+  }
+}
+
 /** Endpoints for each owner's local Flow worker (workers/flow-browser/farm.mjs). The token decides whose queue it serves. */
 export async function GET(request: Request, context: { params: Promise<{ action: string }> }) {
+  const viaPhone = await phoneApp(request, (await context.params).action);
+  if (viaPhone) return viaPhone;
   const auth = await authorizeFlowWorker(request);
   if (!auth.ok) return reply({ error: "unauthorized" }, auth.status);
   const action = (await context.params).action;
@@ -125,6 +165,8 @@ export async function GET(request: Request, context: { params: Promise<{ action:
 }
 
 export async function POST(request: Request, context: { params: Promise<{ action: string }> }) {
+  const viaPhone = await phoneApp(request, (await context.params).action);
+  if (viaPhone) return viaPhone;
   const auth = await authorizeFlowWorker(request);
   if (!auth.ok) return reply({ error: "unauthorized" }, auth.status);
   const { action } = await context.params;

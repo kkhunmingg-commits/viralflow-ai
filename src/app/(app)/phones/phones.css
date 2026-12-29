@@ -12,3 +12,6 @@
 .phones-jobs li>div{flex:1;min-width:0;overflow-wrap:anywhere}.phones-jobs small{display:block;color:#8e9bb3;margin-top:3px}
 .phones-status{font-size:12px;font-weight:700;border-radius:999px;padding:4px 10px;background:#2e3443;color:#d6deeb;white-space:nowrap}
 .phones-dry_run_ok,.phones-posted{background:#123d2f;color:#8ff0c8}.phones-failed{background:#4a1f26;color:#ffb3bd}.phones-running{background:#2c2a55;color:#c7bdff}
+.phones-pair { display: grid; gap: 12px; justify-items: start; margin: 12px 0; }
+.phones-pair img { background: #fff; border-radius: 12px; }
+.phones-code { font-size: 1.4em; letter-spacing: .12em; }

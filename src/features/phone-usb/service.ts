@@ -417,8 +417,8 @@ async function addLateShopee(admin: SupabaseClient, owner: string, jobs: { id: s
 /** The worker's report of the phones it sees. Accounts typed on the PC fill an empty web list; after that the web list wins. */
 export async function syncPhoneDevices(admin: SupabaseClient, owner: string, devices: {
   serial: string; brand?: string | null; model?: string | null; apps?: Record<string, boolean>; accounts?: PhoneAccounts; foundAccounts?: PhoneAccounts; connected: boolean;
-}[], now = new Date()) {
-  const stored = check(await admin.from("phone_devices").select("serial,accounts").eq("owner_id", owner), "phones_unavailable") as { serial: string; accounts: PhoneAccounts }[];
+}[], now = new Date(), only?: string) {
+  const stored = check(await admin.from("phone_devices").select("serial,accounts,last_seen_at").eq("owner_id", owner), "phones_unavailable") as { serial: string; accounts: PhoneAccounts; last_seen_at: string }[];
   const known = new Map(stored.map(row => [row.serial, row.accounts]));
   const stamp = now.toISOString();
   for (const device of devices) {
@@ -432,7 +432,9 @@ export async function syncPhoneDevices(admin: SupabaseClient, owner: string, dev
     check(await admin.from("phone_devices").upsert(row, { onConflict: "owner_id,serial" }), "phone_not_saved");
   }
   const reported = new Set(devices.map(device => device.serial));
-  const gone = stored.map(row => row.serial).filter(serial => !reported.has(serial));
+  // 30 Dec: a phone running the app reports itself alone (only), and a computer never sees that phone on its cable: each says
+  // nothing about the other. An app phone that has been silent for half an hour counts as away.
+  const gone = only ? [] : stored.filter(row => !reported.has(row.serial) && (!row.serial.startsWith("app-") || now.getTime() - Date.parse(row.last_seen_at) > 30 * 60_000)).map(row => row.serial);
   if (gone.length) check(await admin.from("phone_devices").update({ connected: false }).eq("owner_id", owner).in("serial", gone), "phone_not_saved");
   return listPhones(admin, owner);
 }

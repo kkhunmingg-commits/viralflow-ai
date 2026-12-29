@@ -38,7 +38,12 @@ export async function savePhoneAction(formData: FormData) {
 
 export async function removePhoneAction(formData: FormData) {
   const ownerId = await owner();
-  try { await removePhoneDevice(createAdminClient(), ownerId, id(formData)); }
+  try {
+    // 30 Dec: a phone running the app also loses its sign-in, before it leaves the list.
+    const admin = createAdminClient(), phone = (await admin.from("phone_devices").select("serial").eq("owner_id", ownerId).eq("id", id(formData)).maybeSingle()).data as { serial: string } | null;
+    if (phone?.serial.startsWith("app-")) await (await import("@/features/phone-usb/phone-auth")).unpairPhone(admin, ownerId, phone.serial);
+    await removePhoneDevice(admin, ownerId, id(formData));
+  }
   catch { done("ลบมือถือไม่สำเร็จ", formData); }
   done("ลบมือถือออกจากรายการแล้ว (เสียบใหม่เมื่อไหร่ ระบบจะเพิ่มกลับให้เอง)", formData);
 }
@@ -96,4 +101,19 @@ export async function cancelPhoneJobAction(formData: FormData) {
   try { await cancelPhoneJob(createAdminClient(), ownerId, id(formData)); }
   catch { done("ยกเลิกไม่สำเร็จ", formData); }
   done("ยกเลิกงานแล้ว", formData);
+}
+
+/** 30 Dec: a one-time code (and QR) that signs one phone running the ViralFlow app in to this account. */
+export async function pairPhoneAction(): Promise<{ code?: string; qr?: string; error?: string }> {
+  const ownerId = await owner();
+  try {
+    const { makePairCode } = await import("@/features/phone-usb/phone-auth");
+    const { siteOrigin } = await import("@/lib/site-origin");
+    const { headers } = await import("next/headers");
+    const { default: QRCode } = await import("qrcode");
+    const from = await headers(), host = from.get("x-forwarded-host") ?? from.get("host") ?? "";
+    const address = siteOrigin(new Request(`${from.get("x-forwarded-proto") ?? "http"}://${host}/`, { headers: { host, "x-forwarded-host": host } }));
+    const code = await makePairCode(createAdminClient(), ownerId);
+    return { code, qr: await QRCode.toDataURL(JSON.stringify({ viralflow: 1, code, addresses: [address] }), { margin: 2, width: 240 }) };
+  } catch { return { error: "สร้างรหัสไม่สำเร็จ ลองใหม่อีกครั้ง" }; }
 }

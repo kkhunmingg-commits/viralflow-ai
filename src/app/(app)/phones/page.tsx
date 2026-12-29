@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { RecheckButton } from "@/components/recheck-button";
+import { PairPhone } from "@/components/pair-phone";
 import { PageHeading } from "@/components/page-heading";
 import { createClient } from "@/lib/supabase/server";
 import { PHONE_PLATFORMS, phoneJobStatusLabels, phonePlatformLabels } from "@/features/phone-usb/contracts";
@@ -19,12 +20,12 @@ const APP_LABELS: Record<string, string> = { tiktok: "TikTok", facebook: "Facebo
  * phone's own apps. Every web account sees only its own phones; each phone can hold several accounts per platform.
  * Posting is practice only for now: the phone fills the post in up to the Post button and backs out.
  */
-export default async function PhonesPage({ searchParams }: { searchParams: Promise<{ msg?: string }> }) {
+export default async function PhonesPage({ searchParams }: { searchParams: Promise<{ msg?: string; app?: string }> }) {
   const client = await createClient();
   const { data } = await client.auth.getUser();
   if (!data.user) redirect("/login?next=/phones");
   const owner = data.user.id;
-  const { msg } = await searchParams;
+  const { msg, app } = await searchParams;
   const [phones, jobs, clips] = await Promise.all([
     listPhones(client, owner).catch(() => []),
     listPhoneJobs(client, owner).catch(() => []),
@@ -44,11 +45,13 @@ export default async function PhonesPage({ searchParams }: { searchParams: Promi
       <p className="manual-eyebrow">ขั้นที่ 1 · มือถือของคุณ</p>
       <h2 id="phones-list-title">มือถือ ({phones.length})</h2>
       {!anyPlugged && <RecheckButton className="manual-secondary" />}
+      {/* 30 Dec: shown to everyone once the app is ready to hand out; until then only at /phones?app=1 */}
+      {app === "1" && <PairPhone />}
       {phones.length === 0 ? <div className="manual-empty"><h3>ยังไม่เห็นมือถือ</h3>
         <p>เปิด USB debugging ในมือถือ เสียบสายเข้าคอมที่ลงโปรแกรม ClipMaker แล้วกด “อนุญาต” บนมือถือ จากนั้นรอสักครู่แล้วรีเฟรชหน้านี้</p></div>
         : <div className="phones-grid">{shown.map(phone => <article key={phone.id} className="phones-card">
           <header><h3>{phone.label || [phone.brand, phone.model].filter(Boolean).join(" ") || phone.serial}</h3>
-            <span className={phone.connected ? "phones-on" : "phones-off"}>{phone.connected ? "● เสียบอยู่" : anyPlugged ? "เครื่องสำรอง (ไม่ได้เสียบ)" : "ไม่ได้เสียบ"}</span></header>
+            <span className={phone.connected ? "phones-on" : "phones-off"}>{phone.connected ? phone.serial.startsWith("app-") ? "● ใช้แอปอยู่" : "● เสียบอยู่" : anyPlugged ? "เครื่องสำรอง (ไม่ได้เสียบ)" : "ไม่ได้เสียบ"}</span></header>
           <p className="manual-muted">{phone.serial} · เห็นล่าสุด {bangkok(phone.last_seen_at)}</p>
           <p className="phones-apps">{Object.entries(phone.apps ?? {}).filter(([, has]) => has).map(([app]) => APP_LABELS[app] ?? app).join(" · ") || "ยังไม่รู้ว่ามีแอปอะไร"}</p>
           <form action={savePhoneAction} className="manual-fields phones-form">
