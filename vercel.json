@@ -4,7 +4,8 @@
     "deploymentEnabled": {
       "claude/pc-live": false,
       "claude/phone-app": false,
-      "claude/shopee-offers-phone": false
+      "claude/shopee-offers-phone": false,
+      "claude/phone-app-py": false
     }
   }
 }

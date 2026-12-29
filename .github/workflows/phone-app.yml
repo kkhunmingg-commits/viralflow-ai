@@ -2,8 +2,8 @@ name: Phone app (test APK)
 
 on:
   push:
-    branches: ['claude/phone-app']
-    paths: ['android/**', '.github/workflows/phone-app.yml']
+    branches: ['claude/phone-app', 'claude/phone-app-py']
+    paths: ['android/**', 'workers/phone-usb/phone_agent.py', '.github/workflows/phone-app.yml']
   workflow_dispatch:
 
 permissions:
@@ -21,6 +21,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Put phone_agent.py in the app (the laptop's posting logic, one copy for both)
+        run: if [ -d android/app/src/main/python ]; then cp workers/phone-usb/phone_agent.py workers/phone-usb/config.json android/app/src/main/python/; fi
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.9' }
       - name: Build test APK
@@ -32,6 +36,7 @@ jobs:
         with: { name: ViralFlowPhone-test, path: ViralFlowPhone-test.apk, retention-days: 14 }
       # One fixed pre-release, replaced on every build, so the phone always downloads the newest test APK from the same link.
       - name: Publish to the phone-test pre-release
+        if: github.ref == 'refs/heads/claude/phone-app'
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           gh release delete phone-test --yes --cleanup-tag || true

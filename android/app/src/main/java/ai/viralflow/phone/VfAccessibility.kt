@@ -15,7 +15,7 @@ class VfAccessibility : AccessibilityService() {
         @Volatile var me: VfAccessibility? = null
     }
 
-    override fun onServiceConnected() { me = this }
+    override fun onServiceConnected() { me = this; Bridge.ctx = applicationContext }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() {}
     override fun onUnbind(intent: Intent?): Boolean { me = null; return super.onUnbind(intent) }
@@ -49,6 +49,11 @@ class VfAccessibility : AccessibilityService() {
         }
         val p = Path().apply { moveTo(x, y) }
         return dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 80)).build(), null, null)
+    }
+
+    fun stroke(x1: Float, y1: Float, x2: Float, y2: Float, ms: Long): Boolean {
+        val p = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
+        return dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, ms.coerceAtLeast(1))).build(), null, null)
     }
 
     fun swipeUp(w: Int, h: Int): Boolean {

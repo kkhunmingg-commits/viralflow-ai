@@ -1,0 +1,242 @@
+"""A stand-in for the uiautomator2 package, inside the ViralFlow Phone app: the same calls phone_agent.py makes on the
+laptop (d(text=...).click(), dump_hierarchy(), swipe, send_keys, ...), done by the app's own accessibility service.
+So the laptop and the phone run one posting logic (29 Dec)."""
+from __future__ import annotations
+
+import html
+import re
+import time
+
+from java import jclass
+
+B = jclass("ai.viralflow.phone.Bridge")
+_NODE = re.compile(r"<node ([^>]*)>")
+_ATTR = re.compile(r'([\w-]+)="([^"]*)"')
+_BOX = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
+
+
+def connect(serial: str = "") -> "Device":
+    return Device()
+
+
+def _nodes(xml: str) -> list[dict]:
+    out = []
+    for m in _NODE.finditer(xml):
+        a = {k: html.unescape(v) for k, v in _ATTR.findall(m.group(1))}
+        b = _BOX.match(a.get("bounds", ""))
+        if b:
+            a["_box"] = tuple(map(int, b.groups()))
+            out.append(a)
+    return out
+
+
+def _match(n: dict, kw: dict) -> bool:
+    t, d, c, rid, pkg = n.get("text", ""), n.get("content-desc", ""), n.get("class", ""), n.get("resource-id", ""), n.get("package", "")
+    for k, v in kw.items():
+        if k == "instance":
+            continue
+        ok = {
+            "text": lambda: t == v, "textContains": lambda: v in t, "textStartsWith": lambda: t.startswith(v),
+            "textMatches": lambda: re.fullmatch(v, t, re.S) is not None,
+            "description": lambda: d == v, "descriptionContains": lambda: v in d, "descriptionStartsWith": lambda: d.startswith(v),
+            "descriptionMatches": lambda: re.fullmatch(v, d, re.S) is not None,
+            "className": lambda: c == v, "classNameMatches": lambda: re.fullmatch(v, c) is not None,
+            "resourceId": lambda: rid == v, "resourceIdMatches": lambda: re.fullmatch(v, rid) is not None,
+            "packageName": lambda: pkg == v,
+            "clickable": lambda: (n.get("clickable") == "true") == bool(v), "checkable": lambda: (n.get("checkable") == "true") == bool(v),
+            "checked": lambda: (n.get("checked") == "true") == bool(v), "selected": lambda: (n.get("selected") == "true") == bool(v),
+            "enabled": lambda: (n.get("enabled") == "true") == bool(v), "focused": lambda: (n.get("focused") == "true") == bool(v),
+            "scrollable": lambda: (n.get("scrollable") == "true") == bool(v),
+        }.get(k)
+        if ok is None or not ok():
+            return False
+    return True
+
+
+class _Exists:
+    """`sel.exists` reads as a bool and can also be called with a timeout, as in uiautomator2."""
+    def __init__(self, sel): self.sel = sel
+    def __bool__(self): return bool(self.sel._find())
+    def __call__(self, timeout: float = 0): return self.sel.wait(timeout=timeout) if timeout else bool(self)
+
+
+class Selector:
+    def __init__(self, dev: "Device", kw: dict, index: int | None = None):
+        self.dev, self.kw, self.index = dev, kw, kw.get("instance", index)
+
+    def _all(self) -> list[dict]:
+        return [n for n in _nodes(self.dev.dump_hierarchy()) if _match(n, self.kw)]
+
+    def _find(self) -> dict | None:
+        found = self._all()
+        i = self.index or 0
+        return found[i] if len(found) > i else None
+
+    @property
+    def exists(self): return _Exists(self)
+
+    @property
+    def count(self) -> int: return len(self._all())
+
+    def __len__(self): return self.count
+
+    def __getitem__(self, i: int) -> "Selector": return Selector(self.dev, {k: v for k, v in self.kw.items() if k != "instance"}, i)
+
+    def wait(self, timeout: float = 10, exists: bool = True) -> bool:
+        end = time.time() + (timeout or 0)
+        while True:
+            if bool(self._find()) == exists:
+                return True
+            if time.time() >= end:
+                return False
+            time.sleep(0.5)
+
+    def wait_gone(self, timeout: float = 10) -> bool: return self.wait(timeout, exists=False)
+
+    @property
+    def info(self) -> dict:
+        n = self._find()
+        if not n:
+            raise UiObjectNotFoundError(str(self.kw))
+        l, t, r, b = n["_box"]
+        return {"text": n.get("text", ""), "contentDescription": n.get("content-desc", ""), "className": n.get("class", ""),
+                "resourceName": n.get("resource-id", ""), "packageName": n.get("package", ""),
+                "bounds": {"left": l, "top": t, "right": r, "bottom": b}, "visibleBounds": {"left": l, "top": t, "right": r, "bottom": b},
+                "clickable": n.get("clickable") == "true", "checked": n.get("checked") == "true", "selected": n.get("selected") == "true",
+                "enabled": n.get("enabled") == "true", "focused": n.get("focused") == "true"}
+
+    def get_text(self) -> str: return self.info["text"]
+
+    def center(self) -> tuple[int, int]:
+        b = self.info["bounds"]
+        return (b["left"] + b["right"]) // 2, (b["top"] + b["bottom"]) // 2
+
+    def click(self, timeout: float | None = None, offset=None) -> None:
+        if not self.wait(timeout if timeout is not None else self.dev.wait_s):
+            raise UiObjectNotFoundError(str(self.kw))
+        self.dev.click(*self.center())
+
+    def click_exists(self, timeout: float = 0) -> bool:
+        if not self.wait(timeout):
+            return False
+        self.dev.click(*self.center()); return True
+
+    def long_click(self, duration: float = 0.8) -> None:
+        x, y = self.center(); B.swipe(x, y, x, y, int(duration * 1000))
+
+    def set_text(self, text: str) -> None:
+        self.click(); time.sleep(0.4); B.typeText(text, True)
+
+    def clear_text(self) -> None:
+        self.click(); time.sleep(0.4); B.typeText("", True)
+
+
+class UiObjectNotFoundError(Exception):
+    pass
+
+
+class _Shell:
+    def __init__(self, output: str): self.output, self.exit_code = output, 0
+
+
+class _Uia:
+    def start(self): pass
+    def stop(self): pass
+
+
+class Device:
+    wait_s = 8.0
+    uiautomator = _Uia()
+
+    def __call__(self, **kw) -> Selector: return Selector(self, kw)
+
+    def implicitly_wait(self, s: float) -> None: self.wait_s = float(s)
+
+    def dump_hierarchy(self, *a, **k) -> str: return str(B.dumpXml())
+
+    def window_size(self) -> tuple[int, int]:
+        s = B.size(); return int(s[0]), int(s[1])
+
+    def _xy(self, x, y):
+        if 0 <= x < 1 and 0 <= y < 1:  # uiautomator2 reads numbers below 1 as parts of the screen
+            w, h = self.window_size(); return int(x * w), int(y * h)
+        return int(x), int(y)
+
+    def click(self, x, y) -> None:
+        x, y = self._xy(x, y)
+        if not B.tap(x, y):
+            raise RuntimeError(f"tap {x},{y} was not delivered")
+
+    def double_click(self, x, y, duration: float = 0.1) -> None:
+        self.click(x, y); time.sleep(duration); self.click(x, y)
+
+    def long_click(self, x, y, duration: float = 0.8) -> None:
+        x, y = self._xy(x, y); B.swipe(x, y, x, y, int(duration * 1000))
+
+    def swipe(self, fx, fy, tx, ty, duration: float = 0.3, steps=None) -> None:
+        fx, fy = self._xy(fx, fy); tx, ty = self._xy(tx, ty)
+        B.swipe(fx, fy, tx, ty, max(60, int((duration or 0.3) * 1000)))
+        time.sleep((duration or 0.3) + 0.2)
+
+    def drag(self, sx, sy, ex, ey, duration: float = 0.5) -> None: self.swipe(sx, sy, ex, ey, duration)
+
+    def press(self, key: str) -> bool: return bool(B.key(str(key).lower()))
+
+    def send_keys(self, text: str, clear: bool = False) -> None:
+        if not B.typeText(text, bool(clear)):
+            raise RuntimeError("no text box has the focus")
+
+    def app_start(self, package_name: str, activity: str | None = None, stop: bool = False, **kw) -> None:
+        if not B.startApp(package_name, bool(stop)):
+            raise RuntimeError(f"cannot open {package_name}")
+
+    def app_stop(self, package_name: str) -> None: B.key("home")
+
+    def app_current(self) -> dict: return {"package": str(B.currentPackage() or ""), "activity": ""}
+
+    def app_list(self, *a) -> list[str]: return [str(p) for p in B.installedApps()]
+
+    def app_info(self, package_name: str) -> dict: return {"packageName": package_name}
+
+    def screen_on(self) -> None: B.wake()
+
+    def screen_off(self) -> None: pass
+
+    def unlock(self) -> None: B.wake()
+
+    def screenshot(self, filename: str | None = None, format: str = "pillow"):
+        path = filename or str(B.tempPath("shot.png"))
+        if not B.screenshot(path):
+            raise RuntimeError("the screen picture failed")
+        if filename:
+            return filename
+        from PIL import Image
+        img = Image.open(path); img.load(); return img
+
+    @property
+    def clipboard(self) -> str: return str(B.getClipboard() or "")
+
+    def set_clipboard(self, text: str, label=None) -> None: B.setClipboard(text)
+
+    def shell(self, cmd, timeout=60) -> _Shell:
+        c = cmd if isinstance(cmd, str) else " ".join(cmd)
+        if "input_method" in c:
+            return _Shell("mInputShown=true" if B.keyboardShown() else "mInputShown=false")
+        return _Shell("")
+
+    @property
+    def info(self) -> dict:
+        w, h = self.window_size(); return {"displayWidth": w, "displayHeight": h, "screenOn": bool(B.screenOn()), "currentPackageName": self.app_current()["package"]}
+
+    @property
+    def device_info(self) -> dict:
+        i = B.deviceInfo(); return {"brand": str(i[0]), "model": str(i[1]), "sdk": int(i[2]), "version": str(i[3])}
+
+    @property
+    def serial(self) -> str: return "phone"
+
+    def show_float_window(self, show: bool = True) -> None: pass
+
+    def reset_uiautomator(self, *a) -> None: pass
+
+    def mkdir(self, *a, **k) -> None: pass

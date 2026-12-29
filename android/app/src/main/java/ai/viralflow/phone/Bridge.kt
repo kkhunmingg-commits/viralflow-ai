@@ -1,0 +1,176 @@
+package ai.viralflow.phone
+
+import android.accessibilityservice.AccessibilityService
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.MediaStore
+import android.view.Display
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/** What phone_agent.py (run by Chaquopy) asks the phone to do. Every call comes from Python on a worker thread. */
+object Bridge {
+    @Volatile lateinit var ctx: Context
+    private val svc get() = VfAccessibility.me ?: throw IllegalStateException("ViralFlow Phone accessibility is off")
+    private val main = Handler(Looper.getMainLooper())
+
+    @JvmStatic fun size(): IntArray = ctx.resources.displayMetrics.let { intArrayOf(it.widthPixels, it.heightPixels) }
+
+    @JvmStatic fun tap(x: Int, y: Int): Boolean = svc.tapAt(x.toFloat(), y.toFloat()).also { Thread.sleep(250) }
+
+    @JvmStatic fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Int): Boolean = svc.stroke(x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), ms.toLong())
+
+    @JvmStatic fun key(name: String): Boolean = when (name) {
+        "back" -> svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        "home" -> svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+        "recent", "app_switch" -> svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+        "enter", "search" -> focused()?.let {
+            if (Build.VERSION.SDK_INT >= 30) it.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) else false
+        } ?: false
+        "wakeup", "power" -> { wake(); true }
+        else -> false
+    }
+
+    private fun focused(): AccessibilityNodeInfo? =
+        svc.rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: svc.nodes().firstOrNull { it.isFocused && it.isEditable }
+
+    /** send_keys: types into the box that has the focus (clear=false adds to what is there). Thai works. */
+    @JvmStatic fun typeText(text: String, clear: Boolean): Boolean {
+        val box = focused() ?: return false
+        val now = if (clear) "" else (box.text?.toString() ?: "").let { if (box.isShowingHintText) "" else it }
+        return svc.type(box, now + text)
+    }
+
+    @JvmStatic fun startApp(pkg: String, stop: Boolean): Boolean {
+        val i = ctx.packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or if (stop) Intent.FLAG_ACTIVITY_CLEAR_TASK else 0)
+        ctx.startActivity(i); return true
+    }
+
+    @JvmStatic fun viewUrl(link: String, pkg: String) {
+        val i = Intent(Intent.ACTION_VIEW, Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (pkg.isNotEmpty()) i.setPackage(pkg)
+        ctx.startActivity(i)
+    }
+
+    @JvmStatic fun currentPackage(): String = svc.rootInActiveWindow?.packageName?.toString() ?: ""
+
+    @JvmStatic fun installedApps(): Array<String> =
+        ctx.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0).map { it.activityInfo.packageName }.distinct().toTypedArray()
+
+    @JvmStatic fun screenOn(): Boolean = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+
+    @Suppress("DEPRECATION")
+    @JvmStatic fun wake() {
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (!pm.isInteractive) pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "vf:wake").acquire(3000)
+    }
+
+    @JvmStatic fun keyboardShown(): Boolean = svc.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+
+    @JvmStatic fun deviceInfo(): Array<String> = arrayOf(Build.MANUFACTURER, Build.MODEL, Build.VERSION.SDK_INT.toString(), Build.VERSION.RELEASE)
+
+    @JvmStatic fun tempPath(name: String): String = File(ctx.cacheDir, name).path
+
+    @JvmStatic fun getClipboard(): String {
+        val latch = CountDownLatch(1); var text = ""
+        main.post { try { text = (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString() ?: "" } finally { latch.countDown() } }
+        latch.await(3, TimeUnit.SECONDS); return text
+    }
+
+    @JvmStatic fun setClipboard(text: String) {
+        main.post { (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("vf", text)) }
+        Thread.sleep(300)
+    }
+
+    /** The screen as a PNG (Android 11+). */
+    @JvmStatic fun screenshot(path: String): Boolean {
+        if (Build.VERSION.SDK_INT < 30) return false
+        val latch = CountDownLatch(1); var ok = false
+        svc.takeScreenshot(Display.DEFAULT_DISPLAY, ctx.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
+            override fun onSuccess(s: AccessibilityService.ScreenshotResult) {
+                try {
+                    val hw = Bitmap.wrapHardwareBuffer(s.hardwareBuffer, s.colorSpace)
+                    val bmp = hw?.copy(Bitmap.Config.ARGB_8888, false)
+                    s.hardwareBuffer.close()
+                    FileOutputStream(path).use { bmp?.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    ok = bmp != null
+                } finally { latch.countDown() }
+            }
+            override fun onFailure(code: Int) { latch.countDown() }
+        })
+        latch.await(5, TimeUnit.SECONDS); return ok
+    }
+
+    /** The screen as uiautomator's XML, so phone_agent reads it as it does on the laptop. */
+    @JvmStatic fun dumpXml(): String {
+        val sb = StringBuilder("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>\n<hierarchy rotation=\"0\">\n")
+        val roots = svc.windows.filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }.mapNotNull { it.root }
+            .ifEmpty { listOfNotNull(svc.rootInActiveWindow) }
+        var count = 0
+        fun esc(s: CharSequence?) = (s ?: "").toString().replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "&#10;")
+        fun walk(n: AccessibilityNodeInfo, i: Int) {
+            if (count++ > 6000) return
+            val r = Rect().also { n.getBoundsInScreen(it) }
+            sb.append("<node index=\"$i\" text=\"${esc(if (n.isShowingHintText) "" else n.text)}\" resource-id=\"${esc(n.viewIdResourceName)}\" class=\"${esc(n.className)}\" package=\"${esc(n.packageName)}\" ")
+              .append("content-desc=\"${esc(n.contentDescription)}\" checkable=\"${n.isCheckable}\" checked=\"${n.isChecked}\" clickable=\"${n.isClickable}\" enabled=\"${n.isEnabled}\" ")
+              .append("focusable=\"${n.isFocusable}\" focused=\"${n.isFocused}\" scrollable=\"${n.isScrollable}\" long-clickable=\"${n.isLongClickable}\" password=\"${n.isPassword}\" ")
+              .append("selected=\"${n.isSelected}\" bounds=\"[${r.left},${r.top}][${r.right},${r.bottom}]\">")
+            for (c in 0 until n.childCount) n.getChild(c)?.let { walk(it, c) }
+            sb.append("</node>\n")
+        }
+        roots.forEachIndexed { i, r -> walk(r, i) }
+        return sb.append("</hierarchy>").toString()
+    }
+
+    // ---------------------------------------------------------------- the gallery (what adb push/pull/find did)
+    @JvmStatic fun saveVideoToGallery(local: String, name: String): String {
+        val v = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, name); put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_DCIM + "/ViralFlow")
+        }
+        val uri = ctx.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, v) ?: throw IllegalStateException("gallery refused the clip")
+        ctx.contentResolver.openOutputStream(uri)!!.use { o -> File(local).inputStream().use { it.copyTo(o) } }
+        return "/sdcard/DCIM/ViralFlow/$name"
+    }
+
+    /** Removes the clips this app put in DCIM/ViralFlow (all of them, or those older than `olderMin` minutes). */
+    @JvmStatic fun deleteOurVideos(olderMin: Int): Int {
+        val before = System.currentTimeMillis() / 1000 - olderMin * 60L
+        return try {
+            ctx.contentResolver.delete(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                "${MediaStore.Video.Media.DISPLAY_NAME} LIKE 'vf\\_%' ESCAPE '\\' AND ${MediaStore.Video.Media.DATE_ADDED} <= ?", arrayOf(before.toString()))
+        } catch (e: Exception) { 0 }
+    }
+
+    @JvmStatic fun newestVideoSince(epoch: Int): String {
+        val cols = arrayOf(MediaStore.Video.Media._ID)
+        return ctx.contentResolver.query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cols, "${MediaStore.Video.Media.DATE_ADDED} >= ?",
+            arrayOf(epoch.toString()), "${MediaStore.Video.Media.DATE_ADDED} DESC")?.use { c ->
+            if (c.moveToFirst()) ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, c.getLong(0)).toString() else ""
+        } ?: ""
+    }
+
+    @JvmStatic fun copyMedia(from: String, to: String): Boolean = try {
+        val input = if (from.startsWith("content://")) ctx.contentResolver.openInputStream(Uri.parse(from)) else File(from).inputStream()
+        File(to).parentFile?.mkdirs()
+        input!!.use { i -> FileOutputStream(to).use { i.copyTo(it) } }; true
+    } catch (e: Exception) { false }
+}

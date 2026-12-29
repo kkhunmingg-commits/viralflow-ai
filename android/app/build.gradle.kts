@@ -1,6 +1,7 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("com.chaquo.python")
 }
 
 android {
@@ -10,8 +11,9 @@ android {
         applicationId = "ai.viralflow.phone"
         minSdk = 24          // Android 7: works on old customer phones too
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2-test"
+        versionCode = 3
+        versionName = "0.3-test"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     // Test builds only: a fixed, public key so a newer test APK installs over the older one.
     // A real release key will live outside git when the app goes to customers.
@@ -24,4 +26,12 @@ android {
     buildTypes { getByName("debug") { isMinifyEnabled = false; signingConfig = signingConfigs.getByName("test") } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
+}
+
+// phone_agent.py (workers/phone-usb) runs inside the app: the same posting logic as the laptop.
+chaquopy {
+    defaultConfig {
+        version = "3.12"
+        pip { install("pillow") }
+    }
 }

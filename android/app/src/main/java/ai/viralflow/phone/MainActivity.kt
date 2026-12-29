@@ -42,6 +42,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Bridge.ctx = applicationContext
         col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding((16 * dp).toInt(), (16 * dp).toInt(), (16 * dp).toInt(), (16 * dp).toInt()) }
         logView = TextView(this).apply { textSize = 13f; setTextIsSelectable(true) }
         prompt = EditText(this).apply { setText("Create a vertical 9:16 video: a hand slowly lifts a white ceramic coffee mug from a wooden table, soft morning light, close-up"); minLines = 3 }
@@ -114,6 +115,9 @@ class MainActivity : Activity() {
             add(TextView(this).apply { text = "ทดสอบ: ให้มือถือทำคลิปใน Meta AI เอง 1 คลิป (ไม่โพสต์อะไร)"; textSize = 15f })
             add(prompt)
             add(big("▶ เริ่มทดสอบ") { runTest { MetaClipTest(this, ::say).run(prompt.text.toString()) } })
+            add(TextView(this).apply { text = "ทดสอบระบบโพสต์ตัวเดียวกับคอม (ดูอย่างเดียว ไม่โพสต์)"; textSize = 15f; setPadding(0, (12 * dp).toInt(), 0, 0) })
+            add(big("▶ เช็คมือถือ (check)") { runTest { Agent.run(this, arrayOf("check"), ::say) } })
+            add(big("▶ อ่านหน้าจอแอปอื่นด้วยระบบคอม (สลับไปภายใน 10 วินาที)") { runTest { Thread.sleep(10_000); Agent.run(this, arrayOf("dump", "probe"), ::say) } })
             add(big("บันทึกหน้าจอแอปอื่น (สลับไปภายใน 10 วินาที)") {
                 runTest { say("สลับไปแอปที่ต้องการภายใน 10 วินาที"); Thread.sleep(10_000); say("บันทึกแล้ว: " + MetaClipTest(this, ::say).saveDump("screen")) }
             })
