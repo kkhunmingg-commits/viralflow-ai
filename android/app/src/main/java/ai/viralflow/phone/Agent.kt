@@ -15,4 +15,19 @@ object Agent {
         say(if (code == 0) "จบ (ไม่ได้โพสต์อะไร)" else "หยุด รหัส $code")
         return code
     }
+
+    private fun py(ctx: Context) = run { if (!Python.isStarted()) Python.start(AndroidPlatform(ctx.applicationContext)); Python.getInstance().getModule("vf_phone") }
+
+    fun paired(ctx: Context): Boolean = py(ctx).callAttr("paired").toBoolean()
+
+    fun pair(ctx: Context, code: String, address: String, say: (String) -> Unit): Boolean =
+        py(ctx).callAttr("pair", code, address, Say(say)).toBoolean()
+
+    fun unpair(ctx: Context) { py(ctx).callAttr("unpair") }
+
+    /** One ask for this phone's jobs (no polling: that waits for Lucky's approval). */
+    fun jobsOnce(ctx: Context, say: (String) -> Unit): Int {
+        say("ถามเว็บว่ามีงานไหม (1 ครั้ง)")
+        return py(ctx).callAttr("jobs_once", Say(say)).toInt()
+    }
 }

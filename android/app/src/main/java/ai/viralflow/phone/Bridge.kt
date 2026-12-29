@@ -87,6 +87,7 @@ object Bridge {
 
     @JvmStatic fun deviceInfo(): Array<String> = arrayOf(Build.MANUFACTURER, Build.MODEL, Build.VERSION.SDK_INT.toString(), Build.VERSION.RELEASE)
 
+    @JvmStatic fun filesDir(): String = ctx.filesDir.path
     @JvmStatic fun tempPath(name: String): String = File(ctx.cacheDir, name).path
 
     @JvmStatic fun getClipboard(): String {

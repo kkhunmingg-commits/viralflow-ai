@@ -101,3 +101,179 @@ def run(argv, say) -> int:
     finally:
         sys.stdout.flush()
         sys.stdout, sys.stderr = out, err
+
+
+# ---- Web jobs (29 Dec). Server contract from the server thread: pair once with a code, then a phone token that sees only
+# this phone's jobs. Polling is NOT turned on here: the app asks once per button press until Lucky approves polling.
+
+import os
+import subprocess
+import time
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+_TRY_NEXT = {401, 402, 403, 429}
+
+
+def _conf_path() -> Path:
+    return Path(str(B.filesDir())) / "server.json"
+
+
+def conf() -> dict:
+    p = _conf_path()
+    c = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    if not c.get("serial"):
+        c["serial"] = "vfp-" + uuid.uuid4().hex[:12]  # made once, kept: the server knows this phone by it
+        p.write_text(json.dumps(c), encoding="utf-8")
+    return c
+
+
+def _save(c: dict) -> None:
+    _conf_path().write_text(json.dumps(c), encoding="utf-8")
+
+
+def _call(addresses: list[str], action: str, body: dict | None, token: str = "") -> dict:
+    """One call, trying each address in order. 401, 402, 403, 429, 5xx and no answer mean try the next one."""
+    last = None
+    for base in addresses:
+        headers = {"content-type": "application/json", "user-agent": "viralflow-phone-app"}
+        if token:
+            headers["authorization"] = f"Bearer {token}"
+        req = urllib.request.Request(f"{base.rstrip('/')}/api/flow-worker/{action}", method="POST" if body is not None else "GET",
+                                     data=json.dumps(body).encode() if body is not None else None, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.loads(r.read().decode() or "{}")
+        except urllib.error.HTTPError as e:
+            last = e
+            if e.code not in _TRY_NEXT and e.code < 500:
+                raise
+        except Exception as e:
+            last = e
+    raise RuntimeError(f"ติดต่อเว็บไม่ได้ทุกที่อยู่ ({getattr(last, 'code', None) or type(last).__name__})")
+
+
+def paired() -> bool:
+    c = conf()
+    return bool(c.get("token") and c.get("addresses"))
+
+
+def pair(code: str, address: str, say) -> bool:
+    """Pair with the code shown on the ViralFlow web (8 characters, 10 minutes, one use)."""
+    c = conf()
+    addresses = [a.strip() for a in (address or "").split(",") if a.strip()] or c.get("addresses") or []
+    if not addresses:
+        say.say("ยังไม่มีที่อยู่เว็บ: สแกน QR จากหน้าเว็บ ViralFlow"); return False
+    try:
+        r = _call(addresses, "phone-pair", {"code": code.strip().upper(), "serial": c["serial"], "model": str(B.deviceInfo()[1])})
+    except Exception as e:
+        say.say(f"จับคู่ไม่สำเร็จ: {e}"); return False
+    if not r.get("token"):
+        say.say("จับคู่ไม่สำเร็จ: รหัสผิดหรือหมดอายุ ขอรหัสใหม่จากหน้าเว็บ"); return False
+    c.update(token=r["token"], addresses=r.get("addresses") or addresses)
+    _save(c)
+    say.say("✅ จับคู่กับเว็บ ViralFlow แล้ว")
+    return True
+
+
+def unpair() -> None:
+    c = conf(); c.pop("token", None); _save(c)
+
+
+def _web_call(action: str, body: dict | None = None) -> dict:
+    c = conf()
+    if not c.get("token"):
+        raise RuntimeError("ยังไม่ได้จับคู่มือถือกับเว็บ")
+    return _call(c["addresses"], action, body, c["token"])
+
+
+class _Done:
+    def __init__(self, code, out): self.returncode, self.stdout, self.stderr = code, out, ""
+
+
+class _Sub:
+    """phone_agent runs each job as `python phone_agent.py --device X --account Y cmd ...`. The app has no python
+    program to start, so the job runs here in the same process; adb calls (no adb on a phone) answer empty."""
+    TimeoutExpired = subprocess.TimeoutExpired
+    CalledProcessError = subprocess.CalledProcessError
+    PIPE, DEVNULL, STDOUT = subprocess.PIPE, subprocess.DEVNULL, subprocess.STDOUT
+
+    def __getattr__(self, name):
+        return getattr(subprocess, name)
+
+    def run(self, cmd, *a, env=None, **k):
+        pa = agent()
+        cmd = [str(x) for x in cmd]
+        if len(cmd) < 2 or not cmd[1].endswith("phone_agent.py"):
+            return _Done(0, "")
+        argv = cmd[2:]
+        if "--device" in argv:
+            i = argv.index("--device"); del argv[i:i + 2]
+        if "--account" in argv:
+            i = argv.index("--account"); pa.ACCOUNT = argv[i + 1].lstrip("@"); del argv[i:i + 2]
+        keep_env = {x: os.environ.get(x) for x in ("VF_PRODUCT", "VF_JOB_ID")}
+        for x in keep_env:
+            if env and x in env:
+                os.environ[x] = env[x]
+        buf, out = io.StringIO(), sys.stdout
+        sys.stdout = buf
+        code = 0
+        try:
+            pa.COMMANDS[argv[0]](argv[1:])
+        except SystemExit as e:
+            code = 0 if e.code in (None, 0) else 1
+            if code:
+                print(str(e.code))
+        except Exception:
+            print(traceback.format_exc()[-800:]); code = 1
+        finally:
+            sys.stdout = out
+            for x, v in keep_env.items():
+                if v is None:
+                    os.environ.pop(x, None)
+                else:
+                    os.environ[x] = v
+        text = buf.getvalue()
+        for line in text.splitlines():
+            if line.strip():
+                print(line)
+        return _Done(code, text)
+
+
+def _for_jobs(pa) -> None:
+    pa.web_call = _web_call
+    pa.subprocess = _Sub()
+    pa.find_phone = lambda owner, platform, account: "phone"   # the phone token only ever sees this phone's jobs
+    pa.phone_front = lambda serial: str(B.currentPackage() or "")
+    pa.phone_idle_seconds = lambda serial: None
+    pa.get_mode = lambda: "phone"
+    pa.apply_web_accounts = lambda devices: None
+
+
+def jobs_once(say) -> int:
+    """Ask the web once for this phone's jobs and do them. Real posts stay off in this build: a job marked live is left
+    queued (not claimed), for the PC or a later version. Returns how many jobs were taken."""
+    out, err = sys.stdout, sys.stderr
+    sys.stdout = sys.stderr = _Say(say)
+    try:
+        pa = agent(); _for_jobs(pa)
+        state = _web_call("phone-state")
+        jobs = state.get("jobs") or []
+        live = [j for j in jobs if j.get("live")]
+        jobs = [j for j in jobs if not j.get("live")]
+        if live:
+            print(f"มีงานโพสต์จริง {len(live)} งาน: รุ่นนี้ยังไม่โพสต์จริง ปล่อยไว้ในคิว")
+        if not jobs:
+            print("ไม่มีงานซ้อมหรืองานดูอย่างเดียวรออยู่"); return 0
+        pa.WEB_STATE.parent.mkdir(parents=True, exist_ok=True)
+        pa.WEB_STATE.write_text(json.dumps({"jobs": jobs}, ensure_ascii=False), encoding="utf-8")
+        print(f"รับงาน {len(jobs)} งานจากเว็บ")
+        pa.cmd_web_run([])
+        return len(jobs)
+    except Exception as e:
+        print(f"รับงานไม่สำเร็จ: {e}"); return 0
+    finally:
+        sys.stdout.flush()
+        sys.stdout, sys.stderr = out, err

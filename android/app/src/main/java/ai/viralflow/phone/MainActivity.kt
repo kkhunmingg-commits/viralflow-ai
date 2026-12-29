@@ -49,7 +49,18 @@ class MainActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(col) })
     }
 
-    override fun onResume() { super.onResume(); draw() }
+    override fun onResume() { super.onResume(); draw(); pairFromLink(intent) }
+
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); setIntent(i); pairFromLink(i) }
+
+    /** The QR on the ViralFlow web opens viralflow://pair?code=...&a=...: pair at once, no typing. */
+    private fun pairFromLink(i: Intent?) {
+        val u = i?.data ?: return
+        if (u.scheme != "viralflow" || u.host != "pair") return
+        setIntent(Intent(this, MainActivity::class.java))
+        val code = u.getQueryParameter("code") ?: return
+        runTest { Agent.pair(this, code, u.getQueryParameter("a") ?: "", ::say) }
+    }
 
     // ---------------------------------------------------------------- the checks
     private fun videosAllowed() = checkSelfPermission(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
@@ -127,6 +138,7 @@ class MainActivity : Activity() {
                 runTest { say("สลับไปแอปที่ต้องการภายใน 10 วินาที"); Thread.sleep(10_000); say("บันทึกแล้ว: " + MetaClipTest(this, ::say).saveDump("screen")) }
             })
         }
+        if (ready) webSection()
         add(TextView(this).apply {
             text = "ViralFlow Phone ${packageManager.getPackageInfo(packageName, 0).versionName} · Android ${Build.VERSION.RELEASE} · ${Build.MANUFACTURER} ${Build.MODEL}"
             textSize = 12f; setTextColor(Color.GRAY); setPadding(0, (16 * dp).toInt(), 0, 0)
@@ -145,6 +157,23 @@ class MainActivity : Activity() {
             if (button.isNotEmpty()) box.addView(big(button, action))
         }
         add(box, top = 10)
+    }
+
+    private val pairCode by lazy { EditText(this).apply { hint = "รหัส 8 ตัวจากหน้าเว็บ"; isSingleLine = true } }
+    private val pairAddress by lazy { EditText(this).apply { hint = "ที่อยู่เว็บ (ใส่เมื่อไม่ได้สแกน QR)"; isSingleLine = true } }
+
+    private fun webSection() {
+        add(TextView(this).apply { text = "เชื่อมกับเว็บ ViralFlow"; textSize = 18f; setTypeface(null, Typeface.BOLD); setPadding(0, (20 * dp).toInt(), 0, 0) })
+        val on = java.io.File(filesDir, "server.json").let { it.exists() && it.readText().contains("\"token\"") }
+        if (!on) {
+            add(TextView(this).apply { text = "บนเว็บ ViralFlow กด \"เพิ่มมือถือ\" แล้วสแกน QR ด้วยกล้องมือถือ หรือพิมพ์รหัส 8 ตัวตรงนี้"; textSize = 15f })
+            add(pairCode); add(pairAddress)
+            add(big("จับคู่มือถือ") { runTest { Agent.pair(this, pairCode.text.toString(), pairAddress.text.toString(), ::say) } })
+        } else {
+            add(TextView(this).apply { text = "✅ จับคู่แล้ว · รุ่นนี้ทำงานซ้อมและงานดูอย่างเดียว ยังไม่โพสต์จริง"; textSize = 15f })
+            add(big("▶ รับงานจากเว็บ 1 รอบ") { runTest { Agent.jobsOnce(this, ::say) } })
+            add(big("เลิกจับคู่") { Agent.unpair(this); draw() })
+        }
     }
 
     private fun big(label: String, action: () -> Unit) = Button(this).apply { text = label; textSize = 17f; minHeight = (56 * dp).toInt(); setOnClickListener { action() } }
