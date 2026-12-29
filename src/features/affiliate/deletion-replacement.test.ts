@@ -42,7 +42,7 @@ function world(deletedAt: string, opts: { deleted?: boolean; settled?: boolean; 
       note: opts.settled === false ? "ลบโพสต์ TikTok ที่ผิดแล้ว" : SETTLED, product: { title: "กระเป๋าเดินทาง", checkOf: "5a4c9bc5-post", deleteTikTok: { has: ["a", "b"] } } },
   ];
   live.clips = clips;
-  const admin = fakeDb({ product_link_clips: clips, phone_post_jobs: jobs, phone_devices: [{ id: "phone", owner_id: owner, connected: true }], tiktok_shop_products: [] });
+  const admin = fakeDb({ product_link_clips: clips, phone_post_jobs: jobs, phone_devices: [{ id: "phone", owner_id: owner, connected: true, accounts: { tiktok: ["rosie"] } }], tiktok_shop_products: [] });
   return { admin, clips, jobs };
 }
 

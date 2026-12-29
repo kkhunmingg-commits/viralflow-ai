@@ -43,7 +43,7 @@ describe("28 Dec: a deleted post with two DRY_RUN_OK looks", () => {
     // The table's two look rows, finished, with no deleted mark.
     for (const n of [1, 2]) jobs.push({ id: `look-${n}`, owner_id: owner, clip_id: "f7a2500a-final", platform: "tiktok", account: rosie, status: "DRY_RUN_OK",
       updated_at: "2026-12-27T21:00:00Z", created_at: "2026-12-27T20:00:00Z", product: { title: "โต๊ะ", checkPost: { of: "f7a2500a-post" } } });
-    const admin = fakeDb({ product_link_clips: clips, phone_post_jobs: jobs, phone_devices: [{ id: "phone", owner_id: owner, connected: true, accounts: [] }], tiktok_shop_products: [] });
+    const admin = fakeDb({ product_link_clips: clips, phone_post_jobs: jobs, phone_devices: [{ id: "phone", owner_id: owner, connected: true, accounts: { tiktok: ["rosie"] } }], tiktok_shop_products: [] });
     const { tickRotation, readRotation } = await import("./rotation");
     const now = new Date("2026-12-27T23:40:00Z");
     await tickRotation(admin, owner, now);
@@ -70,7 +70,7 @@ describe("28 Dec: a deleted post with two DRY_RUN_OK looks", () => {
     // A look at another post (Jeep), queued seconds ago.
     jobs.push({ id: "1789b22e-look", owner_id: owner, clip_id: `${lunar}-7`, platform: "tiktok", account: lunar, status: "QUEUED", updated_at: "2026-12-27T23:52:00Z",
       created_at: "2026-12-27T23:52:00Z", product: { checkOf: `${lunar}-7-post`, deleteTikTok: { has: ["a", "b"], basket: [], look: true } } });
-    const admin = fakeDb({ product_link_clips: clips, phone_post_jobs: jobs, phone_devices: [{ id: "phone", owner_id: owner, connected: true, accounts: [] }], tiktok_shop_products: [] });
+    const admin = fakeDb({ product_link_clips: clips, phone_post_jobs: jobs, phone_devices: [{ id: "phone", owner_id: owner, connected: true, accounts: { tiktok: ["rosie"] } }], tiktok_shop_products: [] });
     const { tickRotation, readRotation } = await import("./rotation");
     await tickRotation(admin, owner, new Date("2026-12-27T23:55:00Z"));
     expect(made).toEqual([rosie]);

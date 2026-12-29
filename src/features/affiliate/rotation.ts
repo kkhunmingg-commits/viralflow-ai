@@ -170,8 +170,7 @@ export async function replaceDeletedTikTok(admin: SupabaseClient, owner: string,
     if (same && (now.getTime() >= replaceUntil(job.updated_at) || Date.parse(job.updated_at) >= replaceUntil(job.updated_at))) continue;
     open = true;
     if (!(await claimStateFile(admin, `owner/${owner}/rotation-locks/${plan.id}-deleted-${original.id}-${Math.floor(now.getTime() / 900_000)}.json`, { at: now.toISOString() }))) continue;
-    const phones = await admin.from("phone_devices").select("id").eq("owner_id", owner).eq("connected", true).limit(1);
-    if (!phones.data?.length) continue;
+    if (!(await postingPhoneConnected(admin, owner))) continue;
     if (!(await mainWorkIdle(admin, owner, plan.id))) continue; // between the run's own clips only
     const used = await storageUsedBytes(admin).catch(() => null);
     if (used !== null && used > CLOUD_STOP_BYTES) continue;
@@ -238,8 +237,7 @@ async function topUpAccounts(admin: SupabaseClient, owner: string, plan: Rotatio
   // An account still short keeps the run open (its top-ups may be used up: the window above is the final limit).
   if (!todo.length) return waiting || short.length > 0 || lookWaits;
   // Without a phone plugged in every new clip would fail too.
-  const phones = await admin.from("phone_devices").select("id").eq("owner_id", owner).eq("connected", true).limit(1);
-  if (!phones.data?.length) return true;
+  if (!(await postingPhoneConnected(admin, owner))) return true;
   const used = await storageUsedBytes(admin).catch(() => null);
   if (used !== null && used > CLOUD_STOP_BYTES) return true;
   let products: RankedProduct[] | null = null;
@@ -834,6 +832,15 @@ async function mainWorkIdle(admin: SupabaseClient, owner: string, planId: string
   const look = (p: Record<string, unknown> | null) => Boolean(p && (p.checkPost || p.checkVideo || p.deleteVideo || p.deleteTikTok));
   return !((making.data ?? []) as { extra: unknown; forDeleted: string | null }[]).some(c => !c.extra && !c.forDeleted)
     && !((waiting.data ?? []) as { product: Record<string, unknown> | null }[]).some(j => !look(j.product));
+}
+
+/**
+ * 30 Dec (posting thread: the new phone app, app-d35fd241, counted as a phone with no account on it): a phone that can
+ * post is plugged in (connected) and has at least one account to post with.
+ */
+export async function postingPhoneConnected(admin: SupabaseClient, owner: string) {
+  const rows = ((await admin.from("phone_devices").select("accounts").eq("owner_id", owner).eq("connected", true).limit(20)).data ?? []) as { accounts: Record<string, unknown> | null }[];
+  return rows.some(r => Object.values(r.accounts ?? {}).some(list => Array.isArray(list) && list.some(a => typeof a === "string" && a.trim())));
 }
 
 export async function phoneBusy(admin: SupabaseClient, owner: string) {
