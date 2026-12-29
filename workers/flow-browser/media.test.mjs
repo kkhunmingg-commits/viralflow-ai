@@ -62,3 +62,13 @@ test("29 Dec: the sheet has a place for every second, six across", async () => {
   assert.ok(sheetArgs("a.mp4", 15.4, "s.jpg").includes("fps=1,scale=240:-2,tile=6x3"));
   assert.ok(sheetArgs("a.mp4", 60.3, "s.jpg").includes("fps=1,scale=240:-2,tile=6x11"));
 });
+
+test("30 Dec: a clip whose frames never change has no sheet", async () => {
+  const { framesMove, stillArgs } = await import("./media.mjs");
+  const still = Buffer.alloc(256 * 10, 120);
+  assert.equal(framesMove(still), false);
+  const moving = Buffer.from(still); for (let i = 256 * 5; i < 256 * 6; i++) moving[i] = 200;
+  assert.equal(framesMove(moving), true);
+  assert.equal(framesMove(Buffer.alloc(256, 1)), false); // one frame only
+  assert.ok(stillArgs("c.mp4").join(" ").includes("fps=1,scale=16:16,format=gray"));
+});

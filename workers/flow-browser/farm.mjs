@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { message, runFarmPass, runLoginPass } from "./farm-core.mjs";
 import { openFlowAccount, openInOwnChrome, openPlainChrome, openShopLogin, readShopPage, signInFlowAccount } from "./farm-driver.mjs";
-import { cutProductClip, clipSheet, ffmpegBinary, inspectVideo, probeBinary } from "./media.mjs";
+import { cutProductClip, clipMoves, clipSheet, ffmpegBinary, inspectVideo, probeBinary } from "./media.mjs";
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 
@@ -408,9 +408,11 @@ async function localSheet(clipId) {
   const clip = await findLocalClip(clipId);
   if (!clip) return null;
   const path = sheetBeside(clip);
+  const binary = await ffmpegBinary(here);
+  // 30 Dec: a clip whose frames never change (one still picture) gets no sheet: the check would compare a photo with itself.
+  if (!(await clipMoves(binary, clip))) return null;
   const saved = await readFile(path).catch(() => null);
   if (saved && saved.length > 1000) return saved;
-  const binary = await ffmpegBinary(here);
   const media = await inspectVideo(clip);
   if (!(media.durationSeconds > 0)) return null;
   await clipSheet(binary, clip, media.durationSeconds, path);

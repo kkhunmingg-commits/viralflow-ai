@@ -41,9 +41,19 @@ const TUNED_PLAN = "32192a39";
 const MAX_TRIES = 2;
 
 /** The question (29-30 Dec: tried on 43 clips of 29 Dec, 12 of 15 wrong ones caught). */
-export function checkQuestion(listingName: string) {
+/**
+ * 30 Dec (phone tests: Meta AI on Android takes one picture per share): "joined" is one picture with the clip's frames on
+ * top (labelled CLIP) and the shop photo below (labelled SHOP PHOTO). Its answers are kept apart and never pass or hold a
+ * clip until that form has had its own trial (JOINED_ENFORCE).
+ */
+export type CheckForm = "two" | "joined";
+export const JOINED_ENFORCE = false;
+export function checkQuestion(listingName: string, form: CheckForm = "two") {
   const name = listingName.replace(/["\n\r]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
-  return "Picture 1: frames of a short advertising video. Picture 2: the real photo from the shop listing. Listing name: " +
+  const pictures = form === "joined"
+    ? "The picture has two parts. Top, labelled CLIP: frames of a short advertising video. Bottom, labelled SHOP PHOTO: the real photo from the shop listing. Listing name: "
+    : "Picture 1: frames of a short advertising video. Picture 2: the real photo from the shop listing. Listing name: ";
+  return pictures +
     `"${name}". ` +
     "Step 1. From the listing name and photo, write the 3 features a buyer cares about most (for example: brand, kind of " +
     "product, corded or cordless, how many pieces in the set, shoe style, what is in the box). " +
@@ -75,7 +85,7 @@ export function checkVerdict(reply: string): { word: CheckWord; ok: boolean; why
 }
 
 /** Meta AI's answer, kept on the clip (rotation.metaCheck). */
-export interface MetaCheckMark { clipId: string; at: string; tries: number; claimedAt?: string; notHereAt?: string; word?: CheckWord; ok?: boolean; why?: string; reply?: string; skip?: string }
+export interface MetaCheckMark { clipId: string; at: string; tries: number; claimedAt?: string; notHereAt?: string; form?: CheckForm; word?: CheckWord; ok?: boolean; why?: string; reply?: string; skip?: string }
 
 interface Row { id: string; final_clip_id: string | null; external_id: string | null; ready_at: string | null; handed: string | null; plan: string | null;
   mcClip: string | null; mcTries: string | null; mcClaimed: string | null; mcWord: string | null; mcSkip: string | null; mcAway: string | null }
@@ -159,6 +169,8 @@ export const metaCheckReportSchema = z.object({
   jobId: z.uuid(), clipId: z.uuid(),
   reply: z.string().max(8000).optional(),
   error: z.string().trim().max(300).optional(),
+  /** How the pictures went to Meta AI (the phone: "joined"). */
+  form: z.enum(["two", "joined"]).optional(),
 });
 
 /** Meta AI's answer (or why there was none) for a check this Chrome took. */
@@ -176,8 +188,9 @@ export async function reportMetaCheck(admin: SupabaseClient, owner: string, inpu
     return { ok: true };
   }
   const verdict = checkVerdict(input.reply);
-  const mark: MetaCheckMark = { clipId: mc.clipId, at: now.toISOString(), tries: mc.tries, word: verdict.word, ok: verdict.ok, why: verdict.why, reply: input.reply.slice(-600) };
-  const checked: ClipCheck | undefined = META_CHECK_ENFORCE ? { clipId: mc.clipId, ok: verdict.ok, at: now.toISOString(), by: "meta-ai", ...(verdict.ok ? {} : { why: verdict.why }) } : undefined;
+  const joined = input.form === "joined";
+  const mark: MetaCheckMark = { clipId: mc.clipId, at: now.toISOString(), tries: mc.tries, word: verdict.word, ok: verdict.ok, why: verdict.why, reply: input.reply.slice(-600), ...(joined ? { form: "joined" as const } : {}) };
+  const checked: ClipCheck | undefined = META_CHECK_ENFORCE && (!joined || JOINED_ENFORCE) ? { clipId: mc.clipId, ok: verdict.ok, at: now.toISOString(), by: "meta-ai", ...(verdict.ok ? {} : { why: verdict.why }) } : undefined;
   const saved = await saveMark(admin, owner, input.jobId, mark, mc.claimedAt, checked);
   return { ok: !!saved, word: verdict.word };
 }

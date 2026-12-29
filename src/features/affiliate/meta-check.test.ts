@@ -158,3 +158,22 @@ describe("30 Dec: database traffic of one check (what Supabase sends back), with
     expect(bytes).toBeLessThan(40 * 400 + 2 * scriptBytes + 4000);
   });
 });
+
+describe("30 Dec: the phone's one-picture form", () => {
+  it("names the two labelled parts and keeps the same steps and answer word", () => {
+    const q = checkQuestion("ชุด 2 ชิ้น", "joined");
+    expect(q).toMatch(/^The picture has two parts\. Top, labelled CLIP: .* Bottom, labelled SHOP PHOTO: /);
+    expect(q).toContain("Step 3. Reply RESULT- and one word.");
+    expect(checkQuestion("x")).toMatch(/^Picture 1: frames/);
+  });
+  it("is kept apart and never becomes the clip's check", async () => {
+    counters.clear(); resetCheckIdle();
+    const rows = [job("90000000-0000-4000-8000-000000000009", "f9000000-0000-4000-8000-000000000009")];
+    const admin = db(rows);
+    const task = await claimMetaCheck(admin, OWNER, now);
+    await reportMetaCheck(admin, OWNER, { jobId: task!.jobId, clipId: task!.clipId, reply: "RESULT- DIFFERENT", form: "joined" }, now);
+    const rotation = (rows[0].script as { rotation: Record<string, unknown> }).rotation;
+    expect(rotation.metaCheck).toMatchObject({ word: "DIFFERENT", form: "joined" });
+    expect(rotation.checked).toBeUndefined();
+  });
+});

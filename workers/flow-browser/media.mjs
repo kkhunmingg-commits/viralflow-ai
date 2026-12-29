@@ -114,3 +114,24 @@ export async function clipSheet(binary, clip, seconds, out) {
   await run(binary, sheetArgs(clip, seconds, out), { timeout: 120_000, windowsHide: true });
   return out;
 }
+
+/**
+ * 30 Dec (the phone's sheet showed one frame ten times, the shop's poster): whether a clip's frames, one a second, really
+ * change. Each is read as a 16x16 grey square; the clip moves when some second differs from the first by more than a
+ * little on average. A clip that never moves gets no sheet, so a check can never compare the photo with itself.
+ */
+export const stillArgs = clip => ['-loglevel', 'error', '-i', clip, '-an', '-vf', 'fps=1,scale=16:16,format=gray', '-f', 'rawvideo', 'pipe:1'];
+export function framesMove(raw, size = 256, threshold = 6) {
+  const frames = Math.floor(raw.length / size);
+  if (frames < 2) return false;
+  for (let f = 1; f < frames; f++) {
+    let diff = 0;
+    for (let i = 0; i < size; i++) diff += Math.abs(raw[f * size + i] - raw[i]);
+    if (diff / size > threshold) return true;
+  }
+  return false;
+}
+export async function clipMoves(binary, clip) {
+  const { stdout } = await run(binary, stillArgs(clip), { timeout: 120_000, windowsHide: true, encoding: 'buffer', maxBuffer: 2_000_000 });
+  return framesMove(stdout);
+}
