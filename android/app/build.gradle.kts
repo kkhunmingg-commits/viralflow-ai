@@ -13,7 +13,8 @@ android {
         targetSdk = 34
         versionCode = 3
         versionName = "0.3-test"
-        ndk { abiFilters += listOf("arm64-v8a")  // Python 3.12 has no 32-bit build; every phone sold since ~2017 is 64-bit }
+        // Python 3.12 has no 32-bit build; every phone sold since about 2017 is 64-bit
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
     // Test builds only: a fixed, public key so a newer test APK installs over the older one.
     // A real release key will live outside git when the app goes to customers.
