@@ -104,7 +104,7 @@ export async function cancelPhoneJobAction(formData: FormData) {
 }
 
 /** 30 Dec: a one-time code (and QR) that signs one phone running the ViralFlow app in to this account. */
-export async function pairPhoneAction(): Promise<{ code?: string; qr?: string; error?: string }> {
+export async function pairPhoneAction(): Promise<{ code?: string; qr?: string; link?: string; account?: string; error?: string }> {
   const ownerId = await owner();
   try {
     const { makePairCode } = await import("@/features/phone-usb/phone-auth");
@@ -114,6 +114,8 @@ export async function pairPhoneAction(): Promise<{ code?: string; qr?: string; e
     const from = await headers(), host = from.get("x-forwarded-host") ?? from.get("host") ?? "";
     const address = siteOrigin(new Request(`${from.get("x-forwarded-proto") ?? "http"}://${host}/`, { headers: { host, "x-forwarded-host": host } }));
     const code = await makePairCode(createAdminClient(), ownerId);
-    return { code, qr: await QRCode.toDataURL(`viralflow://pair?code=${code}&a=${encodeURIComponent(address)}`, { margin: 2, width: 240 }) };
+    const link = `viralflow://pair?code=${code}&a=${encodeURIComponent(address)}`;
+    const account = (await (await createClient()).auth.getUser()).data.user?.email;
+    return { code, link, account, qr: await QRCode.toDataURL(link, { margin: 2, width: 240 }) };
   } catch { return { error: "สร้างรหัสไม่สำเร็จ ลองใหม่อีกครั้ง" }; }
 }

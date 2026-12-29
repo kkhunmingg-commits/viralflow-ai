@@ -53,7 +53,9 @@ async function phoneApp(request: Request, action: string) {
       const { syncPhoneDevices } = await import("@/features/phone-usb/service");
       await syncPhoneDevices(admin, paired.owner, [{ serial: input.serial, model: input.model ?? null, connected: true }], new Date(), input.serial);
       const { siteOrigin } = await import("@/lib/site-origin");
-      return reply({ token: paired.token, addresses: [...new Set([postingHost(paired.owner), siteOrigin(request)].filter(address => address.startsWith("https:")))] });
+      // The app shows which account it was paired with. Only a caller that held a working code gets here.
+      const account = (await admin.auth.admin.getUserById(paired.owner).catch(() => null))?.data.user?.email ?? null;
+      return reply({ token: paired.token, account, addresses: [...new Set([postingHost(paired.owner), siteOrigin(request)].filter(address => address.startsWith("https:")))] });
     }
     const phone = await authorizePhone(request, createAdminClient);
     if (!phone) return reply({ error: "unauthorized" }, 401);

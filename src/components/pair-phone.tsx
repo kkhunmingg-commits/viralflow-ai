@@ -10,6 +10,8 @@ export function PairPhone() {
       {/* eslint-disable-next-line @next/next/no-img-element -- a data: picture made for this one view */}
       <img src={made.qr} alt="QR สำหรับจับคู่มือถือ" width={240} height={240} />
       <p>หรือพิมพ์รหัสนี้ในแอป: <strong className="phones-code">{made.code.slice(0, 4)}-{made.code.slice(4)}</strong></p>
+      {made.account && <p>จะจับคู่กับบัญชี <strong>{made.account}</strong></p>}
+      <a className="manual-secondary" href={made.link}>เปิดในแอป</a>
       <p className="manual-muted">ใช้ได้ 1 เครื่อง ภายใน 10 นาที อย่าส่งรหัสให้คนอื่น</p>
     </div>}
     {made.error && <p role="alert">{made.error}</p>}
