@@ -10,8 +10,8 @@ android {
         applicationId = "ai.viralflow.phone"
         minSdk = 24          // Android 7: works on old customer phones too
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1-test"
+        versionCode = 2
+        versionName = "0.2-test"
     }
     // Test builds only: a fixed, public key so a newer test APK installs over the older one.
     // A real release key will live outside git when the app goes to customers.

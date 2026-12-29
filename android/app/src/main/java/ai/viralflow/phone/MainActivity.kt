@@ -2,9 +2,15 @@ package ai.viralflow.phone
 
 import android.Manifest
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -14,36 +20,128 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
-/** Test build 0.1: one screen to switch the phone's hands on and run the first proof (a Meta AI clip, nothing posted). */
+/**
+ * Setup made for customers, not developers (29 Dec, Lucky): every step is one big button, the app checks each step
+ * by itself and ticks it, and it says where the switch is on the customer's own phone brand.
+ */
 class MainActivity : Activity() {
-    private lateinit var status: TextView
+    private lateinit var col: LinearLayout
     private lateinit var logView: TextView
+    private lateinit var prompt: EditText
     @Volatile private var busy = false
+    private val dp get() = resources.displayMetrics.density
+
+    private val apps = listOf(
+        "Meta AI" to listOf("com.facebook.stella", "com.meta.ai", "com.facebook.metaai"),
+        "TikTok" to listOf("com.ss.android.ugc.trill", "com.zhiliaoapp.musically"),
+        "Shopee" to listOf("com.shopee.th"),
+        "Facebook" to listOf("com.facebook.katana"),
+        "Instagram" to listOf("com.instagram.android"),
+        "YouTube" to listOf("com.google.android.youtube"),
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val pad = (16 * resources.displayMetrics.density).toInt()
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
-        status = TextView(this).apply { textSize = 16f }
-        val openA11y = Button(this).apply { text = "1) เปิดสิทธิ์ ViralFlow Phone (การช่วยเหลือพิเศษ)"; setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }
-        val prompt = EditText(this).apply { setText("Create a vertical 9:16 video: a hand slowly lifts a white ceramic coffee mug from a wooden table, soft morning light, close-up"); minLines = 3 }
-        val metaBtn = Button(this).apply { text = "2) ทดสอบทำคลิปใน Meta AI (ไม่โพสต์)"; setOnClickListener { runTest { MetaClipTest(this@MainActivity, ::say).run(prompt.text.toString()) } } }
-        val dumpBtn = Button(this).apply {
-            text = "บันทึกหน้าจอแอปอื่น (สลับไปแอปนั้นภายใน 10 วินาที)"
-            setOnClickListener { runTest { say("สลับไปแอปที่ต้องการภายใน 10 วินาที"); Thread.sleep(10_000); say("บันทึกแล้ว: " + MetaClipTest(this@MainActivity, ::say).saveDump("screen")) } }
-        }
+        col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding((16 * dp).toInt(), (16 * dp).toInt(), (16 * dp).toInt(), (16 * dp).toInt()) }
         logView = TextView(this).apply { textSize = 13f; setTextIsSelectable(true) }
-        listOf(status, openA11y, prompt, metaBtn, dumpBtn, logView).forEach { col.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
+        prompt = EditText(this).apply { setText("Create a vertical 9:16 video: a hand slowly lifts a white ceramic coffee mug from a wooden table, soft morning light, close-up"); minLines = 3 }
         setContentView(ScrollView(this).apply { addView(col) })
-        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.READ_MEDIA_VIDEO), 1)
-        else requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 1)
-        say("ViralFlow Phone ${packageManager.getPackageInfo(packageName, 0).versionName} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}")
     }
 
-    override fun onResume() {
-        super.onResume()
-        status.text = if (VfAccessibility.me != null) "✅ เปิดสิทธิ์แล้ว พร้อมทดสอบ" else "⚠️ ยังไม่ได้เปิดสิทธิ์: กดปุ่ม 1 แล้วเปิด ViralFlow Phone"
+    override fun onResume() { super.onResume(); draw() }
+
+    // ---------------------------------------------------------------- the checks
+    private fun videosAllowed() = checkSelfPermission(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+
+    private fun handsOn(): Boolean {
+        if (VfAccessibility.me != null) return true
+        val mine = ComponentName(this, VfAccessibility::class.java).flattenToString()
+        val on = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+        return on.split(':').any { it.equals(mine, true) }
     }
+
+    private fun neverSleeps() = (getSystemService(POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
+
+    private fun installed(pkgs: List<String>) = pkgs.any { packageManager.getLaunchIntentForPackage(it) != null }
+
+    private fun whereIsAccessibility(): String {
+        val b = Build.MANUFACTURER.lowercase()
+        return when {
+            b.contains("oppo") || b.contains("realme") || b.contains("oneplus") -> "ตั้งค่า > การตั้งค่าเพิ่มเติม > การช่วยเหลือพิเศษ > แอปที่ดาวน์โหลด > ViralFlow Phone"
+            b.contains("samsung") -> "ตั้งค่า > การช่วยเหลือ > แอปที่ติดตั้ง > ViralFlow Phone"
+            b.contains("xiaomi") || b.contains("redmi") || b.contains("poco") -> "ตั้งค่า > การตั้งค่าเพิ่มเติม > การช่วยเหลือพิเศษ > แอปที่ดาวน์โหลด > ViralFlow Phone"
+            b.contains("vivo") || b.contains("iqoo") -> "ตั้งค่า > การจัดการทางลัดและการช่วยเหลือพิเศษ > การช่วยเหลือพิเศษ > ViralFlow Phone"
+            b.contains("huawei") || b.contains("honor") -> "ตั้งค่า > คุณสมบัติการช่วยเหลือพิเศษ > การช่วยเหลือพิเศษ > ViralFlow Phone"
+            else -> "ตั้งค่า > การช่วยเหลือพิเศษ > แอปที่ดาวน์โหลด (หรือ แอปที่ติดตั้ง) > ViralFlow Phone"
+        }
+    }
+
+    // ---------------------------------------------------------------- the screen
+    private fun draw() {
+        col.removeAllViews()
+        add(TextView(this).apply { text = "ตั้งค่า ViralFlow Phone"; textSize = 24f; setTypeface(null, Typeface.BOLD) })
+        add(TextView(this).apply { text = "ทำตามทีละข้อ เสร็จแล้วจะขึ้น ✅ ให้เอง (ทำครั้งเดียว)"; textSize = 15f })
+
+        step(1, "ให้แอปดูวิดีโอในเครื่องได้", "เพื่อเช็คว่าคลิปที่ทำเสร็จถูกบันทึกลงเครื่องแล้ว", videosAllowed(), "อนุญาต") {
+            requestPermissions(arrayOf(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_EXTERNAL_STORAGE), 1)
+        }
+        val hands = handsOn()
+        step(2, "เปิด \"ผู้ช่วยกดหน้าจอ\"", "ให้แอปกดปุ่มใน Meta AI, TikTok, Shopee แทนคุณ\nกดปุ่มด้านล่าง แล้วไปที่: ${whereIsAccessibility()} แล้วเปิดสวิตช์", hands, "ไปหน้าเปิดสิทธิ์") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+        if (!hands && Build.VERSION.SDK_INT >= 33) {
+            add(TextView(this).apply { text = "ถ้าสวิตช์เป็นสีเทา กดเปิดไม่ได้: กดปุ่มนี้ แล้วกด ⋮ (มุมขวาบน) > \"อนุญาตการตั้งค่าที่จำกัด\" จากนั้นกลับไปเปิดสวิตช์อีกครั้ง"; textSize = 14f; setTextColor(Color.rgb(150, 80, 0)) })
+            add(big("สวิตช์เป็นสีเทา กดตรงนี้") { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) })
+        }
+        step(3, "ไม่ให้มือถือปิดแอปเอง", "ตอนทำงานนานๆ มือถือบางยี่ห้อจะปิดแอปเพื่อประหยัดแบต กด \"อนุญาต\" ในหน้าต่างที่ขึ้นมา", neverSleeps(), "ตั้งค่า") {
+            try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
+            catch (e: Exception) { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+        }
+        val missing = apps.filter { !installed(it.second) }
+        step(4, "แอปที่ต้องมีในเครื่อง", apps.joinToString("  ") { (n, p) -> (if (installed(p)) "✅" else "❌") + n } + "\nแอปที่มีแล้วต้องล็อกอินบัญชีของคุณไว้ด้วย", missing.isEmpty(),
+            if (missing.isEmpty()) "" else "ติดตั้ง ${missing.first().first}") {
+            val p = missing.first().second.first()
+            try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$p"))) }
+            catch (e: Exception) { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$p"))) }
+        }
+
+        val ready = videosAllowed() && hands
+        add(TextView(this).apply {
+            text = if (ready) "✅ พร้อมแล้ว" else "ทำข้อ 1 กับ 2 ให้ครบก่อน จึงจะทดสอบได้"
+            textSize = 18f; setTypeface(null, Typeface.BOLD); setPadding(0, (20 * dp).toInt(), 0, (6 * dp).toInt())
+        })
+        if (ready) {
+            add(TextView(this).apply { text = "ทดสอบ: ให้มือถือทำคลิปใน Meta AI เอง 1 คลิป (ไม่โพสต์อะไร)"; textSize = 15f })
+            add(prompt)
+            add(big("▶ เริ่มทดสอบ") { runTest { MetaClipTest(this, ::say).run(prompt.text.toString()) } })
+            add(big("บันทึกหน้าจอแอปอื่น (สลับไปภายใน 10 วินาที)") {
+                runTest { say("สลับไปแอปที่ต้องการภายใน 10 วินาที"); Thread.sleep(10_000); say("บันทึกแล้ว: " + MetaClipTest(this, ::say).saveDump("screen")) }
+            })
+        }
+        add(TextView(this).apply {
+            text = "ViralFlow Phone ${packageManager.getPackageInfo(packageName, 0).versionName} · Android ${Build.VERSION.RELEASE} · ${Build.MANUFACTURER} ${Build.MODEL}"
+            textSize = 12f; setTextColor(Color.GRAY); setPadding(0, (16 * dp).toInt(), 0, 0)
+        })
+        add(logView)
+    }
+
+    private fun step(n: Int, title: String, how: String, done: Boolean, button: String, action: () -> Unit) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding((12 * dp).toInt(), (12 * dp).toInt(), (12 * dp).toInt(), (12 * dp).toInt())
+            setBackgroundColor(if (done) Color.rgb(228, 245, 232) else Color.rgb(245, 245, 245))
+        }
+        box.addView(TextView(this).apply { text = "${if (done) "✅" else "⬜"}  $n. $title"; textSize = 18f; setTypeface(null, Typeface.BOLD) })
+        if (!done) {
+            box.addView(TextView(this).apply { text = how; textSize = 14f })
+            if (button.isNotEmpty()) box.addView(big(button, action))
+        }
+        add(box, top = 10)
+    }
+
+    private fun big(label: String, action: () -> Unit) = Button(this).apply { text = label; textSize = 17f; minHeight = (56 * dp).toInt(); setOnClickListener { action() } }
+
+    private fun add(v: android.view.View, top: Int = 4) =
+        col.addView(v, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = (top * dp).toInt() })
 
     private fun say(msg: String) = runOnUiThread { logView.append("• $msg\n") }
 
