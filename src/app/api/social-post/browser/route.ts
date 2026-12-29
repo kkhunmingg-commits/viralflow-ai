@@ -43,7 +43,12 @@ export async function GET(request: NextRequest) {
     // 9 Dec (Lucky): the same check hands an idle extension (?meta=1) its next clip to make on Meta AI, so Meta AI
     // adds no calls of its own. An older extension never asks and gets nothing.
     let meta = null;
-    if (request.nextUrl.searchParams.get("meta") === "1") {
+    // 30 Dec (Lucky: Meta AI checks its own clips): an extension that can check (?check=1) first gets a finished auto-post
+    // clip to check, when one waits; then the next clip to make. Same request.
+    let check = null;
+    if (request.nextUrl.searchParams.get("meta") === "1" && request.nextUrl.searchParams.get("check") === "1")
+      check = await import("@/features/affiliate/meta-check").then(m => m.claimMetaCheck(admin, owner)).catch(error => { console.error("[social-post/browser] check claim failed", error); return null; });
+    if (request.nextUrl.searchParams.get("meta") === "1" && !check) {
       const { claimMetaClip } = await import("@/features/flow-farm/meta-ai");
       meta = await claimMetaClip(admin, owner).catch(error => { console.error("[social-post/browser] meta claim failed", error); return null; });
       // 11 Dec: with Meta AI as the main maker the PC worker may be off, so an idle extension's regular check also moves
@@ -61,7 +66,7 @@ export async function GET(request: NextRequest) {
     const showcase = await import("@/features/affiliate/rotation").then(m => m.rotationWantsShowcase(admin, owner)).catch(() => false);
     // 25 Dec (Lucky: posting earns the money): while posting is going on, the extension looks again in 5 min (idle: 20 min).
     const posting = await import("@/features/affiliate/posting-active").then(m => m.postingActive(admin, owner)).catch(() => true);
-    return NextResponse.json({ ok: true, signedIn: true, task, meta, shopee, ...(showcase ? { showcase: true } : {}), ...(posting ? { posting: true } : {}) }, { headers: noStore });
+    return NextResponse.json({ ok: true, signedIn: true, task, meta, shopee, ...(check ? { check } : {}), ...(showcase ? { showcase: true } : {}), ...(posting ? { posting: true } : {}) }, { headers: noStore });
   } catch (error) {
     console.error("[social-post/browser] next failed", error);
     return NextResponse.json({ ok: false, signedIn: true, task: null }, { status: 500, headers: noStore });
@@ -81,6 +86,7 @@ export async function POST(request: NextRequest) {
   if (!owner) return NextResponse.json({ ok: false }, { status: 401, headers: noStore });
   const body = await request.json().catch(() => null) as { meta?: unknown } | null;
   if (body && typeof body === "object" && "meta" in body) return metaReport(owner, body.meta, request.headers.get("origin"));
+  if (body && typeof body === "object" && "check" in body) return checkReport(owner, (body as { check?: unknown }).check);
   if (body && typeof body === "object" && "shopee" in body) return shopeeReport(owner, (body as { shopee?: unknown }).shopee);
   const parsed = reportSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ ok: false }, { status: 400, headers: noStore });
@@ -152,6 +158,19 @@ async function shopeeReport(owner: string, input: unknown) {
     return NextResponse.json({ ok: saved }, { headers: noStore });
   } catch (error) {
     console.error("[social-post/browser] shopee report failed", error);
+    return NextResponse.json({ ok: false }, { status: 500, headers: noStore });
+  }
+}
+
+/** 30 Dec: Meta AI's answer to a clip check (or why there was none). */
+async function checkReport(owner: string, input: unknown) {
+  const { metaCheckReportSchema, reportMetaCheck } = await import("@/features/affiliate/meta-check");
+  const parsed = metaCheckReportSchema.safeParse(input);
+  if (!parsed.success) return NextResponse.json({ ok: false, error: "invalid_request" }, { status: 400, headers: noStore });
+  try {
+    return NextResponse.json(await reportMetaCheck(createAdminClient(), owner, parsed.data), { headers: noStore });
+  } catch (error) {
+    console.error("[social-post/browser] check report failed", error);
     return NextResponse.json({ ok: false }, { status: 500, headers: noStore });
   }
 }

@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.55";
+export const EXTENSION_VERSION = "1.11.56";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file; 29 Dec: the website on the owner's PC). */
 const SITE_NAMES = ["https://viralflow-ai-ivory.vercel.app", "https://viralflow-ai-blond.vercel.app", "https://luck.tail831301.ts.net"];
 export const EXTENSION_DIR = "chrome-extension";
@@ -109,16 +109,48 @@ function background({ portal, sites = [portal], start }) {
   /** Meta AI: one clip at a time, in a background tab of meta.ai that meta.js drives. */
   // 24 Dec: a new chat first shows Meta the presenter (up to ~3 min), so a take may run a little longer.
   const META_LIMIT_MS = 18 * 60_000;
-  async function metaCall(body) {
-    const response = await postFetch("", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ meta: body }) });
+  async function metaCall0(whole) {
+    const response = await postFetch("", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(whole) });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(String(data.error || "HTTP_" + response.status));
     return data;
+  }
+  const metaCall = body => metaCall0({ meta: body });
+  /**
+   * 30 Dec (Lucky: "ให้ meta ai ตรวจเอง", the same on every computer): Meta AI checks a finished clip in a new chat of the
+   * owner's own account: the clip's frames and the listing photo with ViralFlow's question; the answer goes back as it
+   * is and ViralFlow decides. It takes the place of one clip to make, in the same tab handling.
+   */
+  async function checkStart(check) {
+    const clip = { id: String(check.clipId), title: "ตรวจคลิป: " + String(check.title || "").slice(0, 70),
+      check: { jobId: String(check.jobId), question: String(check.question || "").slice(0, 2000), sheetUrl: String(check.sheetUrl || ""), photoUrl: String(check.photoUrl || "") } };
+    if (!/^https:\/\//.test(clip.check.sheetUrl) || !/^https:\/\//.test(clip.check.photoUrl) || clip.check.question.length < 50) return;
+    await metaStart(clip, false, true);
+  }
+  async function checkAnswer(tabId, msg) {
+    const job = await get("metaJob");
+    if (!job || job.tabId !== tabId || !job.clip.check) return { ok: false };
+    const reply = String(msg.reply || "").slice(-8000);
+    const answer = await metaCall0({ check: { jobId: job.clip.check.jobId, clipId: job.clip.id, reply } }).catch(() => null);
+    await store.remove("metaJob");
+    await store.set({ metaPauseUntil: Math.max((await get("metaPauseUntil")) || 0, Date.now() + 30_000) });
+    setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), 3000);
+    setTimeout(poll, 35_000);
+    return { ok: !!(answer && answer.ok), word: answer && answer.word };
   }
   async function metaFinish(tabId, result) {
     const job = await get("metaJob");
     if (!job || job.tabId !== tabId) return;
     await store.remove("metaJob");
+    // 30 Dec: a clip check that got no answer: ViralFlow hands it out again later; nothing else changes on this computer.
+    if (job.clip && job.clip.check) {
+      await metaCall0({ check: { jobId: job.clip.check.jobId, clipId: job.clip.id, error: String(result.error || "META_UI").slice(0, 280) } }).catch(() => {});
+      if (/^META_LIMIT/.test(String(result.error))) await store.set({ metaPauseUntil: Date.now() + 30 * 60_000 });
+      if (/^META_LOGIN/.test(String(result.error))) await store.remove("metaReady");
+      await store.set({ metaPauseUntil: Math.max((await get("metaPauseUntil")) || 0, Date.now() + 60_000) });
+      setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), 15000);
+      return;
+    }
     // 12 Dec: some Meta accounts (a new one) answer "Something went wrong" to ViralFlow's full prompt but make the video
     // from a short plain one. Try the same clip once more right away with the short prompt in a new chat, and keep using
     // the short prompt on this computer for 3 days (an account that takes the full prompt never gets here).
@@ -332,13 +364,15 @@ function background({ portal, sites = [portal], start }) {
       // 17 Dec (Lucky: find the Shopee link by itself as soon as the clip is made): the same check also asks for one
       // made clip that still has no Shopee commission link, when no Shopee Affiliate lookup is running.
       const saffIdle = !(await get("saff"));
-      const query = [metaIdle ? "meta=1" : "", saffIdle ? "shopee=1" : ""].filter(Boolean).join("&");
+      // 30 Dec: "check=1": this extension can also have Meta AI check a finished clip (an older one never asks).
+      const query = [metaIdle ? "meta=1&check=1" : "", saffIdle ? "shopee=1" : ""].filter(Boolean).join("&");
       const response = await postFetch(query ? "?" + query : "");
       body = await response.json();
     } catch { return; }
     // 25 Dec (Lucky: posting earns the money): while posting is going on, look again in 5 min instead of 20.
     if (body && body.posting) chrome.alarms.create("vf-post-soon", { delayInMinutes: 5 });
-    if (metaIdle && body && body.meta && body.meta.id) await metaStart(body.meta);
+    if (metaIdle && body && body.check && body.check.clipId && body.check.jobId) await checkStart(body.check);
+    else if (metaIdle && body && body.meta && body.meta.id) await metaStart(body.meta);
     if (body && body.shopee && body.shopee.job && !(await get("saff"))) {
       const ask = body.shopee;
       const tab = await chrome.tabs.create({ url: "https://affiliate.shopee.co.th/offer/product_offer", active: false });
@@ -723,6 +757,7 @@ function background({ portal, sites = [portal], start }) {
         return { ok: true };
       }
       if (msg.type === "vf-meta-video") return metaDeliver(tabId, msg);
+      if (msg.type === "vf-meta-answer") return checkAnswer(tabId, msg);
       if (msg.type === "vf-meta-fail") { await metaFinish(tabId, { ok: false, error: msg.error, notStarted: !!msg.notStarted }); return { ok: true }; }
       if (msg.type === "vf-posted") { await finish(tabId, msg.result || { ok: false }); return { ok: true }; }
       if (msg.type === "vf-open") {
@@ -2247,12 +2282,52 @@ function metaPage() {
     await wait(2000);
   }
 
+  /**
+   * 30 Dec: a clip check: a new chat, the clip's frames and the listing photo, ViralFlow's question; Meta AI's whole
+   * answer goes back (ViralFlow reads its RESULT- word). Nothing is made.
+   */
+  async function checkClip(check) {
+    try {
+      step("ตรวจคลิป: กำลังโหลดหน้า Meta AI…");
+      await until(composer, 45_000, "META_PROMPT_BOX", true);
+      await wait(2500);
+      if (all('[data-testid="login-button"]').some(shown) || all("button,a").some(el => shown(el) && /^(log in|เข้าสู่ระบบ)$/i.test((el.innerText || "").trim()))) fail("META_LOGIN", true);
+      step("ตรวจคลิป: กำลังใส่ภาพจากคลิป…");
+      await attachImage(check.sheetUrl);
+      step("ตรวจคลิป: กำลังใส่รูปสินค้าจริง…");
+      await attachImage(check.photoUrl, true);
+      const target = composer();
+      if (!target) fail("META_PROMPT_BOX", true);
+      await typeVerified(target, check.question);
+      await until(() => boxText(target).length > 10, 10_000, "META_PROMPT_BOX", true);
+      const tail = check.question.slice(-40);
+      await press(target);
+      step("ตรวจคลิป: ส่งคำถามแล้ว รอ Meta AI ตอบ…", true);
+      const answer = () => {
+        const text = pageText(), at = text.lastIndexOf(tail);
+        const reply = at >= 0 ? text.slice(at + tail.length) : "";
+        if (BUSY.test(reply) && !/RESULT-/i.test(reply)) fail("META_BUSY");
+        return /RESULT-\s*\**\s*(SAME|DIFFERENT|UNSURE)/i.test(reply) ? reply : null;
+      };
+      await until(answer, 4 * 60_000, "META_TIMEOUT: no RESULT-");
+      await settled(3000, 60_000);
+      const reply = answer() || "";
+      const sent = await send({ type: "vf-meta-answer", reply: reply.trim().slice(0, 8000) });
+      step(sent.ok ? "✓ ตรวจแล้ว (" + (sent.word || "") + ") ปิดแท็บนี้ให้เอง" : "✗ ส่งผลตรวจไม่สำเร็จ");
+    } catch (error) {
+      const code = error instanceof Stop ? error.message : "META_UI: " + String(error && error.message || error).slice(0, 120);
+      step("✗ ตรวจไม่สำเร็จ: " + code);
+      await send({ type: "vf-meta-fail", error: code, notStarted: error instanceof Stop && error.notStarted });
+    }
+  }
+
   (async () => {
     // Give the page a moment, then ask whether this tab is one the extension opened for a clip.
     await wait(1500);
     const { clip, short, oneImage, thread } = await send({ type: "vf-meta-task" });
     if (!clip) return;
     showOverlay(clip);
+    if (clip.check) { await checkClip(clip.check); return; }
     try {
       step("กำลังโหลดหน้า Meta AI…");
       const box = await until(composer, 45_000, "META_PROMPT_BOX", true);
