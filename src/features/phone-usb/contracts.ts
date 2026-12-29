@@ -39,6 +39,11 @@ export const ONE_AT_A_TIME_REV = 174;
 /** 28 Dec 17:40: the phone tells a shop's other listing of the same name apart (product.twins). */
 export const TWIN_LISTING_REV = 178;
 export const PIN_NAME_REV = 168;
+/** 29 Dec (coordinator: nine of 28 Dec's Shopee posts stayed on the caption page after Post and never showed on the
+ * profile): Post was tapped but the caption page did not go. Such a job is never posted again or replaced by itself and
+ * does not count as posted (phone_agent.py SHOPEE_UNCONFIRMED_NOTE says the same words). */
+export const UNCONFIRMED_POST_NOTE = "กดโพสต์แล้วแต่ยังค้างหน้าแคปชัน";
+export const unconfirmedPost = (note: string | null | undefined) => !!note?.includes(UNCONFIRMED_POST_NOTE);
 export const UNSURE_PIN_NOTE = "ยืนยันไม่ได้ว่าสินค้าที่เพิ่มเป็นรุ่นเดียวกับคลิป";
 export const phoneAgentCan = (platform: string, agentRev: number) => agentRev >= PHONE_FRONT_REV && (platform !== "shopee" || agentRev >= SHOPEE_AI_LABEL_REV)
   && (platform !== "tiktok" || agentRev >= TIKTOK_PIN_REV);

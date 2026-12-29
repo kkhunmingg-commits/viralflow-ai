@@ -589,7 +589,7 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
     && input.note?.startsWith("ลบโพสต์ TikTok ที่ผิดแล้ว") && input.note.includes(WALK_SETTLED)) await markDeleted(admin, owner, updated[0].product.checkOf).catch(() => {});
   // 27 Dec: a job the phone found held just before posting: its place is filled like a hold's (TikTok: a new clip;
   // Shopee: a Shopee-only clip).
-  if (input.status === "FAILED" && updated[0] && input.note?.includes("ระงับก่อนกดโพสต์")) {
+  if (input.status === "FAILED" && updated[0] && input.note?.includes("ระงับก่อนกดโพสต์") && !input.note.includes("กดโพสต์แล้วแต่ยังค้างหน้าแคปชัน")) {
     const rotation = await import("@/features/affiliate/rotation");
     if (updated[0].platform === "tiktok") await rotation.replaceFailedClip(admin, owner, updated[0].clip_id).catch(() => null);
     if (updated[0].platform === "shopee") await rotation.makeShopeeMakeup(admin, owner, { jobId: input.jobId, clipId: updated[0].clip_id, account: updated[0].account }).catch(() => null);
@@ -613,7 +613,7 @@ export const guardStop = (note: string | null | undefined) => !!note && GUARD_ST
  * that stopped before its clip was picked (or before its product page opened) goes once more with the same clip (the phone taps create again from rev 179). */
 // 28 Dec 23:00 (Deerma T30W XT a9d4bcc4): the product page never opened; nothing was posted either.
 const SHOPEE_EARLY_STOPS = ["หาแท็บ Live & Video ไม่เจอ", "หาปุ่มคลังภาพไม่เจอ", "เลือกวิดีโอไม่ได้", "กดเพิ่มสินค้าแล้วหน้าเลือกสินค้าไม่เปิด"];
-export const shopeeEarlyStop = (note: string | null | undefined) => !!note && SHOPEE_EARLY_STOPS.some(g => note.includes(g));
+export const shopeeEarlyStop = (note: string | null | undefined) => !!note && !note.includes("กดโพสต์แล้วแต่ยังค้างหน้าแคปชัน") && SHOPEE_EARLY_STOPS.some(g => note.includes(g));
 const SHOPEE_CREATE_REV = 179;
 /** Stopped before posting: the same clip goes once more on the same account, as it was (not counted as a try). */
 // 29 Dec 00:55 (Lucky: "ลงตัวแก้อย่างเดียว"): the fixes go live with no extra posts; tonight's stopped Shopee posts

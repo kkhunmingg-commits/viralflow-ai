@@ -611,12 +611,13 @@ async function makeupsGone(admin: SupabaseClient, owner: string, rows: Makeup[],
     .in("clip_id", handed.map(m => m.final_clip_id!)).is("product->checkOf", null).limit(200);
   if (read.error) return gone; // unknown: the make-up still fills its place
   const jobs = (read.data ?? []) as { id: string; clip_id: string; status: string; note: string | null; deleted: string | null; postedAgain: string | null }[];
-  const { POST_AGAIN, UNSURE_PIN_NOTE } = await import("@/features/phone-usb/contracts");
+  const { POST_AGAIN, UNSURE_PIN_NOTE, unconfirmedPost } = await import("@/features/phone-usb/contracts");
   for (const m of handed) {
     const mine = jobs.filter(j => j.clip_id === m.final_clip_id);
     // 28 Dec 13:42: a post listed to go once more (POST_AGAIN) still fills its place.
     const again = mine.some(j => ["FAILED", "CANCELLED"].includes(j.status) && !j.postedAgain && POST_AGAIN.some(p => j.id.startsWith(p)) && !!j.note?.includes(UNSURE_PIN_NOTE));
-    const up = again || mine.some(j => ["QUEUED", "RUNNING"].includes(j.status) || (j.status === "POSTED" && j.deleted !== "true"));
+    // 29 Dec: a post tapped but not confirmed (it may have gone out) still holds its place: nothing replaces it by itself.
+    const up = again || mine.some(j => ["QUEUED", "RUNNING"].includes(j.status) || (j.status === "POSTED" && j.deleted !== "true") || (j.status === "FAILED" && unconfirmedPost(j.note)));
     if (!up && (mine.length || now.getTime() - Date.parse(m.handedAt!) > 2 * 3_600_000)) gone.add(m.id);
   }
   return gone;

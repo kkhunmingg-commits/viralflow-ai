@@ -3674,10 +3674,48 @@ def cmd_shopee_post(args: list[str]) -> None:
         log("SHOPEE DRY RUN ok: reached the Post button with caption typed; discarded.")
         return
     held_before_post(d)
-    human_pause(); post.click(); time.sleep(random.uniform(15, 25))
-    record_post("shopee", account, video)
+    human_pause()
+    print("POST_TAPPED: shopee", flush=True)  # from here on the job is never put back in the queue (cmd_web_run)
+    post.click()
+    # 29 Dec (coordinator: nine of 28 Dec's posts were still on the caption page 17-27 s after the tap and never showed
+    # on the profile): POSTED only once the caption page has gone. Post is never tapped again.
+    left = caption_page_left(d, SHOPEE_POST_WAIT)
+    record_post("shopee", account, video)  # counted either way, so the account's daily pace stays on the safe side
+    if not left:
+        dump(d, "shopee-post-unconfirmed"); snap(d, "shopee-post-unconfirmed", picture=True)
+        print(f"SHOPEE_UNCONFIRMED: {screen_words(d)[:400]}", flush=True)
+        d.press("home")
+        sys.exit(f"{SHOPEE_UNCONFIRMED_NOTE} (รอ {SHOPEE_POST_WAIT} วินาที)")
     log(f"POSTED to Shopee Video: {video.name}")
     after_post(d, "shopee")
+
+
+SHOPEE_POST_WAIT = 120
+# The same words as contracts.ts UNCONFIRMED_POST_NOTE: the server never posts such a job again or fills its place by itself.
+SHOPEE_UNCONFIRMED_NOTE = "กดโพสต์แล้วแต่ยังค้างหน้าแคปชัน ยืนยันไม่ได้ว่าโพสต์ออกไป (ไม่กดซ้ำ ไม่ลงแทนเอง)"
+
+
+def on_caption_page(d) -> bool:
+    """Shopee's caption page: its Post button and the caption box are both on the screen."""
+    return d(text="โพสต์").exists and d(className="android.widget.EditText").exists
+
+
+def caption_page_left(d, wait: float) -> bool:
+    """After the Post tap: True once the caption page has gone (read every 5 s, at least 15 s in), False if it is
+    still there after `wait` seconds. A slow upload gets the whole wait."""
+    start = time.time()
+    time.sleep(15)
+    while True:
+        try:
+            if not on_caption_page(d):
+                time.sleep(3)  # one more read, so a screen half way through changing is not taken for gone
+                if not on_caption_page(d):
+                    return True
+        except Exception as e:
+            log(f"Shopee: could not read the screen after Post ({e})")
+        if time.time() - start >= wait:
+            return False
+        time.sleep(5)
 
 
 def _nodes(xml: str) -> list[dict]:
@@ -5428,6 +5466,11 @@ def cmd_web_run(_: list[str]) -> None:
             if said["AILABEL"]:
                 pinned += " · ป้าย AI: เปิดแล้ว" if said["AILABEL"] == "on" else f" · ⚠️ ป้าย AI ไม่ได้เปิด ({said['AILABEL'][8:]})"
             report("POSTED", f"โพสต์จริงแล้ว{pinned}"[:300]) if live else report("DRY_RUN_OK", f"ซ้อมถึงปุ่มโพสต์แล้วถอยออก (ยังไม่โพสต์จริง){pinned}"[:300])
+        elif "POST_TAPPED" in r.stdout:
+            # 29 Dec: Post was tapped and the post was not confirmed: never queued again (it may have gone out).
+            words = next((l.split(":", 1)[1].strip() for l in r.stdout.splitlines() if l.startswith("SHOPEE_UNCONFIRMED:")), "")
+            report("FAILED", (SHOPEE_UNCONFIRMED_NOTE if "SHOPEE_UNCONFIRMED" in r.stdout else f"{SHOPEE_UNCONFIRMED_NOTE} · หยุดหลังกดโพสต์: {lines[-1] if lines else r.returncode}")
+                   + (f" · จอ: {words}" if words else ""))
         elif "PHONE_IN_USE" in r.stdout:
             app = (re.search(r"PHONE_IN_USE ([\w.]+)", r.stdout) or [None, "?"])[1]  # the package name only, never the screen
             report("QUEUED", f"มีคนใช้มือถืออยู่ (แอป {app} อยู่หน้าจอ) ไม่ได้แตะหรือพิมพ์อะไรต่อ รอแล้วทำต่อเอง")
