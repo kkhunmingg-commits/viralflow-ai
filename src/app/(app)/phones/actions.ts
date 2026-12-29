@@ -119,3 +119,16 @@ export async function pairPhoneAction(): Promise<{ code?: string; qr?: string; l
     return { code, link, account, qr: await QRCode.toDataURL(link, { margin: 2, width: 240 }) };
   } catch { return { error: "สร้างรหัสไม่สำเร็จ ลองใหม่อีกครั้ง" }; }
 }
+
+/** 30 Dec: one practice job for one phone running the app. It is kept apart from the real queue (phone-practice.ts). */
+export async function practicePhoneAction(formData: FormData) {
+  const ownerId = await owner(), admin = createAdminClient();
+  const clipId = z.uuid().safeParse(formData.get("clipId")), account = parseAccountField(formData.get("account"))[0];
+  if (!clipId.success || !account) done("เลือกคลิปและใส่ชื่อบัญชี TikTok ก่อน", formData);
+  try {
+    const phone = (await admin.from("phone_devices").select("serial").eq("owner_id", ownerId).eq("id", id(formData)).maybeSingle()).data as { serial: string } | null;
+    if (!phone) throw new Error("PHONE_NOT_PAIRED");
+    await (await import("@/features/phone-usb/phone-practice")).queuePractice(admin, { owner: ownerId, serial: phone.serial }, { clipId: clipId.data, account });
+  } catch { done("ส่งงานซ้อมไม่สำเร็จ ลองเลือกคลิปอื่น", formData); }
+  done("ส่งงานซ้อมแล้ว มือถือจะไม่กดโพสต์", formData);
+}

@@ -5,6 +5,7 @@ vi.mock("@/features/flow-farm/service", () => ({
   readStateFile: async (_: unknown, path: string) => files.has(path) ? JSON.parse(files.get(path)!) : null,
   saveStateFile: async (_: unknown, path: string, value: unknown) => { files.set(path, JSON.stringify(value)); },
   claimStateFile: async (_: unknown, path: string, value: unknown) => { if (files.has(path)) return false; files.set(path, JSON.stringify(value)); return true; },
+  clipSignedUrl: async () => "https://clip",
   removeStateFile: async (_: unknown, path: string) => { files.delete(path); },
 }));
 const calls: unknown[][] = [];
@@ -17,6 +18,7 @@ vi.mock("./service", () => ({
 }));
 import { fakeDb } from "@/test/fake-db";
 import { authorizePhone, makePairCode, pairPhone, pairedPhones, unpairPhone } from "./phone-auth";
+import { queuePractice } from "./phone-practice";
 import { phoneAppCall, phoneAppState } from "./phone-app";
 
 const owner = "00000000-0000-4000-8000-000000000001", serial = "app-abcdef123456", none = {} as never;
@@ -36,7 +38,7 @@ describe("30 Dec: a phone with the app signs in with its own token", () => {
   it("each phone has its own token: pairing or removing one leaves the others alone", async () => {
     const pair = async (s: string) => (await pairPhone(none, { code: await makePairCode(none, owner), serial: s }))!.token;
     const a = await pair(serial), b = await pair("app-zzzzzz999999");
-    expect(await authorizePhone(ask(a), () => none)).toEqual({ owner, serial });
+    expect(await authorizePhone(ask(a), () => none)).toEqual({ owner, serial, live: false });
     const a2 = await pair(serial);
     expect(await authorizePhone(ask(a), () => none)).toBeNull();
     await unpairPhone(none, owner, serial);
@@ -49,12 +51,34 @@ describe("30 Dec: a phone with the app signs in with its own token", () => {
   });
   it("sees and touches only its own accounts' jobs, and reports only itself", async () => {
     const admin = fakeDb({ phone_devices: [{ id: "d", owner_id: owner, serial, accounts: { tiktok: ["mine"] }, connected: true, last_seen_at: new Date().toISOString() }], phone_post_jobs: jobs.map(job => ({ ...job, owner_id: owner })) });
-    const phone = { owner, serial };
+    const phone = { owner, serial, live: true };
     expect((await phoneAppState(admin, phone, 188)).body).toMatchObject({ jobs: [{ id: jobs[0].id, localPath: null }] });
     expect((await phoneAppCall(admin, phone, "phone-job", { jobId: jobs[0].id, status: "RUNNING" })).body).toEqual({ ok: true });
     for (const action of ["phone-job", "phone-clip", "phone-hold"]) expect((await phoneAppCall(admin, phone, action, { jobId: jobs[1].id, status: "RUNNING" })).status).toBe(403);
     expect((await phoneAppCall(admin, phone, "phone-devices", { devices: [{ serial: "USB123", connected: true }] })).status).toBe(403);
     for (const action of ["claim", "accounts", "phone-status", "worker-files"]) expect((await phoneAppCall(admin, phone, action, {})).status).toBe(403);
     expect(calls).toHaveLength(1);
+  });
+  it("is practice only by default: its own practice job, never the real queue, and always held before the post button", async () => {
+    const clipId = "00000000-0000-4000-8000-0000000000c1", serial2 = "app-practice12345";
+    const real = [{ ...jobs[0], owner_id: owner }];
+    const admin = fakeDb({ phone_devices: [{ id: "d", owner_id: owner, serial: serial2, accounts: { tiktok: ["mine"] }, connected: true, last_seen_at: new Date().toISOString() }], phone_post_jobs: real,
+      flow_clips: [{ id: clipId, owner_id: owner, status: "READY", storage_path: "x.mp4", caption: "c" }], product_link_clips: [] });
+    const { token } = (await pairPhone(none, { code: await makePairCode(none, owner), serial: serial2 }))!;
+    const phone = (await authorizePhone(ask(token), () => none))!;
+    expect(phone.live).toBe(false);
+    // The real job is of an account this phone has, and still does not reach it.
+    expect((await phoneAppState(admin, phone, 188, 1)).body).toMatchObject({ practiceOnly: true, jobs: [] });
+    for (const action of ["phone-job", "phone-clip", "phone-hold"]) expect((await phoneAppCall(admin, phone, action, { jobId: jobs[0].id, status: "RUNNING" })).status).toBe(403);
+    const job = await queuePractice(admin, phone, { clipId, account: "tester" });
+    expect(real).toHaveLength(1);
+    expect((await phoneAppState(admin, phone, 188)).body).toMatchObject({ jobs: [{ id: job.id, live: false, account: "tester", platform: "tiktok" }] });
+    expect((await phoneAppCall(admin, phone, "phone-hold", { jobId: job.id })).body).toMatchObject({ hold: true });
+    expect((await phoneAppCall(admin, phone, "phone-clip", { jobId: job.id })).body).toEqual({ url: "https://clip" });
+    expect((await phoneAppCall(admin, phone, "phone-job", { jobId: job.id, status: "DRY_RUN_OK" })).body).toEqual({ ok: true });
+    expect((await phoneAppState(admin, phone, 188, Date.now() + 61_000)).body).toMatchObject({ jobs: [] });
+    await phoneAppCall(admin, phone, "phone-devices", { devices: [{ serial: serial2, connected: true, accounts: { tiktok: ["mine"] }, foundAccounts: { tiktok: ["mine"] } }] });
+    expect(calls.at(-1)?.[2]).toEqual([{ serial: serial2, connected: true }]);
+    await expect(queuePractice(admin, { owner, serial: "app-notpaired999" }, { clipId, account: "a" })).rejects.toThrow("PHONE_NOT_PAIRED");
   });
 });

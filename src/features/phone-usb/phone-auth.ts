@@ -18,13 +18,14 @@ const CACHE_MS = 2 * 60_000, MAX_PHONES = 20;
 /** The id the app makes once: never the serial of a phone that a computer reports over USB. */
 export const appSerial = z.string().regex(/^app-[A-Za-z0-9-]{8,56}$/);
 export const phonePairSchema = z.object({ code: z.string().max(20), serial: appSerial, model: z.string().max(60).optional() });
-export type PairedPhone = { hash: string; model: string | null; pairedAt: string };
+/** live: may get real posts. Not set by pairing (and dropped when paired again), so an app phone is practice only by default. */
+export type PairedPhone = { hash: string; model: string | null; pairedAt: string; live?: boolean };
 
 const hashOf = (text: string) => createHash("sha256").update(text).digest("hex");
 const codePath = (code: string, used = false) => `phone-pair/${hashOf(code)}${used ? ".used" : ""}.json`;
 const tokenPath = (hash: string) => `phone-tokens/${hash}.json`;
 const listPath = (owner: string) => { if (!OWNER.test(owner)) throw new Error("INVALID_OWNER"); return `owner/${owner}/phone-tokens.json`; };
-const cache = new Map<string, { owner: string; serial: string; until: number }>();
+const cache = new Map<string, { owner: string; serial: string; live: boolean; until: number }>();
 
 export const pairedPhones = async (admin: SupabaseClient, owner: string) => await readStateFile<Record<string, PairedPhone>>(admin, listPath(owner)) ?? {};
 
@@ -59,13 +60,15 @@ export async function authorizePhone(request: Request, admin: () => SupabaseClie
   if (!token) return undefined;
   if (!TOKEN.test(token)) return null;
   const hash = hashOf(token), known = cache.get(hash);
-  if (known && known.until > now) return { owner: known.owner, serial: known.serial };
+  if (known && known.until > now) return { owner: known.owner, serial: known.serial, live: known.live };
   cache.delete(hash);
   const client = admin(), entry = await readStateFile<{ owner: string; serial: string }>(client, tokenPath(hash));
-  if (!entry || !OWNER.test(entry.owner) || (await pairedPhones(client, entry.owner))[entry.serial]?.hash !== hash) return null;
+  const paired = entry && OWNER.test(entry.owner) ? (await pairedPhones(client, entry.owner))[entry.serial] : undefined;
+  if (!entry || paired?.hash !== hash) return null;
+  const live = paired.live === true;
   if (cache.size > 2000) cache.clear();
-  cache.set(hash, { ...entry, until: now + CACHE_MS });
-  return { owner: entry.owner, serial: entry.serial };
+  cache.set(hash, { owner: entry.owner, serial: entry.serial, live, until: now + CACHE_MS });
+  return { owner: entry.owner, serial: entry.serial, live };
 }
 
 /** Taken off on the web: this phone's token stops working (within 2 minutes on another copy of the server). */

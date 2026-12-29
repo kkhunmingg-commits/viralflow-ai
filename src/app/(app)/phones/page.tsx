@@ -6,7 +6,7 @@ import { PageHeading } from "@/components/page-heading";
 import { createClient } from "@/lib/supabase/server";
 import { PHONE_PLATFORMS, phoneJobStatusLabels, phonePlatformLabels } from "@/features/phone-usb/contracts";
 import { listPhoneJobs, listPhones, phoneTargets } from "@/features/phone-usb/service";
-import { cancelPhoneJobAction, queuePhoneJobAction, removePhoneAction, savePhoneAction } from "./actions";
+import { cancelPhoneJobAction, practicePhoneAction, queuePhoneJobAction, removePhoneAction, savePhoneAction } from "./actions";
 import "../post/post.css";
 import "./phones.css";
 
@@ -61,6 +61,12 @@ export default async function PhonesPage({ searchParams }: { searchParams: Promi
               <input name={platform} defaultValue={(phone.accounts?.[platform] ?? []).join(", ")} placeholder={platform === "tiktok" ? "เช่น shopA, shopB (ไม่ต้องใส่ @)" : "ชื่อที่แสดงในแอป"} /></label>)}
             <button className="manual-secondary" type="submit">บันทึกมือถือ</button>
           </form>
+          {app === "1" && phone.serial.startsWith("app-") && clips.length > 0 && <form action={practicePhoneAction} className="manual-fields phones-form">
+            <input type="hidden" name="id" value={phone.id} />
+            <label>คลิปสำหรับซ้อม<select name="clipId" required>{clips.map(clip => <option key={clip.id} value={clip.id}>{clip.title}</option>)}</select></label>
+            <label>บัญชี TikTok ที่ล็อกอินในเครื่องนี้<input name="account" required maxLength={60} /></label>
+            <button className="manual-secondary" type="submit">ส่งงานซ้อม 1 งาน (ไม่โพสต์จริง)</button>
+          </form>}
           <form action={removePhoneAction}><input type="hidden" name="id" value={phone.id} /><button className="library-link danger" type="submit">เอาออกจากรายการ</button></form>
         </article>)}</div>}
     </section>
