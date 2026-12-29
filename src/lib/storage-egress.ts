@@ -22,23 +22,3 @@ export async function spendShared(admin: SupabaseClient, period: string, amount:
   const { data, error } = await admin.rpc("spend_video_egress", { p_period: period, p_bytes: Math.max(0, Math.round(amount)), p_cap: cap });
   return !error && data === true;
 }
-
-/**
- * 30 Dec (the clip check on Meta AI): a short signed link to one small picture (a clip sheet, a listing photo) that the
- * owner's Chrome downloads once. Its real size is counted first, in the shared day budget `day` (every user together) and
- * in the cycle's video budget; a file bigger than maxBytes, or past either budget, or any error, gets no link (null).
- */
-export async function countedSignedLink(admin: SupabaseClient, bucket: string, path: string, maxBytes: number, day: { period: string; cap: number }, seconds = 600) {
-  const slash = path.lastIndexOf("/");
-  const listed = await admin.storage.from(bucket).list(path.slice(0, slash), { search: path.slice(slash + 1), limit: 1 });
-  const file = listed.data?.find(f => f.name === path.slice(slash + 1));
-  if (listed.error || !file) return null;
-  const size = Number((file.metadata as { size?: number } | null)?.size ?? 0);
-  if (!size || size > maxBytes) return null;
-  if (!(await spendShared(admin, day.period, size, day.cap))) return null;
-  const { billingPeriod, videoCap } = await import("@/features/flow-farm/egress-budget");
-  const cycle = billingPeriod();
-  if (!(await spendShared(admin, cycle, size, videoCap(cycle)))) return null;
-  const signed = await admin.storage.from(bucket).createSignedUrl(path, seconds);
-  return signed.data?.signedUrl ?? null;
-}

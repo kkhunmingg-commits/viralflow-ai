@@ -24,7 +24,7 @@ const KNOWN: Record<string, number> = {
   "src/features/manual-post/services.ts": 1, "src/features/presenter-studio/service.ts": 1, "src/features/product-links/service.ts": 3,
   "src/features/publishing/services.ts": 1, "src/features/video-provider/finalize.ts": 1, "src/features/video-provider/service.ts": 3,
   "src/features/video-provider/variations.ts": 1, "src/features/video/auto-fal.ts": 2, "src/features/video/critic-service.ts": 1,
-  "src/features/video/real-media-master.ts": 1, "src/features/video/services.ts": 3, "src/lib/storage-egress.ts": 2,
+  "src/features/video/real-media-master.ts": 1, "src/features/video/services.ts": 3, "src/lib/storage-egress.ts": 1,
 };
 
 describe("Supabase free egress guard", () => {

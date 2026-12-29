@@ -18,18 +18,17 @@ const CHECK_SINCE_MS = 24 * 60 * 60_000;
 /** A check handed out and not answered is handed out again after this. */
 const CLAIM_MS = 10 * 60_000;
 /**
- * 30 Dec (Lucky: "ห้ามมีปัญหาเด็ดขาด", Supabase free egress): limits shared by every user of ViralFlow together, per
- * Bangkok day, kept in the database (egress_budget rows "meta-check-n-<day>" and "meta-check-bytes-<day>"): at most
- * CHECKS_A_DAY checks handed out (each try counts) and CHECK_BYTES_A_DAY bytes read from Supabase Storage for them.
- * At either limit no check is handed out until the next day; making and posting clips go on as before.
+ * 30 Dec (Lucky: "ห้ามมีปัญหาเด็ดขาด", Supabase free egress): a check reads no file from Supabase: the clip's sheet comes
+ * from the clip maker on the owner's computer, the listing photo from the shop. Only small text goes through the database.
+ * At most CHECKS_A_DAY checks a Bangkok day are handed out, for every user together (egress_budget row
+ * "meta-check-n-<day>", each try counts); then none until the next day, while making and posting go on as before.
  */
 export const CHECKS_A_DAY = 40;
-export const CHECK_BYTES_A_DAY = 10_000_000;
-/** A clip sheet is about 0.2 MB; a bigger one is not sent. */
-const SHEET_MAX = 600_000;
+/** A clip whose sheet is not on the computer of the Chrome that asked waits this long before it is offered again. */
+const AWAY_MS = 6 * 60 * 60_000;
 export const checkDay = (now: Date) => new Date(now.getTime() + 7 * 60 * 60_000).toISOString().slice(0, 10);
 /** After a look that found nothing to check, this owner's list is not read again for a while (fewer database reads). */
-const IDLE_MS = 15 * 60_000;
+const IDLE_MS = 30 * 60_000;
 const idleUntil = new Map<string, number>();
 export const resetCheckIdle = () => idleUntil.clear();
 /**
@@ -38,8 +37,6 @@ export const resetCheckIdle = () => idleUntil.clear();
  */
 const TRIAL_FROM = "2026-12-29T18:00:00Z";
 const TUNED_PLAN = "32192a39";
-/** A saved listing photo is sent only when it is this small; otherwise the shop's own address is used (no Supabase). */
-const SAVED_PHOTO_MAX = 400_000;
 /** Tries per clip file before it is left unchecked. */
 const MAX_TRIES = 2;
 
@@ -78,10 +75,10 @@ export function checkVerdict(reply: string): { word: CheckWord; ok: boolean; why
 }
 
 /** Meta AI's answer, kept on the clip (rotation.metaCheck). */
-export interface MetaCheckMark { clipId: string; at: string; tries: number; claimedAt?: string; word?: CheckWord; ok?: boolean; why?: string; reply?: string; skip?: string }
+export interface MetaCheckMark { clipId: string; at: string; tries: number; claimedAt?: string; notHereAt?: string; word?: CheckWord; ok?: boolean; why?: string; reply?: string; skip?: string }
 
-interface Row { id: string; final_clip_id: string | null; ready_at: string | null; handed: string | null; plan: string | null;
-  mcClip: string | null; mcAt: string | null; mcTries: string | null; mcClaimed: string | null; mcWord: string | null; mcSkip: string | null }
+interface Row { id: string; final_clip_id: string | null; external_id: string | null; ready_at: string | null; handed: string | null; plan: string | null;
+  mcClip: string | null; mcTries: string | null; mcClaimed: string | null; mcWord: string | null; mcSkip: string | null; mcAway: string | null }
 
 /**
  * The next clip for Meta AI to check, asked on the extension's regular check (no extra calls). Unposted clips first,
@@ -89,46 +86,42 @@ interface Row { id: string; final_clip_id: string | null; ready_at: string | nul
  */
 export async function claimMetaCheck(admin: SupabaseClient, owner: string, now = new Date()) {
   if ((idleUntil.get(owner) ?? 0) > now.getTime()) return null;
-  const { countedSignedLink, spendShared } = await import("@/lib/storage-egress");
-  const day = checkDay(now), count = { period: `meta-check-n-${day}`, cap: CHECKS_A_DAY }, bytes = { period: `meta-check-bytes-${day}`, cap: CHECK_BYTES_A_DAY };
-  // Room left under both day limits (adding 0 counts nothing: a check and a sheet must still fit); otherwise not even
-  // the list is read.
-  if (!(await spendShared(admin, count.period, 0, count.cap - 1)) || !(await spendShared(admin, bytes.period, 0, bytes.cap - SHEET_MAX))) return null;
+  const { spendShared } = await import("@/lib/storage-egress");
+  const count = { period: `meta-check-n-${checkDay(now)}`, cap: CHECKS_A_DAY };
+  // Room left under the day limit (adding 0 counts nothing); otherwise not even the list is read.
+  if (!(await spendShared(admin, count.period, 0, count.cap - 1))) return null;
   const since = new Date(Math.max(now.getTime() - CHECK_SINCE_MS, Date.parse(TRIAL_FROM))).toISOString();
-  // Small columns only (no script, no title): about 250 bytes a row.
-  const rows = ((await admin.from("product_link_clips").select("id,final_clip_id,ready_at,plan:script->rotation->>plan,handed:script->rotation->>handedAt," +
-    "mcClip:script->rotation->metaCheck->>clipId,mcAt:script->rotation->metaCheck->>at,mcTries:script->rotation->metaCheck->>tries,mcClaimed:script->rotation->metaCheck->>claimedAt," +
-    "mcWord:script->rotation->metaCheck->>word,mcSkip:script->rotation->metaCheck->>skip")
+  // Small columns only (no script, no title): about 300 bytes a row.
+  const rows = ((await admin.from("product_link_clips").select("id,final_clip_id,external_id,ready_at,plan:script->rotation->>plan,handed:script->rotation->>handedAt," +
+    "mcClip:script->rotation->metaCheck->>clipId,mcTries:script->rotation->metaCheck->>tries,mcClaimed:script->rotation->metaCheck->>claimedAt," +
+    "mcWord:script->rotation->metaCheck->>word,mcSkip:script->rotation->metaCheck->>skip,mcAway:script->rotation->metaCheck->>notHereAt")
     .eq("owner_id", owner).not("script->rotation->>plan", "is", null).not("final_clip_id", "is", null).gte("ready_at", since)
     .in("status", ["REVIEW", "APPROVED", "PUBLISHING", "PUBLISHED"]).is("script->rotation->>error", null)
-    .order("ready_at", { ascending: false }).limit(60)).data ?? []) as unknown as Row[];
-  const mine = (r: Row) => r.mcClip && r.mcClip === r.final_clip_id;
+    .order("ready_at", { ascending: false }).limit(40)).data ?? []) as unknown as Row[];
+  const mine = (r: Row) => !!r.mcClip && r.mcClip === r.final_clip_id;
   const open = (r: Row) => {
     if (!mine(r)) return true;
     if (r.mcWord || r.mcSkip || Number(r.mcTries ?? 0) >= MAX_TRIES) return false;
+    if (r.mcAway && now.getTime() - Date.parse(r.mcAway) < AWAY_MS) return false;
     return !r.mcClaimed || now.getTime() - Date.parse(r.mcClaimed) > CLAIM_MS;
   };
   const list = rows.filter(r => r.final_clip_id && !String(r.plan ?? "").startsWith(TUNED_PLAN) && open(r)).sort((a, b) => Number(!!a.handed) - Number(!!b.handed));
   if (!list.length) { idleUntil.set(owner, now.getTime() + IDLE_MS); return null; }
-  const { clipSheetPath } = await import("@/features/product-links/service");
   for (const row of list.slice(0, 3)) {
     const tries = mine(row) ? Number(row.mcTries ?? 0) : 0;
     const mark: MetaCheckMark = { clipId: row.final_clip_id!, at: now.toISOString(), tries: tries + 1, claimedAt: now.toISOString() };
+    // The listing photo only from the shop's own address (the owner's Chrome downloads it). None: never checked.
+    const photoUrl = await shopPhoto(admin, owner, row.external_id).catch(() => null);
+    if (!photoUrl) {
+      await saveMark(admin, owner, row.id, { clipId: mark.clipId, at: mark.at, tries, skip: "no shop photo" }, mine(row) ? row.mcClaimed ?? null : null).catch(() => null);
+      continue;
+    }
     // One of today's checks for everyone; none left: stop here.
     if (!(await spendShared(admin, count.period, 1, count.cap))) return null;
     const job = await saveMark(admin, owner, row.id, mark, mine(row) ? row.mcClaimed ?? null : null);
     if (!job) continue;
-    const sheetUrl = await countedSignedLink(admin, "video-assets", clipSheetPath(owner, row.final_clip_id!), SHEET_MAX, bytes).catch(() => null);
-    // The listing photo from the shop's own address (the owner's Chrome downloads it, nothing from Supabase); a saved copy
-    // only when the shop has none, or its address failed on the first try, and only a small one.
-    const shop = sheetUrl && mark.tries === 1 ? await shopPhoto(admin, owner, job.external_id).catch(() => null) : null;
-    const saved = (job.image_paths ?? []).find(p => p.startsWith(`owner/${owner}/`));
-    const photoUrl = !sheetUrl ? null : shop ?? (saved ? await countedSignedLink(admin, "video-assets", saved, SAVED_PHOTO_MAX, bytes).catch(() => null) : null);
-    if (!sheetUrl || !photoUrl) {
-      await saveMark(admin, owner, row.id, { ...mark, claimedAt: undefined, skip: !sheetUrl ? "no clip sheet, or today's limit" : "no listing photo" }, mark.claimedAt!).catch(() => null);
-      continue;
-    }
-    return { jobId: row.id, clipId: row.final_clip_id!, title: job.title.slice(0, 160), question: checkQuestion(job.title), sheetUrl, photoUrl, ...(shop ? { photoFromShop: true } : {}) };
+    // No picture from Supabase: the clip's sheet comes from the clip maker on the owner's computer (the extension asks it).
+    return { jobId: row.id, clipId: row.final_clip_id!, title: job.title.slice(0, 160), question: checkQuestion(job.title), photoUrl };
   }
   return null;
 }
@@ -148,8 +141,8 @@ export const SHOP_IMAGE_HOSTS = /(^|\.)(ibyteimg\.com|byteimg\.com|tiktokcdn\.co
 
 /** Writes rotation.metaCheck when the one before is still the one read (two Chromes never take the same check). */
 async function saveMark(admin: SupabaseClient, owner: string, jobId: string, mark: MetaCheckMark, claimedBefore: string | null, checked?: ClipCheck) {
-  const row = (await admin.from("product_link_clips").select("script,title,image_paths,external_id").eq("owner_id", owner).eq("id", jobId).maybeSingle()).data as
-    { script: Record<string, unknown> & { rotation?: RotationMark & { metaCheck?: MetaCheckMark } }; title: string; image_paths: string[] | null; external_id: string | null } | null;
+  const row = (await admin.from("product_link_clips").select("script,title").eq("owner_id", owner).eq("id", jobId).maybeSingle()).data as
+    { script: Record<string, unknown> & { rotation?: RotationMark & { metaCheck?: MetaCheckMark } }; title: string } | null;
   const rotation = row?.script.rotation;
   if (!row || !rotation) return null;
   const was = rotation.metaCheck && rotation.metaCheck.clipId === mark.clipId ? rotation.metaCheck.claimedAt ?? null : null;
@@ -159,7 +152,7 @@ async function saveMark(admin: SupabaseClient, owner: string, jobId: string, mar
     .eq("owner_id", owner).eq("id", jobId);
   query = claimedBefore ? query.eq("script->rotation->metaCheck->>claimedAt", claimedBefore) : query;
   const saved = (await query.select("id")).data as unknown[] | null;
-  return saved?.length ? { title: row.title, image_paths: row.image_paths, external_id: row.external_id } : null;
+  return saved?.length ? { title: row.title } : null;
 }
 
 export const metaCheckReportSchema = z.object({
@@ -175,8 +168,11 @@ export async function reportMetaCheck(admin: SupabaseClient, owner: string, inpu
   const mc = row?.mc;
   if (!row || row.final_clip_id !== input.clipId || !mc || mc.clipId !== input.clipId || !mc.claimedAt || mc.word) return { ok: false };
   if (!input.reply?.trim()) {
-    // No answer: handed out again later (MAX_TRIES in all).
-    await saveMark(admin, owner, input.jobId, { clipId: mc.clipId, at: now.toISOString(), tries: mc.tries, why: (input.error ?? "no answer").slice(0, 160) }, mc.claimedAt);
+    // No answer: handed out again later (MAX_TRIES in all). Not on this computer (its sheet is on another one): the try
+    // does not count, and the clip waits AWAY_MS before it is offered again.
+    const away = /^NOT_HERE/.test(input.error ?? "");
+    await saveMark(admin, owner, input.jobId, { clipId: mc.clipId, at: now.toISOString(), tries: away ? Math.max(0, mc.tries - 1) : mc.tries,
+      ...(away ? { notHereAt: now.toISOString() } : {}), why: (input.error ?? "no answer").slice(0, 160) }, mc.claimedAt);
     return { ok: true };
   }
   const verdict = checkVerdict(input.reply);

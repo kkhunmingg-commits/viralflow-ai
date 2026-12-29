@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.57";
+export const EXTENSION_VERSION = "1.11.58";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file; 29 Dec: the website on the owner's PC). */
 const SITE_NAMES = ["https://viralflow-ai-ivory.vercel.app", "https://viralflow-ai-blond.vercel.app", "https://luck.tail831301.ts.net"];
 export const EXTENSION_DIR = "chrome-extension";
@@ -124,15 +124,25 @@ function background({ portal, sites = [portal], start }) {
    * owner's own account: the clip's frames and the listing photo with ViralFlow's question; the answer goes back as it
    * is and ViralFlow decides. It takes the place of one clip to make, in the same tab handling.
    */
+  // 30 Dec (Lucky: Supabase must not be at risk): a check reads nothing from Supabase. The clip's sheet of frames comes from
+  // the clip maker on this computer (it cut the clip), the listing photo from the shop's own address; both are kept here
+  // in memory for the one tab, never stored.
+  let checkPictures = null;
   async function checkStart(check) {
     const clip = { id: String(check.clipId), title: "ตรวจคลิป: " + String(check.title || "").slice(0, 70),
-      check: { jobId: String(check.jobId), question: String(check.question || "").slice(0, 2000), sheetUrl: String(check.sheetUrl || ""), photoUrl: String(check.photoUrl || ""), fromShop: !!check.photoFromShop } };
-    if (!/^https:\/\//.test(clip.check.sheetUrl) || !/^https:\/\//.test(clip.check.photoUrl) || clip.check.question.length < 50) return;
+      check: { jobId: String(check.jobId), question: String(check.question || "").slice(0, 2000), photoUrl: String(check.photoUrl || "") } };
+    if (!/^[0-9a-f-]{36}$/i.test(clip.id) || !/^https:\/\//.test(clip.check.photoUrl) || clip.check.question.length < 50) return;
+    const sheet = await imageData("http://127.0.0.1:47391/sheet/" + clip.id, { "x-vf-extension": "1" });
+    // The clip was cut on another computer (or its maker is off): this Chrome cannot check it; ViralFlow keeps it for one that can.
+    if (!sheet) { await metaCall0({ check: { jobId: clip.check.jobId, clipId: clip.id, error: "NOT_HERE: no sheet on this computer" } }).catch(() => {}); return; }
+    const photo = await imageData(clip.check.photoUrl);
+    if (!photo) { await metaCall0({ check: { jobId: clip.check.jobId, clipId: clip.id, error: "META_IMAGE: shop photo" } }).catch(() => {}); return; }
+    checkPictures = { clipId: clip.id, sheet, photo };
     await metaStart(clip, false, true);
   }
-  async function shopPhotoData(url) {
+  async function imageData(url, headers) {
     try {
-      const response = await fetch(url, { cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(30_000) });
+      const response = await fetch(url, { cache: "no-store", credentials: "omit", headers: headers || {}, signal: AbortSignal.timeout(30_000) });
       const blob = response.ok ? await response.blob() : null;
       if (!blob || blob.size < 2000 || blob.size > 6_000_000 || !/^image\//.test(blob.type)) return null;
       return "data:" + blob.type + ";base64," + toBase64(await blob.arrayBuffer());
@@ -150,6 +160,7 @@ function background({ portal, sites = [portal], start }) {
     const reply = String(msg.reply || "").slice(-8000);
     const answer = await metaCall0({ check: { jobId: job.clip.check.jobId, clipId: job.clip.id, reply } }).catch(() => null);
     await store.remove("metaJob");
+    checkPictures = null;
     await store.set({ metaPauseUntil: Math.max((await get("metaPauseUntil")) || 0, Date.now() + 30_000) });
     setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), 3000);
     setTimeout(poll, 35_000);
@@ -161,6 +172,7 @@ function background({ portal, sites = [portal], start }) {
     await store.remove("metaJob");
     // 30 Dec: a clip check that got no answer: ViralFlow hands it out again later; nothing else changes on this computer.
     if (job.clip && job.clip.check) {
+      checkPictures = null;
       await metaCall0({ check: { jobId: job.clip.check.jobId, clipId: job.clip.id, error: String(result.error || "META_UI").slice(0, 280) } }).catch(() => {});
       if (/^META_LIMIT/.test(String(result.error))) await store.set({ metaPauseUntil: Date.now() + 30 * 60_000 });
       if (/^META_LOGIN/.test(String(result.error))) await store.remove("metaReady");
@@ -228,8 +240,8 @@ function background({ portal, sites = [portal], start }) {
     const job = await get("metaJob");
     if (!job) return;
     if (Date.now() - job.at > META_LIMIT_MS) { await metaCheck(); return; }
-    // 30 Dec: a clip check is never started again here (its pictures would be read from Supabase a second time, uncounted);
-    // it reports no answer, and ViralFlow hands it out again, counted.
+    // 30 Dec: a clip check is never started again here (its pictures were in memory only); it reports no answer, and
+    // ViralFlow hands it out again.
     if (job.clip && job.clip.check) { await metaFinish(job.tabId, { ok: false, error: "META_RESUMED", notStarted: true }); return; }
     const tab = await chrome.tabs.get(job.tabId).catch(() => null);
     if (tab) chrome.tabs.remove(tab.id).catch(() => {});
@@ -265,7 +277,7 @@ function background({ portal, sites = [portal], start }) {
     const now = Date.now();
     // Chrome was restarted: the tab of the clip is gone.
     if (!(await chrome.tabs.get(job.tabId).catch(() => null))) { await metaResume(); return; }
-    // 30 Dec: a clip check is never reloaded (its pictures would be read again); it ends on its own time limit instead.
+    // 30 Dec: a clip check is never reloaded (its pictures were handed over once); it ends on its own time limit instead.
     if (job.clip && job.clip.check) { if (now - job.at > 8 * 60_000) await metaFinish(job.tabId, { ok: false, error: "META_TIMEOUT: check" }); return; }
     if (job.started && !job.submitted && now - (job.reloadedAt || job.at) > 4 * 60_000 && !(job.reloads >= 1)) {
       await store.set({ metaJob: { ...job, reloads: (job.reloads || 0) + 1, reloadedAt: now, started: false, step: "reloaded" } });
@@ -386,8 +398,10 @@ function background({ portal, sites = [portal], start }) {
       // 17 Dec (Lucky: find the Shopee link by itself as soon as the clip is made): the same check also asks for one
       // made clip that still has no Shopee commission link, when no Shopee Affiliate lookup is running.
       const saffIdle = !(await get("saff"));
-      // 30 Dec: "check=1": this extension can also have Meta AI check a finished clip (an older one never asks).
-      const query = [metaIdle ? "meta=1&check=1" : "", saffIdle ? "shopee=1" : ""].filter(Boolean).join("&");
+      // 30 Dec: "check=1": this extension can also have Meta AI check a finished clip (an older one never asks), only when
+      // the clip maker answers on this computer (the clip's sheet comes from it, never from the cloud).
+      const maker = metaIdle ? await fetch("http://127.0.0.1:47391/ping", { cache: "no-store", signal: AbortSignal.timeout(2000) }).then(r => r.ok, () => false) : false;
+      const query = [metaIdle ? (maker ? "meta=1&check=1" : "meta=1") : "", saffIdle ? "shopee=1" : ""].filter(Boolean).join("&");
       const response = await postFetch(query ? "?" + query : "");
       body = await response.json();
     } catch { return; }
@@ -752,11 +766,11 @@ function background({ portal, sites = [portal], start }) {
         await store.set({ metaJob: { ...job, started: true } });
         const threads = (await get("metaThreads")) || {};
         const thread = job.clip.thread ? { ...job.clip.thread, url: (threads[job.clip.thread.key] || {}).url || null } : null;
-        // 30 Dec: a check's listing photo from the shop's address is downloaded here and handed to the page as data.
-        if (job.clip.check && job.clip.check.fromShop) {
-          const photo = await shopPhotoData(job.clip.check.photoUrl);
-          if (!photo) { await metaFinish(tabId, { ok: false, error: "META_IMAGE: shop photo", notStarted: true }); return {}; }
-          return { clip: { ...job.clip, check: { ...job.clip.check, photoUrl: photo } }, short: false, oneImage: true, thread: null };
+        // 30 Dec: a check's two pictures, read on this computer before the tab opened, go to the page as data.
+        if (job.clip.check) {
+          const pics = checkPictures && checkPictures.clipId === job.clip.id ? checkPictures : null;
+          if (!pics) { await metaFinish(tabId, { ok: false, error: "META_RESUMED", notStarted: true }); return {}; }
+          return { clip: { ...job.clip, check: { ...job.clip.check, sheetUrl: pics.sheet, photoUrl: pics.photo } }, short: false, oneImage: true, thread: null };
         }
         return { clip: job.clip, short: !!job.short, oneImage: !!job.oneImage, thread };
       }
