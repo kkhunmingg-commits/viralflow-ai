@@ -13,7 +13,7 @@ import { intimateProduct, manyVariants, preferSafeShapes } from "./shape-risk";
 import { lineIndex, sameLine } from "./product-line";
 
 const USE_SHOWCASE_MEMORY = false;
-import { clipsToPost, handle, handOutWaiting, nextRoundTime, planRunning, PULL_WAIT_MS, roundDue, roundStep, slowSocialsFor, socialPlanFromMain, socialPlanRunning, socialsFor, MAX_TOPUPS, shortAccounts, TOPUP_JOB_COLUMNS, TOPUP_WINDOW_MS, type TopupClip, type TopupJob, type RotationClip, type RotationMark, type RotationPlan, type SocialPlan } from "./rotation-plan";
+import { clipsToPost, handle, handOutWaiting, nextRoundTime, planRunning, PULL_WAIT_MS, roundDue, roundStep, socialPlanFromMain, socialPlanRunning, MAX_TOPUPS, shortAccounts, TOPUP_JOB_COLUMNS, TOPUP_WINDOW_MS, type TopupClip, type TopupJob, type RotationClip, type RotationMark, type RotationPlan, type SocialPlan } from "./rotation-plan";
 
 /** See rotation-plan.ts. The plan is one small private file per owner (no new table); its clips carry script.rotation. */
 const planPath = (owner: string) => {
@@ -982,9 +982,8 @@ async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan,
       return;
     }
   }
-  const main = clip.rotation.shopeeOnly ? [] : socialsFor(plan, clip.rotation, sent, now);
-  const socials = clip.rotation.shopeeOnly ? [`shopee:${clip.rotation.shopeeOnly.account}`]
-    : [...main, ...slowSocialsFor(slow, plan.device, clip.rotation, sent, now).filter(s => !main.includes(s))];
+  const { handOutTargets } = await import("./rotation-plan");
+  const socials = handOutTargets(plan, slow, clip.rotation, sent, now);
   if (!(await markClip(admin, owner, clip.id, { handedAt: now.toISOString(), socials }, true))) return; // another tick has it
   if (socials.length) sent.push({ at: now.toISOString(), socials });
   try {

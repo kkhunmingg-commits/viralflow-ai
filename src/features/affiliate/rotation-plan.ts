@@ -266,6 +266,22 @@ export function slowSocialsFor(plan: SocialPlan | null, device: "PC" | "PHONE", 
   });
 }
 
+/**
+ * 30 Dec (Lucky: "tiktok แยก shopee และ shopee ส่งต่อไปแพลตฟอร์มอื่นๆ"): TikTok and Shopee get separate clips. With the split
+ * on, a TikTok clip goes to TikTok only; a Shopee clip goes to its Shopee account and then to Facebook / Instagram /
+ * YouTube (their own plan's places and caps), with the Shopee link in the caption (phone-usb fills it). Off until the
+ * Shopee run that makes those clips is in.
+ */
+export const PLATFORM_SPLIT = false;
+/** Where a clip goes when it is handed out (besides its TikTok account, which a Shopee-only clip does not have). */
+export function handOutTargets(plan: RotationPlan, slow: SocialPlan | null, mark: RotationMark, sent: Array<{ at: string; socials: string[] }>, now: Date, split = PLATFORM_SPLIT) {
+  const slowOnes = slowSocialsFor(slow, plan.device, mark, sent, now);
+  if (mark.shopeeOnly) return [`shopee:${mark.shopeeOnly.account}`, ...(split ? slowOnes : [])];
+  if (split) return [];
+  const main = socialsFor(plan, mark, sent, now);
+  return [...main, ...slowOnes.filter(s => !main.includes(s))];
+}
+
 /** When each place of the separate plan gets its next clip (the first auto-post clip handed after this time). */
 export function slowSocialNext(plan: SocialPlan, sent: Array<{ at: string; socials: string[] }>, now = new Date()) {
   const today = bangkokDay(now);
