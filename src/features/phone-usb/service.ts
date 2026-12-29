@@ -352,7 +352,10 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
       .gte("updated_at", WALK_FROM).or("product->deleteTikTok.not.is.null,product->checkPost.not.is.null").limit(50)).data as { id: string; eyeChecked: string | null; status: string }[] | null;
     walkSlots = !since ? 0 : since.some(r => r.eyeChecked === "true") ? Infinity : since.length ? 0 : 1;
   }
-  const walkOk = (j: { product: PhoneJobProduct | null }) => !tiktokWalk(j) || walkSlots-- > 0;
+  // 29 Dec 21:09 (coordinator: HAN RIVER's queued look must not take the one slot ahead of Kera's deletion): a real
+  // deletion gets the slot before a look.
+  const walkFirst = new Set(deletingFirst(queued.filter(tiktokWalk)).filter(() => walkSlots-- > 0));
+  const walkOk = (j: { product: PhoneJobProduct | null }) => !tiktokWalk(j) || walkFirst.has(j as (typeof queued)[number]);
   // 28 Dec 16:55 (coordinator: TIME PHORIA waited behind two usmile jobs handed out 25 minutes earlier): a PC that asks
   // again right after a phone run gets one job at a time, so each next job follows the current order (postsFirst).
   await addTwins(admin, owner, queued, now).catch(() => {});

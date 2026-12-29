@@ -23,10 +23,42 @@ describe("29 Dec: the hour's deletion turn", () => {
     expect((added[0].product as { deleteTikTok?: unknown }).deleteTikTok).toBeTruthy();
   });
 
+  it("a queued TikTok look and the queued survey do not hold it back", async () => {
+    const { queueListedDeletions, resetDeletionTurn } = await import("./service");
+    resetDeletionTurn();
+    const kera = post("c49f2e1b-0000-4000-8000-000000000001", "2026-12-29T08:19:00Z", "[Promotion Kera 5 กล่อง] Concentrated Liquid Kera\nผมนุ่ม #kera");
+    const look: Row = { id: "07127bb8-look", owner_id: owner, clip_id: "h", platform: "tiktok", account: "rosie", status: "QUEUED", created_at: "2026-12-29T12:00:00Z",
+      product: { checkPost: { of: "x", has: ["HAN RIVER", "b"] } } };
+    const survey: Row = { id: "9a7963bc-s", owner_id: owner, clip_id: "s", platform: "shopee", account: "shop1", status: "QUEUED", created_at: "2026-12-29T12:00:00Z",
+      product: { checkOf: "19af9b93", surveyVideos: { from: 40, to: 90 } } };
+    const waiting: Row = { id: "p-wait", owner_id: owner, clip_id: "c", platform: "tiktok", account: "rosie", status: "QUEUED", created_at: new Date().toISOString(), product: { title: "y" } };
+    const jobs: Row[] = [kera, look, survey, waiting];
+    await queueListedDeletions(fakeDb({ phone_post_jobs: jobs }), owner);
+    expect(jobs.slice(4).map(j => (j.product as { checkOf: string }).checkOf)).toEqual([kera.id]);
+  });
+
   it("the suitcase entries run to midnight on 30 Dec", async () => {
     const { LISTED_DELETIONS } = await import("./service");
     const suit = LISTED_DELETIONS.filter(e => e.job === "5a4c9bc5");
     expect(suit.length).toBeGreaterThan(0);
     for (const e of suit) expect(e.until).toBe(Date.parse("2026-12-30T17:00:00Z"));
+  });
+});
+
+describe("29 Dec 21:09: the one TikTok walk slot", () => {
+  it("goes to Kera's deletion ahead of an older queued look", async () => {
+    const owner = "00000000-0000-4000-8000-000000000043", now = new Date().toISOString(), ago = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+    const db = fakeDb({
+      phone_devices: [{ owner_id: owner, serial: "s1", connected: true, updated_at: now, accounts: { tiktok: ["lunarissie", "rosierachel._"], shopee: ["shop1"] } }],
+      phone_post_jobs: [
+        { id: "07127bb8-look", owner_id: owner, clip_id: "h", platform: "tiktok", account: "rosierachel._", status: "QUEUED", caption: "h", live: false, created_at: ago(60),
+          product: { title: "HAN RIVER", checkOf: "han", checkPost: { has: ["HAN RIVER", "b"] } } },
+        { id: "kera-del", owner_id: owner, clip_id: "k", platform: "tiktok", account: "lunarissie", status: "QUEUED", caption: "k", live: false, created_at: ago(1),
+          product: { title: "Kera", checkOf: "c49f2e1b-0000-4000-8000-000000000001", deleteTikTok: { has: ["a", "b"], basket: ["Promotion Kera"] } } }],
+      product_link_clips: [], flow_clips: [], tiktok_shop_products: [],
+    });
+    const { workerPhoneState } = await import("@/features/phone-usb/service");
+    const state = await workerPhoneState(db, owner, 186);
+    expect(state?.jobs.map(j => j.id)).toEqual(["kera-del"]);
   });
 });
