@@ -944,7 +944,7 @@ export async function claimShopeeLookup(admin: SupabaseClient, owner: string, no
   const rows = light.map(({ shopeeTry, rotation, ...rest }) => ({ ...rest, script: { ...(shopeeTry ? { shopeeTry } : {}), ...(rotation ? { rotation } : {}) } as LookupScript }));
   // 28 Dec 09:21 (coordinator: three closed clips came due every 10 minutes and took every turn): a held or closed clip
   // is never looked up. A Shopee-only make-up's second lookup comes 10 minutes after its first miss, not 12 hours.
-  const wait = (r: (typeof rows)[number]) => uiRetry(r.script.shopeeTry) || (r.script.rotation?.shopeeOnly && ((r.script.shopeeTry?.lookups ?? 0) < 2 || !(r.script.shopeeTry as { short?: boolean } | undefined)?.short)) ? 10 * 60_000 : 12 * 3_600_000;
+  const wait = (r: (typeof rows)[number]) => uiRetry(r.script.shopeeTry) || lookupLost(r.script.shopeeTry) || emptySearchAgain(r.title, r.script.shopeeTry) || (r.script.rotation?.shopeeOnly && ((r.script.shopeeTry?.lookups ?? 0) < 2 || !(r.script.shopeeTry as { short?: boolean } | undefined)?.short)) ? 10 * 60_000 : 12 * 3_600_000;
   const next = rows.find(r => !r.script.rotation?.hold && !r.script.rotation?.error && (!r.script.shopeeTry?.at || now.getTime() - Date.parse(r.script.shopeeTry.at) > wait(r)));
   const precheck = await import("@/features/affiliate/shopee-precheck");
   // 27 Dec: with no made clip to look up, the same lookup confirms the next ranked products ahead (see shopee-precheck-plan.ts).
@@ -956,16 +956,27 @@ export async function claimShopeeLookup(admin: SupabaseClient, owner: string, no
   const whole = (await admin.from("product_link_clips").select("script").eq("owner_id", owner).eq("id", next.id).maybeSingle()).data as { script: LookupScript } | null;
   if (!whole) return null;
   next.script = whole.script;
-  const { shopeeQuery, shortShopeeQuery } = await import("./shopee-match");
+  const { shopeeQuery, shortShopeeQuery, brandOfTitle } = await import("./shopee-match");
   // 28 Dec 09:39: after a miss, brand and model number only ("PLAYBOY 3535"), once.
-  const short = (next.script.shopeeTry?.lookups ?? 0) >= 1 && !(next.script.shopeeTry as { short?: boolean } | undefined)?.short ? shortShopeeQuery(next.title) : null;
+  // 29 Dec 19:35 (LaLalist: "มอยส์ว่านปลาดาว LaLalist 30g" showed nothing at all): a search that listed nothing goes once
+  // more with the brand alone; the match that follows is the same strict one.
+  const tried = next.script.shopeeTry as ShopeeTry | undefined;
+  const short = (tried?.lookups ?? 0) >= 1 && !tried?.short ? shortShopeeQuery(next.title) ?? (tried?.seen === 0 ? brandOfTitle(next.title) || null : null) : null;
   const query = short ?? shopeeQuery(next.title);
+  // 29 Dec 19:35 (MAPLE'S: taken at 17:13, never answered, so it waited 12 hours): an unanswered lookup is counted.
+  const lost = lookupLost(tried, Infinity) ? (tried?.lost ?? 0) + 1 : tried?.lost;
   // 28 Dec: the earlier answer is kept (lookups, uiTries); only the time and the search words are new.
-  if (!(await saveScript(admin, owner, next.id, next.script, { script: { ...next.script, shopeeTry: { ...(next.script.shopeeTry ?? {}), at: now.toISOString(), query, ...(short ? { short: true } : {}) } } }))) return null; // changed meanwhile: the next check takes it
+  if (!(await saveScript(admin, owner, next.id, next.script, { script: { ...next.script, shopeeTry: { ...(next.script.shopeeTry ?? {}), at: now.toISOString(), query, ...(short ? { short: true } : {}), ...(lost ? { lost } : {}) } } }))) return null; // changed meanwhile: the next check takes it
   const price = next.external_id ? ((await admin.from("tiktok_shop_products").select("price").eq("owner_id", owner).eq("product_id", next.external_id).maybeSingle()).data as { price: number | null } | null)?.price ?? null : null;
   return { job: next.id, query, title: next.title, price: price === null ? null : Number(price) };
 }
 
+type ShopeeTry = { at?: string; error?: string; seen?: number | null; lookups?: number; short?: boolean; lost?: number };
+/** 29 Dec 19:35 (MAPLE'S 8d24cfe7): a lookup handed out that never came back (no answer kept) is handed out again 10
+ * minutes on, up to `most` times, instead of waiting 12 hours. */
+export const lookupLost = (tried: ShopeeTry | null | undefined, most = 3) => !!tried?.at && tried.error === undefined && tried.seen === undefined && (tried.lost ?? 0) < most;
+/** 29 Dec 19:35 (LaLalist a6db8207): a search that listed nothing (seen 0) is tried once more soon, by the brand alone. */
+export const emptySearchAgain = (title: string, tried: ShopeeTry | null | undefined) => tried?.seen === 0 && (tried.lookups ?? 0) === 1 && !tried.short && !!title;
 /** Times a lookup whose page failed ("UI: …", not "Shopee has no such product") is tried again, 10 minutes apart. */
 export const SHOPEE_UI_RETRIES = 3;
 /** 27 Dec ("UI: no link" for BAGSMART and MAONO): a lookup the page broke is tried again soon, a few times. */

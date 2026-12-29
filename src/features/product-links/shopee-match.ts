@@ -183,8 +183,31 @@ export function brandClashWhy(tiktokTitle: string, shopeeTitle: string): string 
   return `another brand (${a} vs ${b})`;
 }
 
+/** 29 Dec 19:35 (Colgate 40c355aa: the clip sells "2 แถม 1 … รวม 3 หลอด … x3", the saved Shopee item was "แพ็ค 2 หลอด"):
+ * how many pieces a name sells, when it says so: "รวม N", "N แถม M", "แพ็ค N" / "pack of N" / "N pack", "xN", or
+ * "N หลอด/ขวด/ชิ้น…" (never "หลอดละ 100"). null when the name does not say. */
+const PIECE = "หลอด|ขวด|ชิ้น|ซอง|กล่อง|ถุง|กระปุก|ตลับ|แท่ง|ก้อน|ห่อ|แพ็ค|แพค|pcs|pieces|tubes|bottles";
+export function packCountOf(title: string): number | null {
+  const t = title.normalize("NFKC").toLowerCase().replace(/,/g, "");
+  const n = (x: number) => (x >= 1 && x <= 99 ? x : null);
+  const rx = (body: string) => new RegExp(body.replaceAll("P", `(?:${PIECE})`));
+  let m = rx(String.raw`รวม\s*(\d{1,2})\s*P`).exec(t);
+  if (m) return n(Number(m[1]));
+  m = rx(String.raw`(?<![\d.])(\d{1,2})\s*P?\s*แถม\s*(\d{1,2})(?![\d.])`).exec(t);
+  if (m) return n(Number(m[1]) + Number(m[2]));
+  m = /(?:แพ็ค|แพค|pack(?:\s*of)?)\s*(\d{1,2})(?![\d.])/.exec(t) ?? /(?<![\d.])(\d{1,2})\s*(?:pack|แพ็ค)(?![a-z])/.exec(t);
+  if (m) return n(Number(m[1]));
+  // "100g x3", "x 3": not a model code such as "X10".
+  m = /(?:\d\s*(?:g|ml|kg|l|oz|กรัม|มล\.?|ก\.|ลิตร)|\d)\s*[x×*]\s?(\d{1,2})(?![\d.a-z])/.exec(t) ?? /(?<![a-z0-9])[x×]\s+(\d{1,2})(?![\d.a-z])/.exec(t);
+  if (m) return n(Number(m[1]));
+  m = rx(String.raw`(?<![\d.])(\d{1,2})\s*P(?!ละ)`).exec(t);
+  return m ? n(Number(m[1])) : null;
+}
+
 export function modelClashWhy(tiktokTitle: string, shopeeTitle: string): string | null {
   if (nameUnprovable(tiktokTitle)) return "no brand or model in the clip name";
+  const pa = packCountOf(tiktokTitle), pb = packCountOf(shopeeTitle);
+  if (pa !== null && pb !== null && pa !== pb) return `another pack count (${pa} vs ${pb})`;
   const brand = brandClashWhy(tiktokTitle, shopeeTitle);
   if (brand) return brand;
   if (tierClash(tiktokTitle, shopeeTitle)) return "another tier (pro/max/ultra...)";
@@ -213,12 +236,12 @@ export function modelClashWhy(tiktokTitle: string, shopeeTitle: string): string 
   if (ca.length && cb.length && ca.some(x => !cb.includes(x))) return `another model code (${ca.join("/")} vs ${cb.join("/")})`;
   // 27 Dec (straightener "เครื่องหนีบร้อยล้าน" matched to "… 9928"): the Shopee name says a model the clip's name does not.
   if (cb.length && !sameCode && (ca.length || !modelPhrase(tiktokTitle))) return `Shopee name states a model the clip does not (${cb.join("/")})`;
-  const pa = modelPhrase(tiktokTitle) ?? modelName(tiktokTitle), pb = modelPhrase(shopeeTitle) ?? modelName(shopeeTitle);
-  if (!pa || !pb) return null;
-  if (pa === pb) return null;
+  const na = modelPhrase(tiktokTitle) ?? modelName(tiktokTitle), nb = modelPhrase(shopeeTitle) ?? modelName(shopeeTitle);
+  if (!na || !nb) return null;
+  if (na === nb) return null;
   if (sameCode) return null;
   const one = (p: string) => !p.includes(" ");
-  return one(pa) && one(pb) && (pa.startsWith(pb) || pb.startsWith(pa)) ? null : `another model name (${pa} vs ${pb})`;
+  return one(na) && one(nb) && (na.startsWith(nb) || nb.startsWith(na)) ? null : `another model name (${na} vs ${nb})`;
 }
 export function modelNameClash(tiktokTitle: string, shopeeTitle: string) {
   return modelClashWhy(tiktokTitle, shopeeTitle) !== null;
