@@ -10,7 +10,8 @@ It prints wrong clips caught, good clips stopped, unsure, and the neurons measur
 free 10,000 neurons allow for all users together. Nothing is written anywhere; the results go to a local JSON file.
 
 Run (Python 3.10+, standard library only; Pillow is used when present to put both pictures in one):
-  set CF_ACCOUNT_ID=...   set CF_API_TOKEN=...   (a token with "Workers AI: Read" and "Account Settings: Read" only)
+  The key is read from D:\vf-host\cf.env (CF_ACCOUNT_ID= and CF_API_TOKEN= lines; --env <file> for another), or the
+  environment. It is never printed. (A token with "Workers AI: Read" and "Account Settings: Read" only.)
   python clip_check_test.py cases.jsonl [--model @cf/meta/llama-3.2-11b-vision-instruct] [--tally-only]
 
 cases.jsonl, one clip a line:
@@ -43,6 +44,23 @@ VERDICT_PROMPT = (
     "kind of product or another model (more than about half of its shape or parts differ), or a buyer would be misled "
     "about what they get (for example another pack count or missing parts).\n"
     "Answer with one word first: SAME, DIFFERENT or UNSURE. Then one short reason.")
+
+
+KEY_FILE = r"D:\vf-host\cf.env"  # outside the repository; never printed, never committed
+
+
+def read_key_file(path: str = "") -> None:
+    """CF_ACCOUNT_ID= and CF_API_TOKEN= from the key file (a UTF-8 BOM, spaces and quotes allowed), unless already set."""
+    path = path or os.environ.get("CF_ENV_FILE") or KEY_FILE
+    if not os.path.exists(path):
+        return
+    for line in open(path, encoding="utf-8-sig").read().splitlines():
+        line = line.strip().lstrip("\ufeff")
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = (x.strip() for x in line.split("=", 1))
+        if k.upper() in ("CF_ACCOUNT_ID", "CF_API_TOKEN") and v and not os.environ.get(k.upper()):
+            os.environ[k.upper()] = v.strip().strip('"').strip("'")
 
 
 def fold(s: str) -> str:
@@ -125,6 +143,9 @@ def main(argv: list[str]) -> None:
     tally(cases)
     if "--tally-only" in argv:
         return
+    read_key_file(argv[argv.index("--env") + 1] if "--env" in argv else "")
+    if not os.environ.get("CF_ACCOUNT_ID") or not os.environ.get("CF_API_TOKEN"):
+        sys.exit(f"No CF_ACCOUNT_ID / CF_API_TOKEN (looked in {KEY_FILE} and the environment).")
     if "--free-confirmed" not in argv and not plan_is_free():
         sys.exit(2)
     if "llama-3.2" in model:  # Meta's licence is agreed to once per account, as Cloudflare asks

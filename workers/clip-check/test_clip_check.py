@@ -24,6 +24,7 @@ def fake_call(model, prompt, images):
 
 
 cc.call = fake_call
+os.environ.setdefault("CF_ACCOUNT_ID", "test"); os.environ.setdefault("CF_API_TOKEN", "test")
 real_load = cc.load
 cc.load = lambda src: (now.__setitem__("id", src) or b"jpeg")
 cases = [{"id": i, "label": i.split("-")[0], "brand": b, "sheet": i, "photo": i} for i, b in (("wrong-1", "MINX"), ("good-1", "PUMA"), ("good-2", "Nivea"))]
@@ -38,3 +39,13 @@ assert by["good-2"]["verdict"] == "good" and by["good-2"]["verdict_b"] == "wrong
 n = 2 * (2000 * 4410 / 1e6 + 100 * 61493 / 1e6)
 assert abs(by["good-1"]["neurons"] - round(n, 1)) < 0.2, by["good-1"]["neurons"]
 print("clip check ok")
+
+# The key file: BOM, spaces, quotes; values never printed.
+with tempfile.TemporaryDirectory() as d:
+    f = os.path.join(d, "cf.env")
+    open(f, "w", encoding="utf-8-sig").write(' CF_ACCOUNT_ID = abc123 \n# note\nCF_API_TOKEN="tok-secret"\n')
+    os.environ.pop("CF_ACCOUNT_ID", None); os.environ.pop("CF_API_TOKEN", None)
+    cc.read_key_file(f)
+    assert os.environ["CF_ACCOUNT_ID"] == "abc123" and os.environ["CF_API_TOKEN"] == "tok-secret"
+assert "tok-secret" not in pathlib.Path(__file__).with_name("clip_check_test.py").read_text(encoding="utf-8")
+print("key file ok")
