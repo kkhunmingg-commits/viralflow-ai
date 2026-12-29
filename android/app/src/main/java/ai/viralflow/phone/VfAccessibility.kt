@@ -13,6 +13,13 @@ import android.view.accessibility.AccessibilityNodeInfo
 class VfAccessibility : AccessibilityService() {
     companion object {
         @Volatile var me: VfAccessibility? = null
+
+        /** 30 Dec: reading the screen over USB (uiautomator) cuts the service off for a moment; wait for it to come back. */
+        fun waitFor(ms: Long = 15_000): VfAccessibility? {
+            val end = System.currentTimeMillis() + ms
+            while (me == null && System.currentTimeMillis() < end) Thread.sleep(500)
+            return me
+        }
     }
 
     override fun onServiceConnected() { me = this; Bridge.ctx = applicationContext }

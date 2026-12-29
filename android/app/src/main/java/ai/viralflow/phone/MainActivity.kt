@@ -54,6 +54,7 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------- the checks
     private fun videosAllowed() = checkSelfPermission(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 
+    /** Switched on in Settings. Whether it is connected right now is shown separately (handsConnected). */
     private fun handsOn(): Boolean {
         if (VfAccessibility.me != null) return true
         val mine = ComponentName(this, VfAccessibility::class.java).flattenToString()
@@ -106,6 +107,10 @@ class MainActivity : Activity() {
             catch (e: Exception) { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$p"))) }
         }
 
+        if (hands && VfAccessibility.me == null) add(TextView(this).apply {
+            text = "⚠️ สวิตช์เปิดอยู่ แต่ผู้ช่วยกดหน้าจอยังไม่ทำงาน: ถ้ามือถือเสียบสายใช้ระบบคอมอยู่ ให้ถอดสายก่อน หรือปิดแล้วเปิดสวิตช์ในข้อ 2 อีกครั้ง"
+            textSize = 14f; setTextColor(Color.rgb(170, 60, 0))
+        })
         val ready = videosAllowed() && hands
         add(TextView(this).apply {
             text = if (ready) "✅ พร้อมแล้ว" else "ทำข้อ 1 กับ 2 ให้ครบก่อน จึงจะทดสอบได้"

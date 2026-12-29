@@ -28,7 +28,7 @@ import java.util.concurrent.TimeUnit
 /** What phone_agent.py (run by Chaquopy) asks the phone to do. Every call comes from Python on a worker thread. */
 object Bridge {
     @Volatile lateinit var ctx: Context
-    private val svc get() = VfAccessibility.me ?: throw IllegalStateException("ViralFlow Phone accessibility is off")
+    private val svc get() = VfAccessibility.me ?: VfAccessibility.waitFor() ?: throw IllegalStateException("ผู้ช่วยกดหน้าจอของ ViralFlow Phone ไม่ทำงาน (ถ้าเสียบสายใช้ระบบคอมอยู่ ให้ถอดก่อน)")
     private val main = Handler(Looper.getMainLooper())
 
     @JvmStatic fun size(): IntArray = ctx.resources.displayMetrics.let { intArrayOf(it.widthPixels, it.heightPixels) }

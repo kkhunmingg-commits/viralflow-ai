@@ -15,7 +15,7 @@ import java.util.Locale
 /** Proof step 1 (29 Dec): make one clip in the Meta AI app, save it to the phone, post nothing. Mirrors phone_agent meta-clip. */
 class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) {
     private val metaPackages = listOf("com.facebook.stella", "com.meta.ai", "com.facebook.metaai")
-    private val svc get() = VfAccessibility.me ?: throw IllegalStateException("ยังไม่ได้เปิดสิทธิ์ ViralFlow Phone ในการช่วยเหลือพิเศษ")
+    private val svc get() = VfAccessibility.me ?: VfAccessibility.waitFor() ?: throw IllegalStateException("ผู้ช่วยกดหน้าจอไม่ทำงาน: ถ้ามือถือเสียบสายใช้ระบบคอมอยู่ ให้ถอดสายหรือปิดระบบคอมก่อน แล้วปิด-เปิดสวิตช์ในการช่วยเหลือพิเศษอีกครั้ง")
     private val w get() = ctx.resources.displayMetrics.widthPixels
     private val h get() = ctx.resources.displayMetrics.heightPixels
 
