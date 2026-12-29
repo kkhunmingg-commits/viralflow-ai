@@ -1,0 +1,40 @@
+"""Offline run of clip_check_test.py with the Workers AI calls faked. Run: python workers/clip-check/test_clip_check.py"""
+import importlib.util
+import json
+import os
+import pathlib
+import tempfile
+
+spec = importlib.util.spec_from_file_location("cc", pathlib.Path(__file__).with_name("clip_check_test.py"))
+cc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cc)
+cc.time.sleep = lambda s: None
+cc.load = lambda src: b"jpeg"
+cc.side_by_side = lambda a, b: b"both"
+cc.plan_is_free = lambda: True
+answers = {"wrong-1": ("DongC, X5", "DIFFERENT: another frame"), "good-1": ("PUMA", "SAME: same shoe"), "good-2": ("ลดราคา", "SAME: same jar")}
+now = {"id": None}
+
+
+def fake_call(model, prompt, images):
+    if prompt == "agree":
+        return "", {}
+    seen, said = answers[now["id"]]
+    return (seen if prompt == cc.BRAND_PROMPT else said), {"prompt_tokens": 2000, "completion_tokens": 100}
+
+
+cc.call = fake_call
+real_load = cc.load
+cc.load = lambda src: (now.__setitem__("id", src) or b"jpeg")
+cases = [{"id": i, "label": i.split("-")[0], "brand": b, "sheet": i, "photo": i} for i, b in (("wrong-1", "MINX"), ("good-1", "PUMA"), ("good-2", "Nivea"))]
+with tempfile.TemporaryDirectory() as d:
+    p = os.path.join(d, "cases.jsonl")
+    open(p, "w", encoding="utf-8").write("\n".join(json.dumps(c, ensure_ascii=False) for c in cases))
+    cc.main([p, "--free-confirmed"])
+    rows = json.load(open(os.path.join(d, "cases.results.llama-3.2-11b-vision-instruct.json"), encoding="utf-8"))
+by = {r["id"]: r for r in rows}
+assert by["wrong-1"]["verdict"] == "wrong" and by["good-1"]["verdict"] == "good" and by["good-1"]["brand_seen"] == "match"
+assert by["good-2"]["verdict"] == "good" and by["good-2"]["verdict_b"] == "wrong"  # caption text trips rule B, counted apart
+n = 2 * (2000 * 4410 / 1e6 + 100 * 61493 / 1e6)
+assert abs(by["good-1"]["neurons"] - round(n, 1)) < 0.2, by["good-1"]["neurons"]
+print("clip check ok")

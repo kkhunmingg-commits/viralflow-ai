@@ -1,0 +1,181 @@
+"""29 Dec: one run of the central clip check (option 1 + 3) on labelled clips, by Lucky's standard: a clip is WRONG
+only when the brand is wrong, the product is more than about half different (another product or model), or it would
+mislead a buyer. Small drift is fine.
+
+Per clip it makes two calls to Cloudflare Workers AI (free plan only), on the clip's 1 fps sheet (~0.2 MB, never the
+whole clip) and the real listing photo:
+  1. brand text: the model only reads the words and logos it sees; the code compares them with the listing's brand.
+  2. verdict: SAME / DIFFERENT / UNSURE by Lucky's standard.
+It prints wrong clips caught, good clips stopped, unsure, and the neurons measured per clip with the clips a day the
+free 10,000 neurons allow for all users together. Nothing is written anywhere; the results go to a local JSON file.
+
+Run (Python 3.10+, standard library only; Pillow is used when present to put both pictures in one):
+  set CF_ACCOUNT_ID=...   set CF_API_TOKEN=...   (a token with "Workers AI: Read" and "Account Settings: Read" only)
+  python clip_check_test.py cases.jsonl [--model @cf/meta/llama-3.2-11b-vision-instruct] [--tally-only]
+
+cases.jsonl, one clip a line:
+  {"id": "216c093d", "label": "wrong" | "good", "why": "another bike", "title": "listing title", "brand": "DongC",
+   "sheet": "D:/.../clip-sheets/<final clip id>.jpg or https url", "photo": "listing photo path or url",
+   "kind": "e-bike", "packs": 1, "photoKind": "single | collage | lifestyle | variants", "prompt": "the Meta prompt"}
+"""
+import base64
+import io
+import json
+import os
+import re
+import sys
+import time
+import unicodedata
+import urllib.request
+from collections import Counter, defaultdict
+
+API = "https://api.cloudflare.com/client/v4"
+# Neurons per million tokens, from developers.cloudflare.com/workers-ai/platform/pricing (29 Dec 2026).
+PRICES = {"@cf/meta/llama-3.2-11b-vision-instruct": (4410, 61493), "@cf/google/gemma-4-26b-a4b-it": (9091, 27273)}
+FREE_NEURONS_A_DAY = 10_000
+
+BRAND_PROMPT = ("Read every brand name, logo word and model code you can see on the product or its box in this picture. "
+                "Answer only with the words, separated by commas. If no text is readable, answer NONE.")
+VERDICT_PROMPT = (
+    "Left: frames of a short advertising video. Right: the real photo from the shop listing{title}.\n"
+    "Is the product in the video the same product as in the listing photo? Small differences in angle, light, colour "
+    "shade or background are fine. Answer DIFFERENT only if the brand or logo is different, or it is clearly another "
+    "kind of product or another model (more than about half of its shape or parts differ), or a buyer would be misled "
+    "about what they get (for example another pack count or missing parts).\n"
+    "Answer with one word first: SAME, DIFFERENT or UNSURE. Then one short reason.")
+
+
+def fold(s: str) -> str:
+    return re.sub(r"[^0-9a-z\u0e00-\u0e7f]+", "", unicodedata.normalize("NFKC", s or "").lower())
+
+
+def load(src: str) -> bytes:
+    if re.match(r"https://", src):
+        with urllib.request.urlopen(urllib.request.Request(src, headers={"user-agent": "viralflow-clip-check"}), timeout=60) as r:
+            return r.read()
+    with open(src, "rb") as f:
+        return f.read()
+
+
+def side_by_side(sheet: bytes, photo: bytes) -> bytes | None:
+    try:
+        from PIL import Image
+    except ImportError:
+        return None
+    a, b = Image.open(io.BytesIO(sheet)).convert("RGB"), Image.open(io.BytesIO(photo)).convert("RGB")
+    h = 768
+    a, b = a.resize((max(1, a.width * h // a.height), h)), b.resize((max(1, b.width * h // b.height), h))
+    out = Image.new("RGB", (a.width + b.width + 16, h), "white")
+    out.paste(a, (0, 0)); out.paste(b, (a.width + 16, 0))
+    buf = io.BytesIO(); out.save(buf, "JPEG", quality=82)
+    return buf.getvalue()
+
+
+def call(model: str, prompt: str, images: list[bytes]) -> tuple[str, dict]:
+    acct, token = os.environ["CF_ACCOUNT_ID"], os.environ["CF_API_TOKEN"]
+    if len(images) == 1 and "llama-3.2" in model:
+        body = {"prompt": prompt, "image": list(images[0]), "max_tokens": 120}
+    else:
+        parts = [{"type": "text", "text": prompt}] + [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(i).decode()}} for i in images]
+        body = {"messages": [{"role": "user", "content": parts}], "max_tokens": 120}
+    req = urllib.request.Request(f"{API}/accounts/{acct}/ai/run/{model}", data=json.dumps(body).encode(), method="POST",
+                                 headers={"authorization": f"Bearer {token}", "content-type": "application/json"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        res = json.loads(r.read().decode())
+    out = res.get("result") or {}
+    return str(out.get("response") or out.get("description") or ""), out.get("usage") or {}
+
+
+def plan_is_free() -> bool:
+    """Stops unless the account is on Workers Free (on Paid, past 10,000 neurons it is billed)."""
+    acct, token = os.environ["CF_ACCOUNT_ID"], os.environ["CF_API_TOKEN"]
+    req = urllib.request.Request(f"{API}/accounts/{acct}/subscriptions", headers={"authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            subs = json.loads(r.read().decode()).get("result") or []
+    except Exception as e:
+        print(f"Could not read the account's plan ({e}); not running. Confirm Workers Free by hand and pass --free-confirmed.")
+        return False
+    paid = [s for s in subs if "workers" in json.dumps(s).lower() and "paid" in json.dumps(s).lower()]
+    if paid:
+        print("This account is on Workers Paid: calls past the free allowance would be billed. Not running.")
+        return False
+    return True
+
+
+def tally(cases: list[dict]) -> None:
+    print("\nWhat the wrong clips have in common (count wrong / all):")
+    for key in ("kind", "photoKind", "packs"):
+        both, bad = Counter(), Counter()
+        for c in cases:
+            v = str(c.get(key, "?")); both[v] += 1; bad[v] += c.get("label") == "wrong"
+        print(f"  {key}: " + ", ".join(f"{v} {bad[v]}/{both[v]}" for v, _ in both.most_common()))
+    words = defaultdict(lambda: [0, 0])
+    for c in cases:
+        for w in set(re.findall(r"[a-z]{4,}", (c.get("prompt") or "").lower())):
+            words[w][0] += c.get("label") == "wrong"; words[w][1] += 1
+    tops = sorted(((b / n, b, n, w) for w, (b, n) in words.items() if n >= 3), reverse=True)[:12]
+    print("  prompt words most often in wrong clips: " + ", ".join(f"{w} {b}/{n}" for _, b, n, w in tops))
+
+
+def main(argv: list[str]) -> None:
+    path = argv[0]
+    model = argv[argv.index("--model") + 1] if "--model" in argv else "@cf/meta/llama-3.2-11b-vision-instruct"
+    cases = [json.loads(l) for l in open(path, encoding="utf-8") if l.strip()]
+    tally(cases)
+    if "--tally-only" in argv:
+        return
+    if "--free-confirmed" not in argv and not plan_is_free():
+        sys.exit(2)
+    if "llama-3.2" in model:  # Meta's licence is agreed to once per account, as Cloudflare asks
+        try:
+            call(model, "agree", [])
+        except Exception:
+            pass
+    pin, pout = PRICES.get(model, (0, 0))
+    rows, neurons = [], []
+    for c in cases:
+        try:
+            sheet, photo = load(c["sheet"]), load(c["photo"])
+            used = 0.0
+            seen, u1 = call(model, BRAND_PROMPT, [sheet])
+            used += u1.get("prompt_tokens", 0) * pin / 1e6 + u1.get("completion_tokens", 0) * pout / 1e6
+            both = side_by_side(sheet, photo)
+            title = f' ("{c.get("title", "")[:80]}")' if c.get("title") else ""
+            said, u2 = call(model, VERDICT_PROMPT.format(title=title), [both] if both else [sheet, photo])
+            used += u2.get("prompt_tokens", 0) * pin / 1e6 + u2.get("completion_tokens", 0) * pout / 1e6
+            brand = fold(c.get("brand", ""))
+            brand_seen = "none" if seen.strip().upper().startswith("NONE") else ("match" if brand and brand in fold(seen) else "other")
+            word = (re.match(r"\W*(SAME|DIFFERENT|UNSURE)", said.upper()) or [None, "UNSURE"])[1]
+            # Rule A: the model's word alone. Rule B: also wrong when text is readable and none of it is the listing's
+            # brand (the clips' own caption text can trip this, so both are counted).
+            verdict = "wrong" if word == "DIFFERENT" else "unsure" if word == "UNSURE" else "good"
+            verdict_b = "wrong" if verdict == "wrong" or brand_seen == "other" else verdict
+            neurons.append(used)
+            rows.append({**{k: c.get(k) for k in ("id", "label", "why", "brand")}, "verdict": verdict, "verdict_b": verdict_b, "model_word": word, "brand_seen": brand_seen,
+                         "seen": seen[:120], "said": said[:200], "neurons": round(used, 1), "usage": [u1, u2]})
+        except Exception as e:
+            rows.append({"id": c.get("id"), "label": c.get("label"), "verdict": "error", "error": str(e)[:200]})
+        print(f"  {rows[-1]['id']}: {rows[-1]['label']} -> {rows[-1]['verdict']}")
+        time.sleep(1)
+    wrong = [r for r in rows if r["label"] == "wrong"]; good = [r for r in rows if r["label"] == "good"]
+    errors = sum(r["verdict"] == "error" for r in rows)
+    per = sum(neurons) / len(neurons) if neurons else 0
+    print(f"\nModel {model}   Errors: {errors}")
+    for name, key in (("A: model's verdict", "verdict"), ("B: verdict + brand text", "verdict_b")):
+        caught = sum(r.get(key) == "wrong" for r in wrong); stopped = sum(r.get(key) in ("wrong", "unsure") for r in good)
+        unsure = sum(r.get(key) == "unsure" for r in rows)
+        print(f"{name}: wrong clips caught {caught} of {len(wrong)} · good clips stopped (wrong or unsure) {stopped} of {len(good)} · unsure {unsure}")
+    if per:
+        print(f"Neurons per clip (measured): {per:.1f}   Clips a day on the free {FREE_NEURONS_A_DAY:,} (all users together): {int(FREE_NEURONS_A_DAY // per)}")
+    else:
+        print("No token counts came back: neurons per clip not measured (see the Workers AI dashboard for today's use).")
+    out = os.path.splitext(path)[0] + f".results.{model.split('/')[-1]}.json"
+    json.dump(rows, open(out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    print(f"Each clip's answers: {out}")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    main(sys.argv[1:])
