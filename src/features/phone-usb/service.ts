@@ -298,9 +298,10 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
     for (const job of (held ?? []).filter(job => SHOPEE_MAKEUP_FOR.some(p => job.id.startsWith(p))))
       await makeShopeeMakeup(admin, owner, { jobId: job.id, clipId: job.clip_id, account: job.account }).catch(() => null);
   }
-  // 29 Dec 18:10 (Lefant 5a5ecadc: the list jumped from video 31 to 48): a paused listed deletion waits, never cancelled.
+  // 29 Dec 18:10 (Lefant 5a5ecadc: the list jumped from video 31 to 48): a paused listed deletion waits, never cancelled;
+  // so does one queued before its entry asked for a newer agent, until that agent asks.
   const paused = (j: { product: PhoneJobProduct | null }) => !!j.product?.checkOf && (!!j.product.deleteVideo || !!j.product.deleteTikTok)
-    && LISTED_DELETIONS.some(e => e.paused && j.product!.checkOf!.startsWith(e.job));
+    && LISTED_DELETIONS.some(e => j.product!.checkOf!.startsWith(e.job) && (e.paused || (!!e.minRev && agentRev < e.minRev)));
   const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job) && !paused(job));
   // 28 Dec (coordinator): posts go before looks (a look-only TikTok or Shopee check); a real deletion still goes first.
   const lookOnly = (j: { product: PhoneJobProduct | null }) => !!(j.product?.checkPost || j.product?.checkVideo || j.product?.deleteTikTok?.look || j.product?.deleteTikTok?.menuOnly);
@@ -822,11 +823,12 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   { job: "19af9b93", exact: true, onVideo: ["Lefant"], until: Date.parse("2026-12-30T17:00:00Z"),
     // 29 Dec 17:03 (f617ffb8 opened 8 from the counted place 11; clips not in our records sit on top): goes on down to
     // 30 videos, or until one is older than the post, on rev 182; two goes left after the misses.
-    // 29 Dec 18:12 (coordinator): paused until the search goes by the videos' own numbers.
-    paused: true, maxGoes: 6, minRev: 182,
+    // 29 Dec 18:12: rev 183 opens the videos by their own numbers ("click video N"), from its counted place, up to 40
+    // or until one is older than the post; two goes left after four misses, and one spare.
+    maxGoes: 7, minRev: 183,
     // 29 Dec 17:31 (7300b024 opened 30, the last our Arboleaf of 14:54; about 27 of them not ours; Lefant about 36th):
     // passes the newest 30 without opening them, then opens up to 25; two more goes (the misses never reached it).
-    minAt: 34, reach: 25 },
+    reach: 40 },
   { job: "fa3c62cb", gone: true, provedBy: "24b7e69a", why: "ลบโพสต์นี้แล้ว 28 ธ.ค. 15:05 (งาน 24b7e69a กดลบแล้ว ภาพหน้าจอยืนยันว่าหายไป) หาสินค้าอื่นลงแทน" },
 ];
 const LISTED_UNTIL = Date.parse("2026-12-29T17:00:00Z");

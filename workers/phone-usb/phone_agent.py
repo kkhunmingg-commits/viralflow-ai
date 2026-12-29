@@ -3747,6 +3747,61 @@ def past_post_age(age, posted_at: str) -> bool:
     return age > want + 2 * 86400
 
 
+def video_numbers(nodes: list[dict], grid: list[tuple]) -> dict:
+    """29 Dec: the number Shopee gives each tile of the "me" list ("click video 48", 0 = newest), by tile; {} unless
+    every tile on screen has one."""
+    out = {}
+    for box in grid:
+        num = None
+        for n in nodes:
+            b = n["box"]
+            m = re.search(r"video\s*(\d+)\b", n["desc"] or n["text"] or "", re.I)
+            if m and box[0] <= (b[0] + b[2]) // 2 <= box[2] and box[1] <= (b[1] + b[3]) // 2 <= box[3]:
+                num = int(m.group(1)); break
+        if num is None:
+            return {}
+        out[num] = box
+    return out
+
+
+def open_by_number(d, w, h, first: int, most: int, limit: float, start: float, open_and_read, to_list, grid_of, age_past):
+    """Open the videos numbered first, first + 1, ... (at most `most`): each is looked for by its own number, the list
+    scrolled down or up until it shows; one that cannot be found stops the run safely (nothing deleted).
+    Says (found, its tile, how many were opened, past the post's age)."""
+    opened = 0
+    for want in range(first, first + most):
+        if time.time() - start > limit:
+            break
+        box, step, way = None, 0.35, 0
+        for _ in range(14):
+            nums = video_numbers(_nodes(d.dump_hierarchy()), grid_of())
+            if not nums:
+                break
+            if want in nums:
+                box = nums[want]; break
+            down = max(nums) < want  # further down; else above, or a gap: back up
+            if way and (1 if down else -1) != way:
+                step = max(0.08, step / 2)  # went past it: smaller swipes
+            way = 1 if down else -1
+            y1, y2 = (h * 0.8, h * (0.8 - step)) if down else (h * (0.8 - step), h * 0.8)
+            d.swipe(w * 0.5, y1, w * 0.5, y2, duration=1.5)
+            time.sleep(random.uniform(2.5, 3.5))
+        if box is None:
+            log(f"Shopee delete: video {want} not found in the list; nothing deleted")
+            snap(d, f"sd-nonumber-{want}", picture=True)
+            return False, None, opened, True
+        if open_and_read(opened, box, f"sd-n{want}-"):
+            return True, box, opened, False
+        opened += 1
+        past = age_past()
+        if not to_list():
+            return False, None, opened, True
+        if past:
+            log(f"Shopee delete: video {want} is older than the post: past where it can be")
+            return False, None, opened, True
+    return False, None, opened, False
+
+
 def cmd_shopee_delete(_: list[str]) -> None:
     """26 Dec (Lucky: "ลบเลยฉันหาไม่เจอ"): delete ONE own Shopee video that went out with the wrong product. The job names
     phrases its page must show and must not show; without a certain match nothing is deleted."""
@@ -3853,9 +3908,16 @@ def cmd_shopee_delete(_: list[str]) -> None:
     # a listed deletion names a reach and goes on down until a video is older than the post (past_post_age).
     if target:
         most = max(8, int(want.get("reach") or 8))
-        limit = (15 if most > 8 else 5) * 60
+        limit = (20 if most > 30 else 15 if most > 8 else 5) * 60
     passed, past = 0, False
-    while not found and opened < most and time.time() - start < limit:
+    # 29 Dec 18:10 (Lefant 5a5ecadc: the list jumped from about video 31 to 48 between openings): when every tile says
+    # its own number ("click video 48", 0 = newest), the videos are opened by that number, one after another.
+    if video_numbers(_nodes(d.dump_hierarchy()), grid):
+        found, box, opened, past = open_by_number(d, w, h, skip, most, limit, start, open_and_read, to_list, grid_of=tiles,
+                                                  age_past=lambda: past_post_age(seen_age["s"], want.get("postedAt") or ""))
+        if found:  # the video is open: the checks below go back to the list and find this tile again
+            grid, spot = [box], 0
+    while not found and not past and opened < most and time.time() - start < limit and not video_numbers(_nodes(d.dump_hierarchy()), grid):
         done = last
         for spot, box in enumerate(grid):
             if box[1] + slid <= done + 0.17 * w:  # this row was opened before the list moved
