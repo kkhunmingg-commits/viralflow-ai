@@ -793,6 +793,10 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   // 28 Dec 15:10 (coordinator, from the phone's screens: QUEENBERRY was gone at 15:05 and the posts below it each moved up
   // one place; job 24b7e69a ended FAILED only because its check after the tap stayed on NAWANNA): counted as deleted, and
   // its place gets one replacement through the place pass, between the run's own clips. Never a second deletion.
+  // 29 Dec 15:15 (coordinator: BioActive+ Liquid Kera clip 3d92a003 shows one box of another design and glass vials,
+  // the listing sells five boxes of plastic tubes): the TikTok post c49f2e1b on lunarissie, already running when it
+  // was held, is deleted if it went out; nothing happens if it did not post.
+  { job: "c49f2e1b", onVideo: ["Liquid Kera"] },
   { job: "fa3c62cb", gone: true, provedBy: "24b7e69a", why: "ลบโพสต์นี้แล้ว 28 ธ.ค. 15:05 (งาน 24b7e69a กดลบแล้ว ภาพหน้าจอยืนยันว่าหายไป) หาสินค้าอื่นลงแทน" },
 ];
 const LISTED_UNTIL = Date.parse("2026-12-29T17:00:00Z");
