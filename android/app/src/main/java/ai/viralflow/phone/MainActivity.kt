@@ -55,13 +55,23 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); setIntent(i); pairFromLink(i) }
 
-    /** The QR on the ViralFlow web opens viralflow://pair?code=...&a=...: pair at once, no typing. */
+    /** The QR or "เปิดในแอป" on the ViralFlow web opens viralflow://pair?code=...&a=...: any page can open such a link,
+     *  so nothing is paired until the person sees the address and agrees, and only ViralFlow's own addresses are taken. */
     private fun pairFromLink(i: Intent?) {
         val u = i?.data ?: return
         if (u.scheme != "viralflow" || u.host != "pair") return
         setIntent(Intent(this, MainActivity::class.java))
         val code = u.getQueryParameter("code") ?: return
-        runTest { Agent.pair(this, code, u.getQueryParameter("a") ?: "", ::say) }
+        val addrs = (u.getQueryParameter("a") ?: "").split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        val bad = addrs.filterNot { Agent.ours(it) }
+        if (bad.isNotEmpty()) {
+            android.app.AlertDialog.Builder(this).setTitle("ไม่จับคู่").setMessage("ลิงก์นี้ไม่ใช่ของ ViralFlow (${bad.joinToString()}) แอปไม่จับคู่ให้").setPositiveButton("ปิด", null).show()
+            return
+        }
+        android.app.AlertDialog.Builder(this).setTitle("จับคู่มือถือกับ ViralFlow?")
+            .setMessage("เว็บ: ${addrs.ifEmpty { listOf("ที่อยู่เดิม") }.joinToString("\n")}\nรหัส: $code\n\nกดจับคู่เฉพาะเมื่อคุณเพิ่งกดเพิ่มมือถือบนเว็บ ViralFlow ของคุณเอง")
+            .setPositiveButton("จับคู่") { _, _ -> runTest { Agent.pair(this, code, addrs.joinToString(","), ::say) } }
+            .setNegativeButton("ไม่", null).show()
     }
 
     // ---------------------------------------------------------------- the checks
@@ -162,7 +172,7 @@ class MainActivity : Activity() {
     }
 
     private val pairCode by lazy { EditText(this).apply { hint = "รหัส 8 ตัวจากหน้าเว็บ"; isSingleLine = true } }
-    private val pairAddress by lazy { EditText(this).apply { hint = "ที่อยู่เว็บ (ใส่เมื่อไม่ได้สแกน QR)"; isSingleLine = true } }
+    private val pairAddress by lazy { EditText(this).apply { hint = "ที่อยู่เว็บ (ไม่ต้องใส่ก็ได้)"; isSingleLine = true } }
 
     private fun webSection() {
         add(TextView(this).apply { text = "เชื่อมกับเว็บ ViralFlow"; textSize = 18f; setTypeface(null, Typeface.BOLD); setPadding(0, (20 * dp).toInt(), 0, 0) })

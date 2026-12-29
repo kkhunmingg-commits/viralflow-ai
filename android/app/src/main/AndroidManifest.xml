@@ -16,7 +16,7 @@
         <package android:name="com.google.android.youtube" />
     </queries>
     <uses-permission android:name="android.permission.INTERNET" />
-    <application android:usesCleartextTraffic="true"
+    <application android:networkSecurityConfig="@xml/network_security"
         android:label="ViralFlow Phone"
         android:icon="@android:drawable/ic_media_play"
         android:allowBackup="false"

@@ -117,6 +117,12 @@ import uuid
 from pathlib import Path
 
 _TRY_NEXT = {401, 402, 403, 429}
+# 30 Dec: only ViralFlow's own addresses, never one a link or a page names (the app also refuses plain http except localhost).
+OURS = {"https://viralflow-ai-ivory.vercel.app", "https://luck.tail831301.ts.net", "http://localhost:3000", "http://127.0.0.1:3000"}
+
+
+def _ours(a: str) -> bool:
+    return a.strip().rstrip("/") in OURS
 
 
 def _conf_path() -> Path:
@@ -180,9 +186,11 @@ def pair(code: str, address: str, say) -> bool:
         code, address = q.get("code", ""), ",".join(q.get("addresses") or []) or address
     except Exception:
         pass
-    addresses = [a.strip() for a in (address or "").split(",") if a.strip()] or c.get("addresses") or []
+    addresses = [a.strip().rstrip("/") for a in (address or "").split(",") if a.strip()] or c.get("addresses") or []
+    if any(not _ours(a) for a in addresses):
+        say.say("ไม่จับคู่: ที่อยู่นี้ไม่ใช่ของ ViralFlow"); return False
     if not addresses:
-        say.say("ยังไม่มีที่อยู่เว็บ: สแกน QR จากหน้าเว็บ ViralFlow"); return False
+        addresses = sorted(OURS, key=lambda a: not a.startswith("http:"))  # the cable address first: it answers or refuses at once
     try:
         r = _call(addresses, "phone-pair", {"code": code.strip().upper(), "serial": c["serial"], "model": str(B.deviceInfo()[1])})
     except Exception as e:
@@ -190,7 +198,7 @@ def pair(code: str, address: str, say) -> bool:
     if not r.get("token"):
         say.say("จับคู่ไม่สำเร็จ: รหัสผิดหรือหมดอายุ ขอรหัสใหม่จากหน้าเว็บ"); return False
     used = next(iter(addresses))
-    c.update(token=r["token"], addresses=list(dict.fromkeys([*addresses, *(r.get("addresses") or [])])))
+    c.update(token=r["token"], addresses=list(dict.fromkeys([*addresses, *[a.rstrip("/") for a in (r.get("addresses") or []) if _ours(a)]])))
     c["addresses"].remove(used); c["addresses"].insert(0, used)  # keep the address we paired on, tried first
     _save(c)
     say.say("✅ จับคู่กับเว็บ ViralFlow แล้ว")
