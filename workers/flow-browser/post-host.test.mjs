@@ -45,7 +45,7 @@ test("the GitHub file names the posting host; anything but a Render https origin
   assert.deepEqual(await postHostFromFile(file({ postHost: "" })), []);
   assert.deepEqual(await postHostFromFile(file({ postHost: "https://luck.tail1234.ts.net" })), ["https://luck.tail1234.ts.net"]);
   assert.deepEqual(await postHostFromFile(file({ postHost: "https://evil.example.com" })), [])
-  assert.deepEqual(await postHostFromFile(file({ postHost: HOST, postHosts: ["https://viralflow.someone.workers.dev", "https://other.someone.workers.dev", HOST] })), ["https://viralflow.someone.workers.dev", HOST]);
+  assert.deepEqual(await postHostFromFile(file({ postHost: HOST, postHosts: ["https://viralflow-two.onrender.com", "https://evil.example.com", HOST] })), ["https://viralflow-two.onrender.com", HOST]);
   assert.equal(await postHostFromFile(async () => { throw new Error("offline"); }), null); // not read: nothing changes
 });
 
@@ -86,7 +86,7 @@ test("29 Dec: pages open on the site, and on the owner's PC only while the site 
 
 test("30 Dec: with two addresses the same call goes to the next one; a paused site (402) is no way in", async () => {
   const { otherBases, setPostHosts } = await import("./farm.mjs");
-  const CF = "https://viralflow.someone.workers.dev", TS = "https://luck.tail1234.ts.net", up = new Set([TS]);
+  const CF = "https://viralflow-two.onrender.com", TS = "https://luck.tail1234.ts.net", up = new Set([TS]);
   setPostHosts([CF, TS]);
   assert.deepEqual(otherBases(PORTAL), [TS, PORTAL]);
   const seen = [];

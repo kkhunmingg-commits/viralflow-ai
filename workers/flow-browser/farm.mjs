@@ -89,7 +89,7 @@ const hostsUp = () => postHosts.filter(host => Date.now() > (hostDown.get(host) 
 const restHost = (host, why) => { hostDown.set(host, Date.now() + HOST_REST_MS); stamp(`${host} ไม่ตอบ (${why}) พักที่อยู่นี้ 10 นาที`); };
 /** 27 Dec: deploy/posting-host/host.json on GitHub ({"postHost": "https://….onrender.com"} or ""), read with each update check. */
 /** 27 Dec: a Render service, or the owner's own PC published through Tailscale Funnel (fixed https name). */
-export const POST_HOST_PATTERN = /^https:\/\/([a-z0-9-]+\.onrender\.com|[a-z0-9-]+\.[a-z0-9-]+\.ts\.net|viralflow\.[a-z0-9-]+\.workers\.dev)$/;
+export const POST_HOST_PATTERN = /^https:\/\/([a-z0-9-]+\.onrender\.com|[a-z0-9-]+\.[a-z0-9-]+\.ts\.net)$/;
 export const POST_HOST_FILE = "https://raw.githubusercontent.com/kkhunmingg-commits/viralflow-ai/refs/heads/claude/project-thread-s1uqs1-web/deploy/posting-host/host.json";
 export async function postHostFromFile(fetchImpl = fetch) {
   try {

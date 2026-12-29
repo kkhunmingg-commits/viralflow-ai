@@ -81,3 +81,18 @@ Environment (the same values as on Vercel; nothing else is needed for the postin
 `APP_ENV`, `APP_URL` (the Vercel address), `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`,
 `SUPABASE_SECRET_KEY`, `FLOW_WORKER_TOKEN`, `FLOW_WORKER_OWNER_ID`, and the keys the background ticks use (TikTok,
 Gemini/Google AI) copied from Vercel.
+
+## Home network door (30 Dec 2026)
+
+The Funnel's public addresses stopped answering (connect times out, from home and from outside), and the owner does not want
+another service in between. `lan-door.mjs` lets computers on the owner's home network reach the same address straight on
+this PC: `https://luck.tail831301.ts.net` on `<home address>:443`, with the certificate Tailscale issues for the PC, split
+over 3998/3999 like the Funnel. Nothing else changes: same address, same sign-in, same worker programs.
+
+- PC: `D:\vf-host\lan\lan.txt` holds the PC's home address (192.168.1.33, given by the router, so it can change). Task
+  "ViralFlow Home Door" at logon, restarts on failure. Off switch: a file `D:\vf-host\lan\OFF`. One inbound firewall rule,
+  "ViralFlow Home Door": TCP 443, that local address, remote `LocalSubnet` only.
+- Computer at home: `home-way.cmd` (run as administrator) checks the PC's certificate, then adds one line to the hosts file.
+  `home-way-off.cmd` takes it out again: needed when that computer is used away from home.
+- It does not help phones on Wi-Fi (no hosts file) or people elsewhere. A phone on this PC's cable uses `localhost:3000`.
+- Never open this port on the router.
