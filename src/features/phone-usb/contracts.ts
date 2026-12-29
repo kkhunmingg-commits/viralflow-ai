@@ -100,9 +100,9 @@ export interface PhoneJobProduct { minRev?: number; /** 28 Dec 19:50: the saved 
   shopeeOffers?: { screens: number };
   checkOf?: string; checkVideo?: { has: string[]; hasNot: string[]; basket: string; reach?: number; at?: number }; deleteVideo?: { has: string[]; hasNot: string[]; onVideo: string[]; postedAt?: string; allowDays?: boolean; noBasket?: boolean; at?: number; reach?: number };
   /** 27 Dec: delete one wrong TikTok post (phone agent rev 146): its caption phrases and basket words; look = only find it. */
-  deleteTikTok?: { has: string[]; basket: string[]; newer?: number; near?: string[]; look?: boolean; menuOnly?: boolean; menuRun?: number; rowTap?: boolean; checkFirst?: boolean }; deleted?: boolean;
+  deleteTikTok?: { has: string[]; basket: string[]; newer?: number; near?: string[]; postedAt?: string; look?: boolean; menuOnly?: boolean; menuRun?: number; rowTap?: boolean; checkFirst?: boolean }; deleted?: boolean;
   /** 26 Dec: a TikTok post seen on its profile ("up"), not yet ("pending") or still missing after two looks; checkPost is the look-only job. */
-  postCheck?: "up" | "pending" | "missing" | "unknown"; postLooks?: number; postFar?: number; postCheckedAt?: string; checkPost?: { of: string; has: string[]; newer?: number; near?: string[] } }
+  postCheck?: "up" | "pending" | "missing" | "unknown"; postLooks?: number; postFar?: number; postCheckedAt?: string; checkPost?: { of: string; has: string[]; newer?: number; near?: string[]; /** 29 Dec 20:52: the post's own time: the walk goes on down until a post is two days older (rev 187). */ postedAt?: string } }
 
 export const queuePhoneJobSchema = z.object({
   clipId: z.uuid(),

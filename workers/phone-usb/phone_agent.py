@@ -4390,7 +4390,8 @@ def cmd_tiktok_delete(_: list[str]) -> None:
     def look_at(place):
         if this_one(f"look{place}"):
             hits.append(place)
-    passed, opened = tiktok_grid_walk(d, w, h, tiles, first, last, look_at, near=want.get("near") or [])
+    deep = dict(deeper=TT_DEEPER, posted_at=want.get("postedAt") or "") if want.get("postedAt") else {}
+    passed, opened = tiktok_grid_walk(d, w, h, tiles, first, last, look_at, near=want.get("near") or [], **deep)
     if look:
         d.press("home")
         print(f"TTDELETE: look {len(hits)} {','.join(str(i) for i in hits)}", flush=True)
@@ -4556,7 +4557,7 @@ def cmd_tiktok_delete(_: list[str]) -> None:
         if this_one(f"after{place}"):
             still.append(place)
         return "stop" if still else None
-    went_past, _ = tiktok_grid_walk(d, w, h, tiles, first, last, after, near=want.get("near") or [])
+    went_past, _ = tiktok_grid_walk(d, w, h, tiles, first, last, after, near=want.get("near") or [], **deep)
     gone = not still and went_past  # not seen, and the walk went past its place
     d.press("home")
     print(f"TTDELETE: {'done' if gone else 'still' if still else 'unsure'}", flush=True)
@@ -4567,9 +4568,50 @@ def cmd_tiktok_delete(_: list[str]) -> None:
     log("TikTok: the wrong post was deleted")
 
 
+# 29 Dec 20:52: how many places past its count a TikTok look or deletion may go (the age stop ends it sooner).
+TT_DEEPER = 25
 # 28 Dec: the mark a settled TikTok "gone" / "missing" carries (rev 166 on); the server acts on no such answer without it.
 WALK_SETTLED = "เดินดูผ่านโพสต์ข้างเคียงแล้ว"
 _DATE = re.compile(r"^\d{1,2}-\d{1,2}$|^\d{4}-\d{1,2}-\d{1,2}$|ที่แล้ว|\bago\b|^เมื่อวาน|^\d+\s*(วัน|ชม|ชั่วโมง|นาที|สัปดาห์)")
+
+
+def tiktok_age_seconds(nodes: list, now=None):
+    """29 Dec: how old the open TikTok post is, from its date text ("5 นาทีที่แล้ว", "3 ชม.ที่แล้ว", "2 วันที่แล้ว", "เมื่อวาน",
+    "1 สัปดาห์ที่แล้ว", "12-28", "2025-12-28"), in seconds; None when no date is read."""
+    from datetime import timezone, timedelta
+    now = now or datetime.now(timezone(timedelta(hours=7)))
+    units = {"วินาที": 1, "นาที": 60, "ชม": 3600, "ชั่วโมง": 3600, "วัน": 86400, "สัปดาห์": 604800, "s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
+    for n in nodes:
+        for t in (n.get("text") or "", n.get("desc") or ""):
+            t = t.strip()
+            m = re.search(r"(\d+)\s*(วินาที|นาที|ชม|ชั่วโมง|วัน|สัปดาห์)\.?\s*ที่แล้ว", t) or re.search(r"(\d+)\s*([smhdw])\s+ago", t)
+            if m:
+                return int(m.group(1)) * units[m.group(2)]
+            if re.search(r"เมื่อวาน|yesterday", t, re.I):
+                return 86400
+            m = re.fullmatch(r"(?:(\d{4})-)?(\d{1,2})-(\d{1,2})", t)
+            if m:
+                year = int(m.group(1) or now.year)
+                try:
+                    when = now.replace(year=year, month=int(m.group(2)), day=int(m.group(3)), hour=12, minute=0, second=0, microsecond=0)
+                except ValueError:
+                    continue
+                if when > now:  # "12-28" read in January is last year's
+                    when = when.replace(year=year - 1)
+                return max(0, int((now - when).total_seconds()))
+    return None
+
+
+def past_tiktok_age(nodes: list, posted_at: str, now=None) -> bool:
+    """The open post is more than two days older than ours (posted_at): the walk went past where ours can be."""
+    from datetime import timezone, timedelta
+    now = now or datetime.now(timezone(timedelta(hours=7)))
+    age = tiktok_age_seconds(nodes, now)
+    try:
+        ours = (now - datetime.fromisoformat(posted_at.replace("Z", "+00:00"))).total_seconds()
+    except (ValueError, TypeError):
+        return False
+    return age is not None and age > ours + 2 * 86400
 
 
 def _post_id(nodes: list, w: int, h: int):
@@ -4590,14 +4632,18 @@ def _post_id(nodes: list, w: int, h: int):
     return "|".join(sorted(set(texts)))
 
 
-def tiktok_grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit, near=None) -> tuple:
+def tiktok_grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit, near=None, deeper: int = 0, posted_at: str = "", limit_s: float = 360) -> tuple:
     """28 Dec (d04e9ba7: six tiles on the first screen, the suitcase 7th): go through the account's posts in order, at
     places first..last (1 = newest, pinned posts not counted). The first tile is opened and the player is swiped up from
     post to post (TikTok's player goes on to the next older post). Pinned posts (always first, labelled on the grid) are
     passed. A move is counted only when the post's caption, date or basket strip changed to one not seen on this walk;
     unknown or a repeat ends the walk short. visit(place) reads the open post; "stop" leaves it open.
     near: the first caption phrase of the posts our records put next to this one: "went past" also needs one of them
-    seen on the walk. Returns (went past `last`, places visited); otherwise the player is closed back to the grid."""
+    seen on the walk. Returns (went past `last`, places visited); otherwise the player is closed back to the grid.
+    29 Dec 20:52 (rosierachel._: 14 clips not posted by our plan sat among ours, so a count was short): with `deeper`
+    and the post's own time (`posted_at`), the count is only where to start: the walk goes on past `last`, up to
+    `deeper` more places or `limit_s` seconds, until a post shows a date more than two days older than ours; only
+    that age stop counts as having gone past it."""
     boxes = tiles_fn()
     if not boxes:
         return False, []
@@ -4627,7 +4673,13 @@ def tiktok_grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit, 
     visited = [here]
     def done(went):
         return went and not repeat["yes"] and (near_seen["yes"] or not need_near)
-    for place in range(first, last + 1):
+    deep = bool(deeper and posted_at)
+    end, started, aged = (last + deeper if deep else last), time.time(), {"yes": False}
+    for place in range(first, end + 1):
+        if deep and place > last and time.time() - started > limit_s:
+            log(f"TikTok walk: {limit_s:.0f} s used at place {place}; not settled")
+            d.press("back"); time.sleep(2)
+            return False, opened
         while at < skip + place - 1:
             # 28 Dec 06:42 (7e21a58b: the short quick swipe from 42 % to 6 % did not move on): a longer, slower swipe in
             # the middle of the video, left of the right-hand buttons and above the caption and basket strip.
@@ -4658,9 +4710,16 @@ def tiktok_grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit, 
         opened.append(place)
         if visit(place) == "stop":
             look()
-            return done(place >= last), opened
+            return done(place >= last and (not deep or aged["yes"])), opened
         look()
+        if deep and past_tiktok_age(_nodes(d.dump_hierarchy()), posted_at):
+            aged["yes"] = True
+            log(f"TikTok walk: the post at place {place} is over two days older than ours: past where it can be")
+            break
     d.press("back"); time.sleep(random.uniform(2.5, 3.5))
+    if deep and not aged["yes"]:
+        log(f"TikTok walk: {end} places walked and none older than ours by two days; not settled")
+        return False, opened
     went = done(True)
     if not went:
         log("TikTok walk: went past the place, but no post that should be next to it was seen; not settled")
@@ -4737,7 +4796,8 @@ def cmd_tiktok_check(_: list[str]) -> None:
         if all(_norm_title(x)[:8] in page for x in has):
             found["yes"] = True
         return "stop" if found["yes"] else None
-    passed, _ = tiktok_grid_walk(d, w, h, tiles, max(1, target - 2), target + 2, visit, near=want.get("near") or [])
+    deep = dict(deeper=TT_DEEPER, posted_at=want.get("postedAt") or "") if want.get("postedAt") else {}
+    passed, _ = tiktok_grid_walk(d, w, h, tiles, max(1, target - 2), target + 2, visit, near=want.get("near") or [], **deep)
     found = found["yes"]
     if found:
         d.press("back"); time.sleep(2)
