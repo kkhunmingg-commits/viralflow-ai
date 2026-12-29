@@ -19,3 +19,12 @@ describe("30 Dec: TikTok and Shopee get separate clips (off until the Shopee run
     expect(handOutTargets(plan, slow, shopee as never, sent, now, true)).toEqual(["shopee:shop1", "youtube:chan"]);
   });
 });
+
+describe("30 Dec: the Shopee run and best-seller make-ups only with the split on", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(new URL("./rotation.ts", import.meta.url), "utf8");
+  it("both ask the one switch first", () => {
+    expect(src).toMatch(/async function shopeeRun[\s\S]{0,200}if \(!PLATFORM_SPLIT\) return false;/);
+    expect(src).toMatch(/if \(!todo\.length && confirmedOnly && \(await import\("\.\/rotation-plan"\)\)\.PLATFORM_SPLIT\) \{\s*const best = await makeBestSellerClip/);
+  });
+});

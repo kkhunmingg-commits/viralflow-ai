@@ -123,7 +123,9 @@ export async function tickRotation(admin: SupabaseClient, owner: string, now = n
   for (const clip of ready) await handOff(admin, owner, plan, clip, now, sent, slow);
   if (plan.roundsStarted >= plan.rounds && !roundDue(plan, now)) {
     // 25 Dec (Lucky: every account posts the same number): the run ends only when no account is short.
-    const open = (plan.device === "PHONE" && await topUpAccounts(admin, owner, plan, now)) || deletionOpen;
+    // 30 Dec (Lucky: TikTok and Shopee separate): with the split on, the Shopee run makes its own clips now (best sellers).
+    const shopeeOpen = plan.device === "PHONE" && await shopeeRun(admin, owner, plan, now).catch(e => { console.error("[rotation] shopee run", e); return false; });
+    const open = (plan.device === "PHONE" && await topUpAccounts(admin, owner, plan, now)) || deletionOpen || shopeeOpen;
     const left = open ? [] : await pendingClips(admin, owner, plan.id);
     const fresh = await readRotation(admin, owner);
     if (!open && !left.length && fresh?.id === plan.id && planRunning(fresh) && fresh.roundsStarted >= fresh.rounds) await savePlan(admin, owner, { ...fresh, finishedAt: now.toISOString() });
@@ -716,7 +718,7 @@ async function makeShopeeMakeupOnce(admin: SupabaseClient, owner: string, skippe
   if (usedHere.size) todo.splice(0, todo.length, ...todo.filter(p => !usedHere.has(p.product.product_id)));
   // 29 Dec 19:50 (Lucky: Shopee clips from Shopee's own best sellers, after the TikTok set): with no TikTok product
   // confirmed on Shopee, a confirmed best seller fills the place (at most BEST_PER_DAY a day, see shopee-best-plan.ts).
-  if (!todo.length && confirmedOnly) {
+  if (!todo.length && confirmedOnly && (await import("./rotation-plan")).PLATFORM_SPLIT) {
     const best = await makeBestSellerClip(admin, owner, plan, row.tiktok_account_id, { plan: plan.id, round: mark.round, slot: mark.slot, shopeeOnly: { forJob: skipped.jobId, account: skipped.account },
       ...(HOLD_REPLACEMENT_OF.some(p => skipped.jobId.startsWith(p)) ? { hold: true } : {}) }, now).catch(e => { console.error("[rotation] best seller", e); return null; });
     if (best) return best;
@@ -762,6 +764,27 @@ async function claimPlace(admin: SupabaseClient, owner: string, jobId: string, n
       await admin.from("phone_post_jobs").update({ product: rest }).eq("owner_id", owner).eq("id", jobId).eq("product->>makingAt", mine);
     },
   };
+}
+
+/**
+ * 30 Dec (Lucky: "tiktok แยก shopee และ shopee ส่งต่อไปแพลตฟอร์มอื่นๆ"; coordinator: Shopee's own best sellers, at most
+ * BEST_PER_DAY a day at first, after TikTok's set): with the split on, once the run's TikTok clips are made, one Shopee
+ * clip a tick is made for the plan's Shopee accounts in turn. It goes to that Shopee account and then Facebook /
+ * Instagram / YouTube (handOutTargets). True while it made one (the run stays open for its post).
+ */
+async function shopeeRun(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date) {
+  const { PLATFORM_SPLIT } = await import("./rotation-plan");
+  if (!PLATFORM_SPLIT) return false;
+  const accounts = plan.socials.filter(s => s.startsWith("shopee:")).map(s => s.slice("shopee:".length));
+  if (!accounts.length || !plan.accounts.length) return false;
+  const day = new Date(now.getTime() + 7 * 3_600_000).toISOString().slice(0, 10);
+  if (!(await claimStateFile(admin, `owner/${owner}/rotation-locks/${plan.id}-shopee-run-${Math.floor(now.getTime() / 900_000)}.json`, { at: now.toISOString() }))) return false;
+  const made = await admin.from("product_link_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("script->rotation->>plan", plan.id).eq("script->rotation->>shopeeRun", day);
+  if (made.error) return false;
+  const n = made.count ?? 0, account = accounts[n % accounts.length];
+  const done = await makeBestSellerClip(admin, owner, plan, plan.accounts[0], { plan: plan.id, round: plan.roundsStarted, slot: 100 + n,
+    shopeeOnly: { forJob: `shopee-run-${day}-${n}`, account }, shopeeRun: day }, now);
+  return !!done;
 }
 
 /** 29 Dec 19:50: a Shopee-only clip of one of Shopee's own best sellers, made the way a TikTok product's clip is (the

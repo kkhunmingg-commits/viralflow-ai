@@ -66,6 +66,8 @@ export interface RotationMark { plan: string; round: number; slot: number; hande
   shopeeToo?: boolean;
   /** 29 Dec 19:50: a Shopee-only clip of one of Shopee's own best sellers (shopee-best.ts). */
   bestSeller?: boolean;
+  /** 30 Dec: made by the Shopee run of this Bangkok day (YYYY-MM-DD), with the split on. */
+  shopeeRun?: string;
   /** When the clip was first seen ready (the hand-out wait counts from here). */
   readyAt?: string;
   /** 27 Dec: set by hand (script->rotation->hold = true) to keep a ready clip from being handed out, without a deploy. */
