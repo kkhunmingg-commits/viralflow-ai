@@ -357,4 +357,7 @@ def clip_job(job: dict, say) -> None:
     if not answer.strip():
         print("Meta AI ไม่ตอบ: คลิปยังไม่ผ่านการตรวจ"); return
     r = _web_call("phone-job", {"jobId": jid, "status": "CHECKED", "answer": answer[:8000]})
-    print(f"ผลตรวจสินค้า: {r.get('word')} · {'ผ่าน' if r.get('pass') else 'ไม่ผ่าน'}")
+    if r.get("trial"):
+        print(f"ผลตรวจสินค้า: {r.get('word')} · บันทึกไว้อย่างเดียว (วิธีตรวจแบบนี้ยังอยู่ในช่วงทดลอง ยังไม่ใช้ตัดสินคลิป)")
+    else:
+        print(f"ผลตรวจสินค้า: {r.get('word')} · {'ผ่าน' if r.get('pass') else 'ไม่ผ่าน'}")
