@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeDb, type Row } from "@/test/fake-db";
 
 vi.mock("server-only", () => ({}));
-const links = vi.fn(async (_a: unknown, _b: string, path: string, _max?: number, _day?: unknown) => `https://x.supabase.co/sign/${path}` as string | null);
 // The shared counters (egress_budget rows), as spend_video_egress keeps them.
 const counters = new Map<string, number>();
 const spend = async (_a: unknown, period: string, amount: number, cap: number) => {
@@ -11,8 +10,7 @@ const spend = async (_a: unknown, period: string, amount: number, cap: number) =
   counters.set(period, used + amount);
   return true;
 };
-vi.mock("@/lib/storage-egress", () => ({ countedSignedLink: (...a: [unknown, string, string, number, unknown]) => links(...a), spendShared: (...a: [unknown, string, number, number]) => spend(...a) }));
-vi.mock("@/features/product-links/service", () => ({ clipSheetPath: (o: string, c: string) => `owner/${o}/clip-sheets/${c}.jpg` }));
+vi.mock("@/lib/storage-egress", () => ({ spendShared: (...a: [unknown, string, number, number]) => spend(...a) }));
 
 const { checkVerdict, claimMetaCheck, reportMetaCheck, checkQuestion, META_CHECK_ENFORCE, CHECKS_A_DAY, resetCheckIdle } = await import("./meta-check");
 const OWNER = "79a1dabd-d076-45e4-bd5f-b4edffd75c13";
@@ -42,31 +40,23 @@ describe("30 Dec: ViralFlow's rule on Meta AI's answer", () => {
   });
 });
 
-describe("30 Dec: checks handed out and answered", () => {
-  it("takes the listing photo from the shop's own address first, a small saved copy only on the second try, and never the 43 tuning clips", async () => {
-    const rows = [job("e0000000-0000-4000-8000-000000000005", "f0000000-0000-4000-8000-00000000000e"),
-      job("e0000000-0000-4000-8000-000000000006", "f0000000-0000-4000-8000-00000000000f", {}, { plan: "32192a39-aaaa" }),
-      job("e0000000-0000-4000-8000-000000000007", "f0000000-0000-4000-8000-000000000010", { ready_at: "2026-12-29T15:00:00Z" })];
-    const shop = [{ owner_id: OWNER, product_id: "tt-e0000000-0000-4000-8000-000000000005", image_url: "https://p16-oec-sg.ibyteimg.com/tos/x.jpeg" }];
-    const admin = fakeDb({ product_link_clips: rows, tiktok_shop_products: shop });
-    const first = await claimMetaCheck(admin, OWNER, now);
-    expect(first).toMatchObject({ jobId: "e0000000-0000-4000-8000-000000000005", photoUrl: "https://p16-oec-sg.ibyteimg.com/tos/x.jpeg", photoFromShop: true });
-    expect(links.mock.calls.map(c => c[2])).toEqual([`owner/${OWNER}/clip-sheets/f0000000-0000-4000-8000-00000000000e.jpg`]); // only the sheet from Supabase
-    await reportMetaCheck(admin, OWNER, { jobId: first!.jobId, clipId: first!.clipId, error: "META_IMAGE: shop photo" }, now);
-    const second = await claimMetaCheck(admin, OWNER, now);
-    expect(second?.photoFromShop).toBeUndefined();
-    expect(links.mock.calls.at(-1)?.slice(1, 4)).toEqual(["video-assets", `owner/${OWNER}/product-links/e0000000-0000-4000-8000-000000000005/1.jpg`, 400_000]);
-    expect(await claimMetaCheck(admin, OWNER, now)).toBeNull(); // the tuning plan's clip and the one before the trial never come
-  });
-  beforeEach(() => { links.mockClear(); counters.clear(); resetCheckIdle(); });
-  it("hands out an unposted clip first, once, and keeps the answer without holding it while on trial", async () => {
+const shopRows = (rows: Row[]) => rows.map(r => ({ owner_id: r.owner_id, product_id: r.external_id, image_url: `https://p16-oec-sg.ibyteimg.com/tos/${String(r.id).slice(0, 8)}.jpeg` }));
+const db = (rows: Row[], extra: Row[] = shopRows(rows)) => {
+  const admin = fakeDb({ product_link_clips: rows, tiktok_shop_products: extra });
+  // Storage is never touched by a check.
+  (admin as unknown as { storage: unknown }).storage = { from: () => { throw new Error("storage read"); } };
+  return admin;
+};
+
+describe("30 Dec: checks handed out and answered, nothing read from Supabase Storage", () => {
+  beforeEach(() => { counters.clear(); resetCheckIdle(); });
+  it("hands out an unposted clip first, once, with the shop's own photo, and keeps the answer without holding it while on trial", async () => {
     const rows = [job("a0000000-0000-4000-8000-000000000001", "f0000000-0000-4000-8000-00000000000a", {}, { handedAt: "2026-12-30T04:55:00Z" }),
       job("b0000000-0000-4000-8000-000000000002", "f0000000-0000-4000-8000-00000000000b")];
-    const admin = fakeDb({ product_link_clips: rows });
+    const admin = db(rows);
     const task = await claimMetaCheck(admin, OWNER, now);
-    expect(task?.jobId).toBe("b0000000-0000-4000-8000-000000000002");
-    expect(task?.sheetUrl).toContain("clip-sheets/f0000000-0000-4000-8000-00000000000b.jpg");
-    // the same moment, a second Chrome gets the other clip, never the same one
+    expect(task).toMatchObject({ jobId: "b0000000-0000-4000-8000-000000000002", photoUrl: "https://p16-oec-sg.ibyteimg.com/tos/b0000000.jpeg" });
+    expect(Object.keys(task!).sort()).toEqual(["clipId", "jobId", "photoUrl", "question", "title"]); // no Supabase link at all
     const other = await claimMetaCheck(admin, OWNER, now);
     expect(other?.jobId).toBe("a0000000-0000-4000-8000-000000000001");
     expect(await claimMetaCheck(admin, OWNER, now)).toBeNull();
@@ -76,67 +66,95 @@ describe("30 Dec: checks handed out and answered", () => {
     expect(rotation.metaCheck).toMatchObject({ word: "DIFFERENT", ok: false });
     expect(META_CHECK_ENFORCE).toBe(false);
     expect(rotation.checked).toBeUndefined(); // nothing held while the check is on trial
-    // a second answer for the same check changes nothing
     expect((await reportMetaCheck(admin, OWNER, { jobId: task!.jobId, clipId: task!.clipId, reply: "RESULT- SAME" }, now)).ok).toBe(false);
   });
   it("a check with no answer is handed out again after its time, twice in all", async () => {
     const rows = [job("c0000000-0000-4000-8000-000000000003", "f0000000-0000-4000-8000-00000000000c")];
-    const admin = fakeDb({ product_link_clips: rows });
+    const admin = db(rows);
     const first = await claimMetaCheck(admin, OWNER, now);
     await reportMetaCheck(admin, OWNER, { jobId: first!.jobId, clipId: first!.clipId, error: "META_TIMEOUT" }, now);
-    const again = await claimMetaCheck(admin, OWNER, now);
-    expect(again?.jobId).toBe(first!.jobId);
+    expect((await claimMetaCheck(admin, OWNER, now))?.jobId).toBe(first!.jobId);
+    resetCheckIdle();
     expect(await claimMetaCheck(admin, OWNER, new Date(now.getTime() + 11 * 60_000))).toBeNull(); // two tries used
   });
-  it("a clip with no sheet is passed over and noted", async () => {
-    links.mockImplementation(async (_a, _b, path) => (path.includes("clip-sheets") ? null : `https://x/${path}`));
-    const rows = [job("d0000000-0000-4000-8000-000000000004", "f0000000-0000-4000-8000-00000000000d")];
-    const admin = fakeDb({ product_link_clips: rows });
+  it("a clip whose sheet is on another computer: the try does not count, and it waits 6 hours", async () => {
+    const rows = [job("c1000000-0000-4000-8000-000000000003", "f1000000-0000-4000-8000-00000000000c")];
+    const admin = db(rows);
+    const first = await claimMetaCheck(admin, OWNER, now);
+    await reportMetaCheck(admin, OWNER, { jobId: first!.jobId, clipId: first!.clipId, error: "NOT_HERE: no sheet on this computer" }, now);
+    expect(await claimMetaCheck(admin, OWNER, new Date(now.getTime() + 60 * 60_000))).toBeNull();
+    resetCheckIdle();
+    const later = await claimMetaCheck(admin, OWNER, new Date(now.getTime() + 7 * 60 * 60_000 - 1));
+    expect(later?.jobId).toBe(first!.jobId);
+    expect((rows[0].script as { rotation: { metaCheck: { tries: number } } }).rotation.metaCheck.tries).toBe(1);
+  });
+  it("no shop photo: never checked, and no Supabase copy instead; the 43 tuning clips never come", async () => {
+    const rows = [job("d0000000-0000-4000-8000-000000000004", "f0000000-0000-4000-8000-00000000000d"),
+      job("e0000000-0000-4000-8000-000000000006", "f0000000-0000-4000-8000-00000000000f", {}, { plan: "32192a39-aaaa" }),
+      job("e0000000-0000-4000-8000-000000000007", "f0000000-0000-4000-8000-000000000010", { ready_at: "2026-12-29T15:00:00Z" })];
+    const admin = db(rows, []);
     expect(await claimMetaCheck(admin, OWNER, now)).toBeNull();
-    expect((rows[0].script as { rotation: { metaCheck: { skip?: string } } }).rotation.metaCheck.skip).toMatch(/^no clip sheet/);
-    links.mockImplementation(async (_a, _b, path) => `https://x.supabase.co/sign/${path}`);
+    expect((rows[0].script as { rotation: { metaCheck: { skip?: string } } }).rotation.metaCheck.skip).toBe("no shop photo");
+    expect((rows[1].script as { rotation: Record<string, unknown> }).rotation.metaCheck).toBeUndefined();
+    expect((rows[2].script as { rotation: Record<string, unknown> }).rotation.metaCheck).toBeUndefined();
+    expect(counters.get("meta-check-n-2026-12-30") ?? 0).toBe(0);
   });
 });
 
 describe("30 Dec (Lucky: no risk to Supabase): one limit for every user together", () => {
-  beforeEach(() => { links.mockClear(); counters.clear(); resetCheckIdle(); });
+  beforeEach(() => { counters.clear(); resetCheckIdle(); });
   it("hands out at most CHECKS_A_DAY checks a Bangkok day across all owners, then reads nothing more", async () => {
     const other = "00000000-0000-4000-8000-0000000000aa";
     const rows: Row[] = [];
     for (let i = 0; i < CHECKS_A_DAY + 5; i++) {
-      const id = `a${String(i).padStart(7, "0")}-0000-4000-8000-000000000000`, owner = i % 2 ? other : OWNER;
-      rows.push({ ...job(id, `f${String(i).padStart(7, "0")}-0000-4000-8000-000000000000`), owner_id: owner,
-        image_paths: [`owner/${owner}/product-links/${id}/1.jpg`] });
+      const id = `a${String(i).padStart(7, "0")}-0000-4000-8000-000000000000`;
+      rows.push({ ...job(id, `f${String(i).padStart(7, "0")}-0000-4000-8000-000000000000`), owner_id: i % 2 ? other : OWNER });
     }
-    const admin = fakeDb({ product_link_clips: rows });
+    const admin = db(rows);
     let given = 0;
     for (let i = 0; i < CHECKS_A_DAY + 10; i++) if (await claimMetaCheck(admin, i % 2 ? other : OWNER, now)) given++;
     expect(given).toBe(CHECKS_A_DAY);
     expect(counters.get("meta-check-n-2026-12-30")).toBe(CHECKS_A_DAY);
-    // at the limit not even the list is read: a db that throws is never touched
     const throwing = { from: () => { throw new Error("read"); } } as unknown as typeof admin;
-    expect(await claimMetaCheck(throwing, OWNER, now)).toBeNull();
-    // the next Bangkok day starts again
+    expect(await claimMetaCheck(throwing, OWNER, now)).toBeNull(); // at the limit not even the list is read
     counters.clear();
-    expect(await claimMetaCheck(admin, OWNER, new Date("2026-12-30T17:10:00Z"))).not.toBeNull();
+    expect(await claimMetaCheck(admin, OWNER, new Date("2026-12-30T17:10:00Z"))).not.toBeNull(); // the next Bangkok day
   });
-  it("every Supabase picture goes through the counted link with the shared day byte budget", async () => {
-    const rows = [job("b1000000-0000-4000-8000-000000000001", "f1000000-0000-4000-8000-000000000001")];
-    await claimMetaCheck(fakeDb({ product_link_clips: rows }), OWNER, now);
-    for (const call of links.mock.calls) expect(call[4]).toEqual({ period: "meta-check-bytes-2026-12-30", cap: 10_000_000 });
-    expect(links.mock.calls[0][3]).toBe(600_000); // a sheet bigger than 0.6 MB is never sent
-  });
-  it("with the byte budget used up, no check is handed out", async () => {
-    counters.set("meta-check-bytes-2026-12-30", 10_000_001);
-    const rows = [job("b2000000-0000-4000-8000-000000000002", "f2000000-0000-4000-8000-000000000002")];
-    expect(await claimMetaCheck(fakeDb({ product_link_clips: rows }), OWNER, now)).toBeNull();
-    expect(links).not.toHaveBeenCalled();
-  });
-  it("an owner with nothing to check is not looked up again for 15 minutes", async () => {
-    const admin = fakeDb({ product_link_clips: [] });
+  it("an owner with nothing to check is not looked up again for 30 minutes", async () => {
+    const admin = db([]);
     const from = vi.spyOn(admin, "from");
     expect(await claimMetaCheck(admin, OWNER, now)).toBeNull();
-    expect(await claimMetaCheck(admin, OWNER, new Date(now.getTime() + 10 * 60_000))).toBeNull();
+    expect(await claimMetaCheck(admin, OWNER, new Date(now.getTime() + 25 * 60_000))).toBeNull();
     expect(from).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("30 Dec: database traffic of one check (what Supabase sends back), with a real 30-second script", async () => {
+  const { writeProductClip } = await import("@/features/product-links/script");
+  it("is measured and stays small", async () => {
+    counters.clear(); resetCheckIdle();
+    const script = writeProductClip({ platform: "TIKTOK_SHOP" as never, link: "https://shop.tiktok.com/view/product/1", title: "เครื่องปั่นน้ำผลไม้ไร้สาย แบบพกพา USB ชาร์จได้ 6 ใบมีด 380ml ปั่นน้ำแข็งได้",
+      facts: ["ไร้สาย", "6 ใบมีด", "380ml"], imageCount: 2, lengthSeconds: 30 as never, shotSeconds: 10, now });
+    const rows = Array.from({ length: 40 }, (_, i) => {
+      const id = `${String(i).padStart(8, "0")}-0000-4000-8000-000000000000`;
+      return { ...job(id, `f${String(i).padStart(7, "0")}-0000-4000-8000-000000000000`), title: "เครื่องปั่นน้ำผลไม้ไร้สาย แบบพกพา USB ชาร์จได้ 6 ใบมีด 380ml ปั่นน้ำแข็งได้",
+        script: { ...JSON.parse(JSON.stringify(script)), rotation: { plan: "p1", round: 1, slot: 0 } } };
+    });
+    const admin = db(rows);
+    let bytes = 0, calls = 0;
+    const from = admin.from.bind(admin);
+    (admin as unknown as { from: unknown }).from = (table: string) => {
+      const q = from(table) as unknown as Record<string, unknown>;
+      const then = q.then as (ok: (v: unknown) => void) => void;
+      q.then = (ok: (v: { data: unknown }) => void) => then((v: unknown) => { calls++; bytes += JSON.stringify((v as { data: unknown }).data ?? null).length; ok(v as { data: unknown }); });
+      return q as never;
+    };
+    const task = await claimMetaCheck(admin, OWNER, now);
+    const claimBytes = bytes, claimCalls = calls;
+    await reportMetaCheck(admin, OWNER, { jobId: task!.jobId, clipId: task!.clipId, reply: "1. Kind - YES\n2. Cordless - YES\n3. 6 blades - NOT SHOWN\nRESULT- SAME it is the same blender" }, now);
+    const scriptBytes = JSON.stringify(rows[0].script).length;
+    console.log(`one check: hand-out ${claimCalls} reads ${claimBytes} B (list of 40 + the row's script ${scriptBytes} B), answer ${calls - claimCalls} reads ${bytes - claimBytes} B`);
+    expect(claimBytes).toBeLessThan(40 * 400 + scriptBytes + 2000);
+    expect(bytes).toBeLessThan(40 * 400 + 2 * scriptBytes + 4000);
   });
 });

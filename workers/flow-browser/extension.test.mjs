@@ -52,7 +52,7 @@ test("ships scripts that parse and carry the ViralFlow origin", () => {
   // Meta AI: only in a tab the extension opened for a clip; the claim rides on the regular post check (?meta=1).
   assert.match(files["meta.js"], /vf-meta-task/);
   assert.doesNotMatch(files["meta.js"], /document\.cookie|localStorage|password/i);
-  assert.ok(files["background.js"].includes('"meta=1&check=1"'));
+  assert.ok(files["background.js"].includes('"meta=1&check=1" : "meta=1"'));
 });
 
 test("13 Dec: Meta AI makes one clip at a time and keeps it across an update or a Chrome restart", () => {
@@ -358,12 +358,25 @@ test("Meta AI never takes the chat's earlier video (with a new link signature) f
 
 test("30 Dec: Meta AI checks a finished clip in a new chat and sends its whole answer back; a check never fails a clip being made", () => {
   const background = files["background.js"], meta = files["meta.js"];
-  assert.match(background, /meta=1&check=1/);
+  assert.match(background, /maker \? "meta=1&check=1" : "meta=1"/);
+  // the sheet only from the clip maker on this computer, the photo only from the shop: no Supabase address in a check
+  assert.match(background, /imageData\("http:\/\/127\.0\.0\.1:47391\/sheet\/" \+ clip\.id/);
+  assert.match(background, /error: "NOT_HERE: no sheet on this computer"/);
   assert.match(background, /body\.check\.jobId\) await checkStart\(body\.check\)/);
   // a check that got no answer reports on the check, never with the clip-making "fail" action
-  assert.match(background, /if \(job\.clip && job\.clip\.check\) \{\s*await metaCall0\(\{ check:/);
+  assert.match(background, /if \(job\.clip && job\.clip\.check\) \{\s*checkPictures = null;\s*await metaCall0\(\{ check:/);
   assert.match(meta, /if \(clip\.check\) \{ await checkClip\(clip\.check\); return; \}/);
   assert.match(meta, /type: "vf-meta-answer", reply/);
   // the overlay keeps the title the tab sweep looks for
   assert.match(meta, /ViralFlow กำลังทำคลิปด้วย Meta AI/);
+});
+
+test("30 Dec: the clip maker serves a clip's sheet to the extension only, from this drive (saved at the cut, or made from the clip)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const farm = await readFile(new URL("./farm.mjs", import.meta.url), "utf8");
+  assert.match(farm, /const sheetGet = url\.pathname\.match\(\/\^\\\/sheet\\\/\(\[0-9a-f-\]\{36\}\)\$\/i\);/);
+  assert.match(farm, /if \(req\.headers\["x-vf-extension"\] !== "1"\) \{ res\.writeHead\(403, head\); return res\.end\(\); \}\s*const sheet = await localSheet/);
+  assert.match(farm, /await writeFile\(sheetBeside\(out\), await readFile\(sheet\)\)/);
+  const local = farm.slice(farm.indexOf("async function localSheet"), farm.indexOf("let localSettings"));
+  assert.doesNotMatch(local, /fetch\(|supabase|signed/i);
 });

@@ -402,6 +402,20 @@ async function findLocalClip(clipId) {
   }
   return localIndex.get(clipId.slice(0, 8).toLowerCase()) ?? null;
 }
+/** The sheet beside a clip in the library ("… 1a2b3c4d.mp4" → "… 1a2b3c4d.sheet.jpg"). */
+export const sheetBeside = clipPath => clipPath.replace(/\.mp4$/i, ".sheet.jpg");
+async function localSheet(clipId) {
+  const clip = await findLocalClip(clipId);
+  if (!clip) return null;
+  const path = sheetBeside(clip);
+  const saved = await readFile(path).catch(() => null);
+  if (saved && saved.length > 1000) return saved;
+  const binary = await ffmpegBinary(here);
+  const media = await inspectVideo(clip);
+  if (!(media.durationSeconds > 0)) return null;
+  await clipSheet(binary, clip, media.durationSeconds, path);
+  return readFile(path);
+}
 let localSettings = null;
 async function startLocalClipServer(settings = null) {
   localSettings = settings;
@@ -437,6 +451,16 @@ async function startLocalClipServer(settings = null) {
         await writeFile(`${path}.part`, bytes); await rm(path, { force: true }); await rename(`${path}.part`, path);
         res.writeHead(204, head); return res.end();
       } catch { res.writeHead(500, head); return res.end(); }
+    }
+    // 30 Dec (Lucky: Supabase must not be at risk): Meta AI's clip check takes the clip's sheet of frames from here, never
+    // from the cloud: the one saved beside the clip when it was cut, or made now from the clip on this drive (once).
+    const sheetGet = url.pathname.match(/^\/sheet\/([0-9a-f-]{36})$/i);
+    if (sheetGet && req.method === "GET") {
+      if (req.headers["x-vf-extension"] !== "1") { res.writeHead(403, head); return res.end(); }
+      const sheet = await localSheet(sheetGet[1]).catch(() => null);
+      if (!sheet) { res.writeHead(404, head); return res.end(); }
+      res.writeHead(200, { ...head, "content-type": "image/jpeg", "content-length": String(sheet.length) });
+      return res.end(sheet);
     }
     const m = url.pathname.match(/^\/clip\/([0-9a-f-]{36})$/i);
     const path = m && (req.method === "GET" || req.method === "HEAD") ? await findLocalClip(m[1]) : null;
@@ -504,9 +528,11 @@ async function cutPass(settings) {
       const put = await fetch(task.uploadUrl, { method: "PUT", headers: { "content-type": "video/mp4", "x-upsert": "true" }, body: bytes });
       if (!put.ok) throw new Error(`STORAGE_UPLOAD_${put.status}`);
       // A clip is never held back by its sheet.
-      if (task.sheetUrl) try {
+      try {
         const sheet = await clipSheet(binary, out, media.durationSeconds || total, join(scratch, "sheet.jpg"));
-        await fetch(task.sheetUrl, { method: "PUT", headers: { "content-type": "image/jpeg", "x-upsert": "true" }, body: await readFile(sheet) });
+        // 30 Dec: kept beside the clip too, for Meta AI's check on this computer (no cloud read).
+        await writeFile(sheetBeside(out), await readFile(sheet)).catch(() => {});
+        if (task.sheetUrl) await fetch(task.sheetUrl, { method: "PUT", headers: { "content-type": "image/jpeg", "x-upsert": "true" }, body: await readFile(sheet) });
       } catch (error) { stamp(`  ทำภาพย่อไม่สำเร็จ: ${message(error)}`); }
       if (task.caption) await writeFile(out.replace(/\.mp4$/i, ".txt"), String(task.caption), "utf8").catch(() => {});
       await api.cutDone({ jobId: task.jobId, clipId: task.clipId, ok: true, sha256, bytes: bytes.length, durationSeconds: Math.round((media.durationSeconds || total) * 1000) / 1000,
