@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, beforeAll, afterAll } from "vitest";
 vi.mock("server-only", () => ({}));
 import { fakeDb, type Row } from "@/test/fake-db";
 
@@ -7,6 +7,10 @@ const owner = "00000000-0000-4000-8000-000000000031";
 const CAPTION = "QUEENBERRY สเปรย์หอมพกพา ขนาดเล็ก ใช้ง่าย\n#queenberry";
 const job = (status: string): Row => ({ id: "fa3c62cb-0000-4000-8000-000000000001", owner_id: owner, clip_id: "qb-video", platform: "shopee", account: "shop1", caption: CAPTION, live: true,
   status, created_at: "2026-12-28T07:18:00Z", finished_at: status === "POSTED" ? "2026-12-28T07:30:00Z" : null, product: { title: "QUEENBERRY สเปรย์ฉีดน้องสาว 10ml" } });
+
+// The listed deletions end on 30 Dec 00:00 Bangkok (LISTED_UNTIL): these run on the day they were written for.
+beforeAll(() => { vi.useFakeTimers({ now: new Date("2026-12-28T12:00:00Z"), toFake: ["Date"] }); });
+afterAll(() => { vi.useRealTimers(); });
 
 describe("28 Dec 14:28: QUEENBERRY's Shopee post", () => {
   it("is deleted only once it went out, matched by its own caption line and basket", async () => {

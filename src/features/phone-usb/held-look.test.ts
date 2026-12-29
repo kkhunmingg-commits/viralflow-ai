@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, beforeAll, afterAll } from "vitest";
 vi.mock("server-only", () => ({}));
 import { fakeDb, type Row } from "@/test/fake-db";
 
@@ -9,6 +9,10 @@ const shopeePost = (id: string, at: string): Row => ({ id, owner_id: owner, clip
   created_at: at, caption: "Mellow Line Collection เดรสผ้าฝ้าย ใส่สบาย", product: { title: "Mellow Line Collection เดรส" }, live: true });
 const heldLook: Row = { id: "5efeda4f-look", owner_id: owner, clip_id: "tt-clip", platform: "tiktok", account: "lunarissie", status: "QUEUED", created_at: "2026-12-28T00:10:00Z",
   product: { checkPost: { of: "tt-post", has: ["a", "b"] } } };
+
+// The listed deletions end on 30 Dec 00:00 Bangkok (LISTED_UNTIL): these run on the day they were written for.
+beforeAll(() => { vi.useFakeTimers({ now: new Date("2026-12-28T12:00:00Z"), toFake: ["Date"] }); });
+afterAll(() => { vi.useRealTimers(); });
 
 describe("a TikTok look held for the eye check", () => {
   it("does not stop the next Shopee deletion from being queued", async () => {
