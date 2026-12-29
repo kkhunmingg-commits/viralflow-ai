@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "ai.viralflow.phone"
-    compileSdk = 34
+    compileSdk = 35
     defaultConfig {
         applicationId = "ai.viralflow.phone"
         minSdk = 24          // Android 7: works on old customer phones too
