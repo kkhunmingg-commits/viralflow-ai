@@ -234,7 +234,11 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   // 25 Dec (Lucky: "ถ้าโพสออโต้จะไป tiktok กับ shopee ก่อน"): TikTok and Shopee posts first, Facebook / Instagram / YouTube after.
   const waiting = check(await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,live,product,created_at").eq("owner_id", owner).eq("status", "QUEUED")
     .order("created_at").limit(MAX_QUEUED_PHONE_JOBS), "phone_jobs_unavailable") as { id: string; clip_id: string; platform: string; account: string; caption: string; live: boolean; product: PhoneJobProduct | null; created_at: string }[];
-  const now = new Date(), old = waiting.filter(job => leftFromEarlierDay(job.created_at, now));
+  // 29 Dec 22:16 (coordinator: a CANCELLED deletion ends a listed post's tries): a listed deletion or look waiting from an
+  // earlier day is left queued while its entry still runs; the day-end clean-up takes only the rest.
+  const listedWaits = (job: { product: PhoneJobProduct | null }) => !!job.product?.checkOf && !!(job.product.deleteTikTok || job.product.deleteVideo || job.product.checkVideo)
+    && LISTED_DELETIONS.some(e => job.product!.checkOf!.startsWith(e.job) && now.getTime() <= (e.until ?? LISTED_UNTIL));
+  const now = new Date(), old = waiting.filter(job => leftFromEarlierDay(job.created_at, now) && !listedWaits(job));
   if (old.length) await admin.from("phone_post_jobs").update({ status: "CANCELLED", note: "งานค้างจากวันก่อน ระบบเคลียร์ทิ้งให้", finished_at: now.toISOString(), updated_at: now.toISOString() })
     .eq("owner_id", owner).eq("status", "QUEUED").in("id", old.map(job => job.id));
   // 27 Dec: a caption that sells another kind of product than the clip's name is held (cancelled with a note), never posted.
@@ -793,7 +797,8 @@ export async function listedTikTokTriesLeft(admin: SupabaseClient, owner: string
   for (const entry of entries) {
     const original = rows.find(r => r.id.startsWith(entry.job));
     if (!original || original.product?.deleted) continue;
-    const goes = tried.filter(t => t.checkOf === original.id && t.look !== "true" && t.menu !== "true");
+    // 29 Dec 22:16: one cancelled by the day-end clean-up was never a go.
+    const goes = tried.filter(t => t.checkOf === original.id && t.look !== "true" && t.menu !== "true" && !(t.status === "CANCELLED" && t.note?.startsWith("งานค้างจากวันก่อน")));
     if (goes.length >= (entry.maxGoes ?? 2) || goes.some(t => t.status === "DRY_RUN_OK")) continue;
     if (goes.some(t => t.created_at >= "2026-12-27T23:00:00Z" && t.note?.startsWith("กดลบแล้ว"))) continue;
     left.add(original.id);
@@ -811,14 +816,14 @@ export const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: st
   // 23:49: the deletion found the post but no menu button; this run opens the menu ("แชร์วิดีโอ…" at the right edge) and stops before ลบ.
   // 28 Dec 00:36: the menu opened on the right post but ลบ is further along the sheet's bottom row: a second menu-only run
   // swipes that row; the real deletion goes only after it reports that it saw ลบ.
-  { job: "5a4c9bc5", until: Date.parse("2026-12-30T17:00:00Z"), menuOnly: true, menuRun: 2, onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
+  { job: "5a4c9bc5", paused: true, until: Date.parse("2026-12-30T17:00:00Z"), menuOnly: true, menuRun: 2, onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
   // 28 Dec 01:27: the real run stopped safely at TikTok's own "ลบ" sheet (two rows); rev 151 presses only its red ลบ row.
   // 28 Dec 02:17 (19d97f6e tapped the red ลบ word, the post stayed): one more go only, opened afresh, looking first, then
   // tapping the clickable row and saving the screen 1, 3 and 6 s after; if it stays, no more goes until those are read.
   // 28 Dec 03:15 (17d265f9 stopped at a two-button "ลบ"/"ยกเลิก" sheet, nothing tapped): a fifth go, which accepts that
   // form too (rev 157). 28 Dec 06:20 (d04e9ba7: the post was 7th, below the first screen): a sixth go on rev 164, which
   // walks the account's posts in the player; the last one for this post.
-  { job: "5a4c9bc5", until: Date.parse("2026-12-30T17:00:00Z"), afterMenu: true, maxGoes: 7, rowTap: true, walkProved: true, onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
+  { job: "5a4c9bc5", paused: true, until: Date.parse("2026-12-30T17:00:00Z"), afterMenu: true, maxGoes: 7, rowTap: true, walkProved: true, onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
   // 27 Dec (the phone thread): look-only reads of the baskets of two posts whose Shopee or TikTok item may be another model.
   // 28 Dec 01:56 (3d906aaf stopped at the 18th video, still on "1 วันที่แล้ว"; the post went up 25 Dec 20:31): a Shopee
   // look-only run (checkVideo: nothing is deleted) that goes 60 videos down and needs the caption's own first line, as
@@ -858,7 +863,7 @@ export const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: st
   // 29 Dec 18:00 (435c6729: the strip reads "[Promotion Kera 5 กล่อง ] BioA…"): the basket word is what the strip shows.
   // 29 Dec 16:19 (3ff73307 never reached the profile: the account list stayed open, then the sign-in page): one more
   // go, only for the agent that closes the list first (ACCOUNT_LIST_REV), until the same end as Lefant's.
-  { job: "c49f2e1b", exact: true, onVideo: ["Promotion Kera"], maxGoes: 4, minRev: 181, until: Date.parse("2026-12-30T17:00:00Z") },
+  { job: "c49f2e1b", paused: true, exact: true, onVideo: ["Promotion Kera"], maxGoes: 4, minRev: 181, until: Date.parse("2026-12-30T17:00:00Z") },
   // 29 Dec 16:15 (coordinator: Lefant robot vacuum, Shopee post of 28 Dec 23:56: the clip shows another robot's shape, the
   // pinned item is right; Lucky was told it would be deleted and replaced): matched by its caption's first line and the
   // pinned name, never by place; its place gets one Shopee replacement, made held for a look.
@@ -977,6 +982,9 @@ export async function queueListedDeletions(admin: SupabaseClient, owner: string,
   const tried = (await admin.from("phone_post_jobs").select("status,checkOf:product->>checkOf,look:product->deleteTikTok->>look,menu:product->deleteTikTok->>menuOnly,menuRun:product->deleteTikTok->>menuRun,seen:product->>checkVideo,note,created_at").eq("owner_id", owner)
     .or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null,product->checkVideo.not.is.null").gte("created_at", "2026-12-27T15:00:00Z").limit(100)).data as { status: string; checkOf: string | null; look: string | null; menu: string | null; menuRun: string | null; seen: string | null; note: string | null; created_at: string }[] | null;
   if (!tried) return;
+  // 29 Dec 22:16: a job the day-end clean-up cancelled before it was handed out was never a go.
+  const dayEnd = (t: { status: string; note: string | null }) => t.status === "CANCELLED" && !!t.note?.startsWith("งานค้างจากวันก่อน");
+  tried.splice(0, tried.length, ...tried.filter(t => !dayEnd(t)));
   // 28 Dec (coordinator: a look held the phone 16 minutes while nine posts waited): while posts wait, one short look or
   // deletion only after every third post finished since the last one.
   if (busy) {

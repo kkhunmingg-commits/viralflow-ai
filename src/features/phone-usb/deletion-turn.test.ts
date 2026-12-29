@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import { fakeDb, type Row } from "@/test/fake-db";
 
@@ -9,6 +9,10 @@ const post = (id: string, at: string, caption: string, account = "lunarissie"): 
   caption, live: true, status: "POSTED", created_at: at, finished_at: at, product: { title: "x" } });
 
 describe("29 Dec: the hour's deletion turn", () => {
+  // 29 Dec 22:16: Kera is paused until the menu fix; these show the order once it runs again.
+  let paused: { paused?: boolean }[] = [];
+  beforeEach(async () => { paused = (await import("./service")).LISTED_DELETIONS.filter(e => e.job === "c49f2e1b" && e.paused); for (const e of paused) e.paused = false; });
+  afterEach(() => { for (const e of paused) e.paused = true; });
   it("goes to Kera's post ahead of a waiting post and the suitcase", async () => {
     const { queueListedDeletions, resetDeletionTurn } = await import("./service");
     resetDeletionTurn();
@@ -46,6 +50,10 @@ describe("29 Dec: the hour's deletion turn", () => {
 });
 
 describe("29 Dec 21:09: the one TikTok walk slot", () => {
+  // 29 Dec 22:16: Kera is paused until the menu fix; these show the order once it runs again.
+  let paused: { paused?: boolean }[] = [];
+  beforeEach(async () => { paused = (await import("./service")).LISTED_DELETIONS.filter(e => e.job === "c49f2e1b" && e.paused); for (const e of paused) e.paused = false; });
+  afterEach(() => { for (const e of paused) e.paused = true; });
   it("goes to Kera's deletion ahead of an older queued look", async () => {
     const owner = "00000000-0000-4000-8000-000000000043", now = new Date().toISOString(), ago = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
     const db = fakeDb({
@@ -60,5 +68,21 @@ describe("29 Dec 21:09: the one TikTok walk slot", () => {
     const { workerPhoneState } = await import("@/features/phone-usb/service");
     const state = await workerPhoneState(db, owner, 186);
     expect(state?.jobs.map(j => j.id)).toEqual(["kera-del"]);
+  });
+});
+
+describe("29 Dec 22:16: the midnight trap", () => {
+  it("Kera and the suitcase are paused; a queued listed deletion survives the day-end clean-up", async () => {
+    const { LISTED_DELETIONS, workerPhoneState } = await import("./service");
+    expect(LISTED_DELETIONS.filter(e => e.job === "c49f2e1b" || e.job === "5a4c9bc5").every(e => e.paused)).toBe(true);
+    const owner = "00000000-0000-4000-8000-000000000045", yesterday = new Date(Date.now() - 30 * 3_600_000).toISOString();
+    const jobs: Row[] = [
+      { id: "kera-q", owner_id: owner, clip_id: "k", platform: "tiktok", account: "lunarissie", status: "QUEUED", caption: "k", live: false, created_at: yesterday,
+        product: { title: "Kera", checkOf: "c49f2e1b-0000-4000-8000-000000000001", deleteTikTok: { has: ["a", "b"], basket: ["Promotion Kera"] } } },
+      { id: "post-q", owner_id: owner, clip_id: "p", platform: "tiktok", account: "lunarissie", status: "QUEUED", caption: "p", live: true, created_at: yesterday, product: { title: "x" } }];
+    await workerPhoneState(fakeDb({ phone_devices: [{ owner_id: owner, serial: "s1", connected: true, updated_at: new Date().toISOString(), accounts: { tiktok: ["lunarissie"] } }],
+      phone_post_jobs: jobs, product_link_clips: [], flow_clips: [], tiktok_shop_products: [] }), owner, 186);
+    expect(jobs.find(j => j.id === "kera-q")?.status).toBe("QUEUED");
+    expect(jobs.find(j => j.id === "post-q")?.status).toBe("CANCELLED");
   });
 });
