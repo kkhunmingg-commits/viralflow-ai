@@ -742,7 +742,7 @@ export async function listedTikTokTriesLeft(admin: SupabaseClient, owner: string
   return left;
 }
 
-const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; rowTap?: boolean; walkProved?: boolean; reach?: number; newer?: number; gone?: boolean; provedBy?: string; why?: string; exact?: boolean; when?: (p: PhoneJobProduct | null) => boolean }> = [
+const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; rowTap?: boolean; walkProved?: boolean; reach?: number; newer?: number; gone?: boolean; provedBy?: string; why?: string; exact?: boolean; until?: number; when?: (p: PhoneJobProduct | null) => boolean }> = [
   // 28 Dec 03:46 (job ef3d1c62): the usmile P10 clip went out with the Y1S basket ("_models_of" ignored "P10"); deleted
   // and replaced by Lucky's standing rule. First in the list: it sits near the top of the profile.
   { job: "ef3d1c62", onVideo: ["usmile Y1S"], has: ["usmile P10"] },
@@ -797,12 +797,17 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   // the listing sells five boxes of plastic tubes): the TikTok post c49f2e1b on lunarissie, already running when it
   // was held, is deleted if it went out; nothing happens if it did not post.
   { job: "c49f2e1b", exact: true, onVideo: ["Liquid Kera"] },
+  // 29 Dec 16:15 (coordinator: Lefant robot vacuum, Shopee post of 28 Dec 23:56: the clip shows another robot's shape, the
+  // pinned item is right; Lucky was told it would be deleted and replaced): matched by its caption's first line and the
+  // pinned name, never by place; its place gets one Shopee replacement, made held for a look.
+  { job: "19af9b93", exact: true, onVideo: ["Lefant"], until: Date.parse("2026-12-30T17:00:00Z") },
   { job: "fa3c62cb", gone: true, provedBy: "24b7e69a", why: "ลบโพสต์นี้แล้ว 28 ธ.ค. 15:05 (งาน 24b7e69a กดลบแล้ว ภาพหน้าจอยืนยันว่าหายไป) หาสินค้าอื่นลงแทน" },
 ];
 const LISTED_UNTIL = Date.parse("2026-12-29T17:00:00Z");
 
 export async function queueListedDeletions(admin: SupabaseClient, owner: string, afterPost = false) {
-  if (Date.now() > LISTED_UNTIL) return;
+  // 29 Dec: an entry may run later than the list (its own until).
+  if (Date.now() > Math.max(LISTED_UNTIL, ...LISTED_DELETIONS.map(e => e.until ?? 0))) return;
   // 27 Dec: one deletion at a time, queued after a finished post (it then goes first, see workerPhoneState) or when the
   // phone has nothing to do; a long one (an old Shopee post far down the list) only when nothing waits.
   const open = (await admin.from("phone_post_jobs").select("id,status,product").eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]).limit(100)).data as { id: string; status: string; product: PhoneJobProduct | null }[] | null;
@@ -827,6 +832,7 @@ export async function queueListedDeletions(admin: SupabaseClient, owner: string,
     .gte("finished_at", "2026-12-24T00:00:00Z").in("platform", ["shopee", "tiktok"]).limit(2000)).data as Array<{ id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null; finished_at: string; status: string }> | null;
   const { brandOf, captionLine, checkPhrases } = await import("./pin-check");
   for (const entry of LISTED_DELETIONS) {
+    if (Date.now() > (entry.until ?? LISTED_UNTIL)) continue;
     const original = (originals ?? []).find(o => o.id.startsWith(entry.job));
     if (!original || original.product?.deleted) continue;
     if (entry.when && !entry.when(original.product)) continue;

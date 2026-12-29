@@ -667,7 +667,9 @@ export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, ski
   let last = "";
   for (const pick of todo.slice(0, 3)) {
     try {
-      await makeRotationClip(admin, owner, plan, row.tiktok_account_id, pick.product, { plan: plan.id, round: mark.round, slot: mark.slot, shopeeOnly: { forJob: skipped.jobId, account: skipped.account } }, now, precheck);
+      await makeRotationClip(admin, owner, plan, row.tiktok_account_id, pick.product, { plan: plan.id, round: mark.round, slot: mark.slot, shopeeOnly: { forJob: skipped.jobId, account: skipped.account },
+        // 29 Dec 16:15 (Lefant 19af9b93): a listed deleted post's Shopee replacement is made held for a look first.
+        ...(HOLD_REPLACEMENT_OF.some(p => skipped.jobId.startsWith(p)) ? { hold: true } : {}) }, now, precheck);
       return pick.product.title.slice(0, 60);
     } catch (e) { last = e instanceof Error ? e.message : String(e); /* next product */ }
   }
@@ -706,7 +708,7 @@ async function retryFailedMakeups(admin: SupabaseClient, owner: string, planId: 
  * replaced once now, unless a clip for the same account and place was made after it was held. */
 const REPLACE_LATE = ["5f7db70b"];
 /** Deleted posts whose replacement clip is made held (rotation.hold, no reason): it is handed out once a person clears the hold. */
-const HOLD_REPLACEMENT_OF = ["c49f2e1b"];
+const HOLD_REPLACEMENT_OF = ["c49f2e1b", "19af9b93"];
 const lateDone = new Set<string>();
 async function replaceLate(admin: SupabaseClient, owner: string, planId: string, now: Date) {
   if (now.getTime() > Date.parse("2026-12-28T06:00:00Z")) return;
