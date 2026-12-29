@@ -18,7 +18,7 @@ vi.mock("./service", () => ({
 }));
 import { fakeDb } from "@/test/fake-db";
 import { authorizePhone, makePairCode, pairPhone, pairedPhones, unpairPhone } from "./phone-auth";
-import { queuePractice } from "./phone-practice";
+import { queuePractice, queuePracticeClip } from "./phone-practice";
 import { phoneAppCall, phoneAppState } from "./phone-app";
 
 const owner = "00000000-0000-4000-8000-000000000001", serial = "app-abcdef123456", none = {} as never;
@@ -80,5 +80,33 @@ describe("30 Dec: a phone with the app signs in with its own token", () => {
     await phoneAppCall(admin, phone, "phone-devices", { devices: [{ serial: serial2, connected: true, accounts: { tiktok: ["mine"] }, foundAccounts: { tiktok: ["mine"] } }] });
     expect(calls.at(-1)?.[2]).toEqual([{ serial: serial2, connected: true }]);
     await expect(queuePractice(admin, { owner, serial: "app-notpaired999" }, { clipId, account: "a" })).rejects.toThrow("PHONE_NOT_PAIRED");
+  });
+  it("a practice clip job: photo and prompt out, clip and sheet in by signed links, never downloaded", async () => {
+    const final = "00000000-0000-4000-8000-0000000000f1", phone = { owner, serial: "app-clipmaker1234", live: false }, removed: string[][] = [];
+    const photo = "https://p16-oec-sg.ibyteimg.com/a.jpeg";
+    let size = 0;
+    const db = fakeDb({ phone_devices: [{ id: "d", owner_id: owner, serial: phone.serial, accounts: {}, connected: true, last_seen_at: new Date().toISOString() }],
+      product_link_clips: [{ id: "job1", owner_id: owner, final_clip_id: final, external_id: "p1" }], tiktok_shop_products: [{ owner_id: owner, product_id: "p1", image_url: photo }],
+      flow_clips: [{ id: "t", owner_id: owner, batch_id: "job1", kind: "PRODUCT_SHOT", prompt: "make it" }] });
+    const admin = Object.assign(db, { rpc: async () => ({ data: 1000 }), storage: { from: () => ({
+      createSignedUploadUrl: async (p: string) => ({ data: { signedUrl: `put:${p}` } }),
+      info: async () => ({ data: { size } }), remove: async (p: string[]) => { removed.push(p); return {}; } }) } }) as unknown as typeof db;
+    await pairPhone(none, { code: await makePairCode(none, owner), serial: phone.serial });
+    const job = await queuePracticeClip(admin, phone, { clipId: final }), base = `owner/${owner}/phone-clips/${job.id}`;
+    const send = async (action: string, body: object) => phoneAppCall(admin, phone, action, { jobId: job.id, ...body });
+    expect((await phoneAppState(admin, phone, 188)).body).toMatchObject({ jobs: [{ id: job.id, kind: "metaClip", live: false, prompt: "make it", photoUrl: photo }] });
+    expect((await send("phone-clip-upload", { bytes: 4_000_000 })).status).toBe(403); // not claimed yet
+    expect((await send("phone-job", { status: "RUNNING" })).body).toEqual({ ok: true });
+    expect((await send("phone-clip-upload", { bytes: 4_000_000 })).body).toEqual({ uploadUrl: `put:${base}.mp4`, sheetUrl: `put:${base}.jpg`, path: `${base}.mp4` });
+    await expect(send("phone-clip-upload", { bytes: 90_000_000 })).rejects.toThrow();
+    const done = { status: "DONE", seconds: 10, width: 720, height: 1280 };
+    expect((await send("phone-job", done)).body).toEqual({ ok: false, error: "clip_not_uploaded" });
+    size = 4_000_000;
+    expect((await send("phone-job", done)).body).toEqual({ ok: true });
+    expect((await send("phone-job", done)).body).toEqual({ ok: true });
+    expect((await send("phone-job", { status: "QUEUED" })).status).toBe(403);
+    expect((await phoneAppCall(admin, { ...phone, live: true }, "phone-clip-upload", { jobId: job.id, bytes: 20_000 })).status).toBe(403);
+    await queuePracticeClip(admin, phone, { clipId: final });
+    expect(removed).toEqual([[`${base}.mp4`, `${base}.jpg`]]);
   });
 });
