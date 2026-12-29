@@ -951,6 +951,8 @@ export async function claimShopeeLookup(admin: SupabaseClient, owner: string, no
   // 28 Dec: while Shopee places wait for a confirmed product, every second turn goes to the search ahead.
   if (!next || (aheadTurn = !aheadTurn) && await precheck.deeperWanted(admin, owner, now).catch(() => false)) {
     const ahead = await precheck.claimPrecheck(admin, owner, now).catch(() => null);
+    // 29 Dec 19:50: with nothing of TikTok's to look up, a pick of Shopee's own best sellers (shopee-best.ts).
+    if (!ahead && !next) return (await import("@/features/affiliate/shopee-best")).claimOfferLookup(admin, owner, now).catch(() => null);
     if (ahead || !next) return ahead;
   }
   const whole = (await admin.from("product_link_clips").select("script").eq("owner_id", owner).eq("id", next.id).maybeSingle()).data as { script: LookupScript } | null;
@@ -986,6 +988,8 @@ export const uiRetry = (tried: { error?: string; uiTries?: number } | null | und
 export async function reportShopeeLookup(admin: SupabaseClient, owner: string, id: string, result: { ok?: boolean; error?: string; match?: unknown; seen?: number; paying?: number }, now = new Date()) {
   const ahead = await (await import("@/features/affiliate/shopee-precheck")).reportPrecheck(admin, owner, id, result, now);
   if (ahead !== null) return ahead;
+  const offer = await (await import("@/features/affiliate/shopee-best")).reportOfferLookup(admin, owner, id, result, now).catch(() => null);
+  if (offer !== null) return offer;
   const { shopeeMatchSchema } = await import("./shopee-match");
   const parsed = result.ok ? shopeeMatchSchema.safeParse(result.match) : null;
   let error = String(result.error ?? "BAD_MATCH");
