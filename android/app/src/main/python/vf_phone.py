@@ -295,10 +295,11 @@ def jobs_once(say) -> int:
             print("บอกเว็บว่ามีมือถือเครื่องนี้แล้ว: ใส่ชื่อบัญชีของเครื่องนี้ที่หน้าเว็บ /phones แล้วกดรับงานอีกครั้ง")
             return 0
         jobs = state.get("jobs") or []
-        live = [j for j in jobs if j.get("live")]
-        jobs = [j for j in jobs if not j.get("live")]
+        # 30 Dec: deletions are real even though they post nothing: not in this version either.
+        live = [j for j in jobs if j.get("live") or {"deleteVideo", "deleteTikTok"} & set(j.get("product") or {})]
+        jobs = [j for j in jobs if j not in live]
         if live:
-            print(f"มีงานโพสต์จริง {len(live)} งาน: รุ่นนี้ยังไม่โพสต์จริง ปล่อยไว้ในคิว")
+            print(f"มีงานโพสต์จริงหรืองานลบ {len(live)} งาน: รุ่นนี้ยังไม่ทำ ปล่อยไว้ในคิว")
         if not jobs:
             print("ไม่มีงานซ้อมหรืองานดูอย่างเดียวรออยู่"); return 0
         pa.WEB_STATE.parent.mkdir(parents=True, exist_ok=True)

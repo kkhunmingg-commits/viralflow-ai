@@ -100,7 +100,7 @@ object Guard {
     fun label(n: AccessibilityNodeInfo): String = (n.text ?: n.contentDescription ?: "").toString().trim()
     // 30 Dec: Shopee's own buttons, some with English descriptions only ("click video product card buynow",
     // "click video share icon"). Buying, cart, following, liking and sharing are never pressed, in either language.
-    private val anywhere = listOf("ซื้อ", "รถเข็น", "ติดตาม", "ถูกใจ", "แชร์", "buynow", "buy now", "buy", "cart", "follow", "like", "share", "heart")
+    private val anywhere = listOf("ลบ", "delete", "ซื้อ", "รถเข็น", "ติดตาม", "ถูกใจ", "แชร์", "buynow", "buy now", "buy", "cart", "follow", "like", "share", "heart")
     fun forbidden(label: String): Boolean = label in exact || starts.any { label.startsWith(it) } || label.lowercase().let { l -> anywhere.any { it in l } }
     fun check(label: String) { if (forbidden(label)) throw Refused("ไม่กดปุ่ม '$label' (รุ่นทดลองไม่โพสต์)") }
 }
