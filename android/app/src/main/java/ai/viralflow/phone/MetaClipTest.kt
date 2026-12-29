@@ -107,8 +107,10 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
         val end = System.currentTimeMillis() + 180_000
         while (System.currentTimeMillis() < end) {
             Thread.sleep(3000)
-            val now = svc.nodes().map { Guard.label(it) }.filter { it.isNotEmpty() && it !in before && it != question && it.length > 1 }
-                .distinct().joinToString("\n")
+            // Only the answer block: the new text that holds RESULT-, else the longest new text (never the chat title,
+            // แชทใหม่, ดี, แย่, แชร์ and other screen labels).
+            val fresh = svc.nodes().map { Guard.label(it) }.filter { it.length > 20 && it !in before && it != question }.distinct()
+            val now = fresh.firstOrNull { it.contains("RESULT-") } ?: fresh.maxByOrNull { it.length } ?: ""
             if (now.isNotEmpty() && now == answer) same++ else same = 0
             answer = now
             if (answer.contains("RESULT-") && same >= 2) break
