@@ -136,7 +136,12 @@ async function freshCounts(admin: SupabaseClient, owner: string, jobs: Array<{ p
     }
     if (p.checkPost) job.product = { ...p, checkPost: { ...p.checkPost, newer: n, near } };
     else if (p.deleteTikTok) job.product = { ...p, deleteTikTok: { ...p.deleteTikTok, newer: Math.max(n, p.deleteTikTok.newer ?? 0), near } };
-    else if (p.deleteVideo) job.product = { ...p, deleteVideo: { ...p.deleteVideo, at: n + 1, ...(listedJob && !p.deleteVideo.reach ? { reach: LISTED_SHOPEE_REACH } : {}) } };
+    else if (p.deleteVideo) {
+      // 29 Dec: a listed entry may say the post is further down than our records count (minAt) and how far to open (reach).
+      const entry = LISTED_DELETIONS.find(e => checkOf.startsWith(e.job));
+      job.product = { ...p, deleteVideo: { ...p.deleteVideo, at: Math.max(n + 1, entry?.minAt ?? 0),
+        ...(entry?.reach ? { reach: entry.reach } : listedJob && !p.deleteVideo.reach ? { reach: LISTED_SHOPEE_REACH } : {}) } };
+    }
     else if (p.checkVideo) job.product = { ...p, checkVideo: { ...p.checkVideo, at: n + 1 } };
   }
 }
@@ -743,7 +748,7 @@ export async function listedTikTokTriesLeft(admin: SupabaseClient, owner: string
   return left;
 }
 
-const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; rowTap?: boolean; walkProved?: boolean; reach?: number; newer?: number; gone?: boolean; provedBy?: string; why?: string; exact?: boolean; until?: number; minRev?: number; when?: (p: PhoneJobProduct | null) => boolean }> = [
+const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; rowTap?: boolean; walkProved?: boolean; reach?: number; newer?: number; gone?: boolean; provedBy?: string; why?: string; exact?: boolean; until?: number; minRev?: number; minAt?: number; when?: (p: PhoneJobProduct | null) => boolean }> = [
   // 28 Dec 03:46 (job ef3d1c62): the usmile P10 clip went out with the Y1S basket ("_models_of" ignored "P10"); deleted
   // and replaced by Lucky's standing rule. First in the list: it sits near the top of the profile.
   { job: "ef3d1c62", onVideo: ["usmile Y1S"], has: ["usmile P10"] },
@@ -806,7 +811,10 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   { job: "19af9b93", exact: true, onVideo: ["Lefant"], until: Date.parse("2026-12-30T17:00:00Z"),
     // 29 Dec 17:03 (f617ffb8 opened 8 from the counted place 11; clips not in our records sit on top): goes on down to
     // 30 videos, or until one is older than the post, on rev 182; two goes left after the misses.
-    maxGoes: 4, minRev: 182 },
+    maxGoes: 6, minRev: 182,
+    // 29 Dec 17:31 (7300b024 opened 30, the last our Arboleaf of 14:54; about 27 of them not ours; Lefant about 36th):
+    // passes the newest 30 without opening them, then opens up to 25; two more goes (the misses never reached it).
+    minAt: 34, reach: 25 },
   { job: "fa3c62cb", gone: true, provedBy: "24b7e69a", why: "ลบโพสต์นี้แล้ว 28 ธ.ค. 15:05 (งาน 24b7e69a กดลบแล้ว ภาพหน้าจอยืนยันว่าหายไป) หาสินค้าอื่นลงแทน" },
 ];
 const LISTED_UNTIL = Date.parse("2026-12-29T17:00:00Z");
@@ -826,6 +834,11 @@ export async function queueListedDeletions(admin: SupabaseClient, owner: string,
   // at the hand-out does not count as waiting here, so Shopee deletions and looks still go; no second TikTok one is queued.
   const heldWalk = (open ?? []).filter(j => j.status === "QUEUED" && (j.product?.deleteTikTok || j.product?.checkPost));
   if (!open || open.length > heldWalk.length) return;
+  // 29 Dec 17:31 (7300b024 kept the phone 13 minutes while the pillow posts waited): not while a run's finished clip
+  // waits to be handed out (one small count).
+  const due = await admin.from("product_link_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["REVIEW", "APPROVED"])
+    .gte("created_at", new Date(Date.now() - 6 * 3_600_000).toISOString()).not("script->rotation", "is", null).is("script->rotation->>handedAt", null).is("script->rotation->>error", null).or("script->rotation->>hold.is.null,script->rotation->>hold.neq.true");
+  if (due.error || (due.count ?? 0) > 0) return;
   const busy = open.length > heldWalk.length; // (false here: kept for the rule below)
   const tried = (await admin.from("phone_post_jobs").select("status,checkOf:product->>checkOf,look:product->deleteTikTok->>look,menu:product->deleteTikTok->>menuOnly,menuRun:product->deleteTikTok->>menuRun,seen:product->>checkVideo,note,created_at").eq("owner_id", owner)
     .or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null,product->checkVideo.not.is.null").gte("created_at", "2026-12-27T15:00:00Z").limit(100)).data as { status: string; checkOf: string | null; look: string | null; menu: string | null; menuRun: string | null; seen: string | null; note: string | null; created_at: string }[] | null;
@@ -866,7 +879,8 @@ export async function queueListedDeletions(admin: SupabaseClient, owner: string,
       if (!looks?.some(j => !j.id.startsWith("6f090ac0") && /โพสต์ขึ้นโปรไฟล์แล้ว|เจอที่ตรงทุกข้อ [1-9]/.test(j.note ?? ""))) continue;
     }
     // 28 Dec: where the post should be on its Shopee list (1 = newest): its own account's later posts that are still up.
-    const at = original.platform === "shopee" ? 1 + (originals ?? []).filter(o => o.platform === "shopee" && o.account === original.account && o.finished_at > original.finished_at && !o.product?.deleted).length : 0;
+    const counted = original.platform === "shopee" ? 1 + (originals ?? []).filter(o => o.platform === "shopee" && o.account === original.account && o.finished_at > original.finished_at && !o.product?.deleted).length : 0;
+    const at = counted && entry.minAt ? Math.max(counted, entry.minAt) : counted;
     // 28 Dec (coordinator): other TikTok deletions wait until the suitcase's row tap has deleted a post.
     // 29 Dec: Kera's (c49f2e1b) does not wait for the suitcase.
     if (original.platform === "tiktok" && !entry.look && !entry.menuOnly && !entry.job.startsWith("5a4c9bc5") && !entry.job.startsWith("c49f2e1b")
