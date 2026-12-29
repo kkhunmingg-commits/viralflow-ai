@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.56";
+export const EXTENSION_VERSION = "1.11.57";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file; 29 Dec: the website on the owner's PC). */
 const SITE_NAMES = ["https://viralflow-ai-ivory.vercel.app", "https://viralflow-ai-blond.vercel.app", "https://luck.tail831301.ts.net"];
 export const EXTENSION_DIR = "chrome-extension";
@@ -37,6 +37,9 @@ const SOCIAL_START = { FACEBOOK: "https://www.facebook.com/reels/create/", INSTA
  */
 const META_AI = ["https://www.meta.ai/*"];
 const META_CDN = ["https://*.fbcdn.net/*"];
+// 30 Dec (coordinator: a clip check must cost Supabase little): the listing photo for Meta AI's check comes from the shop's
+// own image address, downloaded here (the meta.ai page could not read it across sites).
+const SHOP_IMAGES = ["ibyteimg.com", "byteimg.com", "tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "susercontent.com"].map(host => `https://*.${host}/*`);
 /** 14 Dec (Lucky): clips stay on the computer; the PC worker serves them here (see farm.mjs startLocalClipServer). */
 const LOCAL_CLIPS = ["http://127.0.0.1:47391/*"];
 /** 25 Dec (Vercel Hobby free CPU): the second, free host that can take the posting checks (see farm.mjs setPostHost). */
@@ -123,9 +126,23 @@ function background({ portal, sites = [portal], start }) {
    */
   async function checkStart(check) {
     const clip = { id: String(check.clipId), title: "ตรวจคลิป: " + String(check.title || "").slice(0, 70),
-      check: { jobId: String(check.jobId), question: String(check.question || "").slice(0, 2000), sheetUrl: String(check.sheetUrl || ""), photoUrl: String(check.photoUrl || "") } };
+      check: { jobId: String(check.jobId), question: String(check.question || "").slice(0, 2000), sheetUrl: String(check.sheetUrl || ""), photoUrl: String(check.photoUrl || ""), fromShop: !!check.photoFromShop } };
     if (!/^https:\/\//.test(clip.check.sheetUrl) || !/^https:\/\//.test(clip.check.photoUrl) || clip.check.question.length < 50) return;
     await metaStart(clip, false, true);
+  }
+  async function shopPhotoData(url) {
+    try {
+      const response = await fetch(url, { cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(30_000) });
+      const blob = response.ok ? await response.blob() : null;
+      if (!blob || blob.size < 2000 || blob.size > 6_000_000 || !/^image\//.test(blob.type)) return null;
+      return "data:" + blob.type + ";base64," + toBase64(await blob.arrayBuffer());
+    } catch { return null; }
+  }
+  function toBase64(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let text = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(text);
   }
   async function checkAnswer(tabId, msg) {
     const job = await get("metaJob");
@@ -730,6 +747,12 @@ function background({ portal, sites = [portal], start }) {
         await store.set({ metaJob: { ...job, started: true } });
         const threads = (await get("metaThreads")) || {};
         const thread = job.clip.thread ? { ...job.clip.thread, url: (threads[job.clip.thread.key] || {}).url || null } : null;
+        // 30 Dec: a check's listing photo from the shop's address is downloaded here and handed to the page as data.
+        if (job.clip.check && job.clip.check.fromShop) {
+          const photo = await shopPhotoData(job.clip.check.photoUrl);
+          if (!photo) { await metaFinish(tabId, { ok: false, error: "META_IMAGE: shop photo", notStarted: true }); return {}; }
+          return { clip: { ...job.clip, check: { ...job.clip.check, photoUrl: photo } }, short: false, oneImage: true, thread: null };
+        }
         return { clip: job.clip, short: !!job.short, oneImage: !!job.oneImage, thread };
       }
       // 24 Dec: the account's Meta AI chat (its address once Meta gave it one), forgotten when it no longer opens.
@@ -2643,7 +2666,7 @@ export function extensionFiles(portal, { icon = false } = {}) {
     manifest_version: 3, name: "ViralFlow", version: EXTENSION_VERSION,
     description: "ส่งสินค้าจาก Shopee/Lazada และสินค้าขายดีจาก TikTok Shop เข้า ViralFlow, เติมและปักตะกร้าไลฟ์ใน LIVE Manager ให้เอง โพสต์คลิปที่คุณกดผ่านไป Facebook, Instagram, YouTube และทำคลิปด้วย Meta AI ด้วยบัญชีใน Chrome ของคุณ",
     permissions: ["storage", "alarms", "scripting", "idle"],
-    host_permissions: [...sites.map((site) => `${site}/*`), ...SHOPEE, ...LAZADA, ...SOCIAL, ...TIKTOK_SHOP, ...META_AI, ...META_CDN, ...LOCAL_CLIPS, ...POST_HOSTS],
+    host_permissions: [...sites.map((site) => `${site}/*`), ...SHOPEE, ...LAZADA, ...SOCIAL, ...TIKTOK_SHOP, ...META_AI, ...META_CDN, ...SHOP_IMAGES, ...LOCAL_CLIPS, ...POST_HOSTS],
     ...(icon ? { icons: { 128: "icon-128.png" }, action: { default_icon: { 128: "icon-128.png" }, default_title: "ViralFlow" } } : {}),
     background: { service_worker: "background.js" },
     content_scripts: [
