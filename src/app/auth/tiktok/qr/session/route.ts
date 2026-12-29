@@ -7,9 +7,10 @@ import { requestFingerprint, securityErrorResponse } from "@/lib/security/reques
 import { officialTikTokRequestedScopes } from "@/features/tiktok/oauth-scopes";
 import { TikTokQrAuthorization, TIKTOK_QR_COOKIE, TIKTOK_QR_MAX_AGE_SECONDS, sealQrSession } from "@/features/tiktok/qr-authorization";
 import { TikTokOAuthService } from "@/features/tiktok/services";
+import { siteOrigin } from "@/lib/site-origin";
 
 export async function POST(request: NextRequest) {
-  if (request.headers.get("origin") !== request.nextUrl.origin) {
+  if (request.headers.get("origin") !== siteOrigin(request)) {
     return NextResponse.json({ error: "invalid_origin" }, { status: 403 });
   }
   const supabase = await createClient();

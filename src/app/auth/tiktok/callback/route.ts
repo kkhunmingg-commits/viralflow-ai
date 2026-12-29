@@ -4,6 +4,7 @@ import { TikTokOAuthService } from "@/features/tiktok/services";
 import { serverEnv, tiktokOfficialSetupMissing } from "@/lib/server-env";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
 import { RequestSecurityError, requestFingerprint } from "@/lib/security/request";
+import { siteOrigin } from "@/lib/site-origin";
 
 const publicOAuthErrors = new Set([
   "oauth_state_invalid_or_replayed",
@@ -19,7 +20,7 @@ function publicOAuthError(error: unknown) {
 }
 
 function resultUrl(request: NextRequest, parameters: Record<string, string>) {
-  const url = new URL("/accounts/connect/tiktok", request.url);
+  const url = new URL("/accounts/connect/tiktok", siteOrigin(request));
   for (const [key, value] of Object.entries(parameters)) url.searchParams.set(key, value);
   return url;
 }
@@ -27,7 +28,7 @@ function resultUrl(request: NextRequest, parameters: Record<string, string>) {
 export async function GET(request: NextRequest) {
   const supabase = await createClient();
   const { data, error: authError } = await supabase.auth.getUser();
-  if (authError || !data.user) return NextResponse.redirect(new URL("/login", request.url));
+  if (authError || !data.user) return NextResponse.redirect(new URL("/login", siteOrigin(request)));
 
   const state = request.nextUrl.searchParams.get("state");
   const code = request.nextUrl.searchParams.get("code");
@@ -52,7 +53,7 @@ export async function GET(request: NextRequest) {
       }));
     }
     const result = await service.completeCallback({ ownerId: data.user.id, code, state });
-    return NextResponse.redirect(new URL(`/accounts/${result.accountId}?connected=${result.connectionStatus}`, request.url));
+    return NextResponse.redirect(new URL(`/accounts/${result.accountId}?connected=${result.connectionStatus}`, siteOrigin(request)));
   } catch (error) {
     return NextResponse.redirect(resultUrl(request, { error: publicOAuthError(error) }));
   }

@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { liveBasket } from "@/features/tiktok-shop/catalog";
 import { PIN_EVERY_SECONDS } from "@/features/tiktok-shop/items";
+import { siteOrigin } from "@/lib/site-origin";
 
 /**
  * The ViralFlow Chrome extension asks here, from TikTok Shop's LIVE Manager tab in the owner's Chrome, which products
@@ -15,7 +16,7 @@ const noStore = { "Cache-Control": "no-store" };
 export async function GET(request: NextRequest) {
   const origin = request.headers.get("origin");
   if (request.headers.get("x-viralflow-extension") !== "1"
-    || (origin && origin !== new URL(request.url).origin && !/^chrome-extension:\/\/[a-p]{32}$/.test(origin))) {
+    || (origin && origin !== siteOrigin(request) && !/^chrome-extension:\/\/[a-p]{32}$/.test(origin))) {
     return NextResponse.json({ ok: false }, { status: 403, headers: noStore });
   }
   const client = await createClient();

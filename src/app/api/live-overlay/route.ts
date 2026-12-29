@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { configSchema, overlayToken } from "@/features/live-overlay/model";
 import { overlayProducts, overlayUploadUrl, ownOverlay, saveOverlay } from "@/features/live-overlay/service";
 import { autoPromoSet, needsArranging } from "@/features/live-overlay/themes";
+import { siteOrigin } from "@/lib/site-origin";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -15,7 +16,7 @@ async function signedIn() {
   return data.user ? { client, owner: data.user.id } : null;
 }
 const obsUrl = (request: Request, owner: string, secret: string) =>
-  `${new URL(request.url).origin}/live-overlay?k=${overlayToken(owner, secret)}`;
+  `${siteOrigin(request)}/live-overlay?k=${overlayToken(owner, secret)}`;
 
 /** The AI LIVE page's overlay editor: the saved layout, the OBS link and the live products. */
 export async function GET(request: Request) {

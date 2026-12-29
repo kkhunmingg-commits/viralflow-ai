@@ -5,6 +5,7 @@ import { enforceOwnerMutationRateLimit } from "@/lib/security/rate-limit";
 import { detailsFromBrowser, lookupErrorLabel } from "@/features/product-links/browser-lookup";
 import { capturePlatform, captureSchema, escapeHtml, marketplaceOrigin, type ProductCapture } from "@/features/product-links/capture";
 import { captureProductPage, imageType } from "@/features/product-links/service";
+import { siteOrigin } from "@/lib/site-origin";
 
 /**
  * The "ส่งเข้า ViralFlow" bookmark posts the open Shopee/Lazada page here in two steps:
@@ -25,7 +26,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;border-radius:12p
 <body><main>${body}</main></body></html>`, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
 }
 const fail = (message: string, status = 400) => page("ส่งเข้า ViralFlow ไม่สำเร็จ", `<h1>ส่งไม่สำเร็จ</h1><p>${escapeHtml(message)}</p><p><a href="${HOME}">กลับไปหน้าคลิปสินค้า</a></p>`, status);
-const back = (request: NextRequest, message: string) => NextResponse.redirect(new URL(`${HOME}?msg=${encodeURIComponent(message)}`, request.url), 303);
+const back = (request: NextRequest, message: string) => NextResponse.redirect(new URL(`${HOME}?msg=${encodeURIComponent(message)}`, siteOrigin(request)), 303);
 
 async function readCapture(form: FormData): Promise<{ capture: ProductCapture; raw: string } | null> {
   const raw = form.get("data");
@@ -66,9 +67,9 @@ export async function POST(request: NextRequest) {
   }
 
   // Step 2: only from ViralFlow's own page.
-  if (origin !== new URL(request.url).origin) return fail("ส่งได้จากหน้า ViralFlow เท่านั้น", 403);
+  if (origin !== siteOrigin(request)) return fail("ส่งได้จากหน้า ViralFlow เท่านั้น", 403);
   const { data, error } = await (await createClient()).auth.getUser();
-  if (error || !data.user) return NextResponse.redirect(new URL(`/login?next=${HOME}`, request.url), 303);
+  if (error || !data.user) return NextResponse.redirect(new URL(`/login?next=${HOME}`, siteOrigin(request)), 303);
   try { await enforceOwnerMutationRateLimit("product-capture", data.user.id); } catch { return fail("ส่งถี่เกินไป รอสักครู่แล้วลองใหม่", 429); }
   try {
     const result = await captureProductPage(createAdminClient(), data.user.id, read.capture, platform);

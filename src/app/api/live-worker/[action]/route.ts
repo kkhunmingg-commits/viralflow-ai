@@ -6,6 +6,7 @@ import { ownOverlay } from "@/features/live-overlay/service";
 import { productFeed, readDesired, saveReport, saveSnapshot } from "@/features/praew-live/service";
 import { presenterId } from "@/features/presenter-studio/contract";
 import { isBackgroundFile, PC_FILES, pcLibraryUploadUrl, pcUploadUrl, saveStudioReport, workerJobs, type PcFile } from "@/features/presenter-studio/service";
+import { siteOrigin } from "@/lib/site-origin";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -43,7 +44,7 @@ export async function GET(request: Request, context: { params: Promise<{ action:
   // The OBS setup script on the PC asks for the overlay's Browser Source link (it holds the overlay secret).
   if (action === "overlay") {
     const overlay = await ownOverlay(createAdminClient(), auth.owner);
-    return reply({ url: `${new URL(request.url).origin}/live-overlay?k=${overlayToken(auth.owner, overlay.secret)}`, width: 720, height: 1280 });
+    return reply({ url: `${siteOrigin(request)}/live-overlay?k=${overlayToken(auth.owner, overlay.secret)}`, width: 720, height: 1280 });
   }
   if (action === "presenters") {
     // 21 Dec (Vercel Hobby free CPU): the presenter worker asks about every 45 s; a warm server answers from a 2-minute

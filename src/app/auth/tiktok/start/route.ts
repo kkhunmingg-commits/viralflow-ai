@@ -6,6 +6,7 @@ import type { MockTikTokScenario, TikTokScope } from "@/features/tiktok/types";
 import { serverEnv, tiktokOfficialSetupMissing } from "@/lib/server-env";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
 import { requestFingerprint, securityErrorResponse } from "@/lib/security/request";
+import { siteOrigin } from "@/lib/site-origin";
 
 const scenarios = new Set<MockTikTokScenario>([
   "connected", "partial", "upload_ready", "direct_ready", "private_only",
@@ -20,9 +21,9 @@ function requestedScopes(scenario: MockTikTokScenario): TikTokScope[] {
 export async function GET(request: NextRequest) {
   const supabase = await createClient();
   const { data, error } = await supabase.auth.getUser();
-  if (error || !data.user) return NextResponse.redirect(new URL("/login", request.url));
+  if (error || !data.user) return NextResponse.redirect(new URL("/login", siteOrigin(request)));
   if (tiktokOfficialSetupMissing.length) {
-    return NextResponse.redirect(new URL("/accounts/connect/tiktok?error=tiktok_setup_required", request.url));
+    return NextResponse.redirect(new URL("/accounts/connect/tiktok?error=tiktok_setup_required", siteOrigin(request)));
   }
   try {
     await enforceRateLimit({
@@ -43,7 +44,7 @@ export async function GET(request: NextRequest) {
   const service = new TikTokOAuthService();
   const authorizationUrl = await service.buildAuthorizationUrl({
     ownerId: data.user.id,
-    origin: request.nextUrl.origin,
+    origin: siteOrigin(request),
     requestedScopes: serverEnv.tiktokProvider === "official"
       ? officialTikTokRequestedScopes(serverEnv.tiktokOAuthScopeMode, request.nextUrl.searchParams.get("inbox") === "1",
         request.nextUrl.searchParams.get("stats") === "1")

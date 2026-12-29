@@ -5,6 +5,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { POST_PLATFORMS, type PostPlatform } from "@/features/social-publish/config";
 import { nextBrowserPost, reportBrowserPost } from "@/features/product-links/service";
+import { siteOrigin } from "@/lib/site-origin";
 
 /**
  * The ViralFlow Chrome extension asks here for the next clip to post from the user's own Chrome (GET), and says how it
@@ -18,7 +19,7 @@ const noStore = { "Cache-Control": "no-store" };
 const allowedOrigin = (request: NextRequest) => {
   if (request.headers.get("x-viralflow-extension") !== "1") return false;
   const origin = request.headers.get("origin");
-  return !origin || origin === new URL(request.url).origin || /^chrome-extension:\/\/[a-p]{32}$/.test(origin);
+  return !origin || origin === siteOrigin(request) || /^chrome-extension:\/\/[a-p]{32}$/.test(origin);
 };
 async function signedIn(request: NextRequest) {
   // 25 Dec (Vercel Hobby free CPU): on the second, free posting host the extension has no sign-in cookie; it sends the

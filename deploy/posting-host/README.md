@@ -20,7 +20,8 @@ clips) then run there too.
 ## On the owner's PC
 
 - Public address `https://luck.tail831301.ts.net` (Tailscale Funnel, free plan), only `/api/flow-worker` and
-  `/api/social-post/browser`; the app runs on `127.0.0.1:3999` with `VF_POSTING_ONLY=1`, so pages answer 404.
+  `/api/social-post/browser`; the app runs on `127.0.0.1:3999` with `VF_POSTING_ONLY=1`, so pages answer 404
+  on that copy (the website is a second copy, see below).
 - `D:\vf-host`: runner, `post.env` (secrets, never in the repo), `current.txt` (the live build folder), logs. The logon
   task "ViralFlow Post Host" starts it; it needs someone signed in to Windows.
 - `D:\vf-builds\<commit>`: one permanent folder per build. Never move or rename one: pnpm's links are full paths.
@@ -34,6 +35,23 @@ clips) then run there too.
   good, delete the task.
 - Cloudflare WARP on that PC blocks Tailscale unless `tailscale.com`, `*.tailscale.com` and the Singapore and Hong Kong
   relay addresses are excluded in WARP.
+
+### The website on the owner's PC (since 29 Dec 2026)
+
+Vercel paused the project (Hobby CPU limit, HTTP 402 `DEPLOYMENT_DISABLED`), so the owner chose to serve the pages from the
+PC too, open to every machine, behind the normal sign-in.
+
+- `web-host.mjs` runs a second copy of the live build on `127.0.0.1:3998` with pages on (`VF_POSTING_ONLY=0`). It is a
+  separate process: the posting copy on 3999 is never touched. Task "ViralFlow Web Host" (at logon) starts
+  `D:\vf-host\web\run-web-hidden.vbs`. Its folder is `D:\vf-host\web` (`site.txt` = the public address, `web.log`, `web.pid`).
+  Its command lines must not match the patterns `restartLive()` stops (`--env-file=D:\vf-host\post.env`, `start-post.cmd`).
+- It follows `current.txt`: after a swap it drains (`drain.mjs`) and starts the new build.
+- Funnel: `/` goes to 3998; `/api/flow-worker` and `/api/social-post/browser` still go to 3999.
+- `VF_SITE_ORIGIN` holds the public address: behind the Funnel, Next only sees `localhost:3998` in `request.url`. Routes use
+  `siteOrigin(request)` (`src/lib/site-origin.ts`) for origin checks and redirects, never `request.url` itself.
+- Google sign-in needs `https://luck.tail831301.ts.net/auth/callback` in Supabase, Authentication, URL Configuration.
+- The PC has no TikTok or Gemini keys, so connecting a TikTok account through TikTok's API does not work on this copy.
+- **Off:** an empty file `D:\vf-host\web\OFF`; to close the public address, remove the Funnel's `/` path.
 
 ## How it is switched
 

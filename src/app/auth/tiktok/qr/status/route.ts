@@ -4,6 +4,7 @@ import { serverEnv } from "@/lib/server-env";
 import { TikTokQrAuthorization, TIKTOK_QR_COOKIE, openQrSession, parseQrConfirmation } from "@/features/tiktok/qr-authorization";
 import { TikTokOAuthService } from "@/features/tiktok/services";
 import { TikTokProviderApiError } from "@/features/tiktok/provider";
+import { siteOrigin } from "@/lib/site-origin";
 
 const publicQrErrors = new Set([
   "tiktok_account_already_added",
@@ -26,7 +27,7 @@ const preExchangeQrErrors = new Set([
 ]);
 
 export async function POST(request: NextRequest) {
-  if (request.headers.get("origin") !== request.nextUrl.origin) {
+  if (request.headers.get("origin") !== siteOrigin(request)) {
     return NextResponse.json({ error: "invalid_origin" }, { status: 403 });
   }
   const supabase = await createClient();

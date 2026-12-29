@@ -6,6 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { enforceOwnerMutationRateLimit } from "@/lib/security/rate-limit";
 import { readJsonBodyWithLimit, RequestSecurityError } from "@/lib/security/request";
 import { readLiveSigningConfiguration } from "./server-config";
+import { siteOrigin } from "@/lib/site-origin";
 
 const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
 export function deviceResponse(body: unknown, status = 200) { return Response.json(body, { status, headers }); }
@@ -13,7 +14,7 @@ export async function deviceJsonBody(request: Request) { return JSON.parse(await
 export async function deviceHttp(request: Request, mutate: boolean, handler: (context: {
   ownerId: string; appMetadata: unknown; registry: SupabaseClient; signingKey: KeyObject | null; keyId?: string;
 }) => Promise<Response>) {
-  if (mutate && request.headers.get("origin") !== new URL(request.url).origin) return deviceResponse({ error: "คำขอไม่ถูกต้อง" }, 403);
+  if (mutate && request.headers.get("origin") !== siteOrigin(request)) return deviceResponse({ error: "คำขอไม่ถูกต้อง" }, 403);
   try {
     const client = await createClient();
     const { data, error } = await client.auth.getUser();

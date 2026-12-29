@@ -4,6 +4,7 @@ import { RequestSecurityError } from "@/lib/security/request";
 import { readLocalEntitlement } from "@/features/ai-live/local-license";
 import { readLiveSigningConfiguration } from "@/features/ai-live/server-config";
 import { ConfiguredLiveUpdateDistribution, createLiveUpdateManifest, readLiveUpdateRelease } from "@/features/ai-live/update-distribution";
+import { siteOrigin } from "@/lib/site-origin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,7 +13,7 @@ function response(body: unknown, status: number) { return Response.json(body, { 
 
 export async function GET(request: Request) {
   const origin = request.headers.get("origin");
-  if ((origin !== null && origin !== new URL(request.url).origin)
+  if ((origin !== null && origin !== siteOrigin(request))
     || request.headers.get("sec-fetch-site") === "cross-site") return response({ error: "คำขอไม่ถูกต้อง" }, 403);
   try {
     const client = await createClient();

@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { enforceOwnerMutationRateLimit } from "@/lib/security/rate-limit";
 import { decodeReportFile, importOwnerReport, previewOwnerReport, type ReportKind } from "@/features/analytics/report-import";
+import { siteOrigin } from "@/lib/site-origin";
 export const runtime = "nodejs";
 // 4 Dec: maxDuration comes from the project default (300 s); a per-route value splits the build into more functions than Vercel Hobby allows (12).
 const MESSAGES: Record<string, string> = {
@@ -15,7 +16,7 @@ const MESSAGES: Record<string, string> = {
 /** The owner uploads their own TikTok Studio or Affiliate Center export (CSV) for one of their accounts.
  * `mode=preview` parses and checks the file without storing anything; any other mode imports it. */
 export async function POST(request: Request) {
-  if (request.headers.get("origin") !== new URL(request.url).origin) return Response.json({}, { status: 403 });
+  if (request.headers.get("origin") !== siteOrigin(request)) return Response.json({}, { status: 403 });
   if (Number(request.headers.get("content-length") ?? 0) > 5_500_000) return Response.json({ message: MESSAGES.REPORT_TOO_LARGE }, { status: 413 });
   const auth = await (await createClient()).auth.getUser(); if (auth.error || !auth.data.user) return Response.json({}, { status: 401 });
   try {

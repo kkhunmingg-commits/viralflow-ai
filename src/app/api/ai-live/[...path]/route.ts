@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { liveRequestBody, liveWorkerConfig, resolveLiveAction } from "@/features/ai-live/proxy";
 import { enforceOwnerMutationRateLimit } from "@/lib/security/rate-limit";
 import { securityErrorResponse } from "@/lib/security/request";
+import { siteOrigin } from "@/lib/site-origin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,7 +16,7 @@ async function handle(request: Request, context: Context) {
   const { path } = await context.params;
   const action = resolveLiveAction(request.method, path);
   if (!action) return Response.json({ error: "NOT_FOUND" }, { status: 404 });
-  if (request.method === "POST" && request.headers.get("origin") !== new URL(request.url).origin) {
+  if (request.method === "POST" && request.headers.get("origin") !== siteOrigin(request)) {
     return Response.json({ error: "INVALID_ORIGIN" }, { status: 403 });
   }
 

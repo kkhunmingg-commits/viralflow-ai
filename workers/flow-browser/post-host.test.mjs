@@ -71,3 +71,14 @@ test("a host that is swapping in a new version (502 for a second) is asked again
   assert.equal(apiBase(PORTAL), HOST);
   setPostHost("");
 });
+
+test("29 Dec: pages open on the site, and on the owner's PC only while the site is paused and the PC has pages", async () => {
+  const { pageSite } = await import("./farm.mjs");
+  const answers = up => async url => new Response("", { status: up.some(site => url.startsWith(site)) ? 200 : 402 });
+  setPostHost(HOST);
+  assert.equal(await pageSite(PORTAL, answers([PORTAL, HOST])), PORTAL);
+  assert.equal(await pageSite(PORTAL, answers([HOST])), HOST);
+  assert.equal(await pageSite(PORTAL, answers([])), PORTAL);
+  setPostHost("");
+  assert.equal(await pageSite(PORTAL, answers([HOST])), PORTAL);
+});

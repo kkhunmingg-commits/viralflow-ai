@@ -28,7 +28,7 @@ test("12 Dec: works on both names of the live site, whichever one the worker was
   for (const [from, other] of [["https://viralflow-ai-ivory.vercel.app", "https://viralflow-ai-blond.vercel.app"], ["https://viralflow-ai-blond.vercel.app/", "https://viralflow-ai-ivory.vercel.app"]]) {
     const m = JSON.parse(extensionFiles(from)["manifest.json"]);
     const self = new URL(from).origin;
-    assert.deepEqual(m.content_scripts[0].matches, [`${self}/product-clips*`, `${other}/product-clips*`]);
+    assert.deepEqual(m.content_scripts[0].matches, [`${self}/product-clips*`, `${other}/product-clips*`, "https://luck.tail831301.ts.net/product-clips*"]);
     assert.ok(m.host_permissions.includes(`${self}/*`) && m.host_permissions.includes(`${other}/*`));
     assert.ok(extensionFiles(from)["background.js"].includes(`"portal":"${self}"`));
   }

@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { liveDevWorkerConfiguration } from "./dev-config";
 import { liveRequestBody, resolveLiveAction } from "./proxy";
+import { siteOrigin } from "@/lib/site-origin";
 
 export function resolveDevAction(method: string, path: string[]) {
   if (method === "GET" && path.length === 3 && path[0] === "sessions" && z.uuid().safeParse(path[1]).success && path[2] === "frame") return "frame";
@@ -13,7 +14,7 @@ export async function handleDevWorkerRequest(request: Request, path: string[], o
   if (!config) return Response.json({ error: "DEV_WORKER_NOT_CONFIGURED" }, { status: 503 });
   const action = resolveDevAction(request.method, path);
   if (!action) return new Response(null, { status: 404 });
-  if (request.method === "POST" && request.headers.get("origin") !== new URL(request.url).origin) {
+  if (request.method === "POST" && request.headers.get("origin") !== siteOrigin(request)) {
     return Response.json({ error: "INVALID_ORIGIN" }, { status: 403 });
   }
   let input: { body?: BodyInit; contentType?: string } | Response = {};

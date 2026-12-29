@@ -5,6 +5,7 @@ import { enforceOwnerMutationRateLimit } from "@/lib/security/rate-limit";
 import { readJsonBodyWithLimit, RequestSecurityError } from "@/lib/security/request";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { siteOrigin } from "@/lib/site-origin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +17,7 @@ function failure(status: number, error: string) {
 }
 
 export async function POST(request: Request) {
-  if (request.headers.get("origin") !== new URL(request.url).origin) {
+  if (request.headers.get("origin") !== siteOrigin(request)) {
     return failure(403, "คำขอไม่ถูกต้อง");
   }
 

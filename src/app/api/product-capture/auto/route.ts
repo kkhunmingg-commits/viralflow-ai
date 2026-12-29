@@ -6,6 +6,7 @@ import { enforceOwnerMutationRateLimit } from "@/lib/security/rate-limit";
 import { lookupErrorLabel } from "@/features/product-links/browser-lookup";
 import { capturePlatform, captureSchema, tiktokProductPage } from "@/features/product-links/capture";
 import { captureProductPage, finishProductLookup } from "@/features/product-links/service";
+import { siteOrigin } from "@/lib/site-origin";
 
 /**
  * The ViralFlow Chrome extension posts here from ViralFlow's own /product-clips/fetch page (same site, so the owner's
@@ -22,7 +23,7 @@ const bodySchema = z.object({
 const answer = (ok: boolean, message: string, status = 200) => NextResponse.json({ ok, message }, { status, headers: { "Cache-Control": "no-store" } });
 
 export async function POST(request: NextRequest) {
-  if (request.headers.get("origin") !== new URL(request.url).origin) return answer(false, "ส่งได้จากหน้า ViralFlow เท่านั้น", 403);
+  if (request.headers.get("origin") !== siteOrigin(request)) return answer(false, "ส่งได้จากหน้า ViralFlow เท่านั้น", 403);
   if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY) return answer(false, "ข้อมูลใหญ่เกินไป", 413);
   const { data, error } = await (await createClient()).auth.getUser();
   if (error || !data.user) return answer(false, "ล็อกอิน ViralFlow ใน Chrome นี้ก่อน", 401);

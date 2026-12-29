@@ -14,12 +14,9 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.54";
-/** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file). */
-const SITE_ALIASES = {
-  "https://viralflow-ai-ivory.vercel.app": ["https://viralflow-ai-blond.vercel.app"],
-  "https://viralflow-ai-blond.vercel.app": ["https://viralflow-ai-ivory.vercel.app"],
-};
+export const EXTENSION_VERSION = "1.11.55";
+/** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file; 29 Dec: the website on the owner's PC). */
+const SITE_NAMES = ["https://viralflow-ai-ivory.vercel.app", "https://viralflow-ai-blond.vercel.app", "https://luck.tail831301.ts.net"];
 export const EXTENSION_DIR = "chrome-extension";
 
 const SHOPEE = ["co.th", "com.my", "sg", "ph", "vn", "co.id", "com", "tw", "com.br"].flatMap(tld => [`https://shopee.${tld}/*`, `https://*.shopee.${tld}/*`]);
@@ -57,6 +54,14 @@ function background({ portal, sites = [portal], start }) {
   const store = chrome.storage.local;
   const get = async key => (await store.get(key))[key];
   const api = portal + "/api/social-post/browser";
+  // 29 Dec: Vercel paused the site (every page answers 402). Pages then open on another name of the site that answers.
+  // sw.js is a small static file: asking for it costs no function call.
+  async function openSite() {
+    for (const site of sites) {
+      if (await fetch(site + "/sw.js", { cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(8000) }).then(r => r.ok, () => false)) return site;
+    }
+    return portal;
+  }
   // 25 Dec (Vercel Hobby free CPU): when the clip maker on this computer sends its posting calls to a second, free host,
   // this extension's posting checks go there too, with that computer's worker token (no sign-in cookie on that host).
   // A host that does not answer, or no clip maker here: the site itself with the owner's sign-in, as before.
@@ -343,7 +348,7 @@ function background({ portal, sites = [portal], start }) {
     // 20 Dec (Lucky: "ค้นหาใหม่ก่อนเริ่มแต่ละรอบ"): before a round of the multi-account auto-post, read the showcase again: the
     // Affiliate page opens in a background tab and starts the read by itself (?autopull=1); the tab closes when it is saved.
     if (body && body.showcase && !(Date.now() - ((await get("autoPullAt")) || 0) < 10 * 60_000)) {
-      const tab = await chrome.tabs.create({ url: portal + "/product-clips/affiliate?autopull=1", active: false }).catch(() => null);
+      const tab = await chrome.tabs.create({ url: (await openSite()) + "/product-clips/affiliate?autopull=1", active: false }).catch(() => null);
       if (tab) { await store.set({ autoPullTab: tab.id, autoPullAt: Date.now() }); await trackTab(tab.id, "pull"); }
     }
     const task = body && body.task;
@@ -399,7 +404,7 @@ function background({ portal, sites = [portal], start }) {
     for (const t of await chrome.tabs.query({ url: "https://shop.tiktok.com/streamer/showcase/*" }).catch(() => [])) {
       if (t.active || !t.openerTabId || ttWaiting.has(t.id)) continue;
       const opener = await chrome.tabs.get(t.openerTabId).catch(() => null);
-      if (opener && String(opener.url || "").startsWith(portal)) chrome.tabs.remove(t.id).catch(() => {});
+      if (opener && sites.some(site => String(opener.url || "").startsWith(site))) chrome.tabs.remove(t.id).catch(() => {});
     }
   });
   /**
@@ -621,7 +626,7 @@ function background({ portal, sites = [portal], start }) {
       }
       if (msg.type === "vf-tt-items") { const done = ttWaiting.get(tabId); if (done) done(msg.items); return { ok: !!done }; }
       if (msg.type === "vf-tt-manual") {
-        const vf = await chrome.tabs.create({ url: portal + "/product-clips/affiliate?import=1", active: true, openerTabId: tabId });
+        const vf = await chrome.tabs.create({ url: (await openSite()) + "/product-clips/affiliate?import=1", active: true, openerTabId: tabId });
         await store.set({ ["ttmanual:" + vf.id]: { items: msg.items, at: Date.now() } });
         return { ok: true };
       }
@@ -740,7 +745,7 @@ function background({ portal, sites = [portal], start }) {
         return { ok: true };
       }
       if (msg.type === "vf-manual") {
-        const vf = await chrome.tabs.create({ url: portal + "/product-clips/fetch?manual=1", active: true, openerTabId: tabId });
+        const vf = await chrome.tabs.create({ url: (await openSite()) + "/product-clips/fetch?manual=1", active: true, openerTabId: tabId });
         await store.set({ ["manual:" + vf.id]: { capture: msg.capture, at: Date.now() } });
         return { ok: true };
       }
@@ -2558,7 +2563,7 @@ const run = (fn, arg) => `(${fn.toString()})(${arg === undefined ? "" : JSON.str
 export function extensionFiles(portal, { icon = false } = {}) {
   const origin = new URL(portal).origin;
   // 12 Dec: the site answers on both names (TikTok only accepts the blond one), so the extension works on whichever one is open.
-  const sites = [origin, ...(SITE_ALIASES[origin] ?? [])];
+  const sites = [origin, ...(SITE_NAMES.includes(origin) ? SITE_NAMES.filter(name => name !== origin) : [])];
   const manifest = {
     manifest_version: 3, name: "ViralFlow", version: EXTENSION_VERSION,
     description: "ส่งสินค้าจาก Shopee/Lazada และสินค้าขายดีจาก TikTok Shop เข้า ViralFlow, เติมและปักตะกร้าไลฟ์ใน LIVE Manager ให้เอง โพสต์คลิปที่คุณกดผ่านไป Facebook, Instagram, YouTube และทำคลิปด้วย Meta AI ด้วยบัญชีใน Chrome ของคุณ",
