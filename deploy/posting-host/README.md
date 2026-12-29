@@ -89,10 +89,12 @@ another service in between. `lan-door.mjs` lets computers on the owner's home ne
 this PC: `https://luck.tail831301.ts.net` on `<home address>:443`, with the certificate Tailscale issues for the PC, split
 over 3998/3999 like the Funnel. Nothing else changes: same address, same sign-in, same worker programs.
 
-- PC: `D:\vf-host\lan\lan.txt` holds the PC's home address (192.168.1.33, given by the router, so it can change). Task
+- PC: `D:\vf-host\lan\lan.txt` holds the name of the PC's network card ("Ethernet"); the door follows its address. Task
   "ViralFlow Home Door" at logon, restarts on failure. Off switch: a file `D:\vf-host\lan\OFF`. One inbound firewall rule,
-  "ViralFlow Home Door": TCP 443, that local address, remote `LocalSubnet` only.
-- Computer at home: `home-way.cmd` (run as administrator) checks the PC's certificate, then adds one line to the hosts file.
+  "ViralFlow Home Door": TCP 443, that card, remote `LocalSubnet` only.
+- Computer at home: `home-way.cmd` (run as administrator) looks for the PC on
+  the home network, checks its certificate, then writes one line in the hosts file. When the router gives the PC another
+  address, that computer cannot open the site until the file is run again.
   `home-way-off.cmd` takes it out again: needed when that computer is used away from home.
 - It does not help phones on Wi-Fi (no hosts file) or people elsewhere. A phone on this PC's cable uses `localhost:3000`.
 - Never open this port on the router.

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "vitest";
-import { door, isHome, portFor, sameNet } from "./lan-door.mjs";
+import { door, homeAddress, isHome, portFor, sameNet } from "./lan-door.mjs";
 
 const SITE = "luck.example.ts.net";
 const listen = server => new Promise(done => server.listen(0, "127.0.0.1", () => done(server.address().port)));
@@ -15,6 +15,11 @@ test("only this home network", () => {
   assert.ok(isHome("192.168.1.33") && !isHome("0.0.0.0") && !isHome("100.74.151.75") && !isHome(""));
   assert.ok(sameNet("::ffff:192.168.1.40", "192.168.1.33"));
   for (const ip of ["192.168.2.40", "8.8.8.8", undefined]) assert.ok(!sameNet(ip, "192.168.1.33"));
+});
+test("the home address is read from the named network card, never from another one", () => {
+  const all = { Ethernet: [{ family: "IPv6", address: "fe80::1" }, { family: "IPv4", address: "192.168.1.40" }], Tailscale: [{ family: "IPv4", address: "100.74.151.75" }] };
+  assert.equal(homeAddress("Ethernet", all), "192.168.1.40");
+  for (const card of ["Tailscale", "Wi-Fi", ""]) assert.equal(homeAddress(card, all), "");
 });
 test("passes a request on with the site's own address, and turns away others", async () => {
   let seen;

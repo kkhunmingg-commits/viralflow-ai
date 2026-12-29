@@ -2,13 +2,15 @@
 // answering, and the owner wants no other service in between). Same address and same split as the Funnel:
 // https://luck.tail831301.ts.net, with the certificate Tailscale already issues for this PC. A computer at home reaches it
 // because its hosts file points that name at this PC's home address; the certificate proves that it is this PC.
-// It answers only on the home address in D:\vf-host\lan\lan.txt and only to devices on that network. See README.md.
+// It answers only on the home address of the network card named in D:\vf-host\lan\lan.txt (such as "Ethernet"), and only
+// to devices on that network. See README.md.
 //
 // Off switch: a file named OFF in D:\vf-host\lan.
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
+import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -24,6 +26,9 @@ export const portFor = url => POSTING.test(url) ? 3999 : 3998;
 /** Only a home address, and only visitors from the same /24. */
 export const isHome = ip => /^(192\.168\.\d{1,3}|10\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3})\.\d{1,3}$/.test(ip);
 export const sameNet = (visitor, own) => { const ip = String(visitor).replace(/^::ffff:/, ""); return isHome(ip) && ip.split(".").slice(0, 3).join() === own.split(".").slice(0, 3).join(); };
+
+/** This PC's address on that card now: the router gives it and can change it. */
+export const homeAddress = (card, all = networkInterfaces()) => (all[card] ?? []).find(a => a.family === "IPv4" && isHome(a.address))?.address ?? "";
 
 export function door({ site, own, target = portFor }) {
   return (request, response) => {
@@ -43,8 +48,8 @@ export function door({ site, own, target = portFor }) {
 }
 
 async function main() {
-  const own = read(join(LAN, "lan.txt")), site = new URL(read(join(HOST, "web", "site.txt"))).host;
-  if (!isHome(own)) throw new Error("lan\\lan.txt must hold this PC's home address");
+  const card = read(join(LAN, "lan.txt")), own = homeAddress(card), site = new URL(read(join(HOST, "web", "site.txt"))).host;
+  if (!own) throw new Error(`no home address on the network card "${card}" (lan\\lan.txt)`);
   const cert = join(LAN, "site.crt"), key = join(LAN, "site.key");
   // Tailscale answers from its own store and renews the certificate itself when it gets old.
   const renew = () => promisify(execFile)(TAILSCALE, ["cert", "--cert-file", cert, "--key-file", key, site], { windowsHide: true, timeout: 120_000 });
@@ -52,9 +57,10 @@ async function main() {
   const secure = () => ({ cert: readFileSync(cert), key: readFileSync(key) });
   const server = https.createServer(secure(), door({ site, own }));
   setInterval(() => renew().then(() => server.setSecureContext(secure())).catch(() => log("certificate not renewed, trying again tomorrow")), 24 * 3600_000).unref();
-  // The task starts it again: after the address changed, the network came back, or OFF was taken away.
+  // The task starts it again after the address changed, the network came back, or OFF was taken away.
   server.once("error", error => { log(`stopped: ${error.code ?? error.message}`); process.exit(1); });
-  setInterval(() => { if (existsSync(join(LAN, "OFF"))) { log("OFF"); process.exit(0); } }, 10_000);
+  setInterval(() => { if (existsSync(join(LAN, "OFF"))) { log("OFF"); process.exit(0); }
+    if (homeAddress(card) !== own) { log("the home address changed, starting again"); process.exit(1); } }, 10_000);
   if (existsSync(join(LAN, "OFF"))) process.exit(0);
   server.listen(443, own, () => log(`open at https://${site} on ${own}`));
 }
