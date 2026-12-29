@@ -50,7 +50,7 @@ export async function phoneAppCall(admin: SupabaseClient, phone: Phone, action: 
     return { body: { devices: devices.filter(d => d.serial === phone.serial).map(d => ({ serial: d.serial, accounts: d.accounts })) } };
   }
   if (action === "phone-dump") { await savePhoneDump(admin, phone.owner, phoneDumpSchema.parse(body)); return { body: { ok: true } }; }
-  if (!["phone-job", "phone-clip", "phone-hold", ...(phone.live ? [] : ["phone-clip-upload"])].includes(action)) return { body: { error: "forbidden" }, status: 403 };
+  if (!["phone-job", "phone-clip", "phone-hold"].includes(action)) return { body: { error: "forbidden" }, status: 403 };
   const { jobId } = phoneJobRefSchema.parse({ jobId: (body as { jobId?: unknown } | null)?.jobId });
   if (!phone.live) {
     const answer = await practiceCall(admin, phone, action, jobId, body);

@@ -12,11 +12,13 @@ import { phoneJobUpdateSchema, type PhoneJobProduct } from "./contracts";
 export type PracticeJob = { id: string; clip_id: string; platform: "tiktok"; account: string; caption: string; live: false; product: PhoneJobProduct | null; created_at: string;
   status: z.infer<typeof phoneJobUpdateSchema>["status"] | "CANCELLED"; note?: string; updated_at: string };
 /**
- * 30 Dec: a practice clip job. The phone makes one Meta AI clip from a saved take's own photo and prompt and uploads it with
- * a picture sheet it makes itself, so nobody downloads the clip to look at it. It joins no library, plan or post.
+ * 30 Dec: a practice clip job. The phone makes one Meta AI clip from a saved take's prompt and the shop's photo, keeps it, and
+ * asks Meta AI the central check question about it. Only text reaches the server: no clip or picture passes through
+ * Supabase. The rule on the answer is the one every clip gets (affiliate/meta-check.ts). It joins no library, plan or post.
  */
-export type PracticeClipJob = { id: string; kind: "metaClip"; live: false; prompt: string; photoUrl: string; created_at: string; status: "QUEUED" | "RUNNING" | "DONE" | "FAILED";
-  note?: string; clip?: { path: string; bytes: number; seconds: number; width: number; height: number }; updated_at: string };
+export type PracticeClipJob = { id: string; kind: "metaClip"; live: false; prompt: string; photoUrl: string; question: string; created_at: string; status: "QUEUED" | "RUNNING" | "DONE" | "CHECKED" | "FAILED";
+  note?: string; clip?: { kept: "phone"; seconds: number; width: number; height: number };
+  check?: { word: string; ok: boolean; why: string; answer: string }; updated_at: string };
 type Phone = { owner: string; serial: string };
 const KEEP_MS = 24 * 3600_000;
 /** One file per phone: two phones reporting together never overwrite each other. */
@@ -25,36 +27,33 @@ const path = (phone: Phone) => {
   return `owner/${phone.owner}/phone-practice/${phone.serial}.json`;
 };
 
-const BUCKET = "video-assets", MAX_CLIP_BYTES = 20_000_000;
-const clipFiles = (phone: Phone, jobId: string) => { const base = `owner/${phone.owner}/phone-clips/${jobId}`; return { clip: `${base}.mp4`, sheet: `${base}.jpg` }; };
 const clipJobSchema = z.discriminatedUnion("status", [
-  z.object({ jobId: z.uuid(), status: z.literal("DONE"), note: z.string().max(300).optional(), seconds: z.number().min(1).max(120), width: z.number().int().min(100).max(4000), height: z.number().int().min(100).max(4000) }),
+  z.object({ jobId: z.uuid(), status: z.literal("DONE"), note: z.string().max(300).optional(), kept: z.literal("phone"), seconds: z.number().min(1).max(120), width: z.number().int().min(100).max(4000), height: z.number().int().min(100).max(4000) }),
+  z.object({ jobId: z.uuid(), status: z.literal("CHECKED"), answer: z.string().trim().min(1).max(8000) }),
   z.object({ jobId: z.uuid(), status: z.enum(["QUEUED", "RUNNING", "FAILED"]), note: z.string().max(300).optional() }),
 ]);
-const uploadSchema = z.object({ jobId: z.uuid(), bytes: z.number().int().min(10_000).max(MAX_CLIP_BYTES) });
 
 export const practiceJob = (admin: SupabaseClient, phone: Phone) => readStateFile<PracticeJob | PracticeClipJob>(admin, path(phone));
 const isClip = (job: PracticeJob | PracticeClipJob): job is PracticeClipJob => "kind" in job && job.kind === "metaClip";
-/** One job per phone; the files of the practice clip before it go. */
+/** One job per phone: a new one takes the place of the one before. */
 async function put(admin: SupabaseClient, phone: Phone, job: PracticeJob | PracticeClipJob) {
   const { pairedPhones } = await import("./phone-auth");
   if (!(await pairedPhones(admin, phone.owner))[phone.serial]) throw new Error("PHONE_NOT_PAIRED");
-  const before = await practiceJob(admin, phone);
   await saveStateFile(admin, path(phone), job, "practice_not_saved");
-  if (before && isClip(before)) await admin.storage.from(BUCKET).remove(Object.values(clipFiles(phone, before.id))).catch(() => {});
 }
 
 /** The shop's own picture addresses: the phone reads the photo there, so it costs no Supabase egress. */
 const SHOP_PHOTO = /^https:\/\/[a-z0-9.-]+\.(?:ibyteimg|byteimg|tiktokcdn|tiktokcdn-us|tiktokcdn-eu|susercontent)\.com\//i;
 /** The prompt comes from the first take of an already made product clip, the photo from its product. */
 export async function queuePracticeClip(admin: SupabaseClient, phone: Phone, input: { clipId: string }, now = new Date()) {
-  const made = (await admin.from("product_link_clips").select("id,external_id").eq("owner_id", phone.owner).eq("final_clip_id", input.clipId).limit(1).maybeSingle()).data as { id: string; external_id: string | null } | null;
+  const made = (await admin.from("product_link_clips").select("id,title,external_id").eq("owner_id", phone.owner).eq("final_clip_id", input.clipId).limit(1).maybeSingle()).data as { id: string; title: string; external_id: string | null } | null;
   const take = made && (await admin.from("flow_clips").select("prompt").eq("owner_id", phone.owner).eq("batch_id", made.id).eq("kind", "PRODUCT_SHOT")
     .order("created_at", { ascending: true }).limit(1).maybeSingle()).data as { prompt: string } | null;
   const photo = made?.external_id && ((await admin.from("tiktok_shop_products").select("image_url").eq("owner_id", phone.owner).eq("product_id", made.external_id).limit(1).maybeSingle()).data as { image_url: string | null } | null)?.image_url;
-  if (!take?.prompt || !photo || !SHOP_PHOTO.test(photo)) throw new Error("TAKE_NOT_FOUND");
+  if (!made || !take?.prompt || !photo || !SHOP_PHOTO.test(photo)) throw new Error("TAKE_NOT_FOUND");
+  const { checkQuestion } = await import("@/features/affiliate/meta-check");
   const at = now.toISOString();
-  const job: PracticeClipJob = { id: crypto.randomUUID(), kind: "metaClip", live: false, prompt: take.prompt, photoUrl: photo, created_at: at, status: "QUEUED", updated_at: at };
+  const job: PracticeClipJob = { id: crypto.randomUUID(), kind: "metaClip", live: false, prompt: take.prompt, photoUrl: photo, question: checkQuestion(made.title), created_at: at, status: "QUEUED", updated_at: at };
   await put(admin, phone, job);
   return job;
 }
@@ -77,17 +76,16 @@ export async function queuePractice(admin: SupabaseClient, phone: Phone, input: 
 export async function practiceState(admin: SupabaseClient, phone: Phone, now = Date.now()) {
   const job = await practiceJob(admin, phone);
   if (!job || job.live !== false || job.status !== "QUEUED" || now - Date.parse(job.created_at) > KEEP_MS) return [];
-  if (isClip(job)) return [{ id: job.id, kind: job.kind, live: job.live, prompt: job.prompt, photoUrl: job.photoUrl, created_at: job.created_at }];
+  if (isClip(job)) return [{ id: job.id, kind: job.kind, live: job.live, prompt: job.prompt, photoUrl: job.photoUrl, question: job.question, created_at: job.created_at }];
   const { status: _s, note: _n, updated_at: _u, ...sent } = job; void _s; void _n; void _u;
   return [{ kind: "post" as const, ...sent, localPath: null }];
 }
 
-/** phone-job, phone-clip, phone-hold and phone-clip-upload of a practice-only phone: null when the job is not its own practice job. */
+/** phone-job, phone-clip and phone-hold of a practice-only phone: null when the job is not its own practice job. */
 export async function practiceCall(admin: SupabaseClient, phone: Phone, action: string, jobId: string, body: unknown, now = new Date()) {
   const job = await practiceJob(admin, phone);
   if (!job || job.id !== jobId || job.live !== false) return null;
-  if (isClip(job)) return clipCall(admin, phone, job, action, body, now);
-  if (action === "phone-clip-upload") return null;
+  if (isClip(job)) return action === "phone-job" ? clipReport(admin, phone, job, body, now) : null;
   // Asked just before the final post button: a practice job is always held there.
   if (action === "phone-hold") return { hold: true, why: "งานซ้อม ไม่กดโพสต์" };
   if (action === "phone-clip") return { url: await clipSignedUrl(admin, phone.owner, job.clip_id, true) };
@@ -96,29 +94,19 @@ export async function practiceCall(admin: SupabaseClient, phone: Phone, action: 
   return { ok: true };
 }
 
-async function clipCall(admin: SupabaseClient, phone: Phone, job: PracticeClipJob, action: string, body: unknown, now: Date) {
-  const files = clipFiles(phone, job.id), store = admin.storage.from(BUCKET);
-  if (action === "phone-clip-upload") {
-    uploadSchema.parse(body);
-    if (job.status !== "RUNNING") return null;
-    const { CLOUD_STOP_BYTES, storageUsedBytes } = await import("@/features/affiliate/library");
-    const used = await storageUsedBytes(admin);
-    if (used === null || used > CLOUD_STOP_BYTES) return null;
-    const [clip, sheet] = await Promise.all([store.createSignedUploadUrl(files.clip, { upsert: true }), store.createSignedUploadUrl(files.sheet, { upsert: true })]);
-    if (!clip.data || !sheet.data) throw new Error("UPLOAD_URL_UNAVAILABLE");
-    return { uploadUrl: clip.data.signedUrl, sheetUrl: sheet.data.signedUrl, path: files.clip };
-  }
-  if (action !== "phone-job") return null;
+async function clipReport(admin: SupabaseClient, phone: Phone, job: PracticeClipJob, body: unknown, now: Date) {
   const input = clipJobSchema.parse(body);
-  // The app repeats a report it got no answer to: the same answer, and a finished job never goes back.
-  if (job.status === "DONE") return input.status === "DONE" ? { ok: true } : null;
-  let clip: PracticeClipJob["clip"];
-  if (input.status === "DONE") {
-    // Size only: the clip itself is never downloaded (Supabase free egress).
-    const bytes = Number((await store.info(files.clip)).data?.size ?? 0);
-    if (bytes < 10_000 || bytes > MAX_CLIP_BYTES) return { ok: false, error: "clip_not_uploaded" };
-    clip = { path: files.clip, bytes, seconds: input.seconds, width: input.width, height: input.height };
+  const save = (change: Partial<PracticeClipJob>) => saveStateFile(admin, path(phone), { ...job, ...change, updated_at: now.toISOString() } satisfies PracticeClipJob, "practice_not_saved");
+  // The app repeats a report it got no answer to: the same answer, and a made or checked clip never goes back.
+  if (job.status === "CHECKED") return input.status === "CHECKED" ? { ok: true, word: job.check?.word, pass: job.check?.ok === true } : input.status === "DONE" ? { ok: true } : null;
+  if (input.status === "CHECKED") {
+    if (job.status !== "DONE") return null;
+    const { checkVerdict } = await import("@/features/affiliate/meta-check");
+    const verdict = checkVerdict(input.answer);
+    await save({ status: "CHECKED", check: { ...verdict, answer: input.answer.slice(-2000) } });
+    return { ok: true, word: verdict.word, pass: verdict.ok };
   }
-  await saveStateFile(admin, path(phone), { ...job, status: input.status, note: input.note, ...(clip ? { clip } : {}), updated_at: now.toISOString() } satisfies PracticeClipJob, "practice_not_saved");
+  if (job.status === "DONE") return input.status === "DONE" ? { ok: true } : null;
+  await save({ status: input.status, note: input.note, ...(input.status === "DONE" ? { clip: { kept: input.kept, seconds: input.seconds, width: input.width, height: input.height } } : {}) });
   return { ok: true };
 }
