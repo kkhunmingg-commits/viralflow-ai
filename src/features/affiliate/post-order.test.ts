@@ -34,7 +34,7 @@ describe("28 Dec 16:20: the phone's waiting list", () => {
         { id: "rad", owner_id: owner, clip_id: "rad", platform: "shopee", account: "shop1", status: "QUEUED", caption: "r", live: true, created_at: ago(18), product: { title: "RAD" } },
         { id: "retry", owner_id: owner, clip_id: "vinegar", platform: "tiktok", account: "lunarissie", status: "QUEUED", caption: "v", live: true, created_at: ago(2), product: { title: "ปิ๊งปิ๊ง" } },
         { id: "first-try", owner_id: owner, clip_id: "vinegar", platform: "tiktok", account: "lunarissie", status: "FAILED", caption: "v", live: true, created_at: ago(30), finished_at: ago(25), product: { title: "ปิ๊งปิ๊ง" } }],
-      product_link_clips: [{ owner_id: owner, final_clip_id: "kathy", script: { rotation: { shopeeOnly: { forJob: "x", account: "shop1" } } } }],
+      product_link_clips: [{ owner_id: owner, final_clip_id: "kathy", script: { shopee: { link: "https://s.shopee.co.th/kathy1" }, rotation: { shopeeOnly: { forJob: "x", account: "shop1" } } } }],
       flow_clips: [], tiktok_shop_products: [],
     });
     const { workerPhoneState } = await import("@/features/phone-usb/service");
