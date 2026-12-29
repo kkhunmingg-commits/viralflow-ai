@@ -350,8 +350,20 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
         say("พิมพ์แล้ว: " + saveDump("meta-two-typed"))
         say("หยุดก่อนกดส่ง (ไม่ได้ส่งอะไร)")
     }
-}
 
+    /** 30 Dec test of the check itself: the newest clip that Meta AI saved (never the customer's own videos), its sheet
+     *  and the shop photo joined, the question pasted in the box. Sends the question to Meta AI, posts nothing. */
+    fun checkNewestMetaClip(question: String, photoLink: String): String {
+        require(question.isNotBlank()) { "ใส่คำถามตรวจสินค้าก่อน" }
+        val clip = copyNewestVideo(System.currentTimeMillis() / 1000 - 3 * 86400)
+        val sheet = clipSheet(clip)
+        say("ภาพจากคลิป: ${sheet[1]} วิ ${sheet[2]}x${sheet[3]} (ภาพไม่ซ้ำกัน)")
+        val photo = File(ctx.cacheDir, "vf-check-photo.jpg"); photoFrom(photoLink).copyTo(photo, overwrite = true)
+        val answer = productCheck(question, sheet[0], photo.path)
+        say("คำตอบ Meta AI:\n$answer")
+        return answer
+    }
+}
 
 /** The clip sheet's frame rules, kept apart so they are unit-tested. */
 object SheetFrames {

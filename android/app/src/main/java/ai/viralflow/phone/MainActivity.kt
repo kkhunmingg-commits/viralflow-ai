@@ -151,6 +151,10 @@ class MainActivity : Activity() {
             add(prompt)
             add(big("▶ เริ่มทดสอบ") { runTest { MetaClipTest(this, ::say).run(prompt.text.toString()) } })
             add(photoUrl); add(photoPrompt)
+            add(checkQuestion)
+            add(big("▶ ตรวจสินค้าคลิปล่าสุดที่ Meta AI ทำ (ส่งคำถามให้ Meta AI ไม่โพสต์)") {
+                runTest { MetaClipTest(this, ::say).checkNewestMetaClip(checkQuestion.text.toString(), photoUrl.text.toString()) }
+            })
             add(big("▶ ทำคลิปจากรูปสินค้า แล้วบันทึกลงเครื่อง (ไม่โพสต์)") {
                 runTest { val t = MetaClipTest(this, ::say); t.run(photoPrompt.text.toString(), t.photoFrom(photoUrl.text.toString())) }
             })
@@ -185,6 +189,7 @@ class MainActivity : Activity() {
     }
 
     private val photoPrompt by lazy { EditText(this).apply { setText("The product stays exactly at the photo's angle and does not turn. Slow camera push-in, soft natural light, nothing else moves."); minLines = 2 } }
+    private val checkQuestion by lazy { EditText(this).apply { hint = "คำถามตรวจสินค้า (วางคำถามแบบรูปรวมจากระบบคลิป)"; minLines = 2 } }
     private val photoUrl by lazy { EditText(this).apply { hint = "ลิงก์รูปสินค้า https://… (ว่างไว้ = รูปแก้วทดสอบ)"; isSingleLine = true } }
     private val pairCode by lazy { EditText(this).apply { hint = "รหัส 8 ตัวจากหน้าเว็บ"; isSingleLine = true } }
     private val pairAddress by lazy { EditText(this).apply { hint = "ที่อยู่เว็บ (ไม่ต้องใส่ก็ได้)"; isSingleLine = true } }
