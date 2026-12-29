@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
+import { withOldKera } from "@/test/kera-entries";
 import { fakeDb, type Row } from "@/test/fake-db";
 
 // 29 Dec 21:00 (coordinator): Kera's deletion was never made while the plan kept posts waiting; once an hour a listed
@@ -7,6 +8,11 @@ import { fakeDb, type Row } from "@/test/fake-db";
 const owner = "00000000-0000-4000-8000-000000000042";
 const post = (id: string, at: string, caption: string, account = "lunarissie"): Row => ({ id, owner_id: owner, clip_id: `c-${id}`, platform: "tiktok", account,
   caption, live: true, status: "POSTED", created_at: at, finished_at: at, product: { title: "x" } });
+
+// The Kera entries these were built with (closed 29 Dec 23:40).
+let putBack: () => void = () => {};
+beforeEach(() => { putBack = withOldKera(); });
+afterEach(() => putBack());
 
 describe("29 Dec: the hour's deletion turn", () => {
   // 29 Dec 22:16: Kera is paused until the menu fix; these show the order once it runs again.

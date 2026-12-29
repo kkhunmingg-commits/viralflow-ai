@@ -871,8 +871,10 @@ export const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: st
   // 29 Dec 22:30 (coordinator: 9c23dcc8 found the post twice, but the menu row walk stopped before ลบ): on rev 187 (the
   // row's height kept, more of its labels), one menu-only run first, which swipes to ลบ, saves the screen and presses
   // nothing (not a go); the last real go only once that run saw ลบ, tapping its row (rowTap) like the suitcase.
-  { job: "c49f2e1b", exact: true, onVideo: ["Promotion Kera"], menuOnly: true, menuRun: 3, minRev: KERA_ROW_REV, until: Date.parse("2026-12-30T17:00:00Z") },
-  { job: "c49f2e1b", exact: true, onVideo: ["Promotion Kera"], afterMenu: true, menuEye: true, rowTap: true, maxGoes: 4, minRev: KERA_ROW_REV, until: Date.parse("2026-12-30T17:00:00Z") },
+  // 29 Dec 23:40 (coordinator: the post was deleted at about 23:39 from PC Luck and the profile checked afterwards):
+  // closed. It is marked deleted once (gone) and any job still queued for it waits apart, never handed out (paused).
+  { job: "c49f2e1b", gone: true, why: "ลบโพสต์ Kera ที่ผิดแล้วจาก PC Luck ราว 23:39 และเช็กโปรไฟล์แล้ว", until: Date.parse("2026-12-30T17:00:00Z") },
+  { job: "c49f2e1b", paused: true },
   // 29 Dec 16:15 (coordinator: Lefant robot vacuum, Shopee post of 28 Dec 23:56: the clip shows another robot's shape, the
   // pinned item is right; Lucky was told it would be deleted and replaced): matched by its caption's first line and the
   // pinned name, never by place; its place gets one Shopee replacement, made held for a look.

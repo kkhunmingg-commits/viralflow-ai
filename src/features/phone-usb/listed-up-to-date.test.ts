@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
+import { withOldKera } from "@/test/kera-entries";
 import { fakeDb, type Row } from "@/test/fake-db";
 
 // 29 Dec 22:30 (coordinator): Kera's new data reaches a deletion queued before it, at the hand-out.
@@ -7,6 +8,11 @@ const owner = "00000000-0000-4000-8000-000000000046";
 const kera = "c49f2e1b-0000-4000-8000-000000000001";
 const queued = (): Row => ({ id: "old-del", owner_id: owner, clip_id: "k", platform: "tiktok", account: "lunarissie", status: "QUEUED", created_at: new Date().toISOString(),
   product: { checkOf: kera, minRev: 181, deleteTikTok: { has: ["a", "b"], basket: ["Promotion Kera"], newer: 2 } } });
+
+// The Kera entries these were built with (closed 29 Dec 23:40).
+let putBack: () => void = () => {};
+beforeEach(() => { putBack = withOldKera(); });
+afterEach(() => putBack());
 
 describe("29 Dec 22:30: a queued Kera deletion at the hand-out", () => {
   it("becomes the menu-only run while no menu run has seen ลบ", async () => {

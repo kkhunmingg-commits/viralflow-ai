@@ -1,11 +1,17 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
+import { withOldKera } from "@/test/kera-entries";
 import { fakeDb, type Row } from "@/test/fake-db";
 
 // 29 Dec 17:57 (Kera 435c6729): 3rd newest on lunarissie, but the walk began at the 5th (a floor of 6).
 const owner = "00000000-0000-4000-8000-000000000041";
 const post = (id: string, at: string, caption = "BBM แชมพู 🔥", extra: Partial<Row> = {}): Row => ({ id, owner_id: owner, clip_id: `c-${id}`, platform: "tiktok", account: "lunarissie",
   caption, live: true, status: "POSTED", created_at: at, finished_at: at, product: { title: "x" }, ...extra });
+
+// The Kera entries these were built with (closed 29 Dec 23:40).
+let putBack: () => void = () => {};
+beforeEach(() => { putBack = withOldKera(); });
+afterEach(() => putBack());
 
 describe("29 Dec: a listed TikTok deletion handed out", () => {
   it("walks from its real count and with the entry's basket words, also when it was queued with the old ones", async () => {
