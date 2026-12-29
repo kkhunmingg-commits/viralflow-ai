@@ -143,6 +143,7 @@ class MainActivity : Activity() {
             add(TextView(this).apply { text = "ทดสอบ: ให้มือถือทำคลิปใน Meta AI เอง 1 คลิป (ไม่โพสต์อะไร)"; textSize = 15f })
             add(prompt)
             add(big("▶ เริ่มทดสอบ") { runTest { MetaClipTest(this, ::say).run(prompt.text.toString()) } })
+            add(big("▶ แชร์รูปสินค้าให้ Meta AI แล้วพิมพ์คำสั่ง (หยุดก่อนส่ง)") { runTest { MetaClipTest(this, ::say).shareTest("a hand slowly lifts the mug, soft morning light, close-up") } })
             add(big("▶ ดูวิธีใส่รูปสินค้าใน Meta AI (ดูอย่างเดียว ไม่ส่ง)") { runTest { MetaClipTest(this, ::say).photoProbe() } })
             add(TextView(this).apply { text = "ทดสอบระบบโพสต์ตัวเดียวกับคอม (ดูอย่างเดียว ไม่โพสต์)"; textSize = 15f; setPadding(0, (12 * dp).toInt(), 0, 0) })
             add(big("▶ เช็คมือถือ (check)") { runTest { Agent.run(this, arrayOf("check"), ::say) } })

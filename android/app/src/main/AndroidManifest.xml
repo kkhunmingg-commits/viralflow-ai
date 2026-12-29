@@ -44,5 +44,7 @@
             </intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/vf_accessibility" />
         </service>
+        <provider android:name=".ShareFiles" android:authorities="ai.viralflow.phone.share"
+            android:exported="false" android:grantUriPermissions="true" />
     </application>
 </manifest>

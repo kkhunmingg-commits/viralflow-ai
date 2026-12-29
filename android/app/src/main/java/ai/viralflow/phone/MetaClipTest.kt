@@ -118,4 +118,46 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
         svc.back(); pause(); svc.back(); pause(); svc.back()
         say("จบ (ไม่ได้ส่งหรือโพสต์อะไร)")
     }
+
+    /** A stand-in product photo made in the app (white mug on wood), until web jobs bring the real one. */
+    fun samplePhoto(): File {
+        val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
+        val f = File(dir, "vf-product.jpg")
+        val b = android.graphics.Bitmap.createBitmap(1080, 1080, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(b); val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        c.drawColor(android.graphics.Color.rgb(150, 105, 70))
+        p.color = android.graphics.Color.WHITE; c.drawRoundRect(340f, 330f, 700f, 800f, 40f, 40f, p)
+        p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 50f; c.drawCircle(730f, 560f, 110f, p)
+        f.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        return f
+    }
+
+    /** 30 Dec test: share one product photo straight to Meta AI (no access to the customer's photos), type the prompt,
+     *  save the screens, and stop before Send: nothing is sent. */
+    fun shareTest(prompt: String, photo: File = samplePhoto()) {
+        val pkg = metaPackages.firstOrNull { ctx.packageManager.getLaunchIntentForPackage(it) != null }
+            ?: throw IllegalStateException("ไม่พบแอป Meta AI ในมือถือ")
+        val u = ShareFiles.uri(photo)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "image/jpeg"; setPackage(pkg)
+            putExtra(Intent.EXTRA_STREAM, u)
+            clipData = android.content.ClipData.newRawUri("product", u)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        }
+        val handlers = ctx.packageManager.queryIntentActivities(send, 0).map { it.activityInfo.name }
+        say("Meta AI รับรูปทางแชร์: ${if (handlers.isEmpty()) "ไม่รับ" else handlers.joinToString { it.substringAfterLast('.') }}")
+        if (handlers.isEmpty()) throw IllegalStateException("Meta AI ไม่รับรูปทางแชร์")
+        ctx.grantUriPermission(pkg, u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        ctx.startActivity(send)
+        Thread.sleep(8000)
+        say("หลังแชร์: " + saveDump("meta-share"))
+        find(listOf("อนุญาต", "Allow"))?.let { say("⚠️ Meta AI ถามสิทธิ์ ('${Guard.label(it)}') ไม่ได้กด") }
+        val box = waitFor(10000) { svc.nodes().firstOrNull { it.className?.contains("EditText") == true } }
+        if (box == null) { say("ไม่เห็นช่องพิมพ์หลังแชร์ (ดูไฟล์ meta-share)"); return }
+        svc.tapNode(box); pause()
+        val text = if (prompt.lowercase().startsWith("animate") || prompt.lowercase().startsWith("create")) prompt else "Animate this product photo into a vertical 9:16 video: $prompt"
+        svc.type(box, text); pause()
+        say("พิมพ์คำสั่งแล้ว: " + saveDump("meta-share-typed"))
+        say("หยุดก่อนกดส่ง (ไม่ได้ส่งอะไร) · เห็นปุ่มส่ง: " + (if (find(listOf("ส่ง", "Send")) != null) "ใช่" else "ไม่"))
+    }
 }
