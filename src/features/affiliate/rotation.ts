@@ -65,7 +65,7 @@ export async function stopRotation(admin: SupabaseClient, owner: string, now = n
  * purpose (Supabase Free egress): only the rotation mark, never the whole script.
  */
 async function pendingClips(admin: SupabaseClient, owner: string, planId: string): Promise<RotationClip[]> {
-  const rows = (await admin.from("product_link_clips").select("id,status,tiktok_account_id,title,published_at,error,rotation:script->rotation")
+  const rows = (await admin.from("product_link_clips").select("id,final_clip_id,status,tiktok_account_id,title,published_at,error,rotation:script->rotation")
     .eq("owner_id", owner).eq("script->rotation->>plan", planId).in("status", ["PRODUCING", "ASSEMBLING", "REVIEW", "APPROVED"])
     .is("script->rotation->>handedAt", null).is("script->rotation->>error", null).limit(300)).data ?? [];
   return rows as unknown as RotationClip[];
@@ -880,9 +880,22 @@ const HOLD_CLIPS = ["a19de512", "2aa5737a", "15a1e3ef", "31151ba0", "a91a929f", 
 const HOLD_LOOK_CLIPS = ["a19de512", "2aa5737a", "31151ba0", "a91a929f", "9240458a", "d7e59e48", "87a20709", "49d9994f", "ec475c94", "477b04f0", "399e8e90", "a0a1a847"];
 
 async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan, clip: RotationClip, now: Date, sent: Array<{ at: string; socials: string[] }>, slow: SocialPlan | null) {
+  // 29 Dec 23:40 (Lucky: "ลงเฉพาะที่ตรวจแล้ว"): only a clip checked and found right is handed out. With no check it
+  // waits (never on time alone); a failed check is a hold with its reason, so its place gets another clip as now.
+  const { CHECK_BEFORE_POST, clipCheck } = await import("./rotation-plan");
+  const found = clip.rotation.hold ? "passed" : clipCheck(clip.rotation, clip.final_clip_id);
+  const checked = found === "none" && !CHECK_BEFORE_POST ? "unchecked" : found;
+  if (checked === "failed") {
+    const why = clip.rotation.checked?.why;
+    clip = { ...clip, rotation: { ...clip.rotation, hold: true, holdWhy: `ตรวจแล้วสินค้าในคลิปไม่ตรงของจริง${why ? ` (${why.slice(0, 80)})` : ""}` } };
+  } else if (checked === "none") {
+    if (!clip.rotation.readyAt) await markClip(admin, owner, clip.id, { readyAt: now.toISOString() }, true).catch(() => {});
+    return;
+  }
   // 27 Dec (coordinator, after two wrong clips went out within a minute of being ready): a ready clip waits
   // HAND_OUT_WAIT_MIN minutes, so it can be looked at and held (script->rotation->hold) before it is handed out.
-  if (handOutWaiting(plan, clip.rotation, now)) {
+  // A clip checked and passed has been looked at: no wait.
+  if (!(CHECK_BEFORE_POST && checked === "passed" && !clip.rotation.hold) && handOutWaiting(plan, clip.rotation, now)) {
     if (!clip.rotation.readyAt) await markClip(admin, owner, clip.id, { readyAt: now.toISOString() }, true).catch(() => {});
     return;
   }

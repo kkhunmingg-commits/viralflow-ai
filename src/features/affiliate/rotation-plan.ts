@@ -79,9 +79,30 @@ export interface RotationMark { plan: string; round: number; slot: number; hande
    * id and the Shopee account); it never goes to TikTok and never gets a make-up of its own. */
   shopeeOnly?: { forJob: string; account: string };
   /** 28 Dec 12:19: made for this TikTok post (its phone job id), which the phone deleted after the top-ups stopped. */
-  forDeleted?: string }
+  forDeleted?: string;
+  /** 29 Dec 23:40 (Lucky: "ลงเฉพาะที่ตรวจแล้ว"): the check of the finished clip against the real product. Counts only
+   * for the clip file it names (clipId = final_clip_id), so a remade clip never inherits an old pass. */
+  checked?: ClipCheck }
 
-export interface RotationClip { id: string; status: string; tiktok_account_id: string; title: string; rotation: RotationMark; published_at: string | null; error: string | null;
+/** 29 Dec 23:40: a person's (or the checking session's) verdict on one finished clip file. */
+export interface ClipCheck { clipId: string; ok: boolean; at: string; by: string; why?: string }
+
+/** 29 Dec 23:40 (Lucky chose "ลงเฉพาะที่ตรวจแล้ว"): when on, a rotation clip (TikTok, Shopee, replacements and make-ups)
+ * is handed out only once it was checked and found right; with no check it waits, never going out on time alone.
+ * 29 Dec 23:46 (Lucky: the system has to check by itself; coordinator: not on before a checker passes clips well
+ * enough, or nothing would post): off for now. A failed check (ok: false) holds the clip either way. */
+export const CHECK_BEFORE_POST = false;
+/** The check that counts for this clip file: passed, failed, or none yet. */
+export function clipCheck(mark: Pick<RotationMark, "checked"> | null | undefined, finalClipId: string | null | undefined): "passed" | "failed" | "none" {
+  const c = mark?.checked;
+  if (!c || !finalClipId || c.clipId !== finalClipId) return "none";
+  return c.ok === true ? "passed" : "failed";
+}
+/** Whether a finished clip may be posted under the check rule. */
+export const clipMayPost = (mark: Pick<RotationMark, "checked"> | null | undefined, finalClipId: string | null | undefined) =>
+  !CHECK_BEFORE_POST || clipCheck(mark, finalClipId) === "passed";
+
+export interface RotationClip { id: string; final_clip_id?: string | null; status: string; tiktok_account_id: string; title: string; rotation: RotationMark; published_at: string | null; error: string | null;
   posts?: Array<{ platform: string; status: string; error?: string | null }> }
 
 export function validPlanInput(input: { accounts: string[]; rounds: number; gapHours: number }) {
