@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { clipSignedUrl, closeClip, readStateFile, saveStateFile } from "@/features/flow-farm/service";
 import { stripFiller } from "@/features/product-links/shopee-match";
 import { foundByAccount, MISSING_DAYS, missingByAccount, productMissingNote, type TikTokPhoneJob } from "@/features/affiliate/showcase-fit";
-import { addFoundAccounts, leftFromEarlierDay, MAX_QUEUED_PHONE_JOBS, ONE_AT_A_TIME_REV, onUnpluggedPhone, TWIN_LISTING_REV, phoneAgentCan, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
+import { addFoundAccounts, CUT_OFF_NOTE, TAP_MARK_FAILED_NOTE, leftFromEarlierDay, MAX_QUEUED_PHONE_JOBS, ONE_AT_A_TIME_REV, onUnpluggedPhone, TWIN_LISTING_REV, phoneAgentCan, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
 
 function check<T>(result: { data: T; error: { message: string } | null }, code: string): T {
   if (result.error) throw new Error(code);
@@ -232,8 +232,16 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   // spare instead (rotation.ts useSpareClip), used before a new product is made for that account.
   // 22 Dec: a post the computer stopped half way (restart) stayed "RUNNING" for hours. A post takes ~10 minutes: after
   // 40 it is closed as failed, with a note to check TikTok (it may have gone out, so it is not posted again by itself).
-  await admin.from("phone_post_jobs").update({ status: "FAILED", note: "ค้างเพราะคอมรีสตาร์ตระหว่างโพสต์ เช็กในแอปว่าโพสต์ไปแล้วหรือยัง ถ้ายังให้สั่งใหม่", finished_at: new Date().toISOString(), updated_at: new Date().toISOString() })
-    .eq("owner_id", owner).eq("status", "RUNNING").lt("updated_at", new Date(Date.now() - 40 * 60_000).toISOString());
+  // 29 Dec 21:50 (coordinator: f74c56f7 was cut off by a restart before Post): a Shopee post from an agent that marks the
+  // job before tapping Post, cut off without that mark, is queued once more (postAgainCutOff); never twice.
+  const stuckBefore = new Date(Date.now() - 40 * 60_000).toISOString();
+  const stuck = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,live,product").eq("owner_id", owner).eq("status", "RUNNING").lt("updated_at", stuckBefore).limit(20)).data as CutJob[] | null;
+  if (stuck?.length) {
+    const closed = (await admin.from("phone_post_jobs").update({ status: "FAILED", note: `${CUT_OFF_NOTE} เช็กในแอปว่าโพสต์ไปแล้วหรือยัง ถ้ายังให้สั่งใหม่`, finished_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+      .eq("owner_id", owner).eq("status", "RUNNING").lt("updated_at", stuckBefore).in("id", stuck.map(j => j.id)).select("id")).data as { id: string }[] | null;
+    for (const job of stuck.filter(j => closed?.some(c => c.id === j.id) && j.product?.tapMarks && !j.product.tapping))
+      await postAgainCutOff(admin, owner, job).catch(e => console.error("[phone] cut-off again", e));
+  }
   // 25 Dec (Lucky: "ถ้าโพสออโต้จะไป tiktok กับ shopee ก่อน"): TikTok and Shopee posts first, Facebook / Instagram / YouTube after.
   const waiting = check(await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,live,product,created_at").eq("owner_id", owner).eq("status", "QUEUED")
     .order("created_at").limit(MAX_QUEUED_PHONE_JOBS), "phone_jobs_unavailable") as { id: string; clip_id: string; platform: string; account: string; caption: string; live: boolean; product: PhoneJobProduct | null; created_at: string }[];
@@ -588,8 +596,42 @@ export async function phoneJobHeld(admin: SupabaseClient, owner: string, jobId: 
   return { hold: false };
 }
 
+type CutJob = { id: string; clip_id: string; platform: string; account: string; caption: string; live: boolean; product: PhoneJobProduct | null };
+
+/** 29 Dec 21:50: the phone marks a live job just before it taps Post. ok only when the RUNNING job took the mark; the
+ * phone does not tap otherwise. */
+export async function markPostTapping(admin: SupabaseClient, owner: string, jobId: string) {
+  const job = (await admin.from("phone_post_jobs").select("id,status,product").eq("owner_id", owner).eq("id", jobId).maybeSingle()).data as { id: string; status: string; product: PhoneJobProduct | null } | null;
+  if (!job || job.status !== "RUNNING") return { ok: false };
+  const saved = await admin.from("phone_post_jobs").update({ product: { ...(job.product ?? {}), tapping: new Date().toISOString() }, updated_at: new Date().toISOString() })
+    .eq("owner_id", owner).eq("id", jobId).eq("status", "RUNNING").select("id");
+  return { ok: !saved.error && (saved.data ?? []).length === 1 };
+}
+
+/** 29 Dec 21:50: a live Shopee post that certainly never had Post tapped (cut off before the mark, or the mark could not be
+ * saved) is queued once more as it was: the same clip, account, caption and item. Never twice (cutAgain on it, and
+ * never for a job that is itself a copy), never when another Shopee job of the clip waits, runs or posted, and never
+ * when a make-up already fills its place. */
+export async function postAgainCutOff(admin: SupabaseClient, owner: string, job: CutJob) {
+  if (job.platform !== "shopee" || !job.live || job.product?.cutAgain || job.product?.againOf || job.product?.tapping || job.product?.checkOf || job.product?.deleteVideo || job.product?.checkVideo || job.product?.surveyVideos || job.product?.shopeeOffers) return false;
+  const [others, makeups] = await Promise.all([
+    admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("platform", "shopee").eq("clip_id", job.clip_id).neq("id", job.id).in("status", ["QUEUED", "RUNNING", "POSTED"]),
+    admin.from("product_link_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("script->rotation->shopeeOnly->>forJob", job.id).not("status", "in", "(FAILED,REJECTED)")]);
+  if (others.error || makeups.error || (others.count ?? 0) > 0 || (makeups.count ?? 0) > 0) return false;
+  // The original is marked first; only when that took is the copy made.
+  const fresh = (await admin.from("phone_post_jobs").select("product").eq("owner_id", owner).eq("id", job.id).maybeSingle()).data as { product: PhoneJobProduct | null } | null;
+  if (!fresh || fresh.product?.cutAgain || fresh.product?.tapping) return false;
+  const marked = await admin.from("phone_post_jobs").update({ product: { ...(fresh.product ?? {}), cutAgain: new Date().toISOString() } }).eq("owner_id", owner).eq("id", job.id).select("id");
+  if (marked.error || (marked.data ?? []).length !== 1) return false;
+  const { pinnedTitle: _p, pinCheck: _c, tapMarks: _m, ...product } = fresh.product ?? {};
+  void _p; void _c; void _m;
+  check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: job.clip_id, platform: job.platform, account: job.account, caption: job.caption, live: job.live,
+    product: { ...product, againOf: job.id } }), "phone_job_not_saved");
+  return true;
+}
+
 /** The worker's progress on one job: QUEUED → RUNNING → a final state, or back to QUEUED when the phone dropped off USB before the post began. */
-export async function updatePhoneJob(admin: SupabaseClient, owner: string, input: { jobId: string; status: "RUNNING" | "QUEUED" | "DRY_RUN_OK" | "POSTED" | "FAILED"; note?: string }) {
+export async function updatePhoneJob(admin: SupabaseClient, owner: string, input: { jobId: string; status: "RUNNING" | "QUEUED" | "DRY_RUN_OK" | "POSTED" | "FAILED"; note?: string; marks?: boolean }) {
   // 26 Dec (Lucky: "หาสินค้าไม่เจอ ... อย่าให้เป็นอีก"): a product Shopee does not sell is not a failed post. The clip skips Shopee and is done.
   if (input.status === "FAILED" && input.note?.startsWith("ค้น Shopee ")) {
     const at = new Date().toISOString();
@@ -615,6 +657,12 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
   const updated = check(await admin.from("phone_post_jobs").update({ status: input.status, note: input.note ?? null, updated_at: new Date().toISOString(), finished_at: finished })
     .eq("owner_id", owner).eq("id", input.jobId).in("status", from).select("id,clip_id,platform,account,caption,product,live"), "phone_job_not_saved") as
     { id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null; live: boolean }[];
+  // 29 Dec 21:50: this agent marks the job before it taps Post.
+  if (input.status === "RUNNING" && input.marks && updated[0] && updated[0].platform === "shopee")
+    await admin.from("phone_post_jobs").update({ product: { ...(updated[0].product ?? {}), tapMarks: true } }).eq("owner_id", owner).eq("id", input.jobId);
+  // The mark before Post could not be saved: Post was not tapped, so it is queued once more.
+  if (input.status === "FAILED" && updated[0] && input.note?.startsWith(TAP_MARK_FAILED_NOTE))
+    await postAgainCutOff(admin, owner, updated[0]).catch(e => console.error("[phone] tap-mark again", e));
   // 27 Dec: a job put back because another app was in front: after 3 times it stops and is flagged, never looping.
   if (input.status === "QUEUED" && updated[0] && /มีคนใช้มือถืออยู่/.test(input.note ?? "")) {
     const times = (updated[0].product?.inUse ?? 0) + 1;

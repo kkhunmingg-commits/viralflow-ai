@@ -3751,6 +3751,7 @@ def cmd_shopee_post(args: list[str]) -> None:
         return
     held_before_post(d)
     human_pause()
+    mark_tapping(d)  # 29 Dec: saved on the web before the tap; when it cannot be saved, Post is not tapped
     print("POST_TAPPED: shopee", flush=True)  # from here on the job is never put back in the queue (cmd_web_run)
     post.click()
     # 29 Dec (coordinator: nine of 28 Dec's posts were still on the caption page 17-27 s after the tap and never showed
@@ -5531,6 +5532,28 @@ def held_before_post(d) -> None:
         sys.exit(f"ระงับก่อนกดโพสต์: {why}")
 
 
+TAP_MARK_FAILED_NOTE = "บันทึกก่อนกดโพสต์ไม่สำเร็จ จึงไม่กดโพสต์ (ยังไม่ได้โพสต์)"
+
+
+def mark_tapping(d) -> None:
+    """29 Dec (coordinator: f74c56f7 was cut off by a restart before Post, and nobody could tell it had not been
+    tapped): the job is marked on the web just before Post is tapped. A job cut off without the mark is queued once
+    more by the web. When the mark cannot be saved, the phone backs out and Post is not tapped."""
+    import os
+    job = os.environ.get("VF_JOB_ID", "")
+    if not job:
+        return
+    try:
+        ok = web_call("phone-tapping", {"jobId": job}).get("ok") is True
+        why = "" if ok else "เว็บไม่รับ"
+    except Exception as e:
+        ok, why = False, str(e)[:60]
+    if not ok:
+        back_out(d)
+        print("TAP_MARK_FAILED", flush=True)
+        sys.exit(f"{TAP_MARK_FAILED_NOTE}: {why}")
+
+
 def web_call(action: str, body: dict | None = None) -> dict:
     import os
     import urllib.request
@@ -5707,7 +5730,7 @@ def cmd_web_run(_: list[str]) -> None:
             for wait in ((0, 5) if status == "RUNNING" else (0, 15, 60, 120)):
                 time.sleep(wait)
                 try:
-                    return web_call("phone-job", {"jobId": job["id"], "status": status, **({"note": note[:300]} if note else {})}).get("ok") is not False
+                    return web_call("phone-job", {"jobId": job["id"], "status": status, **({"note": note[:300]} if note else {}), **({"marks": True} if status == "RUNNING" else {})}).get("ok") is not False
                 except Exception as e:
                     log(f"web: report {status} failed: {e}")
             return status != "RUNNING"
