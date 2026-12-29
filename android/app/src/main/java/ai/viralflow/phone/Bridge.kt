@@ -94,7 +94,9 @@ object Bridge {
     @JvmStatic fun metaClip(prompt: String, photoUrl: String, say: Agent.Say): Array<String> {
         val t = MetaClipTest(ctx) { say.say(it) }
         t.run(prompt, t.photoFrom(photoUrl), exact = true)
-        val clip = t.copyNewestVideo(t.lastStarted)
+        val raw = t.copyNewestVideo(t.lastStarted)
+        say.say("ตัด 0.75 วินาทีแรก (ภาพโปสเตอร์ร้าน) ออก")
+        val clip = ClipTrim.trim(ctx, raw, File(ctx.cacheDir, "meta-clip-trimmed.mp4")).also { raw.delete() }
         return arrayOf(clip.path, *t.clipSheet(clip), File(ctx.cacheDir, "share/vf-product.jpg").path)
     }
 

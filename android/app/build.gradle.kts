@@ -11,8 +11,8 @@ android {
         applicationId = "ai.viralflow.phone"
         minSdk = 24          // Android 7: works on old customer phones too
         targetSdk = 34
-        versionCode = 13
-        versionName = "0.13-test"
+        versionCode = 14
+        versionName = "0.14-test"
         // Python 3.12 has no 32-bit build; every phone sold since about 2017 is 64-bit
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -38,5 +38,7 @@ chaquopy {
 }
 
 dependencies {
+    implementation("androidx.media3:media3-transformer:1.4.1")
+    implementation("androidx.media3:media3-common:1.4.1")
     testImplementation("junit:junit:4.13.2")
 }

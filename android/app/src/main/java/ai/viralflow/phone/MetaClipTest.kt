@@ -355,7 +355,8 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
      *  and the shop photo joined, the question pasted in the box. Sends the question to Meta AI, posts nothing. */
     fun checkNewestMetaClip(question: String, photoLink: String): String {
         require(question.isNotBlank()) { "ใส่คำถามตรวจสินค้าก่อน" }
-        val clip = copyNewestVideo(System.currentTimeMillis() / 1000 - 3 * 86400)
+        val raw = copyNewestVideo(System.currentTimeMillis() / 1000 - 3 * 86400)
+        val clip = ClipTrim.trim(ctx, raw, File(ctx.cacheDir, "meta-clip-trimmed.mp4"))
         val sheet = clipSheet(clip)
         say("ภาพจากคลิป: ${sheet[1]} วิ ${sheet[2]}x${sheet[3]} (ภาพไม่ซ้ำกัน)")
         val photo = File(ctx.cacheDir, "vf-check-photo.jpg"); photoFrom(photoLink).copyTo(photo, overwrite = true)
