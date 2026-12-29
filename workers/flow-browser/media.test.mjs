@@ -56,3 +56,9 @@ test('20 Dec: the computer cuts a product clip like the site (trim, 7 s cut, 0.2
   assert.match(filter, /aevalsrc=0/); // the take without sound gets silence
   assert.equal(args.at(-1), 'out.mp4');
 });
+
+test("29 Dec: the sheet has a place for every second, six across", async () => {
+  const { sheetArgs } = await import("./media.mjs");
+  assert.ok(sheetArgs("a.mp4", 15.4, "s.jpg").includes("fps=1,scale=240:-2,tile=6x3"));
+  assert.ok(sheetArgs("a.mp4", 60.3, "s.jpg").includes("fps=1,scale=240:-2,tile=6x11"));
+});

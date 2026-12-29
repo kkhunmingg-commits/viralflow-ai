@@ -207,19 +207,35 @@ export async function autoPickLive(admin: SupabaseClient, owner: string, count =
 // re-render. The ranking needs no picture, link or dates (fillShowcaseLinks adds them to the few products shown), and a
 // warm server keeps the list while the showcase's newest change and size stay the same (checked with a 1-row query).
 const LIGHT_COLUMNS = "id,product_id,title,shop_name,category,price,original_price,sold_count,rating,review_count,clip_id,commission,stock";
-const SHOWCASE_CACHE_MS = 10 * 60_000;
-const showcaseCache = new Map<string, { key: string; at: number; products: TikTokShopProduct[] }>();
+// 29 Dec: every made clip marks its product (updated_at), and each time the whole list (~2,000 rows, 1 MB) was read again,
+// about 130 times a day. Now only the rows changed since the last read come over; the whole list again when the number of
+// showcase products changed, many rows changed (a new showcase read) or the kept list is 6 hours old.
+const SHOWCASE_CACHE_MS = 6 * 3600_000, SHOWCASE_DELTA_MAX = 200;
+const showcaseCache = new Map<string, { count: number; newest: string; at: number; seen: number; products: TikTokShopProduct[] }>();
+const sellable = (p: TikTokShopProduct) => (p.commission ?? 0) > 0 && (p.stock === null || p.stock === undefined || p.stock > 0);
 
 /** Every showcase product with commission and stock (the whole showcase, not only the 1,000 highest commissions). */
 export async function sellableShowcase(client: SupabaseClient, owner: string, options: { light?: boolean; now?: number } = {}) {
   if (!options.light) return readShowcase(client, owner, COLUMNS);
   const sig = await client.from("tiktok_shop_products").select("updated_at", { count: "exact" }).eq("owner_id", owner).eq("in_showcase", true)
     .order("updated_at", { ascending: false }).limit(1);
-  const key = sig.error ? null : `${sig.count ?? 0}|${(sig.data?.[0] as { updated_at?: string } | undefined)?.updated_at ?? ""}`;
+  const count = sig.count ?? 0, newest = sig.error ? "" : (sig.data?.[0] as { updated_at?: string } | undefined)?.updated_at ?? "";
   const now = options.now ?? Date.now(), hit = showcaseCache.get(owner);
-  if (key && hit && hit.key === key && now - hit.at < SHOWCASE_CACHE_MS) return hit.products;
+  if (newest && hit && hit.count === count && now - hit.at < SHOWCASE_CACHE_MS) {
+    if (hit.newest === newest) return hit.products;
+    // A showcase read stamps ~2,000 rows with one time: those are left out once that time was long past when they were read.
+    const since = client.from("tiktok_shop_products").select(LIGHT_COLUMNS).eq("owner_id", owner).eq("in_showcase", true);
+    const changed = await (hit.seen - Date.parse(hit.newest) > 5 * 60_000 ? since.gt("updated_at", hit.newest) : since.gte("updated_at", hit.newest)).limit(SHOWCASE_DELTA_MAX);
+    if (!changed.error && (changed.data ?? []).length < SHOWCASE_DELTA_MAX) {
+      const rows = (changed.data ?? []).map(x => ({ ...row(x as unknown as Record<string, unknown>), in_showcase: true }));
+      const ids = new Set(rows.map(r => r.id));
+      const products = [...hit.products.filter(p => !ids.has(p.id)), ...rows.filter(sellable)].sort((a, b) => (b.commission ?? 0) - (a.commission ?? 0));
+      showcaseCache.set(owner, { ...hit, newest, seen: now, products });
+      return products;
+    }
+  }
   const products = await readShowcase(client, owner, LIGHT_COLUMNS);
-  if (key) showcaseCache.set(owner, { key, at: now, products });
+  if (newest) showcaseCache.set(owner, { count, newest, at: now, seen: now, products });
   return products;
 }
 

@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { message, runFarmPass, runLoginPass } from "./farm-core.mjs";
 import { openFlowAccount, openInOwnChrome, openPlainChrome, openShopLogin, readShopPage, signInFlowAccount } from "./farm-driver.mjs";
-import { cutProductClip, ffmpegBinary, inspectVideo, probeBinary } from "./media.mjs";
+import { cutProductClip, clipSheet, ffmpegBinary, inspectVideo, probeBinary } from "./media.mjs";
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 
@@ -458,6 +458,11 @@ async function cutPass(settings) {
       const sha256 = createHash("sha256").update(bytes).digest("hex");
       const put = await fetch(task.uploadUrl, { method: "PUT", headers: { "content-type": "video/mp4", "x-upsert": "true" }, body: bytes });
       if (!put.ok) throw new Error(`STORAGE_UPLOAD_${put.status}`);
+      // A clip is never held back by its sheet.
+      if (task.sheetUrl) try {
+        const sheet = await clipSheet(binary, out, media.durationSeconds || total, join(scratch, "sheet.jpg"));
+        await fetch(task.sheetUrl, { method: "PUT", headers: { "content-type": "image/jpeg", "x-upsert": "true" }, body: await readFile(sheet) });
+      } catch (error) { stamp(`  ทำภาพย่อไม่สำเร็จ: ${message(error)}`); }
       if (task.caption) await writeFile(out.replace(/\.mp4$/i, ".txt"), String(task.caption), "utf8").catch(() => {});
       await api.cutDone({ jobId: task.jobId, clipId: task.clipId, ok: true, sha256, bytes: bytes.length, durationSeconds: Math.round((media.durationSeconds || total) * 1000) / 1000,
         width: media.width, height: media.height, localPath: out });

@@ -68,14 +68,14 @@ async function freshCaptions(admin: SupabaseClient, owner: string, jobs: Array<{
   // Look-only checks and deletions keep theirs (their phrases were taken from the posted caption).
   const mine = jobs.filter(job => (job.platform === "tiktok" || job.platform === "shopee") && !job.product?.checkOf && !job.product?.checkPost && !job.product?.deleteVideo && !job.product?.deleteTikTok);
   if (!mine.length) return;
-  const rows = check(await admin.from("product_link_clips").select("final_clip_id,title,script").eq("owner_id", owner).in("final_clip_id", [...new Set(mine.map(j => j.clip_id))])
-    .not("script->rotation", "is", null), "product_clips_unavailable") as Array<{ final_clip_id: string; title: string; script: { facts?: string[]; family?: string } }>;
+  const rows = check(await admin.from("product_link_clips").select("final_clip_id,title,facts:script->facts,family:script->>family").eq("owner_id", owner).in("final_clip_id", [...new Set(mine.map(j => j.clip_id))])
+    .not("script->rotation", "is", null), "product_clips_unavailable") as Array<{ final_clip_id: string; title: string; facts: string[] | null; family: string | null }>;
   const { productCaption } = await import("@/features/product-links/script");
   const { captionKindClash } = await import("./caption-check");
   for (const job of mine) {
     const row = rows.find(r => r.final_clip_id === job.clip_id);
     if (!row) continue;
-    let caption = productCaption({ title: row.title, facts: row.script.facts ?? [], family: (row.script.family ?? "GENERAL") as Parameters<typeof productCaption>[0]["family"], platform: "TIKTOK" }).caption;
+    let caption = productCaption({ title: row.title, facts: row.facts ?? [], family: (row.family ?? "GENERAL") as Parameters<typeof productCaption>[0]["family"], platform: "TIKTOK" }).caption;
     if (job.platform === "shopee") caption = caption.replace(/[ \t]*#tiktokshop\b/gi, "").replace(/[ \t]+$/gm, "").trim();
     if (caption === job.caption || captionKindClash(row.title, caption)) continue;
     await admin.from("phone_post_jobs").update({ caption }).eq("owner_id", owner).eq("id", job.id).eq("status", "QUEUED");

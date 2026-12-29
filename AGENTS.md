@@ -25,3 +25,16 @@ provisioned memory, 10 GB functions storage). Going over blocks deploys and can 
 - Before every deploy: if the change adds polling, a loop, a cron, a function, a large file or anything else that
   could push usage toward the free limits, tell Lucky what the risk is (decision card, in Thai) before deploying.
   `src/vercel-quota-guard.test.ts` fails on the known causes (per-route maxDuration, ffmpeg includes, fast polling).
+
+# Supabase free quota (5 GB egress + 5 GB cached per month, cycle starts on the 14th)
+
+27-28 Dec 2026 went to 480-660 MB a day because checks run by Claude downloaded every clip and polled a run. Going over
+restricts the database, which stops posting and the site. Keep a posting day under 130 MB in all.
+- Never download whole clips to check them. A finished clip has a picture with one frame per second:
+  `video-assets/owner/<owner>/clip-sheets/<final clip id>.jpg` (about 0.2 MB). Without one: the copy on the PC, or else one
+  pass over the clip, the result kept. No separate seeks into a signed link: these clips have one keyframe, so each seek
+  reads it again and several cost more than the clip.
+- Watching a run: at most every 5 minutes, only small columns, never `script` or `script->rotation` of a whole plan each time.
+- App code that runs on every tick: select the JSON fields it needs (`shopeeTry:script->shopeeTry`), not `script`; keep lists
+  such as the showcase (2,000 rows) in memory and read only what changed.
+- Look at Supabase > Usage > "Egress per day" after a change that reads more.

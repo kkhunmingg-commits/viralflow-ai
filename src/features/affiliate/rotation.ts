@@ -567,13 +567,16 @@ export async function takenLines(admin: SupabaseClient, owner: string, planId: s
 const LOOK_AGAIN = ["b9082675-3cc5-4f05-a455-1beaf92b4e7c", "8553a4f3"];
 async function lookAgain(admin: SupabaseClient, owner: string, plan: RotationPlan, now: Date) {
   // ids are uuids: no LIKE on them (09:21: "operator does not exist: uuid ~~ unknown"); prefixes are matched here.
-  const read = await admin.from("product_link_clips").select("id,script").eq("owner_id", owner).eq("script->rotation->>plan", plan.id)
+  const read = await admin.from("product_link_clips").select("id,rotation:script->rotation").eq("owner_id", owner).eq("script->rotation->>plan", plan.id)
     .not("script->rotation->shopeeOnly", "is", null).not("script->rotation->>error", "is", null).limit(100);
   if (read.error) { console.error("[rotation] lookAgain", read.error.message); return; }
-  for (const row of (read.data ?? []) as { id: string; script: Record<string, unknown> & { rotation?: RotationMark & { lookedAgain?: string } } }[]) {
-    const r = row.script.rotation;
+  for (const row of (read.data ?? []) as { id: string; rotation: (RotationMark & { lookedAgain?: string }) | null }[]) {
+    const r = row.rotation;
     if (!LOOK_AGAIN.some(p => row.id.startsWith(p)) || !r?.shopeeOnly || r.lookedAgain || !r.error?.startsWith("Shopee Affiliate ไม่มีสินค้านี้")) continue;
-    const { shopeeTry: _try, ...rest } = row.script;
+    // 29 Dec (Supabase free egress): the whole script only for a clip that is looked up again.
+    const whole = (await admin.from("product_link_clips").select("script").eq("owner_id", owner).eq("id", row.id).maybeSingle()).data as { script: Record<string, unknown> } | null;
+    if (!whole) continue;
+    const { shopeeTry: _try, ...rest } = whole.script;
     void _try;
     const { error: _e, handedAt: _h, ...mark } = r;
     void _e; void _h;

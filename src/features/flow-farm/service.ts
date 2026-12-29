@@ -47,9 +47,27 @@ const loginsPath = (owner: string) => {
   return `owner/${owner}/flow-logins.json`;
 };
 export async function readStateFile<T>(admin: SupabaseClient, path: string): Promise<T | null> {
+  // 29 Dec (Supabase free egress): a big one (the Shopee search-ahead list, 32 KB, read 666 times a day) is downloaded again
+  // only when its version changed; asking for the version is about 0.5 KB.
+  const kept = bigStateFiles.get(path);
+  // Read before the file: a change in between only costs one more download next time.
+  const version = kept ? await stateVersion(admin, path) : null;
+  if (kept && version && kept.version === version) return JSON.parse(kept.text) as T;
   const file = await admin.storage.from(STATE_BUCKET).download(path);
   if (file.error || !file.data) return null;
-  try { return JSON.parse(await file.data.text()) as T; } catch { return null; }
+  try {
+    const text = await file.data.text(), value = JSON.parse(text) as T;
+    if (text.length > BIG_STATE) bigStateFiles.set(path, { version, text }); else bigStateFiles.delete(path);
+    return value;
+  } catch { return null; }
+}
+const BIG_STATE = 4096;
+const bigStateFiles = new Map<string, { version: string | null; text: string }>();
+async function stateVersion(admin: SupabaseClient, path: string) {
+  try {
+    const info = (await admin.storage.from(STATE_BUCKET).info(path)).data as { etag?: string; lastModified?: string; size?: number } | null;
+    return info?.etag ? `${info.etag}|${info.lastModified ?? ""}|${info.size ?? ""}` : null;
+  } catch { return null; }
 }
 /** Writes one small JSON file to the private state bucket, creating the bucket the first time. */
 export async function saveStateFile(admin: SupabaseClient, path: string, value: unknown, failure: string) {

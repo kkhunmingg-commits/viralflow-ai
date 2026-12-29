@@ -106,3 +106,11 @@ export async function cutProductClip(binary, shots, transitionSeconds, out) {
   await run(binary, args, { timeout: 10 * 60_000, maxBuffer: 4_000_000, windowsHide: true });
   return total;
 }
+
+/** 29 Dec: one picture with a frame of every second of the clip (six across), so a check never downloads the clip itself. */
+export const sheetArgs = (clip, seconds, out) => ['-y', '-loglevel', 'error', '-i', clip, '-an',
+  '-vf', `fps=1,scale=240:-2,tile=6x${Math.max(1, Math.ceil(Math.ceil(seconds) / 6))}`, '-frames:v', '1', '-q:v', '5', out];
+export async function clipSheet(binary, clip, seconds, out) {
+  await run(binary, sheetArgs(clip, seconds, out), { timeout: 120_000, windowsHide: true });
+  return out;
+}

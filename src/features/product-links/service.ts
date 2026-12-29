@@ -489,6 +489,15 @@ export async function pcCutWaiting(admin: SupabaseClient, owner: string) {
   return (result.count ?? 0) > 0;
 }
 
+/** 29 Dec (Supabase free egress): a frame of every second of a finished clip in one small picture. Checks read this, never the clip. */
+export const clipSheetPath = (owner: string, clipId: string) => `owner/${owner}/clip-sheets/${clipId}.jpg`;
+const SHEETS_KEPT = 200;
+async function dropOldSheets(admin: SupabaseClient, owner: string) {
+  const folder = `owner/${owner}/clip-sheets`;
+  const old = await admin.storage.from(BUCKET).list(folder, { limit: 20, offset: SHEETS_KEPT, sortBy: { column: "created_at", order: "desc" } });
+  if (old.data?.length) await admin.storage.from(BUCKET).remove(old.data.map(f => `${folder}/${f.name}`));
+}
+
 /** The computer takes one clip to cut: its takes (the computer keeps Flow's own copies; links for the others) and where the cut goes. */
 export async function claimPcCut(admin: SupabaseClient, owner: string, now = new Date()) {
   const rows = check(await admin.from("product_link_clips").select(COLUMNS).eq("owner_id", owner).eq("status", "PRODUCING")
@@ -505,6 +514,7 @@ export async function claimPcCut(admin: SupabaseClient, owner: string, now = new
   const clipId = crypto.randomUUID(), path = clipStoragePath(owner, clipId);
   const upload = await admin.storage.from(BUCKET).createSignedUploadUrl(path, { upsert: true });
   if (upload.error || !upload.data) throw new Error("UPLOAD_URL_UNAVAILABLE");
+  const sheet = await admin.storage.from(BUCKET).createSignedUploadUrl(clipSheetPath(owner, clipId), { upsert: true }).catch(() => null);
   const { localClipFile } = await import("@/features/affiliate/library");
   const name = `${job.script.shortName} · ${job.length_seconds} วิ`.slice(0, 200);
   const out = [];
@@ -516,7 +526,7 @@ export async function claimPcCut(admin: SupabaseClient, owner: string, now = new
     out.push({ clipId: id, url: signed.data?.signedUrl ?? null, durationSeconds: Number(shot.duration_seconds ?? 8), trimStartSeconds: PC_CUT_SETTINGS.trimStart,
       ...(i < job.shot_clip_ids.length - 1 && !/-v[12]$/.test(job.script.version) ? { maxSeconds: job.script.cutAt ?? (job.script.shotSeconds ?? 8) - (8 - PC_CUT_SETTINGS.cutAt) } : {}) });
   }
-  return { jobId: job.id, clipId, uploadUrl: upload.data.signedUrl, transitionSeconds: PC_CUT_SETTINGS.dissolve, shots: out, caption: job.script.caption,
+  return { jobId: job.id, clipId, uploadUrl: upload.data.signedUrl, ...(sheet?.data ? { sheetUrl: sheet.data.signedUrl } : {}), transitionSeconds: PC_CUT_SETTINGS.dissolve, shots: out, caption: job.script.caption,
     ...localClipFile(clipId, name, now.toISOString()) };
 }
 
@@ -543,6 +553,7 @@ export async function finishPcCut(admin: SupabaseClient, owner: string, input: {
     ...(input.localPath ? { local_path: input.localPath.slice(0, 500), local_saved_at: now.toISOString() } : {}),
   }), "product_clip_not_saved");
   await save(admin, owner, job.id, { status: "REVIEW", final_clip_id: input.clipId, ready_at: now.toISOString(), error: null, updated_at: now.toISOString() });
+  await dropOldSheets(admin, owner).catch(() => {});
   return { ok: true };
 }
 
@@ -923,11 +934,14 @@ async function runDueSchedules(admin: SupabaseClient, owner: string, now: Date) 
  * once per 12 hours (a lookup that found nothing waits before it is tried again).
  */
 let aheadTurn = false;
+type LookupScript = Record<string, unknown> & { shopeeTry?: { at?: string; error?: string; uiTries?: number; lookups?: number }; rotation?: { handedAt?: string; hold?: unknown; error?: string; shopeeOnly?: unknown } };
 export async function claimShopeeLookup(admin: SupabaseClient, owner: string, now = new Date()) {
-  const rows = ((await admin.from("product_link_clips").select("id,title,external_id,script").eq("owner_id", owner).eq("platform", "TIKTOK")
+  const light = ((await admin.from("product_link_clips").select("id,title,external_id,shopeeTry:script->shopeeTry,rotation:script->rotation").eq("owner_id", owner).eq("platform", "TIKTOK")
     .in("status", ["REVIEW", "APPROVED", "PUBLISHED"]).is("script->shopee", null)
     .gte("created_at", new Date(now.getTime() - 30 * 86_400_000).toISOString()).order("created_at", { ascending: false }).limit(20)).data ?? []) as
-    Array<{ id: string; title: string; external_id: string | null; script: Record<string, unknown> & { shopeeTry?: { at?: string; error?: string; uiTries?: number; lookups?: number }; rotation?: { handedAt?: string; hold?: unknown; error?: string; shopeeOnly?: unknown } } }>;
+    Array<{ id: string; title: string; external_id: string | null; shopeeTry: LookupScript["shopeeTry"] | null; rotation: LookupScript["rotation"] | null }>;
+  // 29 Dec (Supabase free egress): 20 whole scripts came over 300 times a day; now the two marks, and one script when it is taken.
+  const rows = light.map(({ shopeeTry, rotation, ...rest }) => ({ ...rest, script: { ...(shopeeTry ? { shopeeTry } : {}), ...(rotation ? { rotation } : {}) } as LookupScript }));
   // 28 Dec 09:21 (coordinator: three closed clips came due every 10 minutes and took every turn): a held or closed clip
   // is never looked up. A Shopee-only make-up's second lookup comes 10 minutes after its first miss, not 12 hours.
   const wait = (r: (typeof rows)[number]) => uiRetry(r.script.shopeeTry) || (r.script.rotation?.shopeeOnly && ((r.script.shopeeTry?.lookups ?? 0) < 2 || !(r.script.shopeeTry as { short?: boolean } | undefined)?.short)) ? 10 * 60_000 : 12 * 3_600_000;
@@ -939,6 +953,9 @@ export async function claimShopeeLookup(admin: SupabaseClient, owner: string, no
     const ahead = await precheck.claimPrecheck(admin, owner, now).catch(() => null);
     if (ahead || !next) return ahead;
   }
+  const whole = (await admin.from("product_link_clips").select("script").eq("owner_id", owner).eq("id", next.id).maybeSingle()).data as { script: LookupScript } | null;
+  if (!whole) return null;
+  next.script = whole.script;
   const { shopeeQuery, shortShopeeQuery } = await import("./shopee-match");
   // 28 Dec 09:39: after a miss, brand and model number only ("PLAYBOY 3535"), once.
   const short = (next.script.shopeeTry?.lookups ?? 0) >= 1 && !(next.script.shopeeTry as { short?: boolean } | undefined)?.short ? shortShopeeQuery(next.title) : null;
