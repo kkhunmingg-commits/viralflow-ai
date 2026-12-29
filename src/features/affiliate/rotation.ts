@@ -714,6 +714,13 @@ async function makeShopeeMakeupOnce(admin: SupabaseClient, owner: string, skippe
   // 29 Dec 22:37: a product already made for this place (held, failed or live) is never made for it again.
   const usedHere = new Set(made.map(m => m.external_id).filter((x): x is string => !!x));
   if (usedHere.size) todo.splice(0, todo.length, ...todo.filter(p => !usedHere.has(p.product.product_id)));
+  // 29 Dec 19:50 (Lucky: Shopee clips from Shopee's own best sellers, after the TikTok set): with no TikTok product
+  // confirmed on Shopee, a confirmed best seller fills the place (at most BEST_PER_DAY a day, see shopee-best-plan.ts).
+  if (!todo.length && confirmedOnly) {
+    const best = await makeBestSellerClip(admin, owner, plan, row.tiktok_account_id, { plan: plan.id, round: mark.round, slot: mark.slot, shopeeOnly: { forJob: skipped.jobId, account: skipped.account },
+      ...(HOLD_REPLACEMENT_OF.some(p => skipped.jobId.startsWith(p)) ? { hold: true } : {}) }, now).catch(e => { console.error("[rotation] best seller", e); return null; });
+    if (best) return best;
+  }
   if (!todo.length && confirmedOnly) await (await import("./shopee-precheck")).askDeeperPrecheck(admin, owner, now).catch(() => {});
   if (!todo.length) await placeWaits(admin, owner, skipped.jobId, now);
   if (!todo.length) return no(confirmedOnly ? "ไม่มีสินค้าที่ยืนยันว่ามีใน Shopee แล้วที่ยังว่าง" : "ไม่มีสินค้าที่ยังไม่มีคลิป");
@@ -755,6 +762,25 @@ async function claimPlace(admin: SupabaseClient, owner: string, jobId: string, n
       await admin.from("phone_post_jobs").update({ product: rest }).eq("owner_id", owner).eq("id", jobId).eq("product->>makingAt", mine);
     },
   };
+}
+
+/** 29 Dec 19:50: a Shopee-only clip of one of Shopee's own best sellers, made the way a TikTok product's clip is (the
+ * same script and style, from the item's own photo), with its confirmed Shopee item set, so its post pins that item. */
+async function makeBestSellerClip(admin: SupabaseClient, owner: string, plan: RotationPlan, accountId: string, rotation: RotationMark, now: Date) {
+  const best = await import("./shopee-best");
+  const found = await best.bestSellerFor(admin, owner, plan, now);
+  if (!found) return null;
+  const { item, match, state } = found;
+  const externalId = `shopee-${match.itemId}`;
+  // The same item never twice in a run.
+  const twin = await admin.from("product_link_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("external_id", externalId).eq("script->rotation->>plan", plan.id);
+  if (twin.error || (twin.count ?? 0) > 0) { await best.markOfferUsed(admin, owner, state, item.key, "twin"); return null; }
+  const clip = await createProductClip(admin, owner, { tiktokAccountId: accountId, platform: "TIKTOK", source: "AFFILIATE_API", link: match.link, productUrl: null,
+    externalId, title: match.title, facts: factsFromTitle(match.title, 6), lengthSeconds: plan.lengthSeconds as ClipLength, shotSeconds: plan.shotSeconds as ShotSeconds,
+    imageUrls: match.image ? [match.image] : [], uploads: [], offer: { price: match.price ?? item.price, originalPrice: null } }, now);
+  await best.markOfferUsed(admin, owner, state, item.key, clip.id);
+  await admin.from("product_link_clips").update({ script: { ...clip.script, shopee: { ...match, at: now.toISOString() }, rotation: { ...rotation, bestSeller: true, hold: true } } }).eq("owner_id", owner).eq("id", clip.id); // held for a look by eye first (stage 1)
+  return `ขายดี Shopee: ${match.title.slice(0, 50)}`;
 }
 
 /** 28 Dec 16:55: a place a make-up could not fill now is marked once, so the run's later passes come back to it. */
