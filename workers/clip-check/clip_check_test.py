@@ -1,4 +1,4 @@
-"""29 Dec: one run of the central clip check (option 1 + 3) on labelled clips, by Lucky's standard: a clip is WRONG
+r"""29 Dec: one run of the central clip check (option 1 + 3) on labelled clips, by Lucky's standard: a clip is WRONG
 only when the brand is wrong, the product is more than about half different (another product or model), or it would
 mislead a buyer. Small drift is fine.
 
