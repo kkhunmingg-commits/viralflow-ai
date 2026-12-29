@@ -2425,7 +2425,25 @@ def shopee_products_opened(d) -> bool:
     return False
 
 
-def shopee_add_product(d, product: dict, fail) -> None:
+SHOPEE_NO_ADD_ROW_NOTE = "หน้าแคปชัน Shopee ไม่มีแถวเพิ่มสินค้า"
+
+
+def shopee_add_row(d, wait_s: float = 25):
+    """The caption page's add-product row (its symbol, else its own words), waited for up to wait_s seconds."""
+    end = time.time() + wait_s
+    while True:
+        row = d(resourceIdMatches=".*ll_add_product_symbol")
+        if row.exists:
+            return row
+        for t in ("แตะเพื่อเพิ่มสินค้า", "Add products", "Add product"):
+            if d(text=t).exists:
+                return d(text=t)
+        if time.time() >= end:
+            return None
+        time.sleep(2)
+
+
+def shopee_add_product(d, product: dict, fail, reopen=None) -> None:
     """16 Dec (Lucky): tag the Shopee product on the Shopee Video post (search by its Shopee name, else the TikTok name)."""
     query = product.get("shopeeTitle") or product.get("query") or product.get("title")
     if not query:
@@ -2436,11 +2454,18 @@ def shopee_add_product(d, product: dict, fail) -> None:
         fail("sp-no-match", "ค้น Shopee แล้วยังไม่มีสินค้าที่ยืนยันว่าเป็นตัวเดียวกับคลิป จึงไม่โพสต์ Shopee (TikTok ยังโพสต์ตามปกติ)")
     snap(d, "sp-prod-0-post")
     # 16 Dec (seen on the phone): the tappable part is the "แตะเพื่อเพิ่มสินค้า ›" row, not the "เพิ่มสินค้า" title.
-    row = d(resourceIdMatches=".*ll_add_product_symbol")
-    if row.exists:
-        human_pause(); row.click()
-    elif not tap_exact(d, ["แตะเพื่อเพิ่มสินค้า", "Add products", "Add product"], timeout=8):
-        fail("prod-add", "หาปุ่มเพิ่มสินค้าไม่เจอ")
+    # 29 Dec 22:15 (PUMA 62321dcf: no add-product row at all, twice in a minute; it was there at 19:46 and 21:07): the row
+    # is waited for longer, then the page is left and opened again once; still none: the screen is saved and the post
+    # stops (never posted without the item). Two of these in a row pause Shopee like two not-confirmed posts.
+    row = shopee_add_row(d, 25)
+    if row is None and reopen is not None:
+        snap(d, "shopee-no-add-row-1", picture=True)
+        log("Shopee: no add-product row, leaving the caption page and opening it again once")
+        row = shopee_add_row(d, 25) if reopen() else None
+    if row is None:
+        snap(d, "shopee-no-add-row", picture=True)
+        fail("prod-add", f"{SHOPEE_NO_ADD_ROW_NOTE} (รอแล้วและเปิดหน้าใหม่แล้ว) จึงไม่โพสต์")
+    human_pause(); row.click()
     time.sleep(random.uniform(4, 6)); snap(d, "sp-prod-1", picture=True)
     if not shopee_products_opened(d):
         fail("prod-open", "กดเพิ่มสินค้าแล้วหน้าเลือกสินค้าไม่เปิด")
@@ -3676,7 +3701,31 @@ def cmd_shopee_post(args: list[str]) -> None:
     else:
         d.press("back")
     human_pause()
-    shopee_add_product(d, job_product(), fail)
+
+    def reopen() -> bool:
+        """Back to the editor, then its ถัดไป again; the caption is typed again when the box came back empty."""
+        d.press("back"); time.sleep(random.uniform(3, 5))
+        if not tap_any(d, ["ถัดไป"], timeout=20, desc=False):
+            return False
+        human_pause("long")
+        again = d(className="android.widget.EditText")
+        if not again.wait(timeout=15):
+            return False
+        if not caption_matches(d, caption):
+            if (again.get_text() or "").strip():
+                return False  # another text in the box: not typed over
+            again.click(); human_pause()
+            type_human(d, caption + " ")
+            if not caption_matches(d, caption):
+                return False
+            human_pause()
+            if d(text="ตกลง").exists:
+                d(text="ตกลง").click()
+            else:
+                d.press("back")
+            human_pause()
+        return True
+    shopee_add_product(d, job_product(), fail, reopen)
     post = d(text="โพสต์")
     if not post.wait(timeout=6):
         # 17 Dec (seen): the keyboard was still up over the Post button; hide it (or wake a blind reader) and look again
@@ -4400,13 +4449,13 @@ def cmd_tiktok_delete(_: list[str]) -> None:
     # 28 Dec 00:36 (dumps 9591/9592): the "ส่งไปยัง" sheet's bottom row holds the post's own actions (การวิเคราะห์,
     # ดาวน์โหลด, ปักหมุด…) and runs off the right edge; ลบ is further along it. Only that row is swiped, found by its
     # labels; the rows above send the video to people and apps and are never touched.
+    # 29 Dec 22:11 (Kera 9c23dcc8: after two swipes the four first labels had gone left and the row showed ดูเอ็ท,
+    # สร้างสติกเกอร์, ความเร็วในการเล่น, แก้ไขโพสต์…, so the walk stopped before ลบ): more of the row's own labels, and the
+    # height found on the first screen is kept (the row moves sideways only, the rows above are never swiped).
+    row_y = {"y": None}
     def own_row_y():
-        for t in ("การวิเคราะห์", "ดาวน์โหลด", "ปักหมุด", "แคสต์", "Analytics", "Download", "Pin"):
-            for sel in (d(text=t), d(description=t)):
-                if sel.exists:
-                    b = sel[0].info["bounds"]
-                    return (b["top"] + b["bottom"]) // 2
-        return None
+        row_y["y"] = tt_own_row_y(d, h, row_y["y"])
+        return row_y["y"]
     for turn in range(5):
         for t in ("ลบ", "Delete"):
             for sel in (d(text=t), d(description=t)):
@@ -5383,6 +5432,25 @@ WEB_STATE = OUT / "web-state.json"
 WEB_SENT = OUT / "web-sync-sent.json"
 WEB_CLIPS = OUT / "web-clips"  # clips downloaded for phone jobs (only when the PC has no copy); kept 3 days
 PLATFORM_COMMANDS = {"tiktok": "tiktok-post", "facebook": "fb-post", "instagram": "ig-post", "shopee": "shopee-post", "youtube": "yt-post"}
+
+
+# The TikTok "ส่งไปยัง" sheet's own-actions row, left to right as far as it has been seen (29 Dec: Kera's dumps).
+TT_OWN_ROW_LABELS = ("การวิเคราะห์", "ดาวน์โหลด", "ปักหมุด", "แคสต์", "ดูเอ็ท", "สร้างสติกเกอร์", "ความเร็วในการเล่น", "แก้ไขโพสต์",
+                     "การตั้งค่าความเป็นส่วนตัว", "แชร์เป็น GIF", "Analytics", "Download", "Pin", "Duet", "Create sticker", "Playback speed",
+                     "Edit post", "Privacy settings", "Share as GIF")
+
+
+def tt_own_row_y(d, h: int, known: int | None) -> int | None:
+    """The height of the sheet's own-actions row: from any of its labels in the lower part of the screen (at the height
+    already found, when one was), else the height found before."""
+    for t in TT_OWN_ROW_LABELS:
+        for sel in (d(text=t), d(description=t)):
+            if sel.exists:
+                b = sel[0].info["bounds"]
+                y = (b["top"] + b["bottom"]) // 2
+                if y >= h * 0.6 and (known is None or abs(y - known) < h * 0.05):
+                    return y
+    return known
 
 
 def held_before_post(d) -> None:

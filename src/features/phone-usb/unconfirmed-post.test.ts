@@ -83,3 +83,14 @@ describe("29 Dec 19:45: the look-only best-seller read", () => {
     expect(surveyMayGo([{ product: jobs[1].product as never }, { product: { title: "post" } }], 0)).toBe(false);
   });
 });
+
+describe("29 Dec 22:15: no add-product row on the caption page", () => {
+  it("two in a row, or one beside a not-confirmed post, pause Shopee; a post in between resets it", async () => {
+    const { NO_ADD_ROW_NOTE, UNCONFIRMED_POST_NOTE: U, shopeeWallToday: wall } = await import("./contracts");
+    const miss = { status: "FAILED", note: `${NO_ADD_ROW_NOTE} (รอแล้วและเปิดหน้าใหม่แล้ว) จึงไม่โพสต์` };
+    expect(wall([miss, miss])).toBe(true);
+    expect(wall([miss, { status: "FAILED", note: U }])).toBe(true);
+    expect(wall([miss, { status: "POSTED", note: null }, miss])).toBe(false);
+    expect(wall([miss, { status: "FAILED", note: "หาปุ่มโพสต์ไม่เจอ" }])).toBe(false);
+  });
+});

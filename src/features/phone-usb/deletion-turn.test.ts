@@ -24,7 +24,22 @@ describe("29 Dec: the hour's deletion turn", () => {
     const added = jobs.slice(3);
     expect(added).toHaveLength(1);
     expect((added[0].product as { checkOf: string; deleteTikTok?: unknown }).checkOf).toBe(kera.id);
-    expect((added[0].product as { deleteTikTok?: unknown }).deleteTikTok).toBeTruthy();
+    // 29 Dec 22:30: the menu-only run first, on the agent that keeps the row's height.
+    expect(added[0].product).toMatchObject({ minRev: 187, deleteTikTok: { menuOnly: true, menuRun: 3, basket: ["Promotion Kera"] } });
+  });
+
+  it("once the menu-only run saw ลบ, the real go taps its row", async () => {
+    const { queueListedDeletions, resetDeletionTurn } = await import("./service");
+    resetDeletionTurn();
+    const kera = post("c49f2e1b-0000-4000-8000-000000000001", "2026-12-29T08:19:00Z", "[Promotion Kera 5 กล่อง] Concentrated Liquid Kera\nผมนุ่ม #kera");
+    const menuRun: Row = { id: "m1", owner_id: owner, clip_id: kera.clip_id, platform: "tiktok", account: "lunarissie", status: "DRY_RUN_OK", created_at: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+      note: "เปิดเมนูโพสต์ที่จะลบแล้ว (แค่เปิดเมนู ยังไม่ลบ) · เห็นปุ่มลบ", product: { checkOf: kera.id, deleteTikTok: { has: ["a", "b"], basket: [], menuOnly: true, menuRun: 3 } } };
+    const jobs: Row[] = [kera, menuRun];
+    await queueListedDeletions(fakeDb({ phone_post_jobs: jobs }), owner);
+    const added = jobs.slice(2);
+    expect(added).toHaveLength(1);
+    expect(added[0].product).toMatchObject({ checkOf: kera.id, minRev: 187, deleteTikTok: { rowTap: true, checkFirst: true } });
+    expect((added[0].product as { deleteTikTok: { menuOnly?: boolean } }).deleteTikTok.menuOnly).toBeUndefined();
   });
 
   it("a queued TikTok look and the queued survey do not hold it back", async () => {
@@ -66,15 +81,16 @@ describe("29 Dec 21:09: the one TikTok walk slot", () => {
       product_link_clips: [], flow_clips: [], tiktok_shop_products: [],
     });
     const { workerPhoneState } = await import("@/features/phone-usb/service");
-    const state = await workerPhoneState(db, owner, 186);
+    const state = await workerPhoneState(db, owner, 187);
     expect(state?.jobs.map(j => j.id)).toEqual(["kera-del"]);
+    // Queued before the menu fix: it goes as the menu-only run first.
+    expect(state?.jobs[0].product).toMatchObject({ deleteTikTok: { menuOnly: true, menuRun: 3 } });
   });
 });
 
 describe("29 Dec 22:16: the midnight trap", () => {
-  it("Kera and the suitcase are paused; a queued listed deletion survives the day-end clean-up", async () => {
-    const { LISTED_DELETIONS, workerPhoneState } = await import("./service");
-    expect(LISTED_DELETIONS.filter(e => e.job === "c49f2e1b" || e.job === "5a4c9bc5").every(e => e.paused)).toBe(true);
+  it("a queued listed deletion survives the day-end clean-up", async () => {
+    const { workerPhoneState } = await import("./service");
     const owner = "00000000-0000-4000-8000-000000000045", yesterday = new Date(Date.now() - 30 * 3_600_000).toISOString();
     const jobs: Row[] = [
       { id: "kera-q", owner_id: owner, clip_id: "k", platform: "tiktok", account: "lunarissie", status: "QUEUED", caption: "k", live: false, created_at: yesterday,

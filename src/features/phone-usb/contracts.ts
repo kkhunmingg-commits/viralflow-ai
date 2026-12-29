@@ -44,10 +44,14 @@ export const PIN_NAME_REV = 168;
  * does not count as posted (phone_agent.py SHOPEE_UNCONFIRMED_NOTE says the same words). */
 export const UNCONFIRMED_POST_NOTE = "กดโพสต์แล้วแต่ยังค้างหน้าแคปชัน";
 export const unconfirmedPost = (note: string | null | undefined) => !!note?.includes(UNCONFIRMED_POST_NOTE);
+/** 29 Dec 22:15 (PUMA 62321dcf): the caption page had no add-product row, even after waiting and opening it again.
+ * Two of these (or not-confirmed posts) in a row pause Shopee until midnight, like shopeeWallToday says. */
+export const NO_ADD_ROW_NOTE = "หน้าแคปชัน Shopee ไม่มีแถวเพิ่มสินค้า";
+export const noAddRow = (note: string | null | undefined) => !!note?.includes(NO_ADD_ROW_NOTE);
 /** 29 Dec 18:35 (coordinator): two not-confirmed Shopee posts in a row today (a confirmed one in between resets it)
  * pause Shopee posts until midnight Thai time. `results` are today's Shopee post results, newest first. */
 export function shopeeWallToday(results: { status: string; note: string | null }[]) {
-  const counted = results.filter(r => r.status === "POSTED" || (r.status === "FAILED" && unconfirmedPost(r.note))).slice(0, 2);
+  const counted = results.filter(r => r.status === "POSTED" || (r.status === "FAILED" && (unconfirmedPost(r.note) || noAddRow(r.note)))).slice(0, 2);
   return counted.length === 2 && counted.every(r => r.status === "FAILED");
 }
 /** Midnight Thai time (UTC+7, no daylight saving) before `now`. */
