@@ -89,6 +89,9 @@ const nextConfig: NextConfig = {
     serverActions: { bodySizeLimit: "4mb" },
     cpus: 1,
     workerThreads: true,
+    // 29 Dec: the copy on the owner's PC sits behind a slow relay; a stylesheet that got lost there left a page without any
+    // styling. The styles then come inside the page itself. Vercel keeps separate, cached files.
+    ...(process.env.VF_STANDALONE === "1" ? { inlineCss: true } : {}),
   },
 };
 

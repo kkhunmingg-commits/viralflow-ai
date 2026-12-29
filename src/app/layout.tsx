@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Manrope, Noto_Sans_Thai } from "next/font/google";
-import { PwaBoot } from "@/components/pwa/pwa-boot";
+import { LoadAgain, PwaBoot } from "@/components/pwa/pwa-boot";
 import "./globals.css";
 
 const manrope = Manrope({ subsets: ["latin"], variable: "--font-manrope" });
@@ -38,6 +38,7 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="th" className={manrope.variable + " " + thai.variable}>
+      <head><LoadAgain /></head>
       <body>{children}<PwaBoot /></body>
     </html>
   );
