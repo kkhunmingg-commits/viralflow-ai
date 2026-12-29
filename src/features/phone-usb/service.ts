@@ -187,6 +187,7 @@ export async function phoneFollowUpPass(admin: SupabaseClient, owner: string, no
     for (const row of listed ?? []) await postAgainAfterGuard(admin, owner, row.id, PROD_AGAIN_NOW.includes(g)).catch(e => console.error("[phone] guard again", e));
   }
   await queueListedDeletions(admin, owner).catch(e => console.error("[phone] listed deletions", e));
+  await queueShopeeSurvey(admin, owner).catch(e => console.error("[phone] shopee survey", e));
   return true;
 }
 
@@ -301,9 +302,16 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   // 29 Dec 18:10 (Lefant 5a5ecadc: the list jumped from video 31 to 48): a paused listed deletion waits, never cancelled.
   const paused = (j: { product: PhoneJobProduct | null }) => !!j.product?.checkOf && (!!j.product.deleteVideo || !!j.product.deleteTikTok)
     && LISTED_DELETIONS.some(e => e.paused && j.product!.checkOf!.startsWith(e.job));
-  const queued = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job) && !paused(job));
+  const queuedAll = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job) && !paused(job));
+  // 29 Dec 18:25: the look-only Shopee survey waits while any other job waits or runs.
+  let surveyOk = false;
+  if (queuedAll.some(j => j.product?.surveyVideos)) {
+    const running = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("status", "RUNNING");
+    surveyOk = !running.error && surveyMayGo(queuedAll, running.count ?? 1);
+  }
+  const queued = queuedAll.filter(job => !job.product?.surveyVideos || surveyOk);
   // 28 Dec (coordinator): posts go before looks (a look-only TikTok or Shopee check); a real deletion still goes first.
-  const lookOnly = (j: { product: PhoneJobProduct | null }) => !!(j.product?.checkPost || j.product?.checkVideo || j.product?.deleteTikTok?.look || j.product?.deleteTikTok?.menuOnly);
+  const lookOnly = (j: { product: PhoneJobProduct | null }) => !!(j.product?.surveyVideos || j.product?.checkPost || j.product?.checkVideo || j.product?.deleteTikTok?.look || j.product?.deleteTikTok?.menuOnly);
   const deleting = (j: { product: PhoneJobProduct | null }) => !lookOnly(j) && !!(j.product?.deleteVideo || j.product?.deleteTikTok);
   const deletingFirst = <T extends { product: PhoneJobProduct | null }>(list: T[]) => [...list.filter(deleting), ...list.filter(j => !deleting(j) && !lookOnly(j)), ...list.filter(lookOnly)];
   // 28 Dec (coordinator: the rev 164 walk counted a post it never moved to): on rev 166 one TikTok look or deletion goes
@@ -830,6 +838,34 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   { job: "fa3c62cb", gone: true, provedBy: "24b7e69a", why: "ลบโพสต์นี้แล้ว 28 ธ.ค. 15:05 (งาน 24b7e69a กดลบแล้ว ภาพหน้าจอยืนยันว่าหายไป) หาสินค้าอื่นลงแทน" },
 ];
 const LISTED_UNTIL = Date.parse("2026-12-29T17:00:00Z");
+
+/** 29 Dec 18:25 (coordinator: Lefant's try ended at video 54; ten of our posts that should follow Ninja, video 41, were not
+ * there): one look-only pass over that account's Shopee list, videos 40 to 90, reading each one's number, caption and
+ * age. It has no way to the delete menu (phone_agent.py cmd_shopee_survey), is queued once, and goes out only when
+ * nothing else waits or runs. */
+export const SHOPEE_SURVEY = { of: "19af9b93", from: 40, to: 90, minRev: 184, until: Date.parse("2026-12-31T17:00:00Z") };
+let surveyQueued = false;
+
+export async function queueShopeeSurvey(admin: SupabaseClient, owner: string, now = Date.now()) {
+  if (surveyQueued || now > SHOPEE_SURVEY.until) return;
+  const of = SHOPEE_SURVEY.of;
+  const [mine, original] = await Promise.all([
+    admin.from("phone_post_jobs").select("id").eq("owner_id", owner).not("product->surveyVideos", "is", null).limit(1),
+    admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,product").eq("owner_id", owner).eq("platform", "shopee").eq("status", "POSTED")
+      .gte("id", `${of}-0000-0000-0000-000000000000`).lte("id", `${of}-ffff-ffff-ffff-ffffffffffff`).limit(1)]);
+  if (mine.error || original.error) return;
+  if (mine.data?.length) { surveyQueued = true; return; }
+  const row = original.data?.[0] as { id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null } | undefined;
+  if (!row) return;
+  check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: row.clip_id, platform: "shopee", account: row.account, caption: "", live: false,
+    product: { title: row.product?.title, checkOf: row.id, surveyVideos: { from: SHOPEE_SURVEY.from, to: SHOPEE_SURVEY.to }, minRev: SHOPEE_SURVEY.minRev } }), "phone_job_not_saved");
+  surveyQueued = true;
+}
+
+/** The survey goes out only as the sole job, with no job running for the owner (it gives way to every post). */
+export function surveyMayGo(queued: { product: PhoneJobProduct | null }[], running: number) {
+  return running === 0 && queued.length > 0 && queued.every(j => !!j.product?.surveyVideos);
+}
 /** 29 Dec (Lefant f617ffb8): how far down a listed Shopee deletion goes from its counted place (rev 182 stops sooner
  * once a video is older than the post). */
 const LISTED_SHOPEE_REACH = 30;
@@ -846,7 +882,8 @@ export async function queueListedDeletions(admin: SupabaseClient, owner: string,
   // at the hand-out does not count as waiting here, so Shopee deletions and looks still go; no second TikTok one is queued.
   const heldWalk = (open ?? []).filter(j => j.status === "QUEUED" && (j.product?.deleteTikTok || j.product?.checkPost));
   // A queued job of a paused entry waits apart and holds nothing back.
-  const pausedOpen = (open ?? []).filter(j => j.status === "QUEUED" && !!j.product?.checkOf && LISTED_DELETIONS.some(e => e.paused && j.product!.checkOf!.startsWith(e.job)));
+  // So does the look-only Shopee survey (29 Dec 18:25), which waits until nothing else does.
+  const pausedOpen = (open ?? []).filter(j => j.status === "QUEUED" && !!j.product?.checkOf && (!!j.product.surveyVideos || LISTED_DELETIONS.some(e => e.paused && j.product!.checkOf!.startsWith(e.job))));
   if (!open || open.length > heldWalk.length + pausedOpen.length) return;
   // 29 Dec 17:31 (7300b024 kept the phone 13 minutes while the pillow posts waited): not while a run's finished clip
   // waits to be handed out (one small count).

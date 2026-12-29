@@ -80,6 +80,8 @@ export interface PhoneJobProduct { minRev?: number; /** 28 Dec 19:50: the saved 
   /** 26 Dec: the name the phone read on its screen (never the web's match), and whether it is the clip's product. */
   pinnedTitle?: string; pinCheck?: "right" | "wrong" | "unknown" | "deleted"; pinCheckedAt?: string; basketMisses?: number; inUse?: number;
   /** A look-only check or a deletion of the post made by job checkOf. */
+  /** 29 Dec 18:25 (coordinator): look-only pass over the own Shopee list, videos `from` to `to` (0 = newest): number, caption and age of each, nothing tapped but the video and "ดูเพิ่มเติม". */
+  surveyVideos?: { from: number; to: number };
   checkOf?: string; checkVideo?: { has: string[]; hasNot: string[]; basket: string; reach?: number; at?: number }; deleteVideo?: { has: string[]; hasNot: string[]; onVideo: string[]; postedAt?: string; allowDays?: boolean; noBasket?: boolean; at?: number; reach?: number };
   /** 27 Dec: delete one wrong TikTok post (phone agent rev 146): its caption phrases and basket words; look = only find it. */
   deleteTikTok?: { has: string[]; basket: string[]; newer?: number; near?: string[]; look?: boolean; menuOnly?: boolean; menuRun?: number; rowTap?: boolean; checkFirst?: boolean }; deleted?: boolean;

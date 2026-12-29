@@ -3785,6 +3785,148 @@ def past_post_age(age, posted_at: str) -> bool:
     return age > want + 2 * 86400
 
 
+def video_numbers(nodes: list[dict], grid: list[tuple]) -> dict:
+    """29 Dec: the number Shopee gives each tile of the "me" list ("click video 48", 0 = newest), by tile; {} unless
+    every tile on screen has one."""
+    out = {}
+    for box in grid:
+        num = None
+        for n in nodes:
+            b = n["box"]
+            m = re.search(r"video\s*(\d+)\b", n["desc"] or n["text"] or "", re.I)
+            if m and box[0] <= (b[0] + b[2]) // 2 <= box[2] and box[1] <= (b[1] + b[3]) // 2 <= box[3]:
+                num = int(m.group(1)); break
+        if num is None:
+            return {}
+        out[num] = box
+    return out
+
+
+def open_by_number(d, w, h, first: int, most: int, limit: float, start: float, open_and_read, to_list, grid_of, age_past):
+    """Open the videos numbered first, first + 1, ... (at most `most`): each is looked for by its own number, the list
+    scrolled down or up until it shows; one that cannot be found stops the run safely (nothing deleted). Shared by the
+    look-only survey (cmd_shopee_survey), whose open_and_read only reads.
+    Says (found, its tile, how many were opened, past the post's age)."""
+    opened = 0
+    for want in range(first, first + most):
+        if time.time() - start > limit:
+            break
+        box, step, way = None, 0.35, 0
+        for _ in range(14):
+            nums = video_numbers(_nodes(d.dump_hierarchy()), grid_of())
+            if not nums:
+                break
+            if want in nums:
+                box = nums[want]; break
+            down = max(nums) < want  # further down; else above, or a gap: back up
+            if way and (1 if down else -1) != way:
+                step = max(0.08, step / 2)  # went past it: smaller swipes
+            way = 1 if down else -1
+            y1, y2 = (h * 0.8, h * (0.8 - step)) if down else (h * (0.8 - step), h * 0.8)
+            d.swipe(w * 0.5, y1, w * 0.5, y2, duration=1.5)
+            time.sleep(random.uniform(2.5, 3.5))
+        if box is None:
+            log(f"Shopee list: video {want} not found in the list; stopped")
+            snap(d, f"sd-nonumber-{want}", picture=True)
+            return False, None, opened, True
+        if open_and_read(opened, box, f"sd-n{want}-"):
+            return True, box, opened, False
+        opened += 1
+        past = age_past()
+        if not to_list():
+            return False, None, opened, True
+        if past:
+            log(f"Shopee list: video {want} is older than the post: past where it can be")
+            return False, None, opened, True
+    return False, None, opened, False
+
+
+def survey_line(num: int, words: str) -> dict:
+    """29 Dec 18:25: what the survey keeps of one video: its number, the age it shows, and its caption's first words."""
+    age = re.search(r"\d+\s*(?:วินาที|นาที|ชั่วโมง|วัน|สัปดาห์|เดือน)\s*ที่แล้ว|เมื่อสักครู่|เมื่อกี้", words)
+    parts = [p.strip() for p in words.split(" | ") if p.strip()]
+    skip = re.compile(r"^(?:click |ดูเพิ่มเติม|แชร์|ความคิดเห็น|ถูกใจ|ติดตาม|\d[\d.,]*[KkMm]?$|฿)")
+    caption = max((p for p in parts if not skip.search(p) and not (age and age.group(0) in p)), key=len, default="")
+    shop = next((p for p in parts if p.startswith("฿")), "")
+    return {"n": num, "age": age.group(0) if age else "", "s": shown_age_seconds(words), "caption": caption[:120], "strip": shop[:60]}
+
+
+def cmd_shopee_survey(_: list[str]) -> None:
+    """29 Dec 18:25 (coordinator: ten of our Lefant-day posts were not where the list should hold them): LOOK ONLY. Go
+    over the own Shopee Video list, videos `from` to `to` by the number each tile carries, open each, unfold its caption,
+    note its number, caption and age, and go back. Nothing here can reach a video's menu: the only taps are the Shopee
+    tabs, a tile, "ดูเพิ่มเติม" and a sheet's X, and the result goes to the web as one screen named shopee-survey."""
+    require_phone_mode()
+    job = job_product().get("surveyVideos") or {}
+    first, last = int(job.get("from") or 40), int(job.get("to") or 90)
+    if not 0 <= first <= last or last - first > 60:
+        sys.exit("งานดูรายการคลิปบอกช่วงเลขไม่ถูก จึงไม่ทำ")
+    d = connect(); d.screen_on(); d.unlock()
+    w, h = d.window_size()
+
+    def stop(name, msg):
+        snap(d, f"sv-fail-{name}", picture=True); back_out(d); sys.exit(msg)
+
+    d.app_start("com.shopee.th", stop=True); time.sleep(random.uniform(10, 14))
+    if not tap_any(d, ["Live & Video"], timeout=15, desc=False):
+        stop("tab", "หาแท็บ Live & Video ไม่เจอ")
+    time.sleep(random.uniform(5, 8))
+    me = d(descriptionContains="click me page icon")
+    if not me.exists:
+        me = d(textContains="click me page icon")
+    if not me.wait(timeout=8):
+        stop("me", "หาปุ่มหน้าของฉันใน Shopee Video ไม่เจอ")
+    me[0].click(); time.sleep(random.uniform(6, 8))
+    dismiss_blockers(d)
+
+    def tiles() -> list[tuple]:
+        seen = []
+        for n in _nodes(d.dump_hierarchy()):
+            x1, y1, x2, y2 = n["box"]
+            if n["tap"] and 0.27 * w < x2 - x1 < 0.37 * w and y2 - y1 > 0.25 * w and y1 > h * 0.2 and n["box"] not in seen:
+                seen.append(n["box"])
+        return sorted(seen, key=lambda b: (b[1] // 40, b[0]))
+
+    rows: list[dict] = []
+    if not video_numbers(_nodes(d.dump_hierarchy()), tiles()):
+        stop("numbers", "รายการคลิปไม่มีเลขกำกับ (video N) จึงไม่ดูต่อ")
+    found, _box, opened, ended = open_by_number(d, w, h, first, last - first + 1, 18 * 60, time.time(),
+                                                lambda i, box, shots: survey_open(d, h, box, first + i, rows),
+                                                lambda: survey_back(d, h, tiles), grid_of=tiles, age_past=lambda: False)
+    report = "\n".join(f"{r['n']} | {r['age'] or '-'} | {r['strip'] or '-'} | {r['caption']}" for r in rows)
+    print("SURVEY: " + json.dumps({"from": first, "to": last, "opened": len(rows), "stopped": bool(ended), "last": rows[-1]["n"] if rows else None}))
+    try:
+        web_call("phone-dump", {"name": f"shopee-survey {first}-{last}", "words": report[:4000], "xml": json.dumps(rows, ensure_ascii=False)[:120000]})
+    except Exception as e:
+        log(f"Shopee survey: result upload failed: {e}")
+    (Path(__file__).with_name("shopee-survey.json")).write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
+    back_out(d)
+
+
+def survey_open(d, h, box: tuple, num: int, rows: list) -> bool:
+    """Open one tile, unfold its caption, keep its line. Never says it is "the one", so the walk goes on."""
+    d.click((box[0] + box[2]) // 2, (box[1] + box[3]) // 2); time.sleep(random.uniform(5, 7))
+    for n in _nodes(d.dump_hierarchy()):
+        if "ดูเพิ่มเติม" in n["text"]:
+            d.click(n["box"][2] - 40, n["box"][3] - 20); time.sleep(2.5); break
+    words = " | ".join(t for n in _nodes(d.dump_hierarchy()) if 0 <= n["box"][1] < n["box"][3] <= h + 200 for t in (n["text"], n["desc"]) if t)
+    rows.append(survey_line(num, words))
+    return False
+
+
+def survey_back(d, h, tiles) -> bool:
+    for k in range(4):
+        if k == 2:  # the comment sheet can stay open: its X closes it
+            for n in _nodes(d.dump_hierarchy()):
+                label = (n["desc"] or n["text"] or "").strip().lower()
+                if n["tap"] and label in ("ปิด", "close", "x", "×", "✕") and n["box"][1] > h * 0.3:
+                    d.click((n["box"][0] + n["box"][2]) // 2, (n["box"][1] + n["box"][3]) // 2); time.sleep(2); break
+        d.press("back"); time.sleep(random.uniform(3, 4))
+        if len(tiles()) >= 3:
+            return True
+    return False
+
+
 def cmd_shopee_delete(_: list[str]) -> None:
     """26 Dec (Lucky: "ลบเลยฉันหาไม่เจอ"): delete ONE own Shopee video that went out with the wrong product. The job names
     phrases its page must show and must not show; without a certain match nothing is deleted."""
@@ -5421,7 +5563,8 @@ def cmd_web_run(_: list[str]) -> None:
         # 25 Dec (Lucky): jobs cancelled on the web while this list was being worked through were still posted.
         if not report("RUNNING"):
             log(f"web: job {job['id'][:8]} was cancelled on the web or its start could not be saved, skipped"); continue
-        deleting = platform == "shopee" and bool({"deleteVideo", "checkVideo"} & set(job.get("product") or {}))
+        surveying = platform == "shopee" and "surveyVideos" in (job.get("product") or {})  # 29 Dec: look-only list pass
+        deleting = platform == "shopee" and bool({"deleteVideo", "checkVideo", "surveyVideos"} & set(job.get("product") or {}))
         tt_check = platform == "tiktok" and "checkPost" in (job.get("product") or {})  # 26 Dec: look-only profile check
         tt_delete = platform == "tiktok" and "deleteTikTok" in (job.get("product") or {})  # 27 Dec: delete one wrong post
         tt_check = tt_check or tt_delete  # neither posts anything: reported as DRY_RUN_OK
@@ -5437,7 +5580,7 @@ def cmd_web_run(_: list[str]) -> None:
         live = bool(job.get("live"))
         log(f"web job {job['id'][:8]}: {platform}:{account} on {serial} ({'LIVE' if live else 'practice'})")
         try:
-            r = subprocess.run([sys.executable, __file__, "--device", serial, "--account", account, "tiktok-delete" if tt_delete else "tiktok-check" if tt_check else "shopee-delete" if deleting else PLATFORM_COMMANDS[platform],
+            r = subprocess.run([sys.executable, __file__, "--device", serial, "--account", account, "tiktok-delete" if tt_delete else "tiktok-check" if tt_check else "shopee-survey" if surveying else "shopee-delete" if deleting else PLATFORM_COMMANDS[platform],
                             str(video), caption, *(["--live"] if live else [])],
                             env={**__import__("os").environ, "VF_PRODUCT": json.dumps(job.get("product") or {}, ensure_ascii=False), "VF_JOB_ID": str(job.get("id") or "")}, capture_output=True, text=True, encoding="utf-8", errors="replace",
                             timeout=(22 if deleting else 15) * 60)
@@ -5446,8 +5589,12 @@ def cmd_web_run(_: list[str]) -> None:
             report("FAILED", "มือถือค้างเกิน 15 นาที (หน้าจอดับหรือแอปค้าง) ลองใหม่อีกครั้ง"); continue
         lines = [l for l in (r.stdout + "\n" + r.stderr).splitlines() if l.strip()]
         # 26 Dec: what the phone really read on the screen goes into the job's note, for the web to check.
-        said = {k: next((l.split(":", 1)[1].strip() for l in r.stdout.splitlines() if l.startswith(k + ":")), "") for k in ("PINNED", "BASKET", "ITEM", "TTCHECK", "AILABEL", "TTDELETE")}
-        if r.returncode == 0 and deleting:
+        said = {k: next((l.split(":", 1)[1].strip() for l in r.stdout.splitlines() if l.startswith(k + ":")), "") for k in ("PINNED", "BASKET", "ITEM", "TTCHECK", "AILABEL", "TTDELETE", "SURVEY")}
+        if r.returncode == 0 and surveying:
+            sv = json.loads(said["SURVEY"] or "{}")
+            report("DRY_RUN_OK", f"ดูรายการคลิป Shopee แล้ว (แค่ดู ไม่ได้ลบ ไม่ได้โพสต์) · เปิด {sv.get('opened', 0)} คลิป เลข {sv.get('from')}–{sv.get('last')}"
+                   + (" · หยุดก่อนครบ (หาเลขถัดไปไม่เจอหรือหมดเวลา)" if sv.get("stopped") or (sv.get("last") or -1) < (sv.get("to") or 0) else "") + " · ผลอยู่ในหน้าจอชื่อ shopee-survey")
+        elif r.returncode == 0 and deleting:
             if tt_delete and said["TTDELETE"].startswith("look"):
                 n, at = (said["TTDELETE"].split() + ["", "", ""])[1:3]
                 report("DRY_RUN_OK", f"เปิดดูโพสต์ที่จะลบแล้ว (แค่ดู ยังไม่ลบ) · เจอที่ตรงทุกข้อ {n} โพสต์ (คลิปที่ {at or '-'}) ดูภาพ tt-del-look")
@@ -5490,7 +5637,7 @@ def cmd_web_run(_: list[str]) -> None:
 
 
 COMMANDS = {"mode": cmd_mode, "check": cmd_check, "dump": cmd_dump, "meta-clip": cmd_meta_clip,
-            "tiktok-post": cmd_tiktok_post, "fb-post": cmd_fb_post, "shopee-post": cmd_shopee_post, "shopee-delete": cmd_shopee_delete, "tiktok-check": cmd_tiktok_check, "tiktok-delete": cmd_tiktok_delete, "ig-post": cmd_ig_post, "yt-post": cmd_yt_post, "devices": cmd_devices, "all": cmd_all, "assign": cmd_assign, "accounts": cmd_accounts, "post-as": cmd_post_as, "status": cmd_status,
+            "tiktok-post": cmd_tiktok_post, "fb-post": cmd_fb_post, "shopee-post": cmd_shopee_post, "shopee-delete": cmd_shopee_delete, "shopee-survey": cmd_shopee_survey, "tiktok-check": cmd_tiktok_check, "tiktok-delete": cmd_tiktok_delete, "ig-post": cmd_ig_post, "yt-post": cmd_yt_post, "devices": cmd_devices, "all": cmd_all, "assign": cmd_assign, "accounts": cmd_accounts, "post-as": cmd_post_as, "status": cmd_status,
             "web-sync": cmd_web_sync, "web-run": cmd_web_run}
 
 if __name__ == "__main__":
