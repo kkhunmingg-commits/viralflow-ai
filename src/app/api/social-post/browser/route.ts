@@ -58,6 +58,11 @@ export async function GET(request: NextRequest) {
       // product-clips page closed nothing ticked it. The idle extension's regular check ticks it too (same request).
       if (!meta && tickDue("productClips", owner, TICK_MS.productClips)) after(() => import("@/features/product-links/service").then(m => m.tickProductClips(admin, owner)).catch(() => {}));
     }
+    // 30 Dec: nothing to check or make: an extension that can (?photo=1) reads a ranked product's listing photos, or has
+    // Meta AI pick the plainest one (photo-pick.ts; off until proven). Same request.
+    let photo = null;
+    if (!check && !meta && request.nextUrl.searchParams.get("meta") === "1" && request.nextUrl.searchParams.get("photo") === "1")
+      photo = await import("@/features/affiliate/photo-pick").then(m => m.claimPhotoWork(admin, owner)).catch(error => { console.error("[social-post/browser] photo claim failed", error); return null; });
     // 17 Dec (Lucky): the same check hands an idle extension one made clip to find in Shopee Affiliate (no extra calls).
     let shopee = null;
     if (request.nextUrl.searchParams.get("shopee") === "1")
@@ -66,7 +71,7 @@ export async function GET(request: NextRequest) {
     const showcase = await import("@/features/affiliate/rotation").then(m => m.rotationWantsShowcase(admin, owner)).catch(() => false);
     // 25 Dec (Lucky: posting earns the money): while posting is going on, the extension looks again in 5 min (idle: 20 min).
     const posting = await import("@/features/affiliate/posting-active").then(m => m.postingActive(admin, owner)).catch(() => true);
-    return NextResponse.json({ ok: true, signedIn: true, task, meta, shopee, ...(check ? { check } : {}), ...(showcase ? { showcase: true } : {}), ...(posting ? { posting: true } : {}) }, { headers: noStore });
+    return NextResponse.json({ ok: true, signedIn: true, task, meta, shopee, ...(check ? { check } : {}), ...(photo ? { photo } : {}), ...(showcase ? { showcase: true } : {}), ...(posting ? { posting: true } : {}) }, { headers: noStore });
   } catch (error) {
     console.error("[social-post/browser] next failed", error);
     return NextResponse.json({ ok: false, signedIn: true, task: null }, { status: 500, headers: noStore });
@@ -87,6 +92,7 @@ export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => null) as { meta?: unknown } | null;
   if (body && typeof body === "object" && "meta" in body) return metaReport(owner, body.meta, request.headers.get("origin"));
   if (body && typeof body === "object" && "check" in body) return checkReport(owner, (body as { check?: unknown }).check);
+  if (body && typeof body === "object" && "photo" in body) return photoReport(owner, (body as { photo?: unknown }).photo);
   if (body && typeof body === "object" && "shopee" in body) return shopeeReport(owner, (body as { shopee?: unknown }).shopee);
   const parsed = reportSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ ok: false }, { status: 400, headers: noStore });
@@ -171,6 +177,19 @@ async function checkReport(owner: string, input: unknown) {
     return NextResponse.json(await reportMetaCheck(createAdminClient(), owner, parsed.data), { headers: noStore });
   } catch (error) {
     console.error("[social-post/browser] check report failed", error);
+    return NextResponse.json({ ok: false }, { status: 500, headers: noStore });
+  }
+}
+
+/** 30 Dec: a product page's listing photos, or Meta AI's pick among them. */
+async function photoReport(owner: string, input: unknown) {
+  const { photoReportSchema, reportPhotoWork } = await import("@/features/affiliate/photo-pick");
+  const parsed = photoReportSchema.safeParse(input);
+  if (!parsed.success) return NextResponse.json({ ok: false, error: "invalid_request" }, { status: 400, headers: noStore });
+  try {
+    return NextResponse.json(await reportPhotoWork(createAdminClient(), owner, parsed.data), { headers: noStore });
+  } catch (error) {
+    console.error("[social-post/browser] photo report failed", error);
     return NextResponse.json({ ok: false }, { status: 500, headers: noStore });
   }
 }

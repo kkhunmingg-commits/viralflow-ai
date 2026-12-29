@@ -364,7 +364,7 @@ test("30 Dec: Meta AI checks a finished clip in a new chat and sends its whole a
   assert.match(background, /error: "NOT_HERE: no sheet on this computer"/);
   assert.match(background, /body\.check\.jobId\) await checkStart\(body\.check\)/);
   // a check that got no answer reports on the check, never with the clip-making "fail" action
-  assert.match(background, /if \(job\.clip && job\.clip\.check\) \{\s*checkPictures = null;\s*await metaCall0\(\{ check:/);
+  assert.match(background, /if \(job\.clip && job\.clip\.check\) \{\s*checkPictures = null;[\s\S]{0,200}await metaCall0\(job\.clip\.check\.kind === "pick" \? \{ photo:[\s\S]{0,200}: \{ check:/);
   assert.match(meta, /if \(clip\.check\) \{ await checkClip\(clip\.check\); return; \}/);
   assert.match(meta, /type: "vf-meta-answer", reply/);
   // the overlay keeps the title the tab sweep looks for
@@ -379,4 +379,14 @@ test("30 Dec: the clip maker serves a clip's sheet to the extension only, from t
   assert.match(farm, /await writeFile\(sheetBeside\(out\), await readFile\(sheet\)\)/);
   const local = farm.slice(farm.indexOf("async function localSheet"), farm.indexOf("let localSettings"));
   assert.doesNotMatch(local, /fetch\(|supabase|signed/i);
+});
+
+test("30 Dec: listing photos are read from the product page in one background tab, and Meta picks one in a new chat", () => {
+  const background = files["background.js"], meta = files["meta.js"];
+  assert.match(background, /photoIdle \? "&photo=1" : ""/);
+  assert.match(background, /if \(await get\("photoTab"\)\) return;/); // one page at a time
+  assert.match(background, /chrome\.tabs\.create\(\{ url, active: false \}\)/);
+  assert.match(background, /Date\.now\(\) - job\.at > 45_000\) await photoPageEnd\(job\.tabId, null\)/);
+  assert.match(background, /photo: \{ kind: "pick", productId: job\.clip\.check\.productId, reply/);
+  assert.match(meta, /check\.kind === "pick" \? \/PHOTO-/);
 });

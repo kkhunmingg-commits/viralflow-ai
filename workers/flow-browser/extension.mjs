@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.58";
+export const EXTENSION_VERSION = "1.11.59";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file; 29 Dec: the website on the owner's PC). */
 const SITE_NAMES = ["https://viralflow-ai-ivory.vercel.app", "https://viralflow-ai-blond.vercel.app", "https://luck.tail831301.ts.net"];
 export const EXTENSION_DIR = "chrome-extension";
@@ -137,7 +137,52 @@ function background({ portal, sites = [portal], start }) {
     if (!sheet) { await metaCall0({ check: { jobId: clip.check.jobId, clipId: clip.id, error: "NOT_HERE: no sheet on this computer" } }).catch(() => {}); return; }
     const photo = await imageData(clip.check.photoUrl);
     if (!photo) { await metaCall0({ check: { jobId: clip.check.jobId, clipId: clip.id, error: "META_IMAGE: shop photo" } }).catch(() => {}); return; }
-    checkPictures = { clipId: clip.id, sheet, photo };
+    checkPictures = { clipId: clip.id, pictures: [sheet, photo] };
+    await metaStart(clip, false, true);
+  }
+  /**
+   * 30 Dec (photo-pick.ts): a ranked product's TikTok Shop page in a background tab, one at a time. The page script
+   * (tiktok.js) already reads the listing gallery and sends it ("vf-tt-media"); with no gallery in 45 s the page is looked
+   * at for a sign-in or a check, which stops all page reading for a day.
+   */
+  async function photoPage(work) {
+    if (await get("photoTab")) return;
+    const productId = String(work.productId).slice(0, 40), url = String(work.url || "");
+    if (!/^https:\/\/shop\.tiktok\.com\//.test(url)) { await metaCall0({ photo: { kind: "page", productId, error: "NOT_SHOP_URL" } }).catch(() => {}); return; }
+    const tab = await chrome.tabs.create({ url, active: false }).catch(() => null);
+    if (!tab) return;
+    await store.set({ photoTab: { tabId: tab.id, productId, at: Date.now() } });
+    await trackTab(tab.id, "photo");
+  }
+  async function photoPageEnd(tabId, images) {
+    const job = await get("photoTab");
+    if (!job || job.tabId !== tabId) return;
+    await store.remove("photoTab");
+    let wall = false;
+    if (!images) {
+      const [probe] = await chrome.scripting.executeScript({ target: { tabId }, func: () => ({ url: location.href, text: (document.body ? document.body.innerText : "").slice(0, 3000),
+        captcha: !!document.querySelector('[id*="captcha" i], [class*="captcha" i], iframe[src*="captcha" i]') }) }).catch(() => [null]);
+      const r = probe && probe.result;
+      wall = !r || r.captcha || /login|signin|passport|verify/i.test(r.url) || /verify to continue|ยืนยันตัวตน|เข้าสู่ระบบ|log in to/i.test(r.text);
+    }
+    chrome.tabs.remove(tabId).catch(() => {});
+    await metaCall0({ photo: { kind: "page", productId: job.productId, images: (images || []).slice(0, 40).map(String), wall, ...(images ? {} : { error: "NO_GALLERY" }) } }).catch(() => {});
+  }
+  async function photoWatch() {
+    const job = await get("photoTab");
+    if (job && Date.now() - job.at > 45_000) await photoPageEnd(job.tabId, null);
+  }
+  /** 30 Dec: Meta AI picks the plainest of a product's listing photos, in a new chat, as a clip check does. */
+  async function pickStart(work) {
+    const productId = String(work.productId).slice(0, 40), urls = (Array.isArray(work.urls) ? work.urls : []).slice(0, 5).map(String);
+    const question = String(work.question || "").slice(0, 2000);
+    const pictures = [];
+    for (const url of urls) { const data = /^https:\/\//.test(url) ? await imageData(url) : null; if (data) pictures.push(data); else break; }
+    if (pictures.length !== urls.length || pictures.length < 2 || question.length < 50) {
+      await metaCall0({ photo: { kind: "pick", productId, error: "META_IMAGE: listing photo" } }).catch(() => {}); return;
+    }
+    const clip = { id: "pick-" + productId, title: "เลือกรูปสินค้า", check: { kind: "pick", productId, question } };
+    checkPictures = { clipId: clip.id, pictures };
     await metaStart(clip, false, true);
   }
   async function imageData(url, headers) {
@@ -158,7 +203,8 @@ function background({ portal, sites = [portal], start }) {
     const job = await get("metaJob");
     if (!job || job.tabId !== tabId || !job.clip.check) return { ok: false };
     const reply = String(msg.reply || "").slice(-8000);
-    const answer = await metaCall0({ check: { jobId: job.clip.check.jobId, clipId: job.clip.id, reply } }).catch(() => null);
+    const answer = await metaCall0(job.clip.check.kind === "pick" ? { photo: { kind: "pick", productId: job.clip.check.productId, reply: reply.slice(-4000) } }
+      : { check: { jobId: job.clip.check.jobId, clipId: job.clip.id, reply } }).catch(() => null);
     await store.remove("metaJob");
     checkPictures = null;
     await store.set({ metaPauseUntil: Math.max((await get("metaPauseUntil")) || 0, Date.now() + 30_000) });
@@ -173,7 +219,9 @@ function background({ portal, sites = [portal], start }) {
     // 30 Dec: a clip check that got no answer: ViralFlow hands it out again later; nothing else changes on this computer.
     if (job.clip && job.clip.check) {
       checkPictures = null;
-      await metaCall0({ check: { jobId: job.clip.check.jobId, clipId: job.clip.id, error: String(result.error || "META_UI").slice(0, 280) } }).catch(() => {});
+      const error = String(result.error || "META_UI");
+      await metaCall0(job.clip.check.kind === "pick" ? { photo: { kind: "pick", productId: job.clip.check.productId, error: error.slice(0, 200) } }
+        : { check: { jobId: job.clip.check.jobId, clipId: job.clip.id, error: error.slice(0, 280) } }).catch(() => {});
       if (/^META_LIMIT/.test(String(result.error))) await store.set({ metaPauseUntil: Date.now() + 30 * 60_000 });
       if (/^META_LOGIN/.test(String(result.error))) await store.remove("metaReady");
       await store.set({ metaPauseUntil: Math.max((await get("metaPauseUntil")) || 0, Date.now() + 60_000) });
@@ -401,7 +449,9 @@ function background({ portal, sites = [portal], start }) {
       // 30 Dec: "check=1": this extension can also have Meta AI check a finished clip (an older one never asks), only when
       // the clip maker answers on this computer (the clip's sheet comes from it, never from the cloud).
       const maker = metaIdle ? await fetch("http://127.0.0.1:47391/ping", { cache: "no-store", signal: AbortSignal.timeout(2000) }).then(r => r.ok, () => false) : false;
-      const query = [metaIdle ? (maker ? "meta=1&check=1" : "meta=1") : "", saffIdle ? "shopee=1" : ""].filter(Boolean).join("&");
+      // 30 Dec: "photo=1": with nothing to check or make, read a ranked product's listing photos or have Meta AI pick one.
+      const photoIdle = metaIdle && !(await get("photoTab"));
+      const query = [metaIdle ? (maker ? "meta=1&check=1" : "meta=1") + (photoIdle ? "&photo=1" : "") : "", saffIdle ? "shopee=1" : ""].filter(Boolean).join("&");
       const response = await postFetch(query ? "?" + query : "");
       body = await response.json();
     } catch { return; }
@@ -409,6 +459,8 @@ function background({ portal, sites = [portal], start }) {
     if (body && body.posting) chrome.alarms.create("vf-post-soon", { delayInMinutes: 5 });
     if (metaIdle && body && body.check && body.check.clipId && body.check.jobId) await checkStart(body.check);
     else if (metaIdle && body && body.meta && body.meta.id) await metaStart(body.meta);
+    else if (metaIdle && body && body.photo && body.photo.kind === "page" && body.photo.productId) await photoPage(body.photo);
+    else if (metaIdle && body && body.photo && body.photo.kind === "pick" && body.photo.productId) await pickStart(body.photo);
     if (body && body.shopee && body.shopee.job && !(await get("saff"))) {
       const ask = body.shopee;
       const tab = await chrome.tabs.create({ url: "https://affiliate.shopee.co.th/offer/product_offer", active: false });
@@ -455,6 +507,7 @@ function background({ portal, sites = [portal], start }) {
   chrome.alarms.onAlarm.addListener(async alarm => {
     if (alarm.name !== "vf-live-tick") return;
     metaWatch().catch(() => {});
+    photoWatch().catch(() => {});
     tabSweep().catch(() => {});
     try {
       const tabs = await chrome.tabs.query({ url: "https://shop.tiktok.com/streamer/live/*" });
@@ -737,6 +790,13 @@ function background({ portal, sites = [portal], start }) {
           return { ok: response.ok };
         } catch { return { ok: false, offline: true }; }
       }
+      if (msg.type === "vf-tt-media" && tabId) {
+        const job = await get("photoTab");
+        if (job && job.tabId === tabId) {
+          if (String(msg.productId || "") === job.productId) await photoPageEnd(tabId, Array.isArray(msg.images) ? msg.images : []);
+          return { ok: true };
+        }
+      }
       if (msg.type === "vf-live-prices" || msg.type === "vf-tt-media") {
         // 1 Dec: LIVE Manager basket prices (Praew's price strip) / photos of a product page the owner opened (Praew's photo window)
         const body = msg.type === "vf-live-prices"
@@ -770,7 +830,7 @@ function background({ portal, sites = [portal], start }) {
         if (job.clip.check) {
           const pics = checkPictures && checkPictures.clipId === job.clip.id ? checkPictures : null;
           if (!pics) { await metaFinish(tabId, { ok: false, error: "META_RESUMED", notStarted: true }); return {}; }
-          return { clip: { ...job.clip, check: { ...job.clip.check, sheetUrl: pics.sheet, photoUrl: pics.photo } }, short: false, oneImage: true, thread: null };
+          return { clip: { ...job.clip, check: { ...job.clip.check, pictures: pics.pictures } }, short: false, oneImage: true, thread: null };
         }
         return { clip: job.clip, short: !!job.short, oneImage: !!job.oneImage, thread };
       }
@@ -2334,10 +2394,9 @@ function metaPage() {
       await until(composer, 45_000, "META_PROMPT_BOX", true);
       await wait(2500);
       if (all('[data-testid="login-button"]').some(shown) || all("button,a").some(el => shown(el) && /^(log in|เข้าสู่ระบบ)$/i.test((el.innerText || "").trim()))) fail("META_LOGIN", true);
-      step("ตรวจคลิป: กำลังใส่ภาพจากคลิป…");
-      await attachImage(check.sheetUrl);
-      step("ตรวจคลิป: กำลังใส่รูปสินค้าจริง…");
-      await attachImage(check.photoUrl, true);
+      const pictures = Array.isArray(check.pictures) ? check.pictures : [];
+      if (pictures.length < 2) fail("META_IMAGE: pictures", true);
+      for (const [i, picture] of pictures.entries()) { step(`ตรวจคลิป: กำลังใส่รูปที่ ${i + 1} จาก ${pictures.length}…`); await attachImage(picture, i > 0); }
       const target = composer();
       if (!target) fail("META_PROMPT_BOX", true);
       await typeVerified(target, check.question);
@@ -2348,10 +2407,10 @@ function metaPage() {
       const answer = () => {
         const text = pageText(), at = text.lastIndexOf(tail);
         const reply = at >= 0 ? text.slice(at + tail.length) : "";
-        if (BUSY.test(reply) && !/RESULT-/i.test(reply)) fail("META_BUSY");
-        return /RESULT-\s*\**\s*(SAME|DIFFERENT|UNSURE)/i.test(reply) ? reply : null;
+        if (BUSY.test(reply) && !/RESULT-|PHOTO-/i.test(reply)) fail("META_BUSY");
+        return (check.kind === "pick" ? /PHOTO-\s*\**\s*(NONE|\d{1,2})/i : /RESULT-\s*\**\s*(SAME|DIFFERENT|UNSURE)/i).test(reply) ? reply : null;
       };
-      await until(answer, 4 * 60_000, "META_TIMEOUT: no RESULT-");
+      await until(answer, 4 * 60_000, "META_TIMEOUT: no answer word");
       await settled(3000, 60_000);
       const reply = answer() || "";
       const sent = await send({ type: "vf-meta-answer", reply: reply.trim().slice(0, 8000) });
