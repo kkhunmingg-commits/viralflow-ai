@@ -159,34 +159,39 @@ def main(argv: list[str]) -> None:
         try:
             sheet, photo = load(c["sheet"]), load(c["photo"])
             used = 0.0
-            seen, u1 = call(model, BRAND_PROMPT, [sheet])
+            brand = fold(c.get("brand", ""))
+            # A listing with no brand (unbranded shoes, the scooter): no brand step, so its text never stops the clip.
+            seen, u1 = call(model, BRAND_PROMPT, [sheet]) if brand else ("", {})
             used += u1.get("prompt_tokens", 0) * pin / 1e6 + u1.get("completion_tokens", 0) * pout / 1e6
             both = side_by_side(sheet, photo)
             title = f' ("{c.get("title", "")[:80]}")' if c.get("title") else ""
             said, u2 = call(model, VERDICT_PROMPT.format(title=title), [both] if both else [sheet, photo])
             used += u2.get("prompt_tokens", 0) * pin / 1e6 + u2.get("completion_tokens", 0) * pout / 1e6
-            brand = fold(c.get("brand", ""))
-            brand_seen = "none" if seen.strip().upper().startswith("NONE") else ("match" if brand and brand in fold(seen) else "other")
+            # No readable logo ("none") never stops a clip; only readable text that is not the listing's brand does.
+            brand_seen = "skipped" if not brand else "none" if not seen.strip() or seen.strip().upper().startswith("NONE") else ("match" if brand in fold(seen) else "other")
             word = (re.match(r"\W*(SAME|DIFFERENT|UNSURE)", said.upper()) or [None, "UNSURE"])[1]
             # Rule A: the model's word alone. Rule B: also wrong when text is readable and none of it is the listing's
             # brand (the clips' own caption text can trip this, so both are counted).
             verdict = "wrong" if word == "DIFFERENT" else "unsure" if word == "UNSURE" else "good"
             verdict_b = "wrong" if verdict == "wrong" or brand_seen == "other" else verdict
             neurons.append(used)
-            rows.append({**{k: c.get(k) for k in ("id", "label", "why", "brand")}, "verdict": verdict, "verdict_b": verdict_b, "model_word": word, "brand_seen": brand_seen,
+            rows.append({**{k: c.get(k) for k in ("id", "label", "why", "brand", "borderline")}, "verdict": verdict, "verdict_b": verdict_b, "model_word": word, "brand_seen": brand_seen,
                          "seen": seen[:120], "said": said[:200], "neurons": round(used, 1), "usage": [u1, u2]})
         except Exception as e:
-            rows.append({"id": c.get("id"), "label": c.get("label"), "verdict": "error", "error": str(e)[:200]})
+            rows.append({"id": c.get("id"), "label": c.get("label"), "borderline": c.get("borderline"), "verdict": "error", "error": str(e)[:200]})
         print(f"  {rows[-1]['id']}: {rows[-1]['label']} -> {rows[-1]['verdict']}")
         time.sleep(1)
-    wrong = [r for r in rows if r["label"] == "wrong"]; good = [r for r in rows if r["label"] == "good"]
     errors = sum(r["verdict"] == "error" for r in rows)
     per = sum(neurons) / len(neurons) if neurons else 0
     print(f"\nModel {model}   Errors: {errors}")
-    for name, key in (("A: model's verdict", "verdict"), ("B: verdict + brand text", "verdict_b")):
-        caught = sum(r.get(key) == "wrong" for r in wrong); stopped = sum(r.get(key) in ("wrong", "unsure") for r in good)
-        unsure = sum(r.get(key) == "unsure" for r in rows)
-        print(f"{name}: wrong clips caught {caught} of {len(wrong)} · good clips stopped (wrong or unsure) {stopped} of {len(good)} · unsure {unsure}")
+    # The clear clips are what counts; the borderline ones are shown apart.
+    for group, part in (("CLEAR", [r for r in rows if not r.get("borderline")]), ("BORDERLINE", [r for r in rows if r.get("borderline")]), ("ALL", rows)):
+        wrong = [r for r in part if r["label"] == "wrong"]; good = [r for r in part if r["label"] == "good"]
+        print(f"{group} ({len(part)}: {len(wrong)} wrong, {len(good)} good)")
+        for name, key in (("A: model's verdict", "verdict"), ("B: verdict + brand text", "verdict_b")):
+            caught = sum(r.get(key) == "wrong" for r in wrong); stopped = sum(r.get(key) in ("wrong", "unsure") for r in good)
+            unsure = sum(r.get(key) == "unsure" for r in part)
+            print(f"  {name}: wrong clips caught {caught} of {len(wrong)} · good clips stopped (wrong or unsure) {stopped} of {len(good)} · unsure {unsure}")
     if per:
         print(f"Neurons per clip (measured): {per:.1f}   Clips a day on the free {FREE_NEURONS_A_DAY:,} (all users together): {int(FREE_NEURONS_A_DAY // per)}")
     else:
