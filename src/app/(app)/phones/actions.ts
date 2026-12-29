@@ -114,6 +114,6 @@ export async function pairPhoneAction(): Promise<{ code?: string; qr?: string; e
     const from = await headers(), host = from.get("x-forwarded-host") ?? from.get("host") ?? "";
     const address = siteOrigin(new Request(`${from.get("x-forwarded-proto") ?? "http"}://${host}/`, { headers: { host, "x-forwarded-host": host } }));
     const code = await makePairCode(createAdminClient(), ownerId);
-    return { code, qr: await QRCode.toDataURL(JSON.stringify({ viralflow: 1, code, addresses: [address] }), { margin: 2, width: 240 }) };
+    return { code, qr: await QRCode.toDataURL(`viralflow://pair?code=${code}&a=${encodeURIComponent(address)}`, { margin: 2, width: 240 }) };
   } catch { return { error: "สร้างรหัสไม่สำเร็จ ลองใหม่อีกครั้ง" }; }
 }
