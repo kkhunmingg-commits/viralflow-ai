@@ -108,3 +108,15 @@ test("30 Dec: with two addresses the same call goes to the next one; a paused si
   assert.equal(apiBase(PORTAL), CF);
   setPostHost("");
 });
+
+test("30 Dec: a clip that cannot be kept on this computer is downloaded twice a day at most", async () => {
+  const { downloadTries } = await import("./farm.mjs");
+  const tries = downloadTries(2, 1000);
+  assert.equal(tries.allowed("a", 0), true);
+  tries.failed("a", 0); assert.equal(tries.allowed("a", 10), true);
+  tries.failed("a", 10); assert.equal(tries.allowed("a", 20), false);
+  assert.equal(tries.allowed("b", 20), true);
+  assert.equal(tries.allowed("a", 1010), true);
+  tries.failed("a", 1010); assert.equal(tries.allowed("a", 1020), true);
+  tries.done("a"); assert.equal(tries.allowed("a", 1020), true);
+});

@@ -320,6 +320,19 @@ async function lookupPass(settings) {
  * D:\ViralFlowAI\clip-library\<yyyy-mm>\ with its caption next to it. The site then drops its cloud copy once the clip is
  * posted (or a week later). Runs every 10 minutes from --watch, so it adds almost nothing to the site's free quota.
  */
+/**
+ * 30 Dec (Supabase free egress): a clip that cannot be kept here (disk full, wrong checksum) was downloaded whole again on
+ * every library pass, up to three clips every 20 minutes. Now two tries a day per clip; it still posts from the cloud copy.
+ */
+export function downloadTries(max = 2, restMs = 24 * 3600_000) {
+  const failed = new Map();
+  return {
+    allowed: (id, now = Date.now()) => { const f = failed.get(id); return !f || f.n < max || now - f.at >= restMs; },
+    failed: (id, now = Date.now()) => { const f = failed.get(id); failed.set(id, { n: f && now - f.at < restMs ? f.n + 1 : 1, at: now }); },
+    done: id => failed.delete(id),
+  };
+}
+const libraryTries = downloadTries();
 export const libraryDir = () => resolve(process.env.FLOW_LIBRARY_DIR || (process.platform === "win32" ? "D:\\ViralFlowAI\\clip-library" : join(root, "clip-library")));
 async function libraryPass(settings) {
   const api = portalApi(settings);
@@ -340,7 +353,7 @@ async function libraryPass(settings) {
   }
   let saved = 0;
   for (const clip of clips) {
-    if (!/^[0-9a-f-]{36}$/i.test(clip.clipId ?? "") || !/^\d{4}-\d{2}$/.test(clip.folder ?? "")) continue;
+    if (!/^[0-9a-f-]{36}$/i.test(clip.clipId ?? "") || !/^\d{4}-\d{2}$/.test(clip.folder ?? "") || !libraryTries.allowed(clip.clipId)) continue;
     const name = String(clip.fileName ?? `${clip.clipId}.mp4`).replace(/[\\/:*?"<>|]+/g, " ").slice(0, 120);
     const folder = join(libraryDir(), clip.folder), path = join(folder, name), part = `${path}.part`;
     try {
@@ -355,9 +368,11 @@ async function libraryPass(settings) {
       await rename(part, path);
       if (clip.caption) await writeFile(path.replace(/\.mp4$/i, ".txt"), String(clip.caption), "utf8");
       await api.librarySaved({ clipId: clip.clipId, path, sha256 });
+      libraryTries.done(clip.clipId);
       saved++; localIndexAt = 0;
       stamp(`  เก็บคลิปลงคลังในคอม: ${path}`);
     } catch (error) {
+      libraryTries.failed(clip.clipId);
       await rm(part, { force: true }).catch(() => {});
       stamp(`  เก็บคลิป ${String(clip.clipId).slice(0, 8)} ลงคอมไม่สำเร็จ: ${message(error)}`);
     }
