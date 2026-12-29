@@ -16,8 +16,8 @@ import java.util.Locale
 class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) {
     private val metaPackages = listOf("com.facebook.stella", "com.meta.ai", "com.facebook.metaai")
     private val svc get() = VfAccessibility.me ?: VfAccessibility.waitFor() ?: throw IllegalStateException("ผู้ช่วยกดหน้าจอไม่ทำงาน: ถ้ามือถือเสียบสายใช้ระบบคอมอยู่ ให้ถอดสายหรือปิดระบบคอมก่อน แล้วปิด-เปิดสวิตช์ในการช่วยเหลือพิเศษอีกครั้ง")
-    private val w get() = ctx.resources.displayMetrics.widthPixels
-    private val h get() = ctx.resources.displayMetrics.heightPixels
+    private val w get() = Bridge.size()[0]
+    private val h get() = Bridge.size()[1]
 
     private fun find(labels: List<String>, contains: Boolean = false): AccessibilityNodeInfo? =
         svc.nodes().firstOrNull { n -> val l = Guard.label(n); l.isNotEmpty() && labels.any { if (contains) l.contains(it) else l == it } }
@@ -95,5 +95,27 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
         svc.back(); pause(); svc.back()
         if (file == null) throw IllegalStateException("กดบันทึกแล้วแต่ไม่พบวิดีโอใหม่ในเครื่อง")
         say("สำเร็จ: วิดีโอใหม่ในเครื่องชื่อ $file (ไม่ได้โพสต์อะไร)")
+    }
+
+    /** 30 Dec, look-only: how Meta AI takes a product photo. Opens a new chat, saves the screen, taps the button that
+     *  looks like "add a photo" (gallery before camera), saves the screens that follow, then backs out. Sends nothing. */
+    fun photoProbe() {
+        val pkg = metaPackages.firstOrNull { ctx.packageManager.getLaunchIntentForPackage(it) != null }
+            ?: throw IllegalStateException("ไม่พบแอป Meta AI ในมือถือ")
+        say("เปิดแอป Meta AI ($pkg) แบบดูอย่างเดียว")
+        ctx.startActivity(ctx.packageManager.getLaunchIntentForPackage(pkg)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        Thread.sleep(9000)
+        find(listOf("แชทใหม่", "New chat"))?.let { svc.tapNode(it); pause() }
+        say("หน้าแชท: " + saveDump("meta-chat"))
+        val words = listOf("แกลเลอรี", "gallery", "รูปภาพ", "photo", "image", "ภาพ", "รูป", "แนบ", "attach", "สื่อ", "media", "กล้อง", "camera")
+        fun rank(n: AccessibilityNodeInfo): Int { val l = Guard.label(n).lowercase(); return words.indexOfFirst { l.contains(it) }.let { if (it < 0) 99 else it } }
+        val pick = svc.nodes().filter { (it.isClickable || it.parent?.isClickable == true) && rank(it) < 99 && !Guard.forbidden(Guard.label(it)) }.minByOrNull(::rank)
+        if (pick == null) { say("ไม่เห็นปุ่มเพิ่มรูปที่มีชื่อ: ดูไฟล์ meta-chat"); svc.back(); return }
+        say("กด '${Guard.label(pick)}'"); svc.tapNode(pick); Thread.sleep(3500)
+        say("หลังกด: " + saveDump("meta-attach"))
+        Thread.sleep(2500)
+        say("อีก 2 วินาที: " + saveDump("meta-attach2"))
+        svc.back(); pause(); svc.back(); pause(); svc.back()
+        say("จบ (ไม่ได้ส่งหรือโพสต์อะไร)")
     }
 }
