@@ -61,18 +61,58 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
         } catch (e: SecurityException) { "(no permission to look at videos)" }
     }
 
-    fun run(prompt: String) {
+    /** The product photo: downloaded from an https link (at most 10 MB), or the stand-in mug when the link is empty. */
+    fun photoFrom(link: String): File {
+        val l = link.trim()
+        if (l.isEmpty()) return samplePhoto()
+        require(l.startsWith("https://")) { "ลิงก์รูปต้องขึ้นต้นด้วย https://" }
+        val f = File(File(ctx.cacheDir, "share").apply { mkdirs() }, "vf-product.jpg")
+        val c = java.net.URL(l).openConnection().apply { connectTimeout = 20000; readTimeout = 30000 }
+        c.getInputStream().use { i -> f.outputStream().use { o ->
+            val buf = ByteArray(65536); var n = 0L
+            while (true) { val k = i.read(buf); if (k < 0) break; n += k; require(n <= 10_000_000) { "รูปใหญ่เกิน 10 MB" }; o.write(buf, 0, k) }
+        } }
+        require(android.graphics.BitmapFactory.decodeFile(f.path) != null) { "ลิงก์นี้ไม่ใช่รูป" }
+        say("ได้รูปสินค้าแล้ว (${f.length() / 1024} KB)")
+        return f
+    }
+
+    /** Shares one photo to Meta AI and waits until its upload is done (the loading ring gone). */
+    private fun sharePhoto(pkg: String, photo: File) {
+        val u = ShareFiles.uri(photo)
+        ctx.grantUriPermission(pkg, u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        ctx.startActivity(Intent(Intent.ACTION_SEND).apply {
+            type = "image/jpeg"; setPackage(pkg); putExtra(Intent.EXTRA_STREAM, u)
+            clipData = android.content.ClipData.newRawUri("product", u)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        })
+        say("แชร์รูปสินค้าให้ Meta AI แล้ว รออัปโหลด")
+        waitFor(20000) { find(listOf("รูปภาพ, รายการที่", "Image, item", "Photo, item"), contains = true) } ?: fail("share", "Meta AI ไม่แสดงรูปที่แชร์")
+        val done = waitFor(90_000, 1000) {
+            val ns = svc.nodes()
+            val ring = ns.any { it.className?.contains("ProgressBar") == true }
+            val uploaded = ns.any { Guard.label(it).let { l -> l.contains("อัพโหลดรูปภาพแล้ว") || l.contains("อัปโหลดรูปภาพแล้ว") || l.lowercase().contains("image uploaded") } }
+            if (!ring && uploaded) ns.first() else null
+        }
+        if (done == null) fail("upload", "รูปยังอัปโหลดไม่เสร็จใน 90 วินาที")
+        say("อัปโหลดรูปเสร็จแล้ว")
+    }
+
+    fun run(prompt: String, photo: File? = null) {
         val started = System.currentTimeMillis() / 1000 - 5
         val pkg = metaPackages.firstOrNull { ctx.packageManager.getLaunchIntentForPackage(it) != null }
             ?: throw IllegalStateException("ไม่พบแอป Meta AI ในมือถือ")
-        say("เปิดแอป Meta AI ($pkg)")
-        ctx.startActivity(ctx.packageManager.getLaunchIntentForPackage(pkg)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        Thread.sleep(9000)
-        if (find(listOf("เข้าสู่ระบบ", "Log in")) != null) fail("login", "แอป Meta AI ยังไม่ได้ล็อกอิน")
-        find(listOf("แชทใหม่", "New chat"))?.let { svc.tapNode(it); pause() }
+        if (photo != null) sharePhoto(pkg, photo) else {
+            say("เปิดแอป Meta AI ($pkg)")
+            ctx.startActivity(ctx.packageManager.getLaunchIntentForPackage(pkg)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Thread.sleep(9000)
+            if (find(listOf("เข้าสู่ระบบ", "Log in")) != null) fail("login", "แอป Meta AI ยังไม่ได้ล็อกอิน")
+            find(listOf("แชทใหม่", "New chat"))?.let { svc.tapNode(it); pause() }
+        }
         val box = waitFor(15000) { svc.nodes().firstOrNull { it.className?.contains("EditText") == true } } ?: fail("no-input", "หาช่องพิมพ์ไม่เจอ")
         svc.tapNode(box); pause()
-        val text = if (prompt.lowercase().startsWith("create") || prompt.lowercase().startsWith("animate") || prompt.startsWith("สร้าง")) prompt else "Create a vertical video: $prompt"
+        val lead = if (photo != null) "Animate this product photo into a vertical 9:16 video, keep the product exactly as in the photo: " else "Create a vertical video: "
+        val text = if (prompt.lowercase().startsWith("create") || prompt.lowercase().startsWith("animate") || prompt.startsWith("สร้าง")) prompt else lead + prompt
         if (!svc.type(box, text)) fail("type", "พิมพ์คำสั่งไม่ได้")
         say("พิมพ์คำสั่งแล้ว"); pause()
         val send = waitFor(6000) { find(listOf("ส่ง", "Send")) } ?: fail("send", "หาปุ่มส่งไม่เจอ")

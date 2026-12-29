@@ -111,6 +111,13 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_EXTERNAL_STORAGE), 1)
         }
         val hands = handsOn()
+        // 30 Dec: "บังคับหยุด" (or a cleaner app) switches the permission off; say so plainly instead of only un-ticking.
+        val prefs = getSharedPreferences("vf", MODE_PRIVATE)
+        if (hands) prefs.edit().putBoolean("handsWasOn", true).apply()
+        else if (prefs.getBoolean("handsWasOn", false)) add(TextView(this).apply {
+            text = "⚠️ สิทธิ์ผู้ช่วยกดหน้าจอถูกปิดไป (มักเกิดจากกด \"บังคับหยุด\" หรือแอปล้างเครื่อง/ประหยัดแบต) · เปิดใหม่ในข้อ 2 แล้วอย่าบังคับหยุด ViralFlow Phone และตั้งแอปล้างเครื่องไม่ให้ปิดแอปนี้"
+            textSize = 15f; setTextColor(Color.rgb(190, 30, 30))
+        })
         step(2, "เปิด \"ผู้ช่วยกดหน้าจอ\"", "ให้แอปกดปุ่มใน Meta AI, TikTok, Shopee แทนคุณ\nกดปุ่มด้านล่าง แล้วไปที่: ${whereIsAccessibility()} แล้วเปิดสวิตช์", hands, "ไปหน้าเปิดสิทธิ์") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
@@ -143,6 +150,10 @@ class MainActivity : Activity() {
             add(TextView(this).apply { text = "ทดสอบ: ให้มือถือทำคลิปใน Meta AI เอง 1 คลิป (ไม่โพสต์อะไร)"; textSize = 15f })
             add(prompt)
             add(big("▶ เริ่มทดสอบ") { runTest { MetaClipTest(this, ::say).run(prompt.text.toString()) } })
+            add(photoUrl)
+            add(big("▶ ทำคลิปจากรูปสินค้า แล้วบันทึกลงเครื่อง (ไม่โพสต์)") {
+                runTest { val t = MetaClipTest(this, ::say); t.run(prompt.text.toString(), t.photoFrom(photoUrl.text.toString())) }
+            })
             add(big("▶ แชร์รูปสินค้าให้ Meta AI แล้วพิมพ์คำสั่ง (หยุดก่อนส่ง)") { runTest { MetaClipTest(this, ::say).shareTest("a hand slowly lifts the mug, soft morning light, close-up") } })
             add(big("▶ ดูวิธีใส่รูปสินค้าใน Meta AI (ดูอย่างเดียว ไม่ส่ง)") { runTest { MetaClipTest(this, ::say).photoProbe() } })
             add(TextView(this).apply { text = "ทดสอบระบบโพสต์ตัวเดียวกับคอม (ดูอย่างเดียว ไม่โพสต์)"; textSize = 15f; setPadding(0, (12 * dp).toInt(), 0, 0) })
@@ -173,6 +184,7 @@ class MainActivity : Activity() {
         add(box, top = 10)
     }
 
+    private val photoUrl by lazy { EditText(this).apply { hint = "ลิงก์รูปสินค้า https://… (ว่างไว้ = รูปแก้วทดสอบ)"; isSingleLine = true } }
     private val pairCode by lazy { EditText(this).apply { hint = "รหัส 8 ตัวจากหน้าเว็บ"; isSingleLine = true } }
     private val pairAddress by lazy { EditText(this).apply { hint = "ที่อยู่เว็บ (ไม่ต้องใส่ก็ได้)"; isSingleLine = true } }
 

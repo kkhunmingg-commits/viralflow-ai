@@ -265,6 +265,8 @@ class _Sub:
                 else:
                     os.environ[x] = v
         text = buf.getvalue()
+        if code and "HELD:" in text and "งานซ้อม" in text:
+            code = 0  # 30 Dec: the server holds every practice job at the post button: a finished practice, not a failure
         for line in text.splitlines():
             if line.strip():
                 print(line)
