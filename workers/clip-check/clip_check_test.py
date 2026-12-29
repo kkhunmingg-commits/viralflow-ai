@@ -11,7 +11,8 @@ free 10,000 neurons allow for all users together. Nothing is written anywhere; t
 
 Run (Python 3.10+, standard library only; Pillow is used when present to put both pictures in one):
   The key is read from D:\vf-host\cf.env (CF_ACCOUNT_ID= and CF_API_TOKEN= lines; --env <file> for another), or the
-  environment. It is never printed. (A token with "Workers AI: Read" and "Account Settings: Read" only.)
+  environment. It is never printed. (A token with "Workers AI: Read" and "Billing: Read" only; Billing is for the Free-plan check.
+  If the model call is refused (403), Cloudflare wants "Workers AI: Edit" for runs: add it, nothing else.)
   python clip_check_test.py cases.jsonl [--model @cf/meta/llama-3.2-11b-vision-instruct] [--tally-only]
 
 cases.jsonl, one clip a line:
