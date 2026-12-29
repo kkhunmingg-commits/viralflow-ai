@@ -5479,9 +5479,10 @@ def web_call(action: str, body: dict | None = None) -> dict:
         raise RuntimeError("ไม่มีที่อยู่เว็บ/โทเคน (ต้องเริ่มจากโปรแกรม ClipMaker)")
     # 28 Dec: the posting host (the owner's PC) can go down in the middle of a job; the same call then goes to the site
     # itself, like the worker's own calls (farm.mjs), so a finished post is never left unreported.
-    fallback = os.environ.get("VF_PORTAL_FALLBACK", "")
+    # 30 Dec: several, comma-separated: the host's other addresses first, then the site.
+    others = [u for u in os.environ.get("VF_PORTAL_FALLBACK", "").split(",") if u and u != portal]
     # The host swaps in a new version in about a second, so it is asked twice before the site.
-    bases = [portal, portal, fallback] if fallback and fallback != portal else [portal]
+    bases = [portal, portal, *others] if others else [portal]
     for i, base in enumerate(bases):
         if i == 1:
             time.sleep(5)
@@ -5493,10 +5494,10 @@ def web_call(action: str, body: dict | None = None) -> dict:
             with urllib.request.urlopen(req, timeout=60) as r:
                 return json.loads(r.read().decode() or "{}")
         except Exception as e:
-            code = getattr(e, "code", None)  # an answer such as 409 is final; no answer, 5xx, 401 and 403 are not
-            if i == len(bases) - 1 or (code is not None and code < 500 and code not in (401, 403)):
+            code = getattr(e, "code", None)  # an answer such as 409 is final; no answer, 5xx, 401, 403, a paused site (402) and a used-up limit (429) are not
+            if i == len(bases) - 1 or (code is not None and code < 500 and code not in (401, 402, 403, 429)):
                 raise
-            log(f"web: {action} got no answer from the posting host ({code or type(e).__name__}), {'asking again' if i == 0 else 'using the site'}")
+            log(f"web: {action} got no answer from the posting host ({code or type(e).__name__}), {'asking again' if i == 0 else 'trying the next address'}")
     return {}
 
 

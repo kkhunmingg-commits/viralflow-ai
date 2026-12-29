@@ -65,32 +65,53 @@ function config() {
  * this computer's calls, its phone posts and its Chrome extension's posting checks then go there. A host that does not
  * answer (asleep for more than 90 s, down, gone) sends the calls back to the site itself for 10 minutes.
  */
-let postHost = "", postHostDownUntil = 0;
+let postHosts = [];
+const hostDown = new Map(); // host → when it is asked again
+const HOST_REST_MS = 10 * 60_000;
 const RETRY_MS = Number(process.env.VF_HOST_RETRY_MS || 5000);
-export function setPostHost(value) {
-  let next = "";
-  try { const url = new URL(String(value || "")); if (url.protocol === "https:" && !url.username && url.pathname === "/") next = url.origin; } catch { /* none */ }
-  if (next !== postHost) { postHost = next; postHostDownUntil = 0; if (next || value === "") stamp(next ? `งานโพสต์ไปที่ ${next}` : "งานโพสต์กลับไปที่เว็บหลัก"); }
+/**
+ * 30 Dec (the Funnel address did not open from the owner's home internet, and the paused site answers 402): several
+ * addresses of the same host, in order of choice. A call goes to the first one that is not resting; one that does not
+ * answer rests for 10 minutes and the same call goes to the next. The site itself comes last.
+ */
+export function setPostHosts(values) {
+  const next = [];
+  for (const value of values) {
+    try { const url = new URL(String(value || "")); if (url.protocol === "https:" && !url.username && url.pathname === "/" && !next.includes(url.origin)) next.push(url.origin); } catch { /* none */ }
+  }
+  if (next.join() !== postHosts.join()) {
+    postHosts = next; hostDown.clear();
+    if (next.length || values.every(value => value === "")) stamp(next.length ? `งานโพสต์ไปที่ ${next.join(" หรือ ")}` : "งานโพสต์กลับไปที่เว็บหลัก");
+  }
 }
+export const setPostHost = value => setPostHosts([value]);
+const hostsUp = () => postHosts.filter(host => Date.now() > (hostDown.get(host) ?? 0));
+const restHost = (host, why) => { hostDown.set(host, Date.now() + HOST_REST_MS); stamp(`${host} ไม่ตอบ (${why}) พักที่อยู่นี้ 10 นาที`); };
 /** 27 Dec: deploy/posting-host/host.json on GitHub ({"postHost": "https://….onrender.com"} or ""), read with each update check. */
 /** 27 Dec: a Render service, or the owner's own PC published through Tailscale Funnel (fixed https name). */
-export const POST_HOST_PATTERN = /^https:\/\/([a-z0-9-]+\.onrender\.com|[a-z0-9-]+\.[a-z0-9-]+\.ts\.net)$/;
+export const POST_HOST_PATTERN = /^https:\/\/([a-z0-9-]+\.onrender\.com|[a-z0-9-]+\.[a-z0-9-]+\.ts\.net|viralflow\.[a-z0-9-]+\.workers\.dev)$/;
 export const POST_HOST_FILE = "https://raw.githubusercontent.com/kkhunmingg-commits/viralflow-ai/refs/heads/claude/project-thread-s1uqs1-web/deploy/posting-host/host.json";
 export async function postHostFromFile(fetchImpl = fetch) {
   try {
     const response = await fetchImpl(POST_HOST_FILE, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
     if (!response.ok) return null;
     const body = await response.json();
-    return typeof body?.postHost === "string" && POST_HOST_PATTERN.test(body.postHost) ? body.postHost : "";
-  } catch { return null; } // not read: nothing changes. "" means the file names no host, so everything goes back to the site
+    // 30 Dec: "postHosts" lists every address of the host in order; "postHost" stays for computers that know only one.
+    const named = Array.isArray(body?.postHosts) ? body.postHosts : [body?.postHost];
+    return named.filter(host => typeof host === "string" && POST_HOST_PATTERN.test(host)).slice(0, 5);
+  } catch { return null; } // not read: nothing changes. An empty list means the file names no host, so everything goes back to the site
 }
-export const updateBase = portal => postHost || portal;
+export const updateBase = portal => hostsUp()[0] ?? postHosts[0] ?? portal;
 /** 29 Dec: where a web page opens. The site itself; while Vercel has paused it, the website on the posting host's PC. */
 export async function pageSite(portal, fetchImpl = fetch) {
   const up = site => fetchImpl(`${site}/sw.js`, { cache: "no-store", signal: AbortSignal.timeout(8000) }).then(r => r.ok, () => false);
-  return !postHost || await up(portal) || !(await up(postHost)) ? portal : postHost;
+  if (!postHosts.length || await up(portal)) return portal;
+  for (const host of postHosts) if (await up(host)) return host;
+  return portal;
 }
-export const apiBase = portal => postHost && Date.now() > postHostDownUntil ? postHost : portal;
+export const apiBase = portal => hostsUp()[0] ?? portal;
+/** Where the phone's program may send a call when apiBase does not answer: the other addresses, then the site. */
+export const otherBases = portal => [...hostsUp().slice(1), portal];
 
 /** Talks to ViralFlow's /api/flow-worker endpoints with the worker token. */
 export function portalApi({ portal, token }, fetchImpl = fetch) {
@@ -101,17 +122,22 @@ export function portalApi({ portal, token }, fetchImpl = fetch) {
       body: body === undefined ? undefined : JSON.stringify(body),
       ...(base !== portal ? { signal: AbortSignal.timeout(90_000) } : {}),
     });
-    const base = apiBase(portal);
     let response = null;
-    if (base !== portal) {
+    for (const base of hostsUp()) {
       const sentAt = Date.now();
       response = await send(base).catch(() => null);
       // 28 Dec: the host swaps in a new version in about a second; a quick "not there" is asked once more.
       if ((!response || response.status === 502) && Date.now() - sentAt < 10_000) { await new Promise(done => setTimeout(done, RETRY_MS)); response = await send(base).catch(() => null); }
-      // 27 Dec: a host that does not know this computer's token (401/403) also sends the calls back to the site.
-      if (!response || response.status >= 500 || response.status === 401 || response.status === 403) { postHostDownUntil = Date.now() + 10 * 60_000; stamp(`โฮสต์งานโพสต์ไม่ตอบ (${response?.status ?? "ไม่มีสัญญาณ"}) ใช้เว็บหลัก 10 นาที`); response = null; }
+      // 27 Dec: a host that does not know this computer's token (401/403) is passed over too. 30 Dec: so is one that is
+      // paused (402) or over its free daily limit (429).
+      if (response && response.status < 500 && ![401, 402, 403, 429].includes(response.status)) break;
+      restHost(base, response?.status ?? "ไม่มีสัญญาณ"); response = null;
     }
-    if (!response) response = await send(portal);
+    if (!response) {
+      response = await send(portal);
+      // 30 Dec: the paused site (402) is no way in: every address is asked again on the next call.
+      if (response.status === 402) hostDown.clear();
+    }
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(`PORTAL_${action.toUpperCase()}_${data.error ?? response.status}`);
     return data;
@@ -229,15 +255,19 @@ async function selfUpdate(settings, current) {
   // 27 Dec: the posting host can also be named in a file on GitHub, which wins, so computers find it (and keep updating
   // from it) even while the site itself is paused.
   const fromFile = await postHostFromFile();
-  if (fromFile !== null) setPostHost(fromFile);
+  if (fromFile !== null) setPostHosts(fromFile);
   const path = `/api/flow-worker/worker-files${missing ? "" : `?have=${encodeURIComponent(current)}`}`, auth = { headers: { authorization: `Bearer ${settings.token}` } };
   // 28 Dec: the posting host (the owner's PC) gets fixes first and Vercel only once or twice a day, so updates come from
   // the host. While it is off this computer keeps what it has: the site's older copy would take it back a version.
-  let response = await fetch(`${updateBase(settings.portal)}${path}`, { ...auth, signal: AbortSignal.timeout(90_000) }).catch(() => null);
-  if (!response?.ok && postHost && missing) response = await fetch(`${settings.portal}${path}`, auth).catch(() => null);
+  let response = null;
+  for (const base of postHosts.length ? postHosts : [updateBase(settings.portal)]) {
+    response = await fetch(`${base}${path}`, { ...auth, signal: AbortSignal.timeout(90_000) }).catch(() => null);
+    if (response?.ok) break;
+  }
+  if (!response?.ok && postHosts.length && missing) response = await fetch(`${settings.portal}${path}`, auth).catch(() => null);
   if (!response?.ok) return false;
   const bundle = await response.json().catch(() => null);
-  if (!fromFile && bundle && "postHost" in bundle) setPostHost(bundle.postHost ?? "");
+  if (!fromFile?.length && bundle && "postHost" in bundle) setPostHost(bundle.postHost ?? "");
   if (!bundle?.version || (bundle.version === current && !missing) || !WORKER_FILES.every(name => typeof bundle.files?.[name] === "string" && bundle.files[name].length > 100)) return false;
   if (workerVersion(bundle.files) !== bundle.version) return false;
   const { spawnSync } = await import("node:child_process");
@@ -584,7 +614,7 @@ async function startPhoneAgent(settings, command, state) {
   const log = await open(join(dir, "out", "web-run.log"), "a");
   phoneChildAt = Date.now(); phoneChildCmd = command;
   phoneChild = spawn(python, [join(dir, "phone_agent.py"), command], { cwd: dir, windowsHide: true, stdio: ["ignore", log.fd, log.fd],
-    env: { ...process.env, VF_PORTAL: apiBase(settings.portal), VF_PORTAL_FALLBACK: settings.portal, VF_WORKER_TOKEN: settings.token, PYTHONIOENCODING: "utf-8" } });
+    env: { ...process.env, VF_PORTAL: apiBase(settings.portal), VF_PORTAL_FALLBACK: otherBases(settings.portal).join(","), VF_WORKER_TOKEN: settings.token, PYTHONIOENCODING: "utf-8" } });
   const child = phoneChild, ran = command === "web-run" && !!state?.jobs?.length;
   const done = () => {
     if (phoneChild === child) phoneChild = null; void log.close().catch(() => {});

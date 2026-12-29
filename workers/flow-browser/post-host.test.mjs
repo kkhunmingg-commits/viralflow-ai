@@ -41,10 +41,11 @@ test("only an https origin is taken as a posting host", () => {
 test("the GitHub file names the posting host; anything but a Render https origin counts as none", async () => {
   const { postHostFromFile } = await import("./farm.mjs");
   const file = body => async () => new Response(JSON.stringify(body), { status: 200 });
-  assert.equal(await postHostFromFile(file({ postHost: HOST })), HOST);
-  assert.equal(await postHostFromFile(file({ postHost: "" })), "");
-  assert.equal(await postHostFromFile(file({ postHost: "https://luck.tail1234.ts.net" })), "https://luck.tail1234.ts.net");
-  assert.equal(await postHostFromFile(file({ postHost: "https://evil.example.com" })), "");
+  assert.deepEqual(await postHostFromFile(file({ postHost: HOST })), [HOST]);
+  assert.deepEqual(await postHostFromFile(file({ postHost: "" })), []);
+  assert.deepEqual(await postHostFromFile(file({ postHost: "https://luck.tail1234.ts.net" })), ["https://luck.tail1234.ts.net"]);
+  assert.deepEqual(await postHostFromFile(file({ postHost: "https://evil.example.com" })), [])
+  assert.deepEqual(await postHostFromFile(file({ postHost: HOST, postHosts: ["https://viralflow.someone.workers.dev", "https://other.someone.workers.dev", HOST] })), ["https://viralflow.someone.workers.dev", HOST]);
   assert.equal(await postHostFromFile(async () => { throw new Error("offline"); }), null); // not read: nothing changes
 });
 
@@ -81,4 +82,29 @@ test("29 Dec: pages open on the site, and on the owner's PC only while the site 
   assert.equal(await pageSite(PORTAL, answers([])), PORTAL);
   setPostHost("");
   assert.equal(await pageSite(PORTAL, answers([HOST])), PORTAL);
+});
+
+test("30 Dec: with two addresses the same call goes to the next one; a paused site (402) is no way in", async () => {
+  const { otherBases, setPostHosts } = await import("./farm.mjs");
+  const CF = "https://viralflow.someone.workers.dev", TS = "https://luck.tail1234.ts.net", up = new Set([TS]);
+  setPostHosts([CF, TS]);
+  assert.deepEqual(otherBases(PORTAL), [TS, PORTAL]);
+  const seen = [];
+  const api = portalApi({ portal: PORTAL, token: "t".repeat(40) }, async url => {
+    const site = new URL(url).origin; seen.push(site);
+    if (site === PORTAL) return new Response("DEPLOYMENT_DISABLED", { status: 402 });
+    if (!up.has(site)) throw new Error("timeout");
+    return ok({ accounts: [] });
+  });
+  await api.accounts();
+  assert.deepEqual(seen, [CF, CF, TS]);
+  assert.equal(apiBase(PORTAL), TS);
+  // Neither answers: the paused site is not taken for an answer, and both are asked again right after.
+  up.clear(); seen.length = 0;
+  await assert.rejects(api.accounts(), /PORTAL_ACCOUNTS_402/);
+  up.add(CF);
+  await api.accounts();
+  assert.equal(seen.at(-1), CF);
+  assert.equal(apiBase(PORTAL), CF);
+  setPostHost("");
 });
