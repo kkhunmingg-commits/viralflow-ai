@@ -182,7 +182,8 @@ class MainActivity : Activity() {
             add(pairCode); add(pairAddress)
             add(big("จับคู่มือถือ") { runTest { Agent.pair(this, pairCode.text.toString(), pairAddress.text.toString(), ::say) } })
         } else {
-            add(TextView(this).apply { text = "✅ จับคู่แล้ว · รุ่นนี้ทำงานซ้อมและงานดูอย่างเดียว ยังไม่โพสต์จริง"; textSize = 15f })
+            val account = try { org.json.JSONObject(java.io.File(filesDir, "server.json").readText()).optString("account") } catch (e: Exception) { "" }
+            add(TextView(this).apply { text = "✅ จับคู่แล้ว" + (if (account.isNotEmpty()) " กับบัญชี $account" else "") + " · รุ่นนี้ทำงานซ้อมและงานดูอย่างเดียว ยังไม่โพสต์จริง"; textSize = 15f })
             add(big("▶ รับงานจากเว็บ 1 รอบ") { runTest { Agent.jobsOnce(this, ::say) } })
             add(big("เลิกจับคู่") { Agent.unpair(this); draw() })
         }

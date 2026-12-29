@@ -201,7 +201,9 @@ def pair(code: str, address: str, say) -> bool:
     c.update(token=r["token"], addresses=list(dict.fromkeys([*addresses, *[a.rstrip("/") for a in (r.get("addresses") or []) if _ours(a)]])))
     c["addresses"].remove(used); c["addresses"].insert(0, used)  # keep the address we paired on, tried first
     _save(c)
-    say.say("✅ จับคู่กับเว็บ ViralFlow แล้ว")
+    c["account"] = r.get("account") or ""
+    _save(c)
+    say.say("✅ จับคู่กับเว็บ ViralFlow แล้ว" + (f" · บัญชี {c['account']}" if c["account"] else ""))
     return True
 
 
