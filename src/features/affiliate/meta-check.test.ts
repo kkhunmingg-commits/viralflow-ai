@@ -2,11 +2,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeDb, type Row } from "@/test/fake-db";
 
 vi.mock("server-only", () => ({}));
-const links = vi.fn(async (_a: unknown, _b: string, path: string) => `https://x.supabase.co/sign/${path}`);
-vi.mock("@/lib/storage-egress", () => ({ countedSignedLink: (...a: [unknown, string, string]) => links(...a) }));
+const links = vi.fn(async (_a: unknown, _b: string, path: string, _max?: number, _day?: unknown) => `https://x.supabase.co/sign/${path}` as string | null);
+// The shared counters (egress_budget rows), as spend_video_egress keeps them.
+const counters = new Map<string, number>();
+const spend = async (_a: unknown, period: string, amount: number, cap: number) => {
+  const used = counters.get(period) ?? 0;
+  if (used + amount > cap) return false;
+  counters.set(period, used + amount);
+  return true;
+};
+vi.mock("@/lib/storage-egress", () => ({ countedSignedLink: (...a: [unknown, string, string, number, unknown]) => links(...a), spendShared: (...a: [unknown, string, number, number]) => spend(...a) }));
 vi.mock("@/features/product-links/service", () => ({ clipSheetPath: (o: string, c: string) => `owner/${o}/clip-sheets/${c}.jpg` }));
 
-const { checkVerdict, claimMetaCheck, reportMetaCheck, checkQuestion, META_CHECK_ENFORCE } = await import("./meta-check");
+const { checkVerdict, claimMetaCheck, reportMetaCheck, checkQuestion, META_CHECK_ENFORCE, CHECKS_A_DAY, resetCheckIdle } = await import("./meta-check");
 const OWNER = "79a1dabd-d076-45e4-bd5f-b4edffd75c13";
 const now = new Date("2026-12-30T05:00:00Z");
 const job = (id: string, final: string, extra: Row = {}, rotation: Row = {}): Row => ({
@@ -47,10 +55,10 @@ describe("30 Dec: checks handed out and answered", () => {
     await reportMetaCheck(admin, OWNER, { jobId: first!.jobId, clipId: first!.clipId, error: "META_IMAGE: shop photo" }, now);
     const second = await claimMetaCheck(admin, OWNER, now);
     expect(second?.photoFromShop).toBeUndefined();
-    expect(links.mock.calls.at(-1)).toEqual([admin, "video-assets", `owner/${OWNER}/product-links/e0000000-0000-4000-8000-000000000005/1.jpg`, 400_000]);
+    expect(links.mock.calls.at(-1)?.slice(1, 4)).toEqual(["video-assets", `owner/${OWNER}/product-links/e0000000-0000-4000-8000-000000000005/1.jpg`, 400_000]);
     expect(await claimMetaCheck(admin, OWNER, now)).toBeNull(); // the tuning plan's clip and the one before the trial never come
   });
-  beforeEach(() => links.mockClear());
+  beforeEach(() => { links.mockClear(); counters.clear(); resetCheckIdle(); });
   it("hands out an unposted clip first, once, and keeps the answer without holding it while on trial", async () => {
     const rows = [job("a0000000-0000-4000-8000-000000000001", "f0000000-0000-4000-8000-00000000000a", {}, { handedAt: "2026-12-30T04:55:00Z" }),
       job("b0000000-0000-4000-8000-000000000002", "f0000000-0000-4000-8000-00000000000b")];
@@ -81,11 +89,54 @@ describe("30 Dec: checks handed out and answered", () => {
     expect(await claimMetaCheck(admin, OWNER, new Date(now.getTime() + 11 * 60_000))).toBeNull(); // two tries used
   });
   it("a clip with no sheet is passed over and noted", async () => {
-    links.mockImplementation(async (_a, _b, path) => (path.includes("clip-sheets") ? null : `https://x/${path}`) as string);
+    links.mockImplementation(async (_a, _b, path) => (path.includes("clip-sheets") ? null : `https://x/${path}`));
     const rows = [job("d0000000-0000-4000-8000-000000000004", "f0000000-0000-4000-8000-00000000000d")];
     const admin = fakeDb({ product_link_clips: rows });
     expect(await claimMetaCheck(admin, OWNER, now)).toBeNull();
-    expect((rows[0].script as { rotation: { metaCheck: { skip?: string } } }).rotation.metaCheck.skip).toBe("no clip sheet");
+    expect((rows[0].script as { rotation: { metaCheck: { skip?: string } } }).rotation.metaCheck.skip).toMatch(/^no clip sheet/);
     links.mockImplementation(async (_a, _b, path) => `https://x.supabase.co/sign/${path}`);
+  });
+});
+
+describe("30 Dec (Lucky: no risk to Supabase): one limit for every user together", () => {
+  beforeEach(() => { links.mockClear(); counters.clear(); resetCheckIdle(); });
+  it("hands out at most CHECKS_A_DAY checks a Bangkok day across all owners, then reads nothing more", async () => {
+    const other = "00000000-0000-4000-8000-0000000000aa";
+    const rows: Row[] = [];
+    for (let i = 0; i < CHECKS_A_DAY + 5; i++) {
+      const id = `a${String(i).padStart(7, "0")}-0000-4000-8000-000000000000`, owner = i % 2 ? other : OWNER;
+      rows.push({ ...job(id, `f${String(i).padStart(7, "0")}-0000-4000-8000-000000000000`), owner_id: owner,
+        image_paths: [`owner/${owner}/product-links/${id}/1.jpg`] });
+    }
+    const admin = fakeDb({ product_link_clips: rows });
+    let given = 0;
+    for (let i = 0; i < CHECKS_A_DAY + 10; i++) if (await claimMetaCheck(admin, i % 2 ? other : OWNER, now)) given++;
+    expect(given).toBe(CHECKS_A_DAY);
+    expect(counters.get("meta-check-n-2026-12-30")).toBe(CHECKS_A_DAY);
+    // at the limit not even the list is read: a db that throws is never touched
+    const throwing = { from: () => { throw new Error("read"); } } as unknown as typeof admin;
+    expect(await claimMetaCheck(throwing, OWNER, now)).toBeNull();
+    // the next Bangkok day starts again
+    counters.clear();
+    expect(await claimMetaCheck(admin, OWNER, new Date("2026-12-30T17:10:00Z"))).not.toBeNull();
+  });
+  it("every Supabase picture goes through the counted link with the shared day byte budget", async () => {
+    const rows = [job("b1000000-0000-4000-8000-000000000001", "f1000000-0000-4000-8000-000000000001")];
+    await claimMetaCheck(fakeDb({ product_link_clips: rows }), OWNER, now);
+    for (const call of links.mock.calls) expect(call[4]).toEqual({ period: "meta-check-bytes-2026-12-30", cap: 10_000_000 });
+    expect(links.mock.calls[0][3]).toBe(600_000); // a sheet bigger than 0.6 MB is never sent
+  });
+  it("with the byte budget used up, no check is handed out", async () => {
+    counters.set("meta-check-bytes-2026-12-30", 10_000_001);
+    const rows = [job("b2000000-0000-4000-8000-000000000002", "f2000000-0000-4000-8000-000000000002")];
+    expect(await claimMetaCheck(fakeDb({ product_link_clips: rows }), OWNER, now)).toBeNull();
+    expect(links).not.toHaveBeenCalled();
+  });
+  it("an owner with nothing to check is not looked up again for 15 minutes", async () => {
+    const admin = fakeDb({ product_link_clips: [] });
+    const from = vi.spyOn(admin, "from");
+    expect(await claimMetaCheck(admin, OWNER, now)).toBeNull();
+    expect(await claimMetaCheck(admin, OWNER, new Date(now.getTime() + 10 * 60_000))).toBeNull();
+    expect(from).toHaveBeenCalledTimes(1);
   });
 });
