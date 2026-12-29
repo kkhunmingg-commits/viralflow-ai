@@ -20,15 +20,45 @@ describe("a TikTok look held for the eye check", () => {
     expect((added[0].product as { deleteVideo?: unknown }).deleteVideo).toBeTruthy();
   });
 
-  it("a post waiting still goes first: nothing is queued", async () => {
+  // 29 Dec 21:00 (coordinator: Kera's deletion starved behind the plan's posts): once an hour a deletion takes the next turn.
+  it("a post waiting: a deletion made within the hour keeps it waiting", async () => {
+    const { queueListedDeletions, resetDeletionTurn } = await import("./service");
+    resetDeletionTurn();
+    const post: Row = { id: "p-wait", owner_id: owner, clip_id: "c", platform: "tiktok", account: "rosie", status: "QUEUED", created_at: "2026-12-28T00:20:00Z", product: { title: "x" } };
+    const recent: Row = { id: "d-done", owner_id: owner, clip_id: "c", platform: "shopee", account: "shop1", status: "FAILED", created_at: new Date(Date.now() - 20 * 60_000).toISOString(),
+      product: { checkOf: "other", deleteVideo: { has: ["a", "b"] } } };
+    const jobs = [heldLook, post, recent, shopeePost("82d96fc1-post", "2026-12-27T10:00:00Z")];
+    await queueListedDeletions(fakeDb({ phone_post_jobs: jobs }), owner);
+    expect(jobs).toHaveLength(4);
+  });
+
+  it("a post waiting and no deletion for an hour: one deletion is queued ahead of it, then none for the next hour", async () => {
+    const { queueListedDeletions, resetDeletionTurn } = await import("./service");
+    resetDeletionTurn();
     const post: Row = { id: "p-wait", owner_id: owner, clip_id: "c", platform: "tiktok", account: "rosie", status: "QUEUED", created_at: "2026-12-28T00:20:00Z", product: { title: "x" } };
     const jobs = [heldLook, post, shopeePost("82d96fc1-post", "2026-12-27T10:00:00Z")];
-    const { queueListedDeletions } = await import("./service");
     await queueListedDeletions(fakeDb({ phone_post_jobs: jobs }), owner);
-    expect(jobs).toHaveLength(3);
+    const added = jobs.filter(j => (j.product as { checkOf?: string }).checkOf === "82d96fc1-post");
+    expect(added).toHaveLength(1);
+    // It ran and failed; the post still waits: no second one this hour.
+    added[0].status = "FAILED";
+    await queueListedDeletions(fakeDb({ phone_post_jobs: jobs }), owner);
+    expect(jobs.filter(j => (j.product as { checkOf?: string }).checkOf === "82d96fc1-post")).toHaveLength(1);
+  });
+
+  it("a post waiting and a deletion already queued: no second one", async () => {
+    const { queueListedDeletions, resetDeletionTurn } = await import("./service");
+    resetDeletionTurn();
+    const post: Row = { id: "p-wait", owner_id: owner, clip_id: "c", platform: "tiktok", account: "rosie", status: "QUEUED", created_at: "2026-12-28T00:20:00Z", product: { title: "x" } };
+    const queuedDel: Row = { id: "d-q", owner_id: owner, clip_id: "c", platform: "shopee", account: "shop1", status: "QUEUED", created_at: "2026-12-28T00:20:00Z",
+      product: { checkOf: "other", deleteVideo: { has: ["a", "b"] } } };
+    const jobs = [heldLook, post, queuedDel, shopeePost("82d96fc1-post", "2026-12-27T10:00:00Z")];
+    await queueListedDeletions(fakeDb({ phone_post_jobs: jobs }), owner);
+    expect(jobs).toHaveLength(4);
   });
 
   it("a held look and a RUNNING Shopee deletion: still one at a time", async () => {
+    (await import("./service")).resetDeletionTurn();
     const running: Row = { id: "d-run", owner_id: owner, clip_id: "c", platform: "shopee", account: "shop1", status: "RUNNING", created_at: "2026-12-28T00:20:00Z",
       product: { checkOf: "x", deleteVideo: { has: ["a", "b"] } } };
     const jobs = [heldLook, running, shopeePost("82d96fc1-post", "2026-12-27T10:00:00Z")];

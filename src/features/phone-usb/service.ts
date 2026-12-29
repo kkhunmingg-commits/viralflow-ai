@@ -798,7 +798,7 @@ export async function listedTikTokTriesLeft(admin: SupabaseClient, owner: string
   return left;
 }
 
-const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; rowTap?: boolean; walkProved?: boolean; reach?: number; newer?: number; gone?: boolean; provedBy?: string; why?: string; exact?: boolean; until?: number; minRev?: number; minAt?: number; paused?: boolean; when?: (p: PhoneJobProduct | null) => boolean }> = [
+export const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[]; only?: string[]; hasNot?: string[]; noBasket?: boolean; look?: boolean; menuOnly?: boolean; menuRun?: number; afterMenu?: boolean; maxGoes?: number; rowTap?: boolean; walkProved?: boolean; reach?: number; newer?: number; gone?: boolean; provedBy?: string; why?: string; exact?: boolean; until?: number; minRev?: number; minAt?: number; paused?: boolean; when?: (p: PhoneJobProduct | null) => boolean }> = [
   // 28 Dec 03:46 (job ef3d1c62): the usmile P10 clip went out with the Y1S basket ("_models_of" ignored "P10"); deleted
   // and replaced by Lucky's standing rule. First in the list: it sits near the top of the profile.
   { job: "ef3d1c62", onVideo: ["usmile Y1S"], has: ["usmile P10"] },
@@ -808,14 +808,14 @@ const LISTED_DELETIONS: Array<{ job: string; onVideo?: string[]; has?: string[];
   // 23:49: the deletion found the post but no menu button; this run opens the menu ("แชร์วิดีโอ…" at the right edge) and stops before ลบ.
   // 28 Dec 00:36: the menu opened on the right post but ลบ is further along the sheet's bottom row: a second menu-only run
   // swipes that row; the real deletion goes only after it reports that it saw ลบ.
-  { job: "5a4c9bc5", menuOnly: true, menuRun: 2, onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
+  { job: "5a4c9bc5", until: Date.parse("2026-12-30T17:00:00Z"), menuOnly: true, menuRun: 2, onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
   // 28 Dec 01:27: the real run stopped safely at TikTok's own "ลบ" sheet (two rows); rev 151 presses only its red ลบ row.
   // 28 Dec 02:17 (19d97f6e tapped the red ลบ word, the post stayed): one more go only, opened afresh, looking first, then
   // tapping the clickable row and saving the screen 1, 3 and 6 s after; if it stays, no more goes until those are read.
   // 28 Dec 03:15 (17d265f9 stopped at a two-button "ลบ"/"ยกเลิก" sheet, nothing tapped): a fifth go, which accepts that
   // form too (rev 157). 28 Dec 06:20 (d04e9ba7: the post was 7th, below the first screen): a sixth go on rev 164, which
   // walks the account's posts in the player; the last one for this post.
-  { job: "5a4c9bc5", afterMenu: true, maxGoes: 7, rowTap: true, walkProved: true, onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
+  { job: "5a4c9bc5", until: Date.parse("2026-12-30T17:00:00Z"), afterMenu: true, maxGoes: 7, rowTap: true, walkProved: true, onVideo: ["Tpartner กระเป๋าเดินทาง"], only: ["กระเป๋าเดินทาง Tpartner 20/24/29 นิ้ว", "สายเที่ยวต้องมีติดบ้าน"], newer: 6 },
   // 27 Dec (the phone thread): look-only reads of the baskets of two posts whose Shopee or TikTok item may be another model.
   // 28 Dec 01:56 (3d906aaf stopped at the 18th video, still on "1 วันที่แล้ว"; the post went up 25 Dec 20:31): a Shopee
   // look-only run (checkVideo: nothing is deleted) that goes 60 videos down and needs the caption's own first line, as
@@ -951,13 +951,26 @@ export async function queueListedDeletions(admin: SupabaseClient, owner: string,
   // A queued job of a paused entry waits apart and holds nothing back.
   // So does the look-only Shopee survey (29 Dec 18:25), which waits until nothing else does.
   const pausedOpen = (open ?? []).filter(j => j.status === "QUEUED" && !!j.product?.checkOf && (!!j.product.surveyVideos || !!j.product.shopeeOffers || LISTED_DELETIONS.some(e => e.paused && j.product!.checkOf!.startsWith(e.job))));
-  if (!open || open.length > heldWalk.length + pausedOpen.length) return;
+  if (!open) return;
+  // 29 Dec 21:00 (coordinator: Kera's deletion was never made while the plan kept posts and finished clips waiting; the
+  // wrong post public since 15:19): once an hour a listed deletion takes the next turn, ahead of waiting posts. Never
+  // while another deletion or look is open; the hand-out's gate, the full match and the tries stay as they are.
+  const apart = (j: (typeof open)[number]) => heldWalk.includes(j) || pausedOpen.includes(j);
+  if (open.some(j => !apart(j) && !!(j.product?.deleteVideo || j.product?.deleteTikTok || j.product?.checkVideo))) return;
+  let turn = false;
+  if (open.length > heldWalk.length + pausedOpen.length) {
+    turn = await deletionTurnDue(admin, owner);
+    if (!turn) return;
+  }
   // 29 Dec 17:31 (7300b024 kept the phone 13 minutes while the pillow posts waited): not while a run's finished clip
-  // waits to be handed out (one small count).
-  const due = await admin.from("product_link_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["REVIEW", "APPROVED"])
-    .gte("created_at", new Date(Date.now() - 6 * 3_600_000).toISOString()).not("script->rotation", "is", null).is("script->rotation->>handedAt", null).is("script->rotation->>error", null).or("script->rotation->>hold.is.null,script->rotation->>hold.neq.true");
-  if (due.error || (due.count ?? 0) > 0) return;
-  const busy = open.length > heldWalk.length; // (false here: kept for the rule below)
+  // waits to be handed out (one small count), unless it is the hour's turn.
+  if (!turn) {
+    const due = await admin.from("product_link_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["REVIEW", "APPROVED"])
+      .gte("created_at", new Date(Date.now() - 6 * 3_600_000).toISOString()).not("script->rotation", "is", null).is("script->rotation->>handedAt", null).is("script->rotation->>error", null).or("script->rotation->>hold.is.null,script->rotation->>hold.neq.true");
+    if (due.error) return;
+    if ((due.count ?? 0) > 0) { turn = await deletionTurnDue(admin, owner); if (!turn) return; }
+  }
+  const busy = !turn && open.length > heldWalk.length + pausedOpen.length; // (false here: kept for the rule below)
   const tried = (await admin.from("phone_post_jobs").select("status,checkOf:product->>checkOf,look:product->deleteTikTok->>look,menu:product->deleteTikTok->>menuOnly,menuRun:product->deleteTikTok->>menuRun,seen:product->>checkVideo,note,created_at").eq("owner_id", owner)
     .or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null,product->checkVideo.not.is.null").gte("created_at", "2026-12-27T15:00:00Z").limit(100)).data as { status: string; checkOf: string | null; look: string | null; menu: string | null; menuRun: string | null; seen: string | null; note: string | null; created_at: string }[] | null;
   if (!tried) return;
@@ -971,7 +984,9 @@ export async function queueListedDeletions(admin: SupabaseClient, owner: string,
   const originals = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,product,finished_at,status").eq("owner_id", owner).eq("status", "POSTED")
     .gte("finished_at", "2026-12-24T00:00:00Z").in("platform", ["shopee", "tiktok"]).limit(2000)).data as Array<{ id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null; finished_at: string; status: string }> | null;
   const { brandOf, captionLine, checkPhrases } = await import("./pin-check");
-  for (const entry of LISTED_DELETIONS) {
+  // The hour's turn goes to Kera's wrong post (c49f2e1b) first, while it still has tries.
+  const order = turn ? [...LISTED_DELETIONS.filter(e => e.job.startsWith("c49f2e1b")), ...LISTED_DELETIONS.filter(e => !e.job.startsWith("c49f2e1b"))] : LISTED_DELETIONS;
+  for (const entry of order) {
     if (Date.now() > (entry.until ?? LISTED_UNTIL) || entry.paused) continue;
     const original = (originals ?? []).find(o => o.id.startsWith(entry.job));
     if (!original || original.product?.deleted) continue;
@@ -1014,9 +1029,27 @@ export async function queueListedDeletions(admin: SupabaseClient, owner: string,
       : { title: original.product?.title, checkOf: original.id, deleteVideo: { has, hasNot: entry.hasNot ?? [], onVideo: entry.onVideo ?? [], postedAt: original.finished_at, allowDays: true, ...(entry.noBasket ? { noBasket: true } : {}), at, reach: entry.reach ?? LISTED_SHOPEE_REACH } };
     check(await admin.from("phone_post_jobs").insert({ owner_id: owner, clip_id: original.clip_id, platform: original.platform, account: original.account, caption: original.caption, live: false,
       product: entry.minRev ? { ...product, minRev: entry.minRev } : product }), "phone_job_not_saved");
+    if (turn) turnTakenAt = Date.now();
     return; // one at a time
   }
+  if (turn) turnMissedAt = Date.now(); // nothing to queue now: the next hour's check comes 10 minutes on
 }
+
+/** 29 Dec 21:00: a deletion's turn ahead of waiting posts comes at most once per DELETION_TURN_MS. */
+export const DELETION_TURN_MS = 60 * 60_000;
+let turnTakenAt = 0, turnMissedAt = 0;
+async function deletionTurnDue(admin: SupabaseClient, owner: string, now = Date.now()) {
+  if (now - turnTakenAt < DELETION_TURN_MS || now - turnMissedAt < 10 * 60_000) return false;
+  // The newest deletion or look made (one small row): an hour since it.
+  const last = await admin.from("phone_post_jobs").select("created_at").eq("owner_id", owner).or("product->deleteVideo.not.is.null,product->deleteTikTok.not.is.null,product->checkVideo.not.is.null")
+    .order("created_at", { ascending: false }).limit(1);
+  if (last.error) return false;
+  const at = ((last.data ?? [])[0] as { created_at?: string } | undefined)?.created_at;
+  if (at && now - Date.parse(at) < DELETION_TURN_MS) { turnTakenAt = Date.parse(at); return false; }
+  return true;
+}
+/** For tests: forget the turn's memory. */
+export function resetDeletionTurn() { turnTakenAt = 0; turnMissedAt = 0; }
 
 /** 28 Dec 13:42 (POST_AGAIN): each listed Shopee post the phone failed as "can't confirm" is queued once more, as it was,
  * for the agent that compares the clip's name without its sales text (PIN_NAME_REV). */
