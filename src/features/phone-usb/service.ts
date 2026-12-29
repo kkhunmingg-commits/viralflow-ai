@@ -632,7 +632,7 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
     if (updated[0].platform === "shopee") await rotation.makeShopeeMakeup(admin, owner, { jobId: input.jobId, clipId: updated[0].clip_id, account: updated[0].account }).catch(() => null);
   } else
   // 27 Dec (ECOgarden table: TikTok would not let the account sell it): no retry; another product takes the place.
-  if (input.status === "FAILED" && updated[0]?.platform === "tiktok" && input.note?.includes("TikTok ไม่ให้ปักสินค้านี้")) {
+  if (input.status === "FAILED" && updated[0]?.platform === "tiktok" && (input.note?.includes("TikTok ไม่ให้ปักสินค้านี้") || TIKTOK_REFUSED_JOBS.some(p => input.jobId.startsWith(p)))) {
     const { replaceFailedClip } = await import("@/features/affiliate/rotation");
     const replaced = await replaceFailedClip(admin, owner, updated[0].clip_id).catch(() => null);
     if (replaced) await admin.from("phone_post_jobs").update({ note: `${replaced} · ${input.note}`.slice(0, 300) }).eq("owner_id", owner).eq("id", input.jobId);
@@ -660,6 +660,9 @@ const GUARD_AGAIN_NOW = ["9c0cddb1"];
  * fed0be5f goes once more if it fails the same way before rev 173 is live, for an agent on 173 or later. */
 const PROD_AGAIN_NOW = ["fed0be5f"];
 const PROD_REFUSED = "สินค้าที่ได้จากโชว์เคสไม่ตรงกับคลิป";
+/** 29 Dec 20:41 (Lunio pillow: TikTok's "สินค้าไม่พร้อมจำหน่าย · มีข้อจำกัดโปรโมชั่นแบบชั่วคราว" box, read before rev 186): these
+ * tries end as a refusal whatever their note says: no further try, another product takes the place. */
+export const TIKTOK_REFUSED_JOBS = ["bef71963", "eff7d5ac"];
 export async function postAgainAfterGuard(admin: SupabaseClient, owner: string, jobId: string, listed = false) {
   const job = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,live,status,note,product").eq("owner_id", owner).eq("id", jobId).maybeSingle()).data as
     { id: string; clip_id: string; platform: string; account: string; caption: string; live: boolean; status: string; note: string | null; product: PhoneJobProduct | null } | null;

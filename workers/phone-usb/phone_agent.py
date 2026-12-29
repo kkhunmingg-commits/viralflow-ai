@@ -1190,21 +1190,48 @@ def tiktok_add_to_showcase(d, pkg: str, product: dict) -> None:
         if hit is None:
             log("TikTok: no add-to-showcase button on the product page")
         else:
-            human_pause(); hit[0].click(); log("TikTok: added the product to this account's showcase"); time.sleep(random.uniform(3, 5))
+            human_pause(); hit[0].click(); log("TikTok: added the product to this account's showcase")
+            # 29 Dec 20:41 (Lunio pillow bef71963/eff7d5ac: "สินค้าไม่พร้อมจำหน่าย · สินค้านี้มีข้อจำกัดโปรโมชั่นแบบชั่วคราว …"
+            # with "รับทราบ"): the refusal box is read right after the tap, before anything else is tapped.
+            refused_now = refusal_shown(d, wait=6)
+            if refused_now:
+                snap(d, "tt-sc-refused-box", picture=True)
+                d.app_start(pkg, stop=True); time.sleep(random.uniform(6, 9))
+                _tiktok_clear_screen(d)
+                raise TikTokUnavailable(refused_now)
             # a confirmation sheet may follow
             tap_exact(d, ["เพิ่ม", "ยืนยัน", "ตกลง", "Add", "Confirm", "OK"], timeout=3)
             time.sleep(2)
         snap(d, "tt-sc-1-after", picture=True)
     # 27 Dec (ECOgarden table: "สินค้าไม่พร้อมจำหน่าย: ไม่สามารถเพิ่มสินค้านี้ได้ …", "ไม่มีสิทธิ์ในการรับค่าคอมมิชชั่น"): TikTok
     # will not let this account sell it; the post then found another shop's table by name. Such a product is not posted.
-    refused = next((t for t in _TT_REFUSED if d(textContains=t).exists or d(descriptionContains=t).exists), "")
+    refused = refusal_shown(d, wait=0)
     d.app_start(pkg, stop=True); time.sleep(random.uniform(6, 9))
     _tiktok_clear_screen(d)
     if refused:
         raise TikTokUnavailable(refused)
 
 
-_TT_REFUSED = ("ไม่สามารถเพิ่มสินค้านี้ได้", "สินค้าไม่พร้อมจำหน่าย", "ไม่มีสิทธิ์ในการรับค่าคอมมิชชั่น", "ไม่มีสิทธิ์รับค่าคอมมิชชั่น", "can't be added", "not eligible for commission")
+_TT_REFUSED = ("ไม่สามารถเพิ่มสินค้านี้ได้", "สินค้าไม่พร้อมจำหน่าย", "ไม่มีสิทธิ์ในการรับค่าคอมมิชชั่น", "ไม่มีสิทธิ์รับค่าคอมมิชชั่น", "can't be added", "not eligible for commission",
+               "ข้อจำกัดโปรโมชั่น", "ข้อจำกัดโปรโมชัน", "เพื่อเลือกสินค้าอื่น", "promotion restriction", "temporarily restricted")
+
+
+def refusal_shown(d, wait: float = 6) -> str:
+    """29 Dec 20:41: TikTok's refusal box after "เพิ่มในโชว์เคส", read for up to `wait` seconds from the screen's own
+    words (text and descriptions). Says which words were seen ("" for none)."""
+    end = time.time() + wait
+    while True:
+        try:
+            words = " ".join(n["text"] + " " + n["desc"] for n in _nodes(d.dump_hierarchy()))
+        except Exception:
+            words = ""
+        hit = next((t for t in _TT_REFUSED if t in words), "")
+        if hit:
+            limit = "ข้อจำกัดโปรโมชั่น" in words or "ข้อจำกัดโปรโมชัน" in words
+            return f"{hit}{' · มีข้อจำกัดโปรโมชั่นชั่วคราว' if limit and hit not in ('ข้อจำกัดโปรโมชั่น', 'ข้อจำกัดโปรโมชัน') else ''}"
+        if time.time() >= end:
+            return ""
+        time.sleep(1.5)
 
 
 class TikTokUnavailable(Exception):

@@ -334,7 +334,20 @@ export async function takenProducts(admin: SupabaseClient, owner: string, planId
     .in("status", ["PRODUCING", "ASSEMBLING", "REVIEW", "APPROVED"]).is("script->rotation->>error", null).limit(300)).data as { external_id: string | null }[] | null;
   for (const [id, at] of justPicked) if (now.getTime() - at > 15 * 60_000) justPicked.delete(id);
   const twice = [...failedMakes].filter(([, f]) => f.count >= 2 && now.getTime() - f.at < 3 * 3_600_000).map(([id]) => id);
-  return new Set([...(rows ?? []).map(r => r.external_id).filter((v): v is string => !!v), ...justPicked.keys(), ...held, ...twice]);
+  const refused = await tiktokRefused(admin, owner, now).catch(() => [] as string[]);
+  return new Set([...(rows ?? []).map(r => r.external_id).filter((v): v is string => !!v), ...justPicked.keys(), ...held, ...twice, ...refused]);
+}
+
+/** 29 Dec 20:41 (Lunio: TikTok's box "สินค้าไม่พร้อมจำหน่าย · มีข้อจำกัดโปรโมชั่นแบบชั่วคราว"): a product TikTok refused to an
+ * account in the last REFUSED_REST_DAYS days is not picked again for TikTok (the limit is said to be temporary). */
+export const REFUSED_REST_DAYS = 3;
+async function tiktokRefused(admin: SupabaseClient, owner: string, now: Date) {
+  const { TIKTOK_REFUSED_JOBS } = await import("@/features/phone-usb/service");
+  const since = new Date(now.getTime() - REFUSED_REST_DAYS * 86_400_000).toISOString();
+  const base = () => admin.from("phone_post_jobs").select("tiktokId:product->>tiktokId").eq("owner_id", owner).eq("platform", "tiktok").eq("status", "FAILED").gte("updated_at", since);
+  const reads = await Promise.all([base().like("note", "%TikTok ไม่ให้ปักสินค้านี้%").limit(50),
+    ...TIKTOK_REFUSED_JOBS.map(p => base().gte("id", `${p}-0000-0000-0000-000000000000`).lte("id", `${p}-ffff-ffff-ffff-ffffffffffff`).limit(1))]);
+  return reads.flatMap(r => (r.data ?? []) as { tiktokId: string | null }[]).map(r => r.tiktokId).filter((v): v is string => !!v);
 }
 
 /** 28 Dec (coordinator: DELTON, MAIGA, the CAMEL blender, LUKA held for shape): a product whose clip in this run was held
