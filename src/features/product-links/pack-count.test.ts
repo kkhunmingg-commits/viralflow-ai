@@ -36,3 +36,14 @@ describe("29 Dec 19:35: lookups that came back empty or never came back", () => 
     expect(emptySearchAgain("x", { at: "x", error: "NO_MATCH", seen: 40, lookups: 1 })).toBe(false);
   });
 });
+
+describe("29 Dec 20:05: a Shopee post waits for a lookup that is due soon", () => {
+  it("only while the lookup will be handed out again shortly", async () => {
+    const { lookupDueSoon } = await import("./service");
+    expect(lookupDueSoon("CAMEL เตาแก๊ส", null, false)).toBe(true);                                         // never looked up
+    expect(lookupDueSoon("CAMEL เตาแก๊ส", { at: "x" }, false)).toBe(true);                                  // handed out, no answer yet
+    expect(lookupDueSoon("Lunio หมอน", { at: "x", error: "NO_MATCH", seen: 6, lookups: 1 }, false)).toBe(false);   // answered: none
+    expect(lookupDueSoon("CAMEL เตาแก๊ส", { at: "x", error: "SHOPEE_OTHER_MODEL", seen: 3, lookups: 1 }, false)).toBe(false);
+    expect(lookupDueSoon("LaLalist", { at: "x", error: "NO_MATCH", seen: 0, lookups: 1 }, false)).toBe(true);     // its brand-only search
+  });
+});

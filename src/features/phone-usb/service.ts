@@ -322,7 +322,23 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
     shopeeWall = !today.error && shopeeWallToday((today.data ?? []) as { status: string; note: string | null }[]);
     if (shopeeWall) console.warn("[phone] Shopee paused until midnight: two posts in a row not confirmed");
   }
-  const queued = queuedAll.filter(job => (!quietLook(job.product) || surveyOk) && !(shopeeWall && shopeePost(job)));
+  const queuedNow = queuedAll.filter(job => (!quietLook(job.product) || surveyOk) && !(shopeeWall && shopeePost(job)));
+  // 29 Dec 20:05 (coordinator: CAMEL and hoco E91 were skipped while their Shopee lookup had no answer yet): a Shopee
+  // post with no confirmed item waits, up to SHOPEE_ITEM_WAIT_MS from when it was queued, while its clip's lookup is due
+  // again soon. After that it goes as before (and is skipped when there is still no item). The match is unchanged.
+  const noItem = queuedNow.filter(j => shopeePost(j) && !j.product?.shopeeLink && now.getTime() - Date.parse(j.created_at) < SHOPEE_ITEM_WAIT_MS);
+  let itemWaits = new Set<string>();
+  if (noItem.length) {
+    const read = await admin.from("product_link_clips").select("final_clip_id,title,link:script->shopee->>link,tried:script->shopeeTry,only:script->rotation->shopeeOnly").eq("owner_id", owner)
+      .in("final_clip_id", [...new Set(noItem.map(j => j.clip_id))]).limit(50);
+    if (!read.error) {
+      const { lookupDueSoon } = await import("@/features/product-links/service");
+      const due = new Set(((read.data ?? []) as { final_clip_id: string; title: string; link: string | null; tried: Parameters<typeof lookupDueSoon>[1]; only: unknown }[])
+        .filter(r => !r.link && lookupDueSoon(r.title, r.tried, !!r.only)).map(r => r.final_clip_id));
+      itemWaits = new Set(noItem.filter(j => due.has(j.clip_id)).map(j => j.id));
+    }
+  }
+  const queued = queuedNow.filter(job => !itemWaits.has(job.id));
   // 28 Dec (coordinator): posts go before looks (a look-only TikTok or Shopee check); a real deletion still goes first.
   const lookOnly = (j: { product: PhoneJobProduct | null }) => !!(quietLook(j.product) || j.product?.checkPost || j.product?.checkVideo || j.product?.deleteTikTok?.look || j.product?.deleteTikTok?.menuOnly);
   const deleting = (j: { product: PhoneJobProduct | null }) => !lookOnly(j) && !!(j.product?.deleteVideo || j.product?.deleteTikTok);
@@ -856,6 +872,8 @@ const LISTED_UNTIL = Date.parse("2026-12-29T17:00:00Z");
  * there): one look-only pass over that account's Shopee list, videos 40 to 90, reading each one's number, caption and
  * age. It has no way to the delete menu (phone_agent.py cmd_shopee_survey), is queued once, and goes out only when
  * nothing else waits or runs. */
+/** 29 Dec 20:05: how long a Shopee post with no confirmed item may wait for its clip's lookup. */
+export const SHOPEE_ITEM_WAIT_MS = 60 * 60_000;
 export const SHOPEE_SURVEY = { of: "19af9b93", after: "c49f2e1b", afterFrom: "2026-12-29T11:30:00Z", from: 40, to: 90, minRev: 184, until: Date.parse("2026-12-31T17:00:00Z") };
 let surveyQueued = false;
 

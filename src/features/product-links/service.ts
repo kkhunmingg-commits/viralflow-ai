@@ -977,6 +977,10 @@ type ShopeeTry = { at?: string; error?: string; seen?: number | null; lookups?: 
 export const lookupLost = (tried: ShopeeTry | null | undefined, most = 3) => !!tried?.at && tried.error === undefined && tried.seen === undefined && (tried.lost ?? 0) < most;
 /** 29 Dec 19:35 (LaLalist a6db8207): a search that listed nothing (seen 0) is tried once more soon, by the brand alone. */
 export const emptySearchAgain = (title: string, tried: ShopeeTry | null | undefined) => tried?.seen === 0 && (tried.lookups ?? 0) === 1 && !tried.short && !!title;
+/** 29 Dec 20:05 (coordinator: CAMEL and hoco E91 lost their Shopee places while their lookup had no answer yet): the
+ * clip's Shopee lookup will be handed out again soon (within about 10 minutes), so its Shopee post can wait for it. */
+export const lookupDueSoon = (title: string, tried: ShopeeTry | null | undefined, shopeeOnly: boolean) => !tried?.at || lookupLost(tried) || emptySearchAgain(title, tried)
+  || uiRetry(tried as { error?: string; uiTries?: number }) || (shopeeOnly && ((tried?.lookups ?? 0) < 2 || !tried?.short));
 /** Times a lookup whose page failed ("UI: …", not "Shopee has no such product") is tried again, 10 minutes apart. */
 export const SHOPEE_UI_RETRIES = 3;
 /** 27 Dec ("UI: no link" for BAGSMART and MAONO): a lookup the page broke is tried again soon, a few times. */
