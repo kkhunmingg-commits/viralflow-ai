@@ -240,3 +240,6 @@ class Device:
     def reset_uiautomator(self, *a) -> None: pass
 
     def mkdir(self, *a, **k) -> None: pass
+
+
+UiObject = Selector  # phone_agent wraps UiObject.set_text and friends for its front-app check

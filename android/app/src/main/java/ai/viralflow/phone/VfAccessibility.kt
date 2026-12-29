@@ -13,6 +13,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 class VfAccessibility : AccessibilityService() {
     companion object {
         @Volatile var me: VfAccessibility? = null
+        /** The setup page redraws when the service connects or drops. */
+        @Volatile var onChange: (() -> Unit)? = null
 
         /** 30 Dec: reading the screen over USB (uiautomator) cuts the service off for a moment; wait for it to come back. */
         fun waitFor(ms: Long = 15_000): VfAccessibility? {
@@ -22,10 +24,10 @@ class VfAccessibility : AccessibilityService() {
         }
     }
 
-    override fun onServiceConnected() { me = this; Bridge.ctx = applicationContext }
+    override fun onServiceConnected() { me = this; Bridge.ctx = applicationContext; onChange?.invoke() }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() {}
-    override fun onUnbind(intent: Intent?): Boolean { me = null; return super.onUnbind(intent) }
+    override fun onUnbind(intent: Intent?): Boolean { me = null; onChange?.invoke(); return super.onUnbind(intent) }
     override fun onDestroy() { me = null; super.onDestroy() }
 
     fun nodes(): List<AccessibilityNodeInfo> {
@@ -81,6 +83,7 @@ class VfAccessibility : AccessibilityService() {
     fun dump(): String = buildString {
         for (n in nodes()) {
             val r = Rect().also { n.getBoundsInScreen(it) }
+            if (!n.isVisibleToUser || r.top >= r.bottom) continue  // the next video's items, below the screen
             val t = n.text?.toString()?.replace("\n", " ") ?: ""
             val d = n.contentDescription?.toString()?.replace("\n", " ") ?: ""
             if (t.isEmpty() && d.isEmpty() && !n.isClickable && n.className?.contains("EditText") != true) continue
@@ -95,6 +98,9 @@ object Guard {
     private val exact = setOf("โพสต์", "Post", "แชร์", "Share", "เผยแพร่", "Publish", "เพิ่ม", "Add", "ยืนยัน", "Confirm", "เสร็จ", "Done", "เลือก")
     private val starts = listOf("โพสต์เลย", "Post now", "เพิ่มสินค้า (", "แชร์ไปยัง", "Share to")
     fun label(n: AccessibilityNodeInfo): String = (n.text ?: n.contentDescription ?: "").toString().trim()
-    fun forbidden(label: String): Boolean = label in exact || starts.any { label.startsWith(it) }
+    // 30 Dec: Shopee's own buttons, some with English descriptions only ("click video product card buynow",
+    // "click video share icon"). Buying, cart, following, liking and sharing are never pressed, in either language.
+    private val anywhere = listOf("ซื้อ", "รถเข็น", "ติดตาม", "ถูกใจ", "แชร์", "buynow", "buy now", "buy", "cart", "follow", "like", "share", "heart")
+    fun forbidden(label: String): Boolean = label in exact || starts.any { label.startsWith(it) } || label.lowercase().let { l -> anywhere.any { it in l } }
     fun check(label: String) { if (forbidden(label)) throw Refused("ไม่กดปุ่ม '$label' (รุ่นทดลองไม่โพสต์)") }
 }

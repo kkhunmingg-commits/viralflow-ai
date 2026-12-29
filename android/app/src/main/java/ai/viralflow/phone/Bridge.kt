@@ -31,7 +31,10 @@ object Bridge {
     private val svc get() = VfAccessibility.me ?: VfAccessibility.waitFor() ?: throw IllegalStateException("ผู้ช่วยกดหน้าจอของ ViralFlow Phone ไม่ทำงาน (ถ้าเสียบสายใช้ระบบคอมอยู่ ให้ถอดก่อน)")
     private val main = Handler(Looper.getMainLooper())
 
-    @JvmStatic fun size(): IntArray = ctx.resources.displayMetrics.let { intArrayOf(it.widthPixels, it.heightPixels) }
+    /** The whole screen, status and navigation bars included (30 Dec: displayMetrics gave 2208 on a 2340 screen). */
+    @JvmStatic fun size(): IntArray = android.util.DisplayMetrics().also {
+        @Suppress("DEPRECATION") (ctx.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.getRealMetrics(it)
+    }.let { intArrayOf(it.widthPixels, it.heightPixels) }
 
     @JvmStatic fun tap(x: Int, y: Int): Boolean = svc.tapAt(x.toFloat(), y.toFloat()).also { Thread.sleep(250) }
 
@@ -130,6 +133,8 @@ object Bridge {
         fun walk(n: AccessibilityNodeInfo, i: Int) {
             if (count++ > 6000) return
             val r = Rect().also { n.getBoundsInScreen(it) }
+            // 30 Dec: Shopee keeps the next video's items below the screen (top larger than bottom). uiautomator leaves them out too.
+            if (!n.isVisibleToUser || r.top >= r.bottom || r.left >= r.right) return
             sb.append("<node index=\"$i\" text=\"${esc(if (n.isShowingHintText) "" else n.text)}\" resource-id=\"${esc(n.viewIdResourceName)}\" class=\"${esc(n.className)}\" package=\"${esc(n.packageName)}\" ")
               .append("content-desc=\"${esc(n.contentDescription)}\" checkable=\"${n.isCheckable}\" checked=\"${n.isChecked}\" clickable=\"${n.isClickable}\" enabled=\"${n.isEnabled}\" ")
               .append("focusable=\"${n.isFocusable}\" focused=\"${n.isFocused}\" scrollable=\"${n.isScrollable}\" long-clickable=\"${n.isLongClickable}\" password=\"${n.isPassword}\" ")

@@ -43,6 +43,8 @@ def adb(*args: str, check: bool = False) -> str:
             link = words[words.index("-d") + 1]
             pkg = words[words.index("-p") + 1] if "-p" in words else (words[-1] if "." in words[-1] and "/" not in words[-1] else "")
             B.viewUrl(link, pkg); return ""
+        if words[:1] == ["appops"] or words[:2] == ["am", "force-stop"]:
+            raise RuntimeError("แอปปิดสิทธิ์แอปอื่นเองไม่ได้")  # 30 Dec: said "switching off" while nothing happened
         if words[:1] == ["getprop"]:
             return str(B.deviceInfo()[3])
     return ""  # statusbar, appops, force-stop, locale, mkdir, touch, media scan: not needed or not allowed for an app
@@ -125,7 +127,7 @@ def conf() -> dict:
     p = _conf_path()
     c = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
     if not c.get("serial"):
-        c["serial"] = "vfp-" + uuid.uuid4().hex[:12]  # made once, kept: the server knows this phone by it
+        c["serial"] = "app-" + uuid.uuid4().hex[:16]  # made once, kept: the server knows this phone by it
         p.write_text(json.dumps(c), encoding="utf-8")
     return c
 
@@ -134,11 +136,21 @@ def _save(c: dict) -> None:
     _conf_path().write_text(json.dumps(c), encoding="utf-8")
 
 
+_OWN_JOB = {"phone-job", "phone-clip", "phone-hold"}  # 403 there means "not this phone's job": final
+
+
+def _agent_rev() -> str:
+    try:
+        return (Path(__file__).parent / "agent_rev.txt").read_text().strip()
+    except Exception:
+        return "0"
+
+
 def _call(addresses: list[str], action: str, body: dict | None, token: str = "") -> dict:
     """One call, trying each address in order. 401, 402, 403, 429, 5xx and no answer mean try the next one."""
     last = None
     for base in addresses:
-        headers = {"content-type": "application/json", "user-agent": "viralflow-phone-app"}
+        headers = {"content-type": "application/json", "user-agent": "viralflow-phone-app", "x-phone-agent": _agent_rev()}
         if token:
             headers["authorization"] = f"Bearer {token}"
         req = urllib.request.Request(f"{base.rstrip('/')}/api/flow-worker/{action}", method="POST" if body is not None else "GET",
@@ -148,7 +160,7 @@ def _call(addresses: list[str], action: str, body: dict | None, token: str = "")
                 return json.loads(r.read().decode() or "{}")
         except urllib.error.HTTPError as e:
             last = e
-            if e.code not in _TRY_NEXT and e.code < 500:
+            if (e.code not in _TRY_NEXT and e.code < 500) or (e.code == 403 and action in _OWN_JOB):
                 raise
         except Exception as e:
             last = e
@@ -163,6 +175,11 @@ def paired() -> bool:
 def pair(code: str, address: str, say) -> bool:
     """Pair with the code shown on the ViralFlow web (8 characters, 10 minutes, one use)."""
     c = conf()
+    try:  # the web's QR text: {"viralflow":1,"code":"…","addresses":["…"]}, pasted or scanned
+        q = json.loads(code)
+        code, address = q.get("code", ""), ",".join(q.get("addresses") or []) or address
+    except Exception:
+        pass
     addresses = [a.strip() for a in (address or "").split(",") if a.strip()] or c.get("addresses") or []
     if not addresses:
         say.say("ยังไม่มีที่อยู่เว็บ: สแกน QR จากหน้าเว็บ ViralFlow"); return False
@@ -172,7 +189,9 @@ def pair(code: str, address: str, say) -> bool:
         say.say(f"จับคู่ไม่สำเร็จ: {e}"); return False
     if not r.get("token"):
         say.say("จับคู่ไม่สำเร็จ: รหัสผิดหรือหมดอายุ ขอรหัสใหม่จากหน้าเว็บ"); return False
-    c.update(token=r["token"], addresses=r.get("addresses") or addresses)
+    used = next(iter(addresses))
+    c.update(token=r["token"], addresses=list(dict.fromkeys([*addresses, *(r.get("addresses") or [])])))
+    c["addresses"].remove(used); c["addresses"].insert(0, used)  # keep the address we paired on, tried first
     _save(c)
     say.say("✅ จับคู่กับเว็บ ViralFlow แล้ว")
     return True
@@ -260,6 +279,11 @@ def jobs_once(say) -> int:
     try:
         pa = agent(); _for_jobs(pa)
         state = _web_call("phone-state")
+        if state.get("register"):
+            c = conf(); info = B.deviceInfo()
+            _web_call("phone-devices", {"devices": [{"serial": c["serial"], "brand": str(info[0]), "model": str(info[1]), "connected": True}]})
+            print("บอกเว็บว่ามีมือถือเครื่องนี้แล้ว: ใส่ชื่อบัญชีของเครื่องนี้ที่หน้าเว็บ /phones แล้วกดรับงานอีกครั้ง")
+            return 0
         jobs = state.get("jobs") or []
         live = [j for j in jobs if j.get("live")]
         jobs = [j for j in jobs if not j.get("live")]

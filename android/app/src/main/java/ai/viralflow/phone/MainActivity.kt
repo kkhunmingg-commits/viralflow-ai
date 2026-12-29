@@ -49,7 +49,9 @@ class MainActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(col) })
     }
 
-    override fun onResume() { super.onResume(); draw(); pairFromLink(intent) }
+    override fun onResume() { super.onResume(); VfAccessibility.onChange = { runOnUiThread { draw() } }; draw(); pairFromLink(intent) }
+
+    override fun onPause() { VfAccessibility.onChange = null; super.onPause() }
 
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); setIntent(i); pairFromLink(i) }
 
