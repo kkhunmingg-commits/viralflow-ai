@@ -90,18 +90,11 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
     fun productCheck(question: String, sheetPath: String, photoPath: String): String {
         val pkg = metaPackages.firstOrNull { ctx.packageManager.getLaunchIntentForPackage(it) != null }
             ?: throw IllegalStateException("ไม่พบแอป Meta AI ในมือถือ")
-        val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
-        val one = File(dir, "vf-check-1.jpg").also { File(sheetPath).copyTo(it, overwrite = true) }
-        val two = File(dir, "vf-check-2.jpg").also { File(photoPath).copyTo(it, overwrite = true) }
-        val uris = arrayListOf(ShareFiles.uri(one), ShareFiles.uri(two))
-        uris.forEach { ctx.grantUriPermission(pkg, it, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-        ctx.startActivity(Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-            type = "image/jpeg"; setPackage(pkg); putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-            clipData = android.content.ClipData.newRawUri("sheet", uris[0]).apply { addItem(android.content.ClipData.Item(uris[1])) }
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        })
-        say("ตรวจสินค้า: แชร์ภาพคลิปและรูปร้านให้ Meta AI แล้ว รออัปโหลด")
-        waitUploaded()
+        // 30 Dec: Meta AI takes one picture per share, so one joined picture: the clip's frames on top (CLIP), the shop
+        // photo below (SHOP PHOTO). The server sends the question written for this layout.
+        val joined = joinForCheck(File(sheetPath), File(photoPath))
+        sharePhoto(pkg, joined)
+        say("ตรวจสินค้า: แชร์ภาพรวม (คลิปบน รูปร้านล่าง) ให้ Meta AI แล้ว")
         val box = waitFor(15000) { svc.nodes().firstOrNull { it.className?.contains("EditText") == true } } ?: fail("check-input", "หาช่องพิมพ์ไม่เจอ")
         svc.tapNode(box); pause()
         if (!svc.type(box, question)) fail("check-type", "พิมพ์คำถามไม่ได้")
@@ -125,6 +118,22 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
         svc.back(); pause(); svc.back()
         say(if (answer.isEmpty()) "Meta AI ไม่ตอบ" else "ได้คำตอบแล้ว (${answer.length} ตัวอักษร)")
         return answer.take(8000)
+    }
+
+    fun joinForCheck(sheet: File, photo: File): File {
+        val a = android.graphics.BitmapFactory.decodeFile(sheet.path) ?: throw IllegalStateException("อ่านภาพคลิปไม่ได้")
+        val b0 = android.graphics.BitmapFactory.decodeFile(photo.path) ?: throw IllegalStateException("อ่านรูปร้านไม่ได้")
+        val w = a.width; val bh = b0.height * w / b0.width
+        val b = android.graphics.Bitmap.createScaledBitmap(b0, w, bh, true)
+        val band = 70
+        val out = android.graphics.Bitmap.createBitmap(w, band + a.height + band + bh, android.graphics.Bitmap.Config.RGB_565)
+        val c = android.graphics.Canvas(out); c.drawColor(android.graphics.Color.WHITE)
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.BLACK; textSize = 52f; isFakeBoldText = true }
+        c.drawText("CLIP", 16f, band - 16f, p); c.drawBitmap(a, 0f, band.toFloat(), null)
+        c.drawText("SHOP PHOTO", 16f, band + a.height + band - 16f, p); c.drawBitmap(b, 0f, (band + a.height + band).toFloat(), null)
+        val f = File(File(ctx.cacheDir, "share").apply { mkdirs() }, "vf-check.jpg")
+        f.outputStream().use { out.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }
+        return f
     }
 
     private fun waitUploaded() {
@@ -226,11 +235,16 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
             val cols = minOf(6, n); val rows = (n + 5) / 6
             val sheet = android.graphics.Bitmap.createBitmap(cw * cols, ch * rows, android.graphics.Bitmap.Config.RGB_565)
             val c = android.graphics.Canvas(sheet)
+            val looks = mutableListOf<IntArray>()
             for (i in 0 until n) {
-                val fr = r.getFrameAtTime(i * 1_000_000L + 500_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: continue
+                // 30 Dec: OPTION_CLOSEST, never CLOSEST_SYNC: Meta AI clips have one key frame (the shop poster at 0 s), so
+                // CLOSEST_SYNC gave that same frame ten times. Frames from 0.5 s on also skip the poster's first 0.2 s.
+                val fr = r.getFrameAtTime(i * 1_000_000L + 500_000L, SheetFrames.OPTION) ?: continue
+                looks += SheetFrames.look(fr)
                 c.drawBitmap(fr, null, android.graphics.Rect((i % 6) * cw, (i / 6) * ch, (i % 6 + 1) * cw, (i / 6 + 1) * ch), null)
                 fr.recycle()
             }
+            check(SheetFrames.varied(looks)) { "ภาพจากคลิปเหมือนกันทุกภาพ: ไม่ใช้ตรวจสินค้า" }
             val out = File(ctx.cacheDir, "meta-clip-sheet.jpg")
             out.outputStream().use { sheet.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }
             return arrayOf(out.path, ((ms + 500) / 1000).toString(), w.toString(), h.toString())
@@ -335,5 +349,26 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
         svc.type(box, "Picture 1 is frames of a clip. Picture 2 is the real shop photo. Is it the same product? (test, not sent)"); pause(4000, 6000)
         say("พิมพ์แล้ว: " + saveDump("meta-two-typed"))
         say("หยุดก่อนกดส่ง (ไม่ได้ส่งอะไร)")
+    }
+}
+
+
+/** The clip sheet's frame rules, kept apart so they are unit-tested. */
+object SheetFrames {
+    const val OPTION = android.media.MediaMetadataRetriever.OPTION_CLOSEST
+
+    /** A 16x16 grey picture of the frame. */
+    fun look(b: android.graphics.Bitmap): IntArray {
+        val s = android.graphics.Bitmap.createScaledBitmap(b, 16, 16, true)
+        return IntArray(256) { val px = s.getPixel(it % 16, it / 16); ((px shr 16 and 255) + (px shr 8 and 255) + (px and 255)) / 3 }
+    }
+
+    /** False when half the frames or more repeat an earlier one exactly, e.g. one key frame given again and again. */
+    fun varied(looks: List<IntArray>): Boolean {
+        if (looks.size < 3) return false
+        fun diff(x: IntArray, y: IntArray) = x.indices.sumOf { kotlin.math.abs(x[it] - y[it]) } / x.size.toDouble()
+        // A repeated key frame decodes to the very same picture (difference near 0); real seconds of a clip never do.
+        val repeats = (1 until looks.size).count { i -> (0 until i).any { diff(looks[i], looks[it]) < 0.5 } }
+        return repeats < looks.size / 2
     }
 }
