@@ -177,15 +177,30 @@ object Bridge {
         } catch (e: Exception) { 0 }
     }
 
+    /** 30 Dec (rule): the app never reads or shares a customer's own photos or videos, only what Meta AI saved for a job
+     *  or what the app itself made. On Android 10+ MediaStore says which app saved each file. */
+    val META = listOf("com.facebook.stella", "com.meta.ai", "com.facebook.metaai")
+    fun ownedBy(pkgs: List<String>): String =
+        if (Build.VERSION.SDK_INT >= 29) " AND ${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} IN (${pkgs.joinToString { "'$it'" }})" else ""
+    val metaOnly get() = ownedBy(META)
+
     @JvmStatic fun newestVideoSince(epoch: Int): String {
         val cols = arrayOf(MediaStore.Video.Media._ID)
-        return ctx.contentResolver.query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cols, "${MediaStore.Video.Media.DATE_ADDED} >= ?",
+        return ctx.contentResolver.query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cols, "${MediaStore.Video.Media.DATE_ADDED} >= ?$metaOnly",
             arrayOf(epoch.toString()), "${MediaStore.Video.Media.DATE_ADDED} DESC")?.use { c ->
             if (c.moveToFirst()) ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, c.getLong(0)).toString() else ""
         } ?: ""
     }
 
     @JvmStatic fun copyMedia(from: String, to: String): Boolean = try {
+        if (from.startsWith("content://")) {
+            val owner = if (Build.VERSION.SDK_INT >= 29) ctx.contentResolver.query(Uri.parse(from), arrayOf(MediaStore.MediaColumns.OWNER_PACKAGE_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } else META[0]
+            require(owner in META || owner == ctx.packageName) { "not a Meta AI or ViralFlow file" }
+        } else {
+            val p = File(from).canonicalPath
+            require(listOf(ctx.filesDir, ctx.cacheDir).any { p.startsWith(it.canonicalPath) } || p.contains("/DCIM/ViralFlow/")) { "not our file" }
+        }
         val input = if (from.startsWith("content://")) ctx.contentResolver.openInputStream(Uri.parse(from)) else File(from).inputStream()
         File(to).parentFile?.mkdirs()
         input!!.use { i -> FileOutputStream(to).use { i.copyTo(it) } }; true

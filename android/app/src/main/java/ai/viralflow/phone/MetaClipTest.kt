@@ -56,7 +56,7 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
     private fun newestVideoSince(sec: Long): String? {
         val cols = arrayOf(MediaStore.Video.Media.DISPLAY_NAME, MediaStore.Video.Media.DATE_ADDED)
         return try {
-            ctx.contentResolver.query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cols, "${MediaStore.Video.Media.DATE_ADDED} >= ?",
+            ctx.contentResolver.query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cols, "${MediaStore.Video.Media.DATE_ADDED} >= ?${Bridge.metaOnly}",
                 arrayOf(sec.toString()), "${MediaStore.Video.Media.DATE_ADDED} DESC")?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
         } catch (e: SecurityException) { "(no permission to look at videos)" }
     }
@@ -203,7 +203,7 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
     /** The clip just saved, copied into the app's own folder (for the upload). */
     fun copyNewestVideo(since: Long): File {
         val cols = arrayOf(MediaStore.Video.Media._ID)
-        val id = ctx.contentResolver.query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cols, "${MediaStore.Video.Media.DATE_ADDED} >= ?",
+        val id = ctx.contentResolver.query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cols, "${MediaStore.Video.Media.DATE_ADDED} >= ?${Bridge.metaOnly}",
             arrayOf(since.toString()), "${MediaStore.Video.Media.DATE_ADDED} DESC")?.use { c -> if (c.moveToFirst()) c.getLong(0) else null }
             ?: throw IllegalStateException("ไม่พบคลิปใหม่ในเครื่อง")
         val f = File(ctx.cacheDir, "meta-clip.mp4")
@@ -308,12 +308,10 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
             ?: throw IllegalStateException("ไม่พบแอป Meta AI ในมือถือ")
         val shareDir = File(ctx.cacheDir, "share").apply { mkdirs() }
         val sheet = File(shareDir, "vf-1-sheet.jpg")
-        try {
-            File(clipSheet(copyNewestVideo(System.currentTimeMillis() / 1000 - 14 * 86400))[0]).copyTo(sheet, overwrite = true)
-            say("ภาพที่ 1: ภาพรวมจากคลิปล่าสุดในเครื่อง")
-        } catch (e: Exception) {
-            samplePhoto().copyTo(sheet, overwrite = true); say("ไม่มีคลิปในเครื่อง ใช้รูปแก้วแทนภาพที่ 1")
-        }
+        // Only a sheet of a clip the app made itself (its own storage), never the customer's gallery.
+        val own = File(ctx.filesDir, "clips").listFiles { f -> f.name.endsWith("-sheet.jpg") }?.maxByOrNull { it.lastModified() }
+        if (own != null) { own.copyTo(sheet, overwrite = true); say("ภาพที่ 1: ภาพรวมของคลิปที่แอปทำเอง") }
+        else { samplePhoto().copyTo(sheet, overwrite = true); say("ยังไม่มีคลิปที่แอปทำเอง ใช้รูปแก้วแทนภาพที่ 1") }
         val photo = File(shareDir, "vf-2-photo.jpg"); photoFrom(photoLink).copyTo(photo, overwrite = true)
         val uris = arrayListOf(ShareFiles.uri(sheet), ShareFiles.uri(photo))
         val send = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
