@@ -355,10 +355,18 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
 
     /** 30 Dec test of the check itself: the newest clip that Meta AI saved (never the customer's own videos), its sheet
      *  and the shop photo joined, the question pasted in the box. Sends the question to Meta AI, posts nothing. */
-    fun checkNewestMetaClip(question: String, photoLink: String): String {
+    fun checkNewestMetaClip(question: String, photoLink: String, chosen: String = ""): String {
         require(question.isNotBlank()) { "ใส่คำถามตรวจสินค้าก่อน" }
-        val raw = copyNewestVideo(System.currentTimeMillis() / 1000 - 3 * 86400)
-        val clip = ClipTrim.trim(ctx, raw, File(ctx.cacheDir, "meta-clip-trimmed.mp4"))
+        val clip = if (chosen.isNotBlank()) {
+            // A clip we chose, put in DCIM/ViralFlow (the app's own folder); used as it is, no trim.
+            val f = File(Environment.getExternalStorageDirectory(), "DCIM/ViralFlow/" + chosen.trim().substringAfterLast('/'))
+            require(f.exists()) { "ไม่พบ DCIM/ViralFlow/${f.name}" }
+            File(ctx.cacheDir, "chosen.mp4").also { f.copyTo(it, overwrite = true); say("ใช้คลิปที่เลือก: ${f.name}") }
+        } else {
+            val raw = copyNewestVideo(System.currentTimeMillis() / 1000 - 3 * 86400)
+            ClipTrim.trim(ctx, raw, File(ctx.cacheDir, "meta-clip-trimmed.mp4"))
+        }
+        ClipTrim.storedSize(clip).let { (w, h, r) -> say("ขนาดที่เก็บจริง: ${w}x$h หมุน $r") }
         val sheet = clipSheet(clip)
         say("ภาพจากคลิป: ${sheet[1]} วิ ${sheet[2]}x${sheet[3]} (ภาพไม่ซ้ำกัน)")
         val photo = File(ctx.cacheDir, "vf-check-photo.jpg"); photoFrom(photoLink).copyTo(photo, overwrite = true)
