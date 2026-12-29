@@ -10,7 +10,7 @@ const { checkVerdict, claimMetaCheck, reportMetaCheck, checkQuestion, META_CHECK
 const OWNER = "79a1dabd-d076-45e4-bd5f-b4edffd75c13";
 const now = new Date("2026-12-30T05:00:00Z");
 const job = (id: string, final: string, extra: Row = {}, rotation: Row = {}): Row => ({
-  id, owner_id: OWNER, final_clip_id: final, title: `สินค้า ${id}`, status: "REVIEW", ready_at: "2026-12-30T04:50:00Z",
+  id, owner_id: OWNER, external_id: `tt-${id}`, final_clip_id: final, title: `สินค้า ${id}`, status: "REVIEW", ready_at: "2026-12-30T04:50:00Z",
   image_paths: [`owner/${OWNER}/product-links/${id}/1.jpg`], script: { caption: "c", rotation: { plan: "p1", round: 1, slot: 0, ...rotation } }, ...extra,
 });
 
@@ -35,6 +35,21 @@ describe("30 Dec: ViralFlow's rule on Meta AI's answer", () => {
 });
 
 describe("30 Dec: checks handed out and answered", () => {
+  it("takes the listing photo from the shop's own address first, a small saved copy only on the second try, and never the 43 tuning clips", async () => {
+    const rows = [job("e0000000-0000-4000-8000-000000000005", "f0000000-0000-4000-8000-00000000000e"),
+      job("e0000000-0000-4000-8000-000000000006", "f0000000-0000-4000-8000-00000000000f", {}, { plan: "32192a39-aaaa" }),
+      job("e0000000-0000-4000-8000-000000000007", "f0000000-0000-4000-8000-000000000010", { ready_at: "2026-12-29T15:00:00Z" })];
+    const shop = [{ owner_id: OWNER, product_id: "tt-e0000000-0000-4000-8000-000000000005", image_url: "https://p16-oec-sg.ibyteimg.com/tos/x.jpeg" }];
+    const admin = fakeDb({ product_link_clips: rows, tiktok_shop_products: shop });
+    const first = await claimMetaCheck(admin, OWNER, now);
+    expect(first).toMatchObject({ jobId: "e0000000-0000-4000-8000-000000000005", photoUrl: "https://p16-oec-sg.ibyteimg.com/tos/x.jpeg", photoFromShop: true });
+    expect(links.mock.calls.map(c => c[2])).toEqual([`owner/${OWNER}/clip-sheets/f0000000-0000-4000-8000-00000000000e.jpg`]); // only the sheet from Supabase
+    await reportMetaCheck(admin, OWNER, { jobId: first!.jobId, clipId: first!.clipId, error: "META_IMAGE: shop photo" }, now);
+    const second = await claimMetaCheck(admin, OWNER, now);
+    expect(second?.photoFromShop).toBeUndefined();
+    expect(links.mock.calls.at(-1)).toEqual([admin, "video-assets", `owner/${OWNER}/product-links/e0000000-0000-4000-8000-000000000005/1.jpg`, 400_000]);
+    expect(await claimMetaCheck(admin, OWNER, now)).toBeNull(); // the tuning plan's clip and the one before the trial never come
+  });
   beforeEach(() => links.mockClear());
   it("hands out an unposted clip first, once, and keeps the answer without holding it while on trial", async () => {
     const rows = [job("a0000000-0000-4000-8000-000000000001", "f0000000-0000-4000-8000-00000000000a", {}, { handedAt: "2026-12-30T04:55:00Z" }),

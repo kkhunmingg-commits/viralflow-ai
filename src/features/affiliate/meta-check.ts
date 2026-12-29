@@ -18,10 +18,18 @@ const CHECK_SINCE_MS = 24 * 60 * 60_000;
 /** A check handed out and not answered is handed out again after this. */
 const CLAIM_MS = 10 * 60_000;
 /**
- * 30 Dec (Supabase free egress, a posting day under 130 MB): each check reads about 0.2 MB of frames and a listing photo
- * of at most 1.5 MB; while on trial at most this many clips a day are checked (about 20 MB at most).
+ * 30 Dec (Supabase free egress, a posting day under 130 MB): each check reads about 0.2 MB of frames from Supabase; the
+ * listing photo comes from the shop (a saved copy of at most 0.4 MB only when that fails). On trial at most this many a day.
  */
 export const TRIAL_CHECKS_A_DAY = 40;
+/**
+ * 30 Dec (coordinator): the 43 clips of 29 Dec the question was tuned on (plan 32192a39, stopped) never count in the
+ * trial; only clips finished after it.
+ */
+const TRIAL_FROM = "2026-12-29T18:00:00Z";
+const TUNED_PLAN = "32192a39";
+/** A saved listing photo is sent only when it is this small; otherwise the shop's own address is used (no Supabase). */
+const SAVED_PHOTO_MAX = 400_000;
 /** Tries per clip file before it is left unchecked. */
 const MAX_TRIES = 2;
 
@@ -62,15 +70,16 @@ export function checkVerdict(reply: string): { word: CheckWord; ok: boolean; why
 /** Meta AI's answer, kept on the clip (rotation.metaCheck). */
 export interface MetaCheckMark { clipId: string; at: string; tries: number; claimedAt?: string; word?: CheckWord; ok?: boolean; why?: string; reply?: string; skip?: string }
 
-interface Row { id: string; final_clip_id: string | null; title: string; image_paths: string[] | null; ready_at: string | null; handed: string | null; mc: MetaCheckMark | null }
+interface Row { id: string; final_clip_id: string | null; title: string; image_paths: string[] | null; ready_at: string | null; handed: string | null; mc: MetaCheckMark | null;
+  external_id: string | null; plan: string | null }
 
 /**
  * The next clip for Meta AI to check, asked on the extension's regular check (no extra calls). Unposted clips first,
  * newest first. Returns the question and two short links, or null.
  */
 export async function claimMetaCheck(admin: SupabaseClient, owner: string, now = new Date()) {
-  const since = new Date(now.getTime() - CHECK_SINCE_MS).toISOString();
-  const rows = ((await admin.from("product_link_clips").select("id,final_clip_id,title,image_paths,ready_at,handed:script->rotation->>handedAt,mc:script->rotation->metaCheck")
+  const since = new Date(Math.max(now.getTime() - CHECK_SINCE_MS, Date.parse(TRIAL_FROM))).toISOString();
+  const rows = ((await admin.from("product_link_clips").select("id,final_clip_id,title,image_paths,external_id,ready_at,plan:script->rotation->>plan,handed:script->rotation->>handedAt,mc:script->rotation->metaCheck")
     .eq("owner_id", owner).not("script->rotation->>plan", "is", null).not("final_clip_id", "is", null).gte("ready_at", since)
     .in("status", ["REVIEW", "APPROVED", "PUBLISHING", "PUBLISHED"]).is("script->rotation->>error", null)
     .order("ready_at", { ascending: false }).limit(60)).data ?? []) as unknown as Row[];
@@ -81,24 +90,40 @@ export async function claimMetaCheck(admin: SupabaseClient, owner: string, now =
     return !mc.claimedAt || now.getTime() - Date.parse(mc.claimedAt) > CLAIM_MS;
   };
   if (!META_CHECK_ENFORCE && rows.filter(r => r.mc && Date.parse(r.mc.at) > now.getTime() - CHECK_SINCE_MS).length >= TRIAL_CHECKS_A_DAY) return null;
-  const list = rows.filter(r => r.final_clip_id && open(r)).sort((a, b) => Number(!!a.handed) - Number(!!b.handed));
+  const list = rows.filter(r => r.final_clip_id && !String(r.plan ?? "").startsWith(TUNED_PLAN) && open(r)).sort((a, b) => Number(!!a.handed) - Number(!!b.handed));
   const { countedSignedLink } = await import("@/lib/storage-egress");
   const { clipSheetPath } = await import("@/features/product-links/service");
   for (const row of list.slice(0, 3)) {
     const before = row.mc && row.mc.clipId === row.final_clip_id ? row.mc : null;
     const mark: MetaCheckMark = { clipId: row.final_clip_id!, at: now.toISOString(), tries: (before?.tries ?? 0) + 1, claimedAt: now.toISOString() };
     if (!(await saveMark(admin, owner, row.id, mark, before?.claimedAt ?? null))) continue;
-    const photo = (row.image_paths ?? []).find(p => p.startsWith(`owner/${owner}/`));
     const sheetUrl = await countedSignedLink(admin, "video-assets", clipSheetPath(owner, row.final_clip_id!)).catch(() => null);
-    const photoUrl = sheetUrl && photo ? await countedSignedLink(admin, "video-assets", photo).catch(() => null) : null;
+    // The listing photo from the shop's own address (the owner's Chrome downloads it, nothing from Supabase); a saved copy
+    // only when the shop has none, or its address failed on the first try, and only a small one.
+    const shop = mark.tries === 1 ? await shopPhoto(admin, owner, row.external_id).catch(() => null) : null;
+    const saved = (row.image_paths ?? []).find(p => p.startsWith(`owner/${owner}/`));
+    const photoUrl = !sheetUrl ? null : shop ?? (saved ? await countedSignedLink(admin, "video-assets", saved, SAVED_PHOTO_MAX).catch(() => null) : null);
     if (!sheetUrl || !photoUrl) {
       await saveMark(admin, owner, row.id, { ...mark, claimedAt: undefined, skip: !sheetUrl ? "no clip sheet" : "no listing photo" }, mark.claimedAt!).catch(() => false);
       continue;
     }
-    return { jobId: row.id, clipId: row.final_clip_id!, title: row.title.slice(0, 160), question: checkQuestion(row.title), sheetUrl, photoUrl };
+    return { jobId: row.id, clipId: row.final_clip_id!, title: row.title.slice(0, 160), question: checkQuestion(row.title), sheetUrl, photoUrl, ...(shop ? { photoFromShop: true } : {}) };
   }
   return null;
 }
+
+/** The showcase's photo of the product (TikTok's own image address), when it is one the extension may download. */
+async function shopPhoto(admin: SupabaseClient, owner: string, productId: string | null) {
+  if (!productId) return null;
+  const row = (await admin.from("tiktok_shop_products").select("image_url").eq("owner_id", owner).eq("product_id", productId).limit(1).maybeSingle()).data as { image_url: string | null } | null;
+  const url = row?.image_url ?? "";
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && !u.port && !u.username && SHOP_IMAGE_HOSTS.test(u.hostname) ? url : null;
+  } catch { return null; }
+}
+/** The image hosts the extension may download from (workers/flow-browser/extension.mjs SHOP_IMAGES). */
+export const SHOP_IMAGE_HOSTS = /(^|\.)(ibyteimg\.com|byteimg\.com|tiktokcdn\.com|tiktokcdn-(?:us|eu)\.com|susercontent\.com)$/i;
 
 /** Writes rotation.metaCheck when the one before is still the one read (two Chromes never take the same check). */
 async function saveMark(admin: SupabaseClient, owner: string, jobId: string, mark: MetaCheckMark, claimedBefore: string | null, checked?: ClipCheck) {
