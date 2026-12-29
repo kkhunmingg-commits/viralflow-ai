@@ -410,6 +410,15 @@ export const DUPLICATE_HOLD = "ระงับไว้: สินค้าซ�
  * the same account and the same place in the round, so every account still posts its share. Returns the note to show.
  */
 export async function replaceFailedClip(admin: SupabaseClient, owner: string, finalClipId: string, now = new Date(), byId = false) {
+  // 29 Dec 22:37: one replacement at a time per clip in this server (two calls that meet never both make one).
+  const key = `tiktok|${finalClipId}`;
+  if (!takeTurn(key, Date.now())) return "กำลังทำคลิปแทนของคลิปนี้อยู่";
+  try {
+    return await replaceFailedClipOnce(admin, owner, finalClipId, now, byId);
+  } finally { making.delete(key); }
+}
+
+async function replaceFailedClipOnce(admin: SupabaseClient, owner: string, finalClipId: string, now: Date, byId: boolean) {
   const row = (await admin.from("product_link_clips").select("tiktok_account_id,external_id,rotation:script->rotation")
     .eq("owner_id", owner).eq(byId ? "id" : "final_clip_id", finalClipId).maybeSingle()).data as { tiktok_account_id: string; external_id: string | null; rotation: RotationMark | null } | null;
   const mark = row?.rotation;
@@ -421,6 +430,13 @@ export async function replaceFailedClip(admin: SupabaseClient, owner: string, fi
   // 27 Dec: when this clip's Shopee post did not go out (held with it, or never made), the replacement posts to Shopee too.
   const shopeePosted = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("clip_id", finalClipId).eq("platform", "shopee").in("status", ["QUEUED", "RUNNING", "POSTED"]).is("product->checkOf", null).is("product->checkPost", null).is("product->checkVideo", null).is("product->deleteVideo", null).is("product->deleteTikTok", null);
   const shopeeToo = (mark.replaces ? !!mark.shopeeToo : true) && !shopeePosted.error && (shopeePosted.count ?? 0) === 0;
+  // 29 Dec 22:37: this clip's replacement (the same place, the same count) made already: not a second one.
+  const twin = await admin.from("product_link_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("script->rotation->>plan", plan.id)
+    .eq("script->rotation->>round", String(mark.round)).eq("script->rotation->>slot", String(mark.slot)).eq("script->rotation->>replaces", String(replaces)).not("status", "in", "(FAILED,REJECTED)");
+  if (twin.error) return null;
+  if ((twin.count ?? 0) > 0) return "มีคลิปแทนของที่นี้อยู่แล้ว";
+  // Its row gets its rotation mark only once Meta has been asked: a lock file (made once) covers that gap across copies.
+  if (!(await claimStateFile(admin, `owner/${owner}/rotation-locks/${plan.id}-replace-${finalClipId}-${replaces}-${Math.floor(now.getTime() / 900_000)}.json`, { at: now.toISOString() }).catch(() => false))) return "กำลังทำคลิปแทนของคลิปนี้อยู่";
   if (await useSpareClip(admin, owner, row.tiktok_account_id).catch(() => false)) return "โพสต์คลิปที่ทำเสร็จแล้วของบัญชีนี้แทน (คลิปที่โพสต์ไม่ผ่านเพราะระบบตรวจช่องพิมพ์ผิดเอง)";
   const ranking = await affiliateRanking(admin, owner, now).catch(() => [] as RankedProduct[]);
   const taken = await takenProducts(admin, owner, plan.id, now);
@@ -603,8 +619,8 @@ async function lookAgain(admin: SupabaseClient, owner: string, plan: RotationPla
 }
 
 /** 28 Dec 12:21 (coordinator): a Shopee place's make-ups, and which of them still fill it. */
-const MAKEUP_COLUMNS = "id,created_at,final_clip_id,status,forJob:script->rotation->shopeeOnly->>forJob,held:script->rotation->>error,handedAt:script->rotation->>handedAt";
-type Makeup = { id: string; created_at: string; final_clip_id: string | null; status: string; forJob: string | null; held: string | null; handedAt: string | null };
+const MAKEUP_COLUMNS = "id,created_at,final_clip_id,external_id,status,forJob:script->rotation->shopeeOnly->>forJob,held:script->rotation->>error,handedAt:script->rotation->>handedAt";
+type Makeup = { id: string; created_at: string; final_clip_id: string | null; external_id?: string | null; status: string; forJob: string | null; held: string | null; handedAt: string | null };
 const KEEP_AS_IS = ["a77cb456", "a6d46583"];
 /** 28 Dec 16:12: a make-up whose saved Shopee match a later rule refuses (another brand) is ended unposted; our own
  * pick's fault, so not a used try of its place. The AENXRD bike 62b7b86c was held by hand for it. */
@@ -641,8 +657,29 @@ let makeupWhy = "";
 export const lastMakeupWhy = () => makeupWhy;
 const no = (why: string) => { makeupWhy = why; return null; };
 
+/** 29 Dec 22:37 (coordinator: two DongC clips, 216c093d and bc145a5e, were made for one Shopee place 9c5d7903 after
+ * the MINX hold): one make-up (or TikTok replacement) at a time per place in this server, and a place is claimed on
+ * its job before a clip is made, so two calls that meet never both make one. */
+const making = new Map<string, number>();
+const MAKING_MS = 15 * 60_000;
+function takeTurn(key: string, now: number) {
+  const at = making.get(key);
+  if (at && now - at < MAKING_MS) return false;
+  making.set(key, now);
+  return true;
+}
+export function resetMaking() { making.clear(); }
+
 export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, skipped: { jobId: string; clipId: string; account: string }, now = new Date(), deleted = false, confirmedOnly = true) {
   makeupWhy = "";
+  const key = `shopee|${skipped.jobId}`;
+  if (!takeTurn(key, Date.now())) return no("กำลังทำคลิปเติมของที่นี้อยู่");
+  try {
+    return await makeShopeeMakeupOnce(admin, owner, skipped, now, deleted, confirmedOnly);
+  } finally { making.delete(key); }
+}
+
+async function makeShopeeMakeupOnce(admin: SupabaseClient, owner: string, skipped: { jobId: string; clipId: string; account: string }, now: Date, deleted: boolean, confirmedOnly: boolean) {
   const row = (await admin.from("product_link_clips").select("tiktok_account_id,external_id,rotation:script->rotation")
     .eq("owner_id", owner).eq("final_clip_id", skipped.clipId).limit(1).maybeSingle()).data as { tiktok_account_id: string; external_id: string | null; rotation: RotationMark | null } | null;
   const plan = await readRotation(admin, owner).catch(() => null);
@@ -675,9 +712,16 @@ export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, ski
   })();
   // 28 Dec 08:43 (Lucky's rule, 27 Dec: find the same product on Shopee first, then give it to Meta): with none confirmed
   // yet, the regular lookup goes further down the ranking for a while.
+  // 29 Dec 22:37: a product already made for this place (held, failed or live) is never made for it again.
+  const usedHere = new Set(made.map(m => m.external_id).filter((x): x is string => !!x));
+  if (usedHere.size) todo.splice(0, todo.length, ...todo.filter(p => !usedHere.has(p.product.product_id)));
   if (!todo.length && confirmedOnly) await (await import("./shopee-precheck")).askDeeperPrecheck(admin, owner, now).catch(() => {});
   if (!todo.length) await placeWaits(admin, owner, skipped.jobId, now);
   if (!todo.length) return no(confirmedOnly ? "ไม่มีสินค้าที่ยืนยันว่ามีใน Shopee แล้วที่ยังว่าง" : "ไม่มีสินค้าที่ยังไม่มีคลิป");
+  // The place is claimed on its job (one conditional write), so another server copy that read the same empty place
+  // stops here; the claim is let go when nothing was made.
+  const claim = await claimPlace(admin, owner, skipped.jobId, now);
+  if (!claim) return no("กำลังทำคลิปเติมของที่นี้อยู่");
   let last = "";
   for (const pick of todo.slice(0, 3)) {
     try {
@@ -687,8 +731,31 @@ export async function makeShopeeMakeup(admin: SupabaseClient, owner: string, ski
       return pick.product.title.slice(0, 60);
     } catch (e) { last = e instanceof Error ? e.message : String(e); /* next product */ }
   }
+  await claim.release();
   await placeWaits(admin, owner, skipped.jobId, now);
   return no(`ทำคลิปไม่สำเร็จ ${Math.min(3, todo.length)} ชิ้น (${last.slice(0, 60)})`);
+}
+
+/** 29 Dec 22:37: product.makingAt on the place's job, written only when it is unset or older than MAKING_MS. */
+async function claimPlace(admin: SupabaseClient, owner: string, jobId: string, now: Date) {
+  const row = (await admin.from("phone_post_jobs").select("product").eq("owner_id", owner).eq("id", jobId).maybeSingle()).data as { product: Record<string, unknown> | null } | null;
+  if (!row) return { release: async () => {} }; // a place with no job row (a clip id): the server's own turn above holds
+  const at = typeof row.product?.makingAt === "string" ? row.product.makingAt : null;
+  if (at && now.getTime() - Date.parse(at) < MAKING_MS) return null;
+  const mine = now.toISOString();
+  let q = admin.from("phone_post_jobs").update({ product: { ...(row.product ?? {}), makingAt: mine } }).eq("owner_id", owner).eq("id", jobId);
+  q = at ? q.eq("product->>makingAt", at) : q.is("product->>makingAt", null);
+  const took = await q.select("id");
+  if (took.error || (took.data ?? []).length !== 1) return null;
+  return {
+    release: async () => {
+      const now2 = (await admin.from("phone_post_jobs").select("product").eq("owner_id", owner).eq("id", jobId).maybeSingle()).data as { product: Record<string, unknown> | null } | null;
+      if (now2?.product?.makingAt !== mine) return;
+      const { makingAt: _m, ...rest } = now2.product;
+      void _m;
+      await admin.from("phone_post_jobs").update({ product: rest }).eq("owner_id", owner).eq("id", jobId).eq("product->>makingAt", mine);
+    },
+  };
 }
 
 /** 28 Dec 16:55: a place a make-up could not fill now is marked once, so the run's later passes come back to it. */

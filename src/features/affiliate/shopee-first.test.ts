@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import { fakeDb, type Row } from "@/test/fake-db";
 
@@ -15,6 +15,7 @@ const failing = { left: 0 };
 vi.mock("@/features/product-links/service", () => ({
   createProductClip: async (_a: unknown, _o: unknown, input: { externalId: string }) => {
     if (failing.left > 0) { failing.left--; throw new Error("NO_USABLE_IMAGE"); }
+    await new Promise(r => setTimeout(r, 20)); // Meta takes a while before the clip's row is saved
     made.push(input.externalId); sink.rows?.push({ id: `new-${made.length}`, owner_id: "00000000-0000-4000-8000-000000000004", status: "PRODUCING", external_id: input.externalId, created_at: new Date().toISOString(), script: {} });
     return { id: `new-${made.length}`, script: {} }; },
   furnitureNeedsSize: () => false, uiRetry: () => false, postProductClipToTikTok: async () => null, reviewProductClip: async () => null,
@@ -312,5 +313,58 @@ describe("28 Dec 16:55: the running run's waiting Shopee places", () => {
     const { tickRotation } = await import("./rotation");
     await tickRotation(admin, owner, new Date("2026-12-28T14:20:00Z"));
     expect(made).toEqual(["cocoa-2"]);
+  });
+});
+
+describe("29 Dec 22:37: one make-up per place (two DongC clips were made for 9c5d7903)", () => {
+  // The earlier tests leave the rotation's in-memory reads behind (taken products): a fresh module each time.
+  beforeEach(() => { vi.resetModules(); });
+  it("two calls that meet make one clip", async () => {
+    const { admin, clips } = world(true);
+    sink.rows = clips;
+    const { makeShopeeMakeup, resetMaking } = await import("./rotation");
+    resetMaking();
+    const at = new Date("2026-12-28T01:45:00Z"), place = { jobId: "skip-1", clipId: "orig", account: "shop1" };
+    const said = await Promise.all([makeShopeeMakeup(admin, owner, place, at), makeShopeeMakeup(admin, owner, place, at)]);
+    expect(said.filter(Boolean)).toHaveLength(1);
+    expect(made).toEqual(["cocoa-2"]);
+    sink.rows = undefined;
+  });
+
+  it("two server copies (a restart in between, nothing shared in memory) make one clip: the place's claim on its job", async () => {
+    const { admin, clips, jobs } = world(true);
+    sink.rows = clips;
+    const a = await import("./rotation");
+    vi.resetModules();
+    const b = await import("./rotation");
+    expect(a).not.toBe(b);
+    const at = new Date("2026-12-28T01:45:00Z"), place = { jobId: "skip-1", clipId: "orig", account: "shop1" };
+    const said = await Promise.all([a.makeShopeeMakeup(admin, owner, place, at), b.makeShopeeMakeup(admin, owner, place, at)]);
+    expect(made).toEqual(["cocoa-2"]);
+    expect(said.filter(Boolean)).toHaveLength(1);
+    expect((jobs[1].product as { makingAt?: string }).makingAt).toBeTruthy();
+    sink.rows = undefined;
+  });
+
+  it("TikTok: two server copies replacing one held clip make one replacement", async () => {
+    const { admin, clips } = world(true);
+    sink.rows = clips;
+    const a = await import("./rotation");
+    vi.resetModules();
+    const b = await import("./rotation");
+    const at = new Date("2026-12-28T01:45:00Z");
+    await Promise.all([a.replaceFailedClip(admin, owner, "orig", at), b.replaceFailedClip(admin, owner, "orig", at)]);
+    expect(made).toHaveLength(1);
+    sink.rows = undefined;
+  });
+
+  it("a product already made for the place is not made for it again, held or not", async () => {
+    const { admin, clips } = world(true);
+    clips.push({ id: "dongc-1", owner_id: owner, status: "APPROVED", tiktok_account_id: rosie, final_clip_id: "d1", external_id: "cocoa-2", created_at: "2026-12-28T01:00:00Z",
+      script: { rotation: { plan: planId, round: 0, slot: 0, shopeeOnly: { forJob: "skip-1", account: "shop1" }, hold: true, error: "ระงับไว้: สินค้าไม่ตรง" } } });
+    const { makeShopeeMakeup, resetMaking } = await import("./rotation");
+    resetMaking();
+    await makeShopeeMakeup(admin, owner, { jobId: "skip-1", clipId: "orig", account: "shop1" }, new Date("2026-12-28T01:45:00Z"));
+    expect(made).toEqual([]);
   });
 });
