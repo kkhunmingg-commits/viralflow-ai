@@ -228,6 +228,9 @@ function background({ portal, sites = [portal], start }) {
     const job = await get("metaJob");
     if (!job) return;
     if (Date.now() - job.at > META_LIMIT_MS) { await metaCheck(); return; }
+    // 30 Dec: a clip check is never started again here (its pictures would be read from Supabase a second time, uncounted);
+    // it reports no answer, and ViralFlow hands it out again, counted.
+    if (job.clip && job.clip.check) { await metaFinish(job.tabId, { ok: false, error: "META_RESUMED", notStarted: true }); return; }
     const tab = await chrome.tabs.get(job.tabId).catch(() => null);
     if (tab) chrome.tabs.remove(tab.id).catch(() => {});
     await store.remove("metaJob");
@@ -262,6 +265,8 @@ function background({ portal, sites = [portal], start }) {
     const now = Date.now();
     // Chrome was restarted: the tab of the clip is gone.
     if (!(await chrome.tabs.get(job.tabId).catch(() => null))) { await metaResume(); return; }
+    // 30 Dec: a clip check is never reloaded (its pictures would be read again); it ends on its own time limit instead.
+    if (job.clip && job.clip.check) { if (now - job.at > 8 * 60_000) await metaFinish(job.tabId, { ok: false, error: "META_TIMEOUT: check" }); return; }
     if (job.started && !job.submitted && now - (job.reloadedAt || job.at) > 4 * 60_000 && !(job.reloads >= 1)) {
       await store.set({ metaJob: { ...job, reloads: (job.reloads || 0) + 1, reloadedAt: now, started: false, step: "reloaded" } });
       chrome.tabs.reload(job.tabId).catch(() => {});
