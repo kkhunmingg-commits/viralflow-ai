@@ -184,7 +184,7 @@ class MainActivity : Activity() {
         add(box, top = 10)
     }
 
-    private val photoPrompt by lazy { EditText(this).apply { setText("A hand picks up the product and turns it slowly, soft natural light, close-up"); minLines = 2 } }
+    private val photoPrompt by lazy { EditText(this).apply { setText("The product stays exactly at the photo's angle and does not turn. Slow camera push-in, soft natural light, nothing else moves."); minLines = 2 } }
     private val photoUrl by lazy { EditText(this).apply { hint = "ลิงก์รูปสินค้า https://… (ว่างไว้ = รูปแก้วทดสอบ)"; isSingleLine = true } }
     private val pairCode by lazy { EditText(this).apply { hint = "รหัส 8 ตัวจากหน้าเว็บ"; isSingleLine = true } }
     private val pairAddress by lazy { EditText(this).apply { hint = "ที่อยู่เว็บ (ไม่ต้องใส่ก็ได้)"; isSingleLine = true } }
