@@ -36,3 +36,7 @@ chaquopy {
         pip { install("pillow") }
     }
 }
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+}
