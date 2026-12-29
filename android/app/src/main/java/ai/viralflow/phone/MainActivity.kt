@@ -150,9 +150,9 @@ class MainActivity : Activity() {
             add(TextView(this).apply { text = "ทดสอบ: ให้มือถือทำคลิปใน Meta AI เอง 1 คลิป (ไม่โพสต์อะไร)"; textSize = 15f })
             add(prompt)
             add(big("▶ เริ่มทดสอบ") { runTest { MetaClipTest(this, ::say).run(prompt.text.toString()) } })
-            add(photoUrl)
+            add(photoUrl); add(photoPrompt)
             add(big("▶ ทำคลิปจากรูปสินค้า แล้วบันทึกลงเครื่อง (ไม่โพสต์)") {
-                runTest { val t = MetaClipTest(this, ::say); t.run(prompt.text.toString(), t.photoFrom(photoUrl.text.toString())) }
+                runTest { val t = MetaClipTest(this, ::say); t.run(photoPrompt.text.toString(), t.photoFrom(photoUrl.text.toString())) }
             })
             add(big("▶ แชร์รูปสินค้าให้ Meta AI แล้วพิมพ์คำสั่ง (หยุดก่อนส่ง)") { runTest { MetaClipTest(this, ::say).shareTest("a hand slowly lifts the mug, soft morning light, close-up") } })
             add(big("▶ ดูวิธีใส่รูปสินค้าใน Meta AI (ดูอย่างเดียว ไม่ส่ง)") { runTest { MetaClipTest(this, ::say).photoProbe() } })
@@ -184,6 +184,7 @@ class MainActivity : Activity() {
         add(box, top = 10)
     }
 
+    private val photoPrompt by lazy { EditText(this).apply { setText("A hand picks up the product and turns it slowly, soft natural light, close-up"); minLines = 2 } }
     private val photoUrl by lazy { EditText(this).apply { hint = "ลิงก์รูปสินค้า https://… (ว่างไว้ = รูปแก้วทดสอบ)"; isSingleLine = true } }
     private val pairCode by lazy { EditText(this).apply { hint = "รหัส 8 ตัวจากหน้าเว็บ"; isSingleLine = true } }
     private val pairAddress by lazy { EditText(this).apply { hint = "ที่อยู่เว็บ (ไม่ต้องใส่ก็ได้)"; isSingleLine = true } }

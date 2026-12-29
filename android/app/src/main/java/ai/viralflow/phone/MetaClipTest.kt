@@ -98,7 +98,9 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
         say("อัปโหลดรูปเสร็จแล้ว")
     }
 
-    fun run(prompt: String, photo: File? = null) {
+    /** `exact`: a web job's own prompt (the clip thread's), sent word for word. Otherwise a photo always gets the
+     *  keep-the-product line, and a plain test gets "Create a vertical video:" unless it already starts that way. */
+    fun run(prompt: String, photo: File? = null, exact: Boolean = false) {
         val started = System.currentTimeMillis() / 1000 - 5
         val pkg = metaPackages.firstOrNull { ctx.packageManager.getLaunchIntentForPackage(it) != null }
             ?: throw IllegalStateException("ไม่พบแอป Meta AI ในมือถือ")
@@ -111,8 +113,12 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
         }
         val box = waitFor(15000) { svc.nodes().firstOrNull { it.className?.contains("EditText") == true } } ?: fail("no-input", "หาช่องพิมพ์ไม่เจอ")
         svc.tapNode(box); pause()
-        val lead = if (photo != null) "Animate this product photo into a vertical 9:16 video, keep the product exactly as in the photo: " else "Create a vertical video: "
-        val text = if (prompt.lowercase().startsWith("create") || prompt.lowercase().startsWith("animate") || prompt.startsWith("สร้าง")) prompt else lead + prompt
+        val text = when {
+            exact -> prompt
+            photo != null -> "Animate this product photo into a vertical 9:16 video. Keep the product exactly as in the photo. $prompt"
+            prompt.lowercase().startsWith("create") || prompt.lowercase().startsWith("animate") || prompt.startsWith("สร้าง") -> prompt
+            else -> "Create a vertical video: $prompt"
+        }
         if (!svc.type(box, text)) fail("type", "พิมพ์คำสั่งไม่ได้")
         say("พิมพ์คำสั่งแล้ว"); pause()
         val send = waitFor(6000) { find(listOf("ส่ง", "Send")) } ?: fail("send", "หาปุ่มส่งไม่เจอ")
