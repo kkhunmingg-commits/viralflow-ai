@@ -57,3 +57,11 @@ with tempfile.TemporaryDirectory() as d:
     assert os.environ["CF_ACCOUNT_ID"] == "abc123" and os.environ["CF_API_TOKEN"] == "tok-secret"
 assert "tok-secret" not in pathlib.Path(__file__).with_name("clip_check_test.py").read_text(encoding="utf-8")
 print("key file ok")
+
+assert cc.meta_word("RESULT- DIFFERENT: another bike") == "DIFFERENT" and cc.meta_word("result-same") == "SAME"
+assert cc.meta_word(cc.META_PROMPT) == "UNSURE"  # the question itself never reads as an answer
+with tempfile.TemporaryDirectory() as d:
+    a = os.path.join(d, "meta.jsonl")
+    open(a, "w", encoding="utf-8").write('{"id": "wrong-1", "reply": "RESULT-DIFFERENT the frame differs"}\n{"id": "good-1", "reply": "RESULT-SAME"}\n')
+    cc.score_meta(cases, a)
+print("meta ok")

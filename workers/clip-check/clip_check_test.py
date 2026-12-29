@@ -14,6 +14,8 @@ Run (Python 3.10+, standard library only; Pillow is used when present to put bot
   environment. It is never printed. (A token with "Workers AI: Read" and "Billing: Read" only; Billing is for the Free-plan check.
   If the model call is refused (403), Cloudflare wants "Workers AI: Edit" for runs: add it, nothing else.)
   python clip_check_test.py cases.jsonl [--model @cf/meta/llama-3.2-11b-vision-instruct] [--tally-only]
+  Meta AI, same clips: --meta-prompt prints each clip's question; its replies, one {"id","reply"} a line, are scored
+  with --meta-answers meta-replies.jsonl
 
 cases.jsonl, one clip a line:
   {"id": "216c093d", "label": "wrong" | "good", "why": "another bike", "title": "listing title", "brand": "DongC",
@@ -55,7 +57,9 @@ def read_key_file(path: str = "") -> None:
     path = path or os.environ.get("CF_ENV_FILE") or KEY_FILE
     if not os.path.exists(path):
         return
-    for line in open(path, encoding="utf-8-sig").read().splitlines():
+    with open(path, encoding="utf-8-sig") as f:
+        text = f.read()
+    for line in text.splitlines():
         line = line.strip().lstrip("\ufeff")
         if not line or line.startswith("#") or "=" not in line:
             continue
@@ -137,12 +141,66 @@ def tally(cases: list[dict]) -> None:
     print("  prompt words most often in wrong clips: " + ", ".join(f"{w} {b}/{n}" for _, b, n, w in tops))
 
 
+# 29 Dec 23:58 (Lucky: "ไม่ทำให้ meta ai ตรวจเองเลยไม่ได้หรอ"): the same question for Meta AI, which makes the clips. Both
+# pictures are attached, this is sent, and the reply's RESULT- word is the verdict (the prompt itself has no such word).
+META_PROMPT = ("Picture 1: frames of a short advertising video. Picture 2: the real photo from the shop listing{title}. "
+               "Is the product in the video the same product as in the listing photo? Small differences in angle, light, "
+               "colour shade or background are fine. It is different only if the brand or logo is different, or it is "
+               "clearly another kind of product or another model (more than about half of its shape or parts differ), or a "
+               "buyer would be misled (for example another pack count). Reply with RESULT- and then one word, which is "
+               "SAME, DIFFERENT or UNSURE, then one short reason. Do not make a picture or a video.")
+
+
+def meta_word(reply: str) -> str:
+    found = re.findall(r"RESULT-\s*(SAME|DIFFERENT|UNSURE)", (reply or "").upper())
+    return found[-1] if found else "UNSURE"
+
+
+def score(rows: list[dict], model: str, neurons: list[float]) -> None:
+    errors = sum(r["verdict"] == "error" for r in rows)
+    per = sum(neurons) / len(neurons) if neurons else 0
+    print(f"\nModel {model}   Errors: {errors}")
+    for group, part in (("CLEAR", [r for r in rows if not r.get("borderline")]), ("BORDERLINE", [r for r in rows if r.get("borderline")]), ("ALL", rows)):
+        wrong = [r for r in part if r["label"] == "wrong"]; good = [r for r in part if r["label"] == "good"]
+        print(f"{group} ({len(part)}: {len(wrong)} wrong, {len(good)} good)")
+        for name, key in (("A: model's verdict", "verdict"), ("B: verdict + brand text", "verdict_b")):
+            if not any(key in r for r in part):
+                continue
+            caught = sum(r.get(key) == "wrong" for r in wrong); stopped = sum(r.get(key) in ("wrong", "unsure") for r in good)
+            unsure = sum(r.get(key) == "unsure" for r in part)
+            print(f"  {name}: wrong clips caught {caught} of {len(wrong)} · good clips stopped (wrong or unsure) {stopped} of {len(good)} · unsure {unsure}")
+    if per:
+        print(f"Neurons per clip (measured): {per:.1f}   Clips a day on the free {FREE_NEURONS_A_DAY:,} (all users together): {int(FREE_NEURONS_A_DAY // per)}")
+
+
+def score_meta(cases: list[dict], answers_path: str) -> None:
+    """Meta AI's replies, one {"id": ..., "reply": "..."} a line, scored the same way."""
+    with open(answers_path, encoding="utf-8") as f:
+        replies = {a["id"]: a.get("reply", "") for a in (json.loads(l) for l in f if l.strip())}
+    rows = []
+    for c in cases:
+        if c.get("id") not in replies:
+            rows.append({"id": c.get("id"), "label": c.get("label"), "borderline": c.get("borderline"), "verdict": "error", "error": "no reply"}); continue
+        w = meta_word(replies[c["id"]])
+        rows.append({"id": c["id"], "label": c.get("label"), "borderline": c.get("borderline"), "verdict": "wrong" if w == "DIFFERENT" else "unsure" if w == "UNSURE" else "good", "said": replies[c["id"]][:200]})
+    score(rows, "Meta AI (meta.ai)", [])
+
+
 def main(argv: list[str]) -> None:
     path = argv[0]
     model = argv[argv.index("--model") + 1] if "--model" in argv else "@cf/meta/llama-3.2-11b-vision-instruct"
-    cases = [json.loads(l) for l in open(path, encoding="utf-8") if l.strip()]
+    with open(path, encoding="utf-8") as f:
+        cases = [json.loads(l) for l in f if l.strip()]
     tally(cases)
     if "--tally-only" in argv:
+        return
+    if "--meta-prompt" in argv:
+        for c in cases:
+            title = f' ("{c.get("title", "")[:80]}")' if c.get("title") else ""
+            print(json.dumps({"id": c.get("id"), "sheet": c.get("sheet"), "photo": c.get("photo"), "prompt": META_PROMPT.format(title=title)}, ensure_ascii=False))
+        return
+    if "--meta-answers" in argv:
+        score_meta(cases, argv[argv.index("--meta-answers") + 1])
         return
     read_key_file(argv[argv.index("--env") + 1] if "--env" in argv else "")
     if not os.environ.get("CF_ACCOUNT_ID") or not os.environ.get("CF_API_TOKEN"):
@@ -182,23 +240,12 @@ def main(argv: list[str]) -> None:
             rows.append({"id": c.get("id"), "label": c.get("label"), "borderline": c.get("borderline"), "verdict": "error", "error": str(e)[:200]})
         print(f"  {rows[-1]['id']}: {rows[-1]['label']} -> {rows[-1]['verdict']}")
         time.sleep(1)
-    errors = sum(r["verdict"] == "error" for r in rows)
-    per = sum(neurons) / len(neurons) if neurons else 0
-    print(f"\nModel {model}   Errors: {errors}")
-    # The clear clips are what counts; the borderline ones are shown apart.
-    for group, part in (("CLEAR", [r for r in rows if not r.get("borderline")]), ("BORDERLINE", [r for r in rows if r.get("borderline")]), ("ALL", rows)):
-        wrong = [r for r in part if r["label"] == "wrong"]; good = [r for r in part if r["label"] == "good"]
-        print(f"{group} ({len(part)}: {len(wrong)} wrong, {len(good)} good)")
-        for name, key in (("A: model's verdict", "verdict"), ("B: verdict + brand text", "verdict_b")):
-            caught = sum(r.get(key) == "wrong" for r in wrong); stopped = sum(r.get(key) in ("wrong", "unsure") for r in good)
-            unsure = sum(r.get(key) == "unsure" for r in part)
-            print(f"  {name}: wrong clips caught {caught} of {len(wrong)} · good clips stopped (wrong or unsure) {stopped} of {len(good)} · unsure {unsure}")
-    if per:
-        print(f"Neurons per clip (measured): {per:.1f}   Clips a day on the free {FREE_NEURONS_A_DAY:,} (all users together): {int(FREE_NEURONS_A_DAY // per)}")
-    else:
+    score(rows, model, neurons)
+    if not neurons:
         print("No token counts came back: neurons per clip not measured (see the Workers AI dashboard for today's use).")
     out = os.path.splitext(path)[0] + f".results.{model.split('/')[-1]}.json"
-    json.dump(rows, open(out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(rows, f, ensure_ascii=False, indent=1)
     print(f"Each clip's answers: {out}")
 
 
