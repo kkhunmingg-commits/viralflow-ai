@@ -205,7 +205,14 @@ class MainActivity : Activity() {
         } else {
             val account = try { org.json.JSONObject(java.io.File(filesDir, "server.json").readText()).optString("account") } catch (e: Exception) { "" }
             add(TextView(this).apply { text = "✅ จับคู่แล้ว" + (if (account.isNotEmpty()) " กับบัญชี $account" else "") + " · รุ่นนี้ทำงานซ้อมและงานดูอย่างเดียว ยังไม่โพสต์จริง"; textSize = 15f })
-            add(big("▶ รับงานจากเว็บ 1 รอบ") { runTest { Agent.jobsOnce(this, ::say) } })
+            val auto = JobService.enabled(this)
+            add(TextView(this).apply {
+                text = if (auto) "🟢 เช็คงานเองอัตโนมัติ (ว่าง: ทุก 5 นาที · มีงาน: ทุก 1 นาที · พัก 00:00-06:00)\n${JobService.lastStatus}" else "⚪ ยังไม่ได้เปิดเช็คงานอัตโนมัติ"
+                textSize = 15f
+            })
+            add(big(if (auto) "ปิดเช็คงานอัตโนมัติ" else "▶ เปิดเช็คงานอัตโนมัติ") { JobService.setEnabled(this, !auto); draw() })
+            add(big("▶ รับงานจากเว็บ 1 รอบ") { runTest { synchronized(Agent.lock) { Agent.jobsOnce(this, ::say) } } })
+            add(big("ส่ง log ของแอปขึ้นเว็บ") { runTest { Agent.sendLog(this); say("ส่ง log แล้ว") } })
             add(big("เลิกจับคู่") { Agent.unpair(this); draw() })
         }
     }
@@ -215,7 +222,7 @@ class MainActivity : Activity() {
     private fun add(v: android.view.View, top: Int = 4) =
         col.addView(v, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = (top * dp).toInt() })
 
-    private fun say(msg: String) = runOnUiThread { logView.append("• $msg\n") }
+    private fun say(msg: String) { JobService.log(this, msg); runOnUiThread { logView.append("• $msg\n") } }
 
     private fun runTest(block: () -> Unit) {
         if (busy) { say("กำลังทำอยู่ รอให้เสร็จก่อน"); return }

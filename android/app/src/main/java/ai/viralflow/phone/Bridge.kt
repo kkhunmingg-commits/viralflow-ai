@@ -80,11 +80,24 @@ object Bridge {
 
     @JvmStatic fun screenOn(): Boolean = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
 
+    private var awake: PowerManager.WakeLock? = null
+
+    /** 30 Dec (cable-free): the screen is turned on and kept on for the whole job (released by stayAwake(false)), and a
+     *  swipe-only lock screen is swiped away. A PIN or pattern can't be opened by an app: then the job stops and says so. */
     @Suppress("DEPRECATION")
     @JvmStatic fun wake() {
         val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
-        if (!pm.isInteractive) pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "vf:wake").acquire(3000)
+        if (awake?.isHeld != true) awake = pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "vf:wake").apply { acquire(25 * 60_000L) }
+        val kg = ctx.getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+        if (kg.isKeyguardLocked) {
+            if (kg.isKeyguardSecure) throw IllegalStateException("มือถือล็อกด้วยรหัส/ลาย แอปปลดเองไม่ได้: ตั้งล็อกหน้าจอเป็น \"ปัด\" หรือ \"ไม่มี\"")
+            Thread.sleep(800)
+            val (w, h) = size().let { it[0] to it[1] }
+            svc.stroke(w / 2f, h * 0.85f, w / 2f, h * 0.25f, 350); Thread.sleep(1200)
+        }
     }
+
+    @JvmStatic fun stayAwake(on: Boolean) { if (!on) { awake?.let { if (it.isHeld) it.release() }; awake = null } }
 
     @JvmStatic fun keyboardShown(): Boolean = svc.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
 

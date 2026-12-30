@@ -297,6 +297,8 @@ def jobs_once(say) -> int:
             print("บอกเว็บว่ามีมือถือเครื่องนี้แล้ว: ใส่ชื่อบัญชีของเครื่องนี้ที่หน้าเว็บ /phones แล้วกดรับงานอีกครั้ง")
             return 0
         jobs = state.get("jobs") or []
+        if jobs:
+            B.wake()  # screen on and kept on for the round, swipe lock opened (cable-free runs)
         clips = [j for j in jobs if j.get("kind") == "metaClip"]
         jobs = [j for j in jobs if j.get("kind") != "metaClip"]
         for j in clips:
@@ -322,6 +324,7 @@ def jobs_once(say) -> int:
     except Exception as e:
         print(f"รับงานไม่สำเร็จ: {e}"); return 0
     finally:
+        B.stayAwake(False)
         sys.stdout.flush()
         sys.stdout, sys.stderr = out, err
 
@@ -361,3 +364,9 @@ def clip_job(job: dict, say) -> None:
         print(f"ผลตรวจสินค้า: {r.get('word')} · บันทึกไว้อย่างเดียว (วิธีตรวจแบบนี้ยังอยู่ในช่วงทดลอง ยังไม่ใช้ตัดสินคลิป)")
     else:
         print(f"ผลตรวจสินค้า: {r.get('word')} · {'ผ่าน' if r.get('pass') else 'ไม่ผ่าน'}")
+
+
+def send_log(text: str) -> None:
+    """30 Dec: the app's own log, sent as a screen record (phone-dump) so a run without a cable can be read on the web."""
+    words = text[-3900:]
+    _web_call("phone-dump", {"name": "app-log " + time.strftime("%m-%d %H:%M"), "words": words, "xml": text[-110000:]})

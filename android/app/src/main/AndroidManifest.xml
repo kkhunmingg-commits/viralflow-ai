@@ -17,6 +17,11 @@
         <package android:name="com.google.android.youtube" />
     </queries>
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- brought in by the trimming library; nothing here needs it -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
     <application android:networkSecurityConfig="@xml/network_security"
@@ -47,6 +52,10 @@
             </intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/vf_accessibility" />
         </service>
+        <service android:name=".JobService" android:exported="false" android:foregroundServiceType="dataSync" />
+        <receiver android:name=".BootReceiver" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
+        </receiver>
         <provider android:name=".ShareFiles" android:authorities="ai.viralflow.phone.share"
             android:exported="false" android:grantUriPermissions="true" />
     </application>
