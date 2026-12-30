@@ -29,6 +29,10 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+# The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
+# raise it together with PHONE_AGENT_REV there (a test compares the two).
+AGENT_REV = 202
+
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
 CLIPS = OUT / "clips"
@@ -6957,6 +6961,20 @@ def keep_awake_on_usb(serial: str) -> None:
         pass
 
 
+OWN_APP = "ai.viralflow.phone"
+
+
+def runs_own_app(serial: str) -> bool:
+    """30 Dec: a phone with our own app may be in the middle of its job. Then this computer opens nothing there by itself
+    (uiautomator also switches the app's accessibility service off); a job of the queue over the cable still runs. Not
+    known counts as yes."""
+    try:
+        r = subprocess.run([adb_path(), "-s", serial, "shell", "pm", "list", "packages", OWN_APP], capture_output=True, text=True, timeout=20)
+        return r.returncode != 0 or f"package:{OWN_APP}" in r.stdout.split()
+    except Exception:
+        return True
+
+
 def cmd_web_sync(_: list[str]) -> None:
     """Tell the web which phones are plugged in: only when the list changed, or every 6 hours."""
     serials = list_serials()
@@ -6964,7 +6982,13 @@ def cmd_web_sync(_: list[str]) -> None:
         keep_awake_on_usb(s)
     # 25 Dec: a phone known only from the web's account list has no name or apps yet, so it is looked at once too. A failed
     # look must not keep the web from hearing that the phone is plugged in.
-    if any(not registry().get(s, {}).get("apps") for s in serials):
+    new = [s for s in serials if not registry().get(s, {}).get("apps")]
+    if new and any(runs_own_app(s) for s in serials):
+        reg = registry()
+        for s in new:
+            reg.setdefault(s, {})  # told to the web as plugged in, not opened
+        save_registry(reg)
+    elif new:
         try:
             cmd_devices([])  # one-time inventory (installs the uiautomator helper)
         except (Exception, SystemExit) as e:
@@ -6975,7 +6999,7 @@ def cmd_web_sync(_: list[str]) -> None:
             save_registry(reg)
     found: dict = {}
     for s in serials:
-        if rescan_due(registry().get(s, {}), time.time()):
+        if rescan_due(registry().get(s, {}), time.time()) and not runs_own_app(s):
             try:
                 found[s] = rescan_phone(s)
             except (Exception, SystemExit) as e:

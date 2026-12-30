@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-const { lastError, placePhoneAgent } = await import("./farm.mjs");
+const { lastError, PHONE_AGENT_REV, placePhoneAgent, portalApi, runningPhoneRev } = await import("./farm.mjs");
 
 test("30 Dec: the phone program that runs is the one shipped with the worker, an older one is kept beside it", async () => {
   const dir = await mkdtemp(join(tmpdir(), "vf-agent-")), shipped = join(dir, "shipped.py"), there = join(dir, "phone_agent.py");
@@ -20,4 +20,18 @@ test("30 Dec: the phone program that runs is the one shipped with the worker, an
 });
 test("the reason shown on the web has no links or keys", () => {
   assert.equal(lastError("Traceback\nurllib.error.URLError: certificate has expired https://x.y/z vfw_abcdefghijklmnopqrstuvwxyz123\n\n"), "urllib.error.URLError: certificate has expired  …");
+});
+test("the web hears the revision of the program that really runs, 0 when it is another one", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "vf-rev-")), there = join(dir, "phone_agent.py");
+  assert.equal(await runningPhoneRev(dir), 0);
+  await writeFile(there, "# the copy of 26 Dec, without a number"); assert.equal(await runningPhoneRev(dir), 0);
+  await writeFile(there, `AGENT_REV = ${PHONE_AGENT_REV - 1}\n`); assert.equal(await runningPhoneRev(dir), 0);
+  await writeFile(there, await readFile(new URL("../phone-usb/phone_agent.py", import.meta.url), "utf8"));
+  assert.equal(await runningPhoneRev(dir), PHONE_AGENT_REV); // also: both numbers are raised together
+  process.env.PHONE_AGENT_DIR = dir;
+  const sent = [];
+  const api = portalApi({ portal: "https://site.test", token: "t".repeat(40) }, async (_, init) => { sent.push(init.headers["x-phone-agent"]); return new Response("{}", { status: 200 }); });
+  await api.accounts(); await writeFile(there, "old"); await api.accounts();
+  assert.deepEqual(sent, [String(PHONE_AGENT_REV), "0"]);
+  delete process.env.PHONE_AGENT_DIR;
 });

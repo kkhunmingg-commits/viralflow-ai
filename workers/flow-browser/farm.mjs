@@ -116,9 +116,10 @@ export const otherBases = portal => [...hostsUp().slice(1), portal];
 /** Talks to ViralFlow's /api/flow-worker endpoints with the worker token. */
 export function portalApi({ portal, token }, fetchImpl = fetch) {
   async function call(action, body) {
+    const phoneRev = await runningPhoneRev();
     const send = base => fetchImpl(`${base}/api/flow-worker/${action}`, {
       method: body === undefined ? "GET" : "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-flow-worker": "self-update-1", "x-flow-lookups": "1", "x-phone-agent": String(PHONE_AGENT_REV), ...(Date.now() > cutBrokenUntil ? { "x-flow-cut": "1" } : {}) },
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-flow-worker": "self-update-1", "x-flow-lookups": "1", "x-phone-agent": String(phoneRev), ...(Date.now() > cutBrokenUntil ? { "x-flow-cut": "1" } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
       ...(base !== portal ? { signal: AbortSignal.timeout(90_000) } : {}),
     });
@@ -658,6 +659,15 @@ export async function placePhoneAgent(dir, shippedPath = join(here, "phone_agent
     await rename(`${target}.new`, target);
     return true;
   } catch { return false; }
+}
+/**
+ * The revision told to the web: the one written in the phone program that would really run here, and 0 (no phone job at
+ * all) when there is none, it says nothing, or it is not the one this worker came with.
+ */
+export async function runningPhoneRev(dir = phoneDir()) {
+  const text = await readFile(join(dir, "phone_agent.py"), "utf8").catch(() => "");
+  const rev = Number(/^AGENT_REV = (\d+)\s*$/m.exec(text)?.[1] ?? 0);
+  return rev === PHONE_AGENT_REV ? rev : 0;
 }
 /** The last line a failed run left, for the web page: no links and nothing that looks like a key. */
 export const lastError = text => (String(text).split(/\r?\n/).map(line => line.trim()).filter(Boolean).pop() ?? "")
