@@ -76,9 +76,9 @@ export async function ContentHome({ client, owner, accounts, accountId, today, d
         {account && phase ? <>
           <p className="home-phase-account">{account.display_name}</p>
           <div className="operator-daily-progress"><div><span>ผู้ติดตาม</span>
-            <strong>{phase.followers.toLocaleString("th-TH")} / 1,000</strong></div>
-            <div className="operator-progress-track" role="progressbar" aria-valuenow={phase.progress} aria-valuemin={0} aria-valuemax={100} aria-label="ความคืบหน้าสู่ช่วงขายสินค้า">
-              <span style={{ width: `${phase.progress}%` }} /></div></div>
+            <strong>{phase.followersKnown ? `${phase.followers.toLocaleString("th-TH")} / 1,000` : "ยังไม่มีข้อมูล"}</strong></div>
+            {phase.followersKnown && <div className="operator-progress-track" role="progressbar" aria-valuenow={phase.progress} aria-valuemin={0} aria-valuemax={100} aria-label="ความคืบหน้าสู่ช่วงขายสินค้า">
+              <span style={{ width: `${phase.progress}%` }} /></div>}</div>
           <dl className="home-phase-facts"><div><dt>จำนวนคลิป</dt><dd>{phase.clipsPerDay}</dd></div><div><dt>ระบบทำอะไร</dt><dd>{phase.plan}</dd></div></dl>
         </> : <p className="operator-empty-copy">เชื่อมบัญชี TikTok เพื่อดูว่าอยู่ช่วงอุ่นเครื่องหรือช่วงขายสินค้า</p>}
         {accounts.length > 1 && <Link href="/auto/accounts">ดูทุกบัญชี →</Link>}

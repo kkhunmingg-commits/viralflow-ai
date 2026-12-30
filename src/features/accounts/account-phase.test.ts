@@ -15,7 +15,11 @@ describe("accountPhase", () => {
     expect(accountPhase({ follower_count: 5000, effective_mode: "AFFILIATE" })).toMatchObject({ phase: "SELLING", clipsPerDay: "สูงสุด 15 คลิป/วัน" });
   });
 
-  it("treats missing follower counts as zero", () => {
-    expect(accountPhase({ follower_count: null, effective_mode: null })).toMatchObject({ phase: "WARMUP", followers: 0, progress: 0 });
+  it("says a missing or default-0 follower count is unknown, and claims nothing about selling", () => {
+    for (const follower_count of [null, 0]) {
+      const view = accountPhase({ follower_count, effective_mode: null });
+      expect(view).toMatchObject({ phase: "WARMUP", followers: 0, followersKnown: false, progress: 0, label: "ยังไม่มีข้อมูลผู้ติดตาม" });
+      expect(view.plan).not.toContain("ขายสินค้า");
+    }
   });
 });

@@ -45,7 +45,7 @@ export function InstallAppButton({ className = "install-app-button", label = "�
   }
 
   return <>
-    <button type="button" className={className} onClick={install}><span aria-hidden="true">⤓</span> {label}</button>
+    <button type="button" className={className} onClick={install} aria-label={label}><span aria-hidden="true">⤓</span> <span className="install-app-label" aria-hidden="true">{label}</span><span className="install-app-short" aria-hidden="true">แอป</span></button>
     {help && createPortal(<div className="install-sheet-backdrop" role="presentation" onClick={() => setHelp(false)}>
       <div className="install-sheet" role="dialog" aria-modal="true" aria-labelledby="install-sheet-title" onClick={e => e.stopPropagation()}>
         <h2 id="install-sheet-title">ติดตั้ง ViralFlow เป็นแอปบนมือถือ</h2>

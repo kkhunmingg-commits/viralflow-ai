@@ -36,8 +36,11 @@ export function AffStepFlow({ steps, initial, children }: { steps: AffStep[]; in
     const fromHash = () => valid(ALIAS[location.hash.slice(1)]);
     let saved: string | null = null;
     try { saved = valid(sessionStorage.getItem(LAST)); } catch { /* private mode */ }
-    const first = fromHash() ?? saved;
+    const linked = fromHash();
+    const first = linked ?? saved;
     if (first && first !== initial) queueMicrotask(() => setCurrent(first));
+    // 30 Dec (Lucky): a link straight to a step (#aff-post) also brings that step into view, not only selects it.
+    if (linked) requestAnimationFrame(() => requestAnimationFrame(() => nav.current?.scrollIntoView({ block: "start" })));
     const onHash = () => {
       const key = fromHash();
       if (!key) return;

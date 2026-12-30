@@ -123,6 +123,9 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
   const readiness = socialReadiness(owner);
   const full = storage !== null && storage > CLOUD_STOP_BYTES;
   const top = ranking.slice(0, 12), rest = ranking.slice(12);
+  // 30 Dec: the shop's own photo (already in the board, from TikTok's image host, not Supabase) on each clip's phone row.
+  const thumbOf = new Map(ranking.map(r => [r.product.product_id, r.product.image_url ?? null]));
+  const thumb = (job: ProductClipView) => job.external_id ? thumbOf.get(job.external_id) ?? null : null;
 
   // 16 Dec (Lucky: "the Shopee commission link comes from matching the TikTok product"): every made TikTok clip with no
   // Shopee match yet looks itself up in the background (extension tab, one at a time), not only clips still in review,
@@ -139,7 +142,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
   // 1 setup (once) → 2 products → 3 make → 4 check → 5 post / schedule → 6 scheduled + posted.
   const published = history.filter(j => j.status === "PUBLISHED").length;
   const steps: AffStep[] = [
-    { key: "setup", title: "ตั้งค่า", hint: phoneMissing ? "ยังไม่เห็นมือถือ" : viaPhone ? "ทำงานด้วยมือถือ" : "ทำงานด้วยคอม", alert: phoneMissing, count: phoneMissing ? 1 : 0 },
+    { key: "setup", title: "ตั้งค่า", hint: phoneMissing ? "รอเชื่อมมือถือ" : viaPhone ? "ทำงานด้วยมือถือ" : "ทำงานด้วยคอม", alert: phoneMissing, count: phoneMissing ? 1 : 0 },
     { key: "products", title: "เลือกสินค้า", hint: `${ranking.length} สินค้า · ${waiting} ยังไม่มีคลิป` },
     { key: "make", title: "สร้างคลิป", hint: working.length ? `กำลังทำ ${working.length} คลิป` : "กด ▶ เริ่ม", count: working.length },
     { key: "check", title: "ตรวจคลิป", hint: review.length ? `รอตรวจ ${review.length} คลิป` : "ยังไม่มีคลิปรอตรวจ", count: review.length, alert: review.length > 0 },
@@ -162,7 +165,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
 
     {/* 21 Dec (Lucky: "จัดหน้านี้ใหม่ให้โพสออโต้เด่นๆ"): the multi-account auto-post is the main thing on the page, first. */}
     <RotationPanel accounts={accounts.map(a => ({ id: a.id, label: a.username ? `@${a.username}` : a.display_name }))} viaPhone={viaPhone} view={rotation} presenters={presenters} made={made}
-      blocker={phoneMissing ? "ยังไม่เห็นมือถือ: เสียบมือถือ USB ก่อน (ดูขั้นที่ 1 ด้านล่าง)" : full ? "พื้นที่คลาวด์ฟรีใกล้เต็ม ยังเริ่มไม่ได้ เปิดคอมไว้ให้ย้ายคลิปลง D: ก่อน" : null}
+      blocker={phoneMissing ? "ยังไม่ได้เชื่อมมือถือ: ดูขั้นที่ 1 ด้านล่าง" : full ? "พื้นที่คลาวด์ฟรีใกล้เต็ม ยังเริ่มไม่ได้ เปิดคอมไว้ให้ย้ายคลิปลง D: ก่อน" : null}
       lengths={lengths.map(l => ({ value: l, label: `${l} วิ · ${scenesLabel(l, shotSeconds)}` }))}
       phoneTikTok={viaPhone ? phoneTargets(plugged).filter(t => t.platform === "tiktok").map(t => t.account.trim().replace(/^@+/, "").toLowerCase()) : undefined}
       phoneSocials={viaPhone ? phoneTargets(plugged).filter(t => t.platform !== "tiktok").map(t => ({ value: t.value, label: `${phonePlatformLabels[t.platform]} · ${t.account}` })) : undefined} />
@@ -186,7 +189,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
                 <em className={plugged.length ? "aff-phone-state ok" : "aff-phone-state"}>{plugged.length ? `● เชื่อมต่อแล้ว · ${phoneNames}` : "○ ยังไม่เชื่อมต่อมือถือ"}</em></button></form>
           </div>
           {viaPhone && (phoneMissing
-            ? <p className="aff-warn">ยังไม่เห็นมือถือ · {phoneProblem} <Link href="/phones" prefetch={false}>ตั้งค่ามือถือ →</Link> <RecheckButton /></p>
+            ? <p className="aff-warn">{phoneProblem} <Link href="/phones" prefetch={false}>ตั้งค่ามือถือ →</Link> <RecheckButton /></p>
             : <p className="aff-muted">เสียบอยู่: {phoneNames} · <Link href="/phones" prefetch={false}>ตั้งค่ามือถือและบัญชี →</Link></p>)}
         </section>
         {accounts.length === 0 && <p className="aff-warn">ต้องมีบัญชี TikTok ในระบบก่อน <Link href="/accounts">เชื่อมบัญชี →</Link></p>}
@@ -247,7 +250,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
       {/* ── 4 · Check ── */}
       <div className="aff-panel" data-panel="check" id="aff-library">
         <PanelHead n={4} title={`ตรวจคลิป (${review.length})`} note="ไม่มีอะไรโพสต์จนกว่าจะกดผ่าน · ดูคลิปแล้วกด “✓ ผ่าน” หรือ “✗ ไม่ผ่าน”" />
-        {review.length ? <div className="aff-clip-list">{review.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} />)}</div>
+        {review.length ? <div className="aff-clip-list">{review.map(job => <AffiliateClipCard key={job.id} job={job} thumb={thumb(job)} ready={readiness.ready} />)}</div>
           : <Empty icon="🗂️" text="คลิปที่สร้างเสร็จจะมารอตรวจตรงนี้" />}
       </div>
 
@@ -256,17 +259,17 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
         <PanelHead n={5} title={`โพสต์เลย หรือตั้งเวลา (${toPost.length})`} note="แต่ละคลิปเลือก “โพสต์เลย” หรือ “ตั้งเวลา” · หลายคลิปพร้อมกันใช้ “ตั้งเวลารวม” เว้นระยะคลิปละกี่ชั่วโมงก็ได้" />
         {viaPhone && <PhonePostPanel client={client} owner={owner} ready={toPost} />}
         <BatchSchedule jobs={toPost} phone={phoneOptions} />
-        {toPost.length ? <div className="aff-clip-list">{toPost.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} phone={phoneOptions} phoneLive={engineState.phoneLive} price={job.external_id ? priceOf.get(job.external_id) ?? null : null} />)}</div>
+        {toPost.length ? <div className="aff-clip-list">{toPost.map(job => <AffiliateClipCard key={job.id} job={job} thumb={thumb(job)} ready={readiness.ready} phone={phoneOptions} phoneLive={engineState.phoneLive} price={job.external_id ? priceOf.get(job.external_id) ?? null : null} />)}</div>
           : <Empty icon="🚀" text="คลิปที่กดผ่านแล้วจะมาอยู่ตรงนี้ ให้เลือกโพสต์เลยหรือตั้งเวลา" />}
       </div>
 
       {/* ── 6 · Track ── */}
       <div className="aff-panel" data-panel="track" id="aff-scheduled">
         <PanelHead n={6} title={`รอโพสต์ตามเวลา (${scheduled.length})`} note={`ระบบโพสต์เองเมื่อถึงเวลา · ${viaPhone ? "เสียบมือถือและเปิดคอมไว้" : "เปิดคอมและ Chrome ไว้"} · ถ้าคอมปิดอยู่ จะโพสต์ทันทีที่เปิดกลับมา`} />
-        {scheduled.length ? <div className="aff-clip-list">{scheduled.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} phone={phoneOptions} phoneLive={engineState.phoneLive} price={job.external_id ? priceOf.get(job.external_id) ?? null : null} />)}</div>
+        {scheduled.length ? <div className="aff-clip-list">{scheduled.map(job => <AffiliateClipCard key={job.id} job={job} thumb={thumb(job)} ready={readiness.ready} phone={phoneOptions} phoneLive={engineState.phoneLive} price={job.external_id ? priceOf.get(job.external_id) ?? null : null} />)}</div>
           : <Empty icon="⏰" text="ยังไม่มีคลิปที่ตั้งเวลาไว้" />}
         <h3 className="aff-sub" id="aff-history">โพสต์แล้ว / ไม่ผ่าน ({history.length}) <small>ล่าสุด 12 คลิป</small></h3>
-        {history.length ? <div className="aff-clip-list">{history.map(job => <AffiliateClipCard key={job.id} job={job} ready={readiness.ready} />)}</div>
+        {history.length ? <div className="aff-clip-list">{history.map(job => <AffiliateClipCard key={job.id} job={job} thumb={thumb(job)} ready={readiness.ready} />)}</div>
           : <Empty icon="📭" text="ยังไม่มีคลิปที่โพสต์แล้ว" />}
       </div>
     </AffStepFlow>

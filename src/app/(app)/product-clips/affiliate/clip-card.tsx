@@ -11,6 +11,7 @@ import { shopeeQuery } from "@/features/product-links/shopee-match";
 import { ShopeeMatchBox } from "./shopee-match-box";
 import { localClipUrl } from "@/features/affiliate/local-clip";
 import { sendClipToPhonesAction } from "../../phones/actions";
+import { AffClipFold } from "./clip-fold";
 
 /** 16 Dec: in phone mode, the accounts on the plugged-in phones ("tiktok:lunarissie" → "TikTok · lunarissie"). */
 export type PhoneTargetOption = { value: string; label: string };
@@ -23,18 +24,27 @@ export type PhoneTargetOption = { value: string; label: string };
 const BACK = "/product-clips/affiliate";
 const TONE: Record<string, string> = { REVIEW: "review", APPROVED: "ready", PUBLISHED: "done", PUBLISHING: "work", REJECTED: "muted", FAILED: "muted" };
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+/** 30 Dec (Lucky: customers see this page): cancel notes are written for the team, so customers get a neutral line. */
+export const shownError = (error: string) => /^\s*(ยกเลิก|cancel)/i.test(error) ? "ยกเลิกแล้ว ไม่ได้โพสต์คลิปนี้" : error;
 
-export function AffiliateClipCard({ job, ready, price, phone, phoneLive }: { job: ProductClipView; ready: string[]; price?: number | null; phone?: PhoneTargetOption[]; phoneLive?: boolean }) {
+export function AffiliateClipCard({ job, ready, price, phone, phoneLive, thumb }: { job: ProductClipView; ready: string[]; price?: number | null; phone?: PhoneTargetOption[]; phoneLive?: boolean; thumb?: string | null }) {
   const name = job.script.shortName ?? job.title;
   const shots = job.script.shots ?? [];
   const cloud = job.final?.cloud !== false && !!job.final_clip_id;
   const tiktok = job.platform === "TIKTOK";
-  return <article className="aff-clip">
+  const summary = <>
+    {thumb ? <img className="aff-clip-thumb" src={thumb} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <span className="aff-clip-thumb" aria-hidden="true">🛍️</span>}
+    <span className="aff-clip-sum-text"><b>{name}</b><span className={`aff-chip ${TONE[job.status] ?? "work"}`}>{STATUS_TH[job.status]}</span></span>
+  </>;
+  return <AffClipFold summary={summary}>
     <div className="aff-clip-media">
       {cloud ? <ClipVideo clipId={job.final_clip_id ?? ""} label={name} />
         // 14 Dec: kept only on the computer that made it: plays from there (on that computer).
-        : job.final?.localPath && job.final_clip_id ? <video controls playsInline preload="none" src={`${localClipUrl(job.final_clip_id)}`} data-local-clip={job.final_clip_id} aria-label={name}
-          title="เล่นจากคอมที่เก็บคลิป (เปิดหน้านี้บนคอมเครื่องนั้น)" />
+        : job.final?.localPath && job.final_clip_id ? <>
+          <video controls playsInline preload="none" src={`${localClipUrl(job.final_clip_id)}`} data-local-clip={job.final_clip_id} aria-label={name}
+            title="เล่นจากคอมที่เก็บคลิป (เปิดหน้านี้บนคอมเครื่องนั้น)" />
+          {/* A phone cannot reach the PC's own player, so it gets a line instead of a broken video. */}
+          <p className="aff-clip-on-pc"><span aria-hidden="true">💻</span> คลิปเก็บอยู่ในคอม เปิดดูได้ที่คอมเครื่องที่ทำคลิป</p></>
         : <div className="aff-clip-gone"><span aria-hidden="true">💾</span><p>{job.final_clip_id ? "ลบไฟล์แล้ว" : "ยังไม่มีคลิป"}</p></div>}
     </div>
     <div className="aff-clip-body">
@@ -52,6 +62,7 @@ export function AffiliateClipCard({ job, ready, price, phone, phoneLive }: { job
       <p className="aff-kept">{job.final?.localPath
         ? <><span className="aff-dot ok" aria-hidden="true" />เก็บในคอมแล้ว · <span title={job.final.localPath}>{fileName(job.final.localPath)}</span></>
         : !cloud && job.final_clip_id ? <><span className="aff-dot" aria-hidden="true" />ลบไฟล์แล้ว (โพสต์แล้วหรือกดลบ)</>
+        : !job.final_clip_id ? <><span className="aff-dot" aria-hidden="true" />ยังไม่มีไฟล์คลิป</>
         : <><span className="aff-dot" aria-hidden="true" />รอเครื่องในคอมเก็บลง D: (เปิดคอมไว้)</>}</p>
 
       {shots.length > 0 && <ol className="aff-scenes-list">{shots.map(s => <li key={s.position}>
@@ -59,7 +70,7 @@ export function AffiliateClipCard({ job, ready, price, phone, phoneLive }: { job
 
       {job.posts.length > 0 && <ul className="aff-facts">{job.posts.map(p => <li key={p.platform}>{SOCIAL_LABEL[p.platform]}: {p.status === "DONE"
         ? (p.url ? <a href={p.url} target="_blank" rel="noreferrer noopener">✓ ดูโพสต์</a> : "✓ โพสต์แล้ว") : p.status === "FAILED" ? `✗ ${postErrorLabel(p.error)}` : "กำลังโพสต์…"}</li>)}</ul>}
-      {job.error && <p className="aff-warn">{job.error}</p>}
+      {job.error && <p className="aff-warn">{shownError(job.error)}</p>}
 
       <details className="aff-caption">
         <summary>แคปชันและแฮชแท็ก</summary>
@@ -115,7 +126,7 @@ export function AffiliateClipCard({ job, ready, price, phone, phoneLive }: { job
         <Delete job={job} />
       </div></div>}
     </div>
-  </article>;
+  </AffClipFold>;
 }
 
 function Remake({ job }: { job: ProductClipView }) {
