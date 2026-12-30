@@ -293,7 +293,7 @@ def _call(addresses: list[str], action: str, body: dict | None, token: str = "")
     if conf().get("homeIp") and HOME_NAME not in addresses:
         addresses = [*addresses, HOME_NAME]  # the cable address refuses at once when unplugged; then home Wi-Fi
     for base in addresses:
-        headers = {"content-type": "application/json", "user-agent": "viralflow-phone-app", "x-phone-agent": _agent_rev()}
+        headers = {"content-type": "application/json", "user-agent": "viralflow-phone-app", "x-phone-agent": _agent_rev(), "x-phone-kinds": "metaClip,metaCheck"}
         if token:
             headers["authorization"] = f"Bearer {token}"
         try:
@@ -669,12 +669,12 @@ def jobs_once(say) -> int:
         if jobs:
             _ROUND["screen_was_off"] = not B.screenOn()
             B.wake()  # screen on and kept on for the round, swipe lock opened (cable-free runs)
-        clips = [j for j in jobs if j.get("kind") == "metaClip"]
-        jobs = [j for j in jobs if j.get("kind") != "metaClip"]
+        clips = [j for j in jobs if j.get("kind") in ("metaClip", "metaCheck")]
+        jobs = [j for j in jobs if j.get("kind") not in ("metaClip", "metaCheck")]
         for j in clips:
             _where(f"เริ่มงานคลิป {str(j.get('id'))[:8]}"); B.jobAwake(True)
             try:
-                clip_job(j, say)
+                (check_job if j.get("kind") == "metaCheck" else clip_job)(j, say)
             finally:
                 B.jobAwake(False); _where(f"จบงานคลิป {str(j.get('id'))[:8]}")
         if unplug_round and clips:
@@ -860,12 +860,62 @@ def clip_job(job: dict, say) -> None:
         print(f"ตรวจสินค้าไม่สำเร็จ: {e} (คลิปยังไม่ผ่านการตรวจ)"); return
     if not answer.strip():
         print("Meta AI ไม่ตอบ: คลิปยังไม่ผ่านการตรวจ"); return
-    r = _report({"jobId": jid, "status": "CHECKED", "answer": answer[:8000]})
+    _said(_report({"jobId": jid, "status": "CHECKED", "answer": answer[:8000]}))
+
+
+def _said(r: dict) -> None:
     why = f" ({str(r.get('why'))[:300]})" if r.get("why") else ""  # 31 Dec: the web's reason beside the word
+    if not r.get("word") and r.get("ok") is False:
+        print("เว็บไม่รับผลตรวจนี้ (งานจบไปแล้วหรือไม่มีคลิปนี้ในรายการแล้ว)"); return
     if r.get("trial"):
         print(f"ผลตรวจสินค้า: {r.get('word')}{why} · บันทึกไว้อย่างเดียว (วิธีตรวจแบบนี้ยังอยู่ในช่วงทดลอง ยังไม่ใช้ตัดสินคลิป)")
     else:
         print(f"ผลตรวจสินค้า: {r.get('word')}{why} · {'ผ่าน' if r.get('pass') else 'ไม่ผ่าน'}")
+
+
+def check_job(job: dict, say) -> None:
+    """30 Dec: the product check once more on a clip this phone made and kept (metaCheck): the kept file must match the
+    web's size and sha256; no clip is made, nothing is posted. RUNNING, then CHECKED with Meta AI's answer, or FAILED."""
+    jid = job["id"]
+    pa = agent()
+    front = _front()
+    if front and not pa.is_home_screen(front) and front not in pa._SYSTEM_FRONT:
+        print(f"มีคนใช้มือถืออยู่ (แอป {front}) งานตรวจซ้ำ {jid[:8]} รอก่อน"); return
+    cj = str(job.get("clipJob") or "")
+    keep = Path(str(B.filesDir())) / "clips"
+    clip, sheet, photo = keep / f"{cj}.mp4", keep / f"{cj}-sheet.jpg", keep / f"{cj}-photo.jpg"
+    if not _starts_ok(jid):
+        _report({"jobId": jid, "status": "FAILED", "note": "มือถือไม่เริ่มงานนี้ซ้ำ (เริ่มไปแล้ว 2 ครั้ง)"}); return
+    if _web_call("phone-job", {"jobId": jid, "status": "RUNNING"}).get("ok") is False:
+        print(f"งานตรวจซ้ำ {jid[:8]} มีเครื่องอื่นรับไปแล้ว"); return
+    print(f"งานตรวจสินค้าซ้ำ {jid[:8]} (คลิป {cj[:8]}): เริ่ม ไม่ทำคลิปใหม่ ไม่โพสต์")
+
+    def fail(why: str) -> None:
+        print(f"ตรวจซ้ำไม่สำเร็จ: {why}")
+        _report({"jobId": jid, "status": "FAILED", "note": why[:300]})
+    try:
+        if not cj or "/" in cj or ".." in cj or not clip.is_file():
+            return fail("ไม่มีคลิปนี้เก็บไว้ในมือถือ")
+        if clip.stat().st_size != int(job.get("bytes") or -1) or _sha256(clip) != str(job.get("sha256") or ""):
+            return fail("คลิปที่เก็บในมือถือไม่ตรงกับที่เว็บบันทึกไว้ (ขนาดหรือ sha256)")
+        if not sheet.is_file():
+            return fail("ไม่มีภาพรวมคลิป (sheet) ที่เก็บไว้ในมือถือ")
+        if not photo.is_file():
+            url = str(job.get("photoUrl") or "")
+            if not url.startswith("https://"):
+                return fail("ไม่มีรูปสินค้าที่เก็บไว้ และไม่มีลิงก์รูป")
+            import urllib.request
+            part = photo.with_suffix(".part")
+            urllib.request.urlretrieve(url, part); part.replace(photo)
+        question = str(job.get("question") or "")
+        if not question:
+            return fail("งานนี้ไม่มีคำถามตรวจสินค้า")
+        answer = str(B.productCheck(question, str(sheet), str(photo), say))
+    except Exception as e:
+        return fail(f"ตรวจสินค้าไม่สำเร็จ: {str(e).splitlines()[0][:200] if str(e) else type(e).__name__}")
+    if not answer.strip():
+        return fail("Meta AI ไม่ตอบ")
+    _said(_report({"jobId": jid, "status": "CHECKED", "answer": answer[:8000]}))
 
 
 def send_log(text: str) -> None:
