@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 208
+AGENT_REV = 209
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -1978,10 +1978,14 @@ def tiktok_add_product(d, product: dict, fail) -> None:
     keyboard_down(d)
     # 22 Dec 21:56 / 22:53 (seen live: "SOARFLY คูปอง 350฿ ลู่วิ่ง ลูว", its "เพิ่ม" greyed out "disabled"): TikTok refuses
     # some prefilled names (symbols such as ฿, words such as คูปอง, too long). Type a plain short name, then add.
-    if addb.wait(timeout=5) and "disabled" in (addb.info.get("contentDescription") or ""):
-        typed = tiktok_anchor_name(title)
+    # 30 Dec (Cheerlux practice): the name shown on the video is always ours, the brand and model
+    # (tiktok_video_name), never TikTok's prefill (the listing's first 30 letters, promo tag and a cut model).
+    disabled = addb.wait(timeout=5) and "disabled" in (addb.info.get("contentDescription") or "")
+    want_name = tiktok_video_name(title) or (tiktok_anchor_name(title) if disabled else "")
+    if want_name and (disabled or _norm_title(want_name) != _norm_title(named)):
         box = name_box()
-        if typed and box is not None:
+        if box is not None:
+            typed = want_name
             box.click(); human_pause(); d.send_keys(typed, clear=True); human_pause()
             log(f"TikTok: product name shortened to '{typed}'"); snap(d, "tt-prod-4b-name")
             keyboard_down(d)
@@ -2133,6 +2137,33 @@ def tiktok_anchor_name(title: str, limit: int = 25) -> str:
             break
         out = nxt
     return out or (words[0][:limit] if words else "")
+
+
+_VARIANT = {"pro", "max", "plus", "ultra", "mini", "lite", "se", "air", "neo", "prime", "s", "x"}
+
+
+def tiktok_video_name(title: str, limit: int = 20) -> str:
+    """30 Dec (Cheerlux practice: the video showed "[12.12 ดีลสุดพิเศษ]Cheerlux C1", 30 of 30 letters, an ended deal and
+    a cut model): the product name shown on the video is the brand and model ("Cheerlux C10NE Pro"), never a promo tag
+    in brackets and never cut inside a word. Without a brand and model: the cleaned title, cut at a whole word (TikTok
+    suggests about 20 letters, it takes 30)."""
+    clean = tiktok_anchor_name(title, 200)
+    brand, models = _brand_whole(clean), _models_of(clean)
+    if brand and models:
+        words, model = clean.split(), models[0]
+        at = next((i for i, w in enumerate(words) if w.strip(".+-") == model), -1)
+        name = f"{brand} {model}"
+        if at >= 0:
+            for w in words[at + 1:]:
+                if w.lower() not in _VARIANT or len(f"{name} {w}") > 30:
+                    break
+                name = f"{name} {w}"
+        if model.lower() in brand.lower():
+            name = brand
+        if len(name) <= 30:
+            return name
+    out = tiktok_anchor_name(clean, limit)
+    return out if len(out) >= 12 else tiktok_anchor_name(clean, 30)
 
 
 def _norm_title(t: str) -> str:
