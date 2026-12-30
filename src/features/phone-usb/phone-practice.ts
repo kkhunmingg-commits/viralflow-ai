@@ -32,7 +32,8 @@ const path = (phone: Phone) => {
 
 const clipJobSchema = z.discriminatedUnion("status", [
   z.object({ jobId: z.uuid(), status: z.literal("DONE"), note: z.string().max(300).optional(), kept: z.literal("phone"), sha256: z.string().regex(/^[0-9a-f]{64}$/i).optional(), bytes: z.number().int().positive().optional(), seconds: z.number().min(1).max(120), width: z.number().int().min(100).max(4000), height: z.number().int().min(100).max(4000) }),
-  z.object({ jobId: z.uuid(), status: z.literal("CHECKED"), answer: z.string().trim().min(1).max(8000) }),
+  // 30 Dec (d441e506): again: a kept clip asked once more (a new question): its new answer replaces the old one.
+  z.object({ jobId: z.uuid(), status: z.literal("CHECKED"), answer: z.string().trim().min(1).max(8000), again: z.boolean().optional() }),
   z.object({ jobId: z.uuid(), status: z.enum(["QUEUED", "RUNNING", "FAILED"]), note: z.string().max(300).optional() }),
 ]);
 
@@ -207,6 +208,11 @@ async function clipReport(admin: SupabaseClient, phone: Phone, job: PracticeClip
   const input = clipJobSchema.parse(body);
   const { checkVerdict, JOINED_ENFORCE } = await import("@/features/affiliate/meta-check");
   // The app repeats a report it got no answer to: the same answer, and a made or checked clip never goes back.
+  if (job.status === "CHECKED" && input.status === "CHECKED" && input.again) {
+    const verdict = checkVerdict(input.answer), answer = input.answer.slice(-2000);
+    await keepCheck(admin, phone, { jobId: job.id, counted: JOINED_ENFORCE, at: now.toISOString(), title: job.title, ...verdict, answer });
+    return { next: { ...job, check: { form: "joined", counted: JOINED_ENFORCE, ...verdict, answer } }, answer: { ok: true, word: verdict.word, why: verdict.why, pass: JOINED_ENFORCE && verdict.ok, trial: !JOINED_ENFORCE } };
+  }
   if (job.status === "CHECKED") return { answer: input.status === "CHECKED" ? { ok: true, word: job.check?.word, why: job.check?.why, pass: JOINED_ENFORCE && job.check?.ok === true, trial: !JOINED_ENFORCE } : input.status === "DONE" ? { ok: true } : null };
   if (input.status === "CHECKED") {
     if (job.status !== "DONE") return { answer: null };

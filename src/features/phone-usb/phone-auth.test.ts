@@ -112,5 +112,9 @@ describe("30 Dec: a phone with the app signs in with its own token", () => {
     await send({ status: "RUNNING" }); await send(done);
     expect((await send({ status: "CHECKED", answer: "Brand: YES\nRESULT- SAME" })).body).toMatchObject({ ok: true, word: "SAME", pass: false, trial: true });
     expect((await joinedChecks(admin, phone)).map(c => [c.word, c.title])).toEqual([["SAME", "Fan 2 pcs"], ["UNSURE", "Fan 2 pcs"]]);
+    // 30 Dec (d441e506): a kept clip asked again with the new question: the new answer replaces this clip's old one
+    expect((await send({ status: "CHECKED", again: true, answer: "Shape: NO, frames 2-3\nRESULT- DIFFERENT\nREASON- the body is round, frames 2-3" })).body)
+      .toMatchObject({ ok: true, word: "DIFFERENT", why: "Meta AI: DIFFERENT · the body is round, frames 2-3" });
+    expect((await joinedChecks(admin, phone)).map(c => [c.word, c.title])).toEqual([["DIFFERENT", "Fan 2 pcs"], ["UNSURE", "Fan 2 pcs"]]);
   });
 });
