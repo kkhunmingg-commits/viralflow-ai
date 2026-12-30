@@ -15,6 +15,7 @@ for name in ("snap", "dump", "adb", "_dismiss_tiktok_prompts", "_tiktok_clear_sc
 pa.tap_exact = lambda *a, **k: False
 pa.refusal_shown = lambda *a, **k: ""
 pa.reader_blind = lambda d: False
+SCREEN_TEXTS = pa._screen_texts
 
 BODY = "เครื่องชั่งน้ำมันในร่างกายอัจฉริยะ Arboleaf วัดไขมัน 14 ค่า เชื่อมแอป"
 FOOD = "เครื่องชั่งอาหาร Arboleaf – เครื่องชั่งครัวดิจิทัลความแม่นยำ 1 กรัม"
@@ -142,6 +143,7 @@ def test_a_read_name_is_not_a_blind_reader():
     assert not restarts
     pa._screen_texts = lambda d: []
     assert pa.verify_tiktok_product(None, BODY, fail) is False and len(restarts) == 2
+    pa._screen_texts = SCREEN_TEXTS
 
 
 def test_failure_note_leaves_out_the_keyboard():
@@ -173,6 +175,86 @@ def test_way_out_reaches_the_feed_and_never_a_draft():
     pa._ACCT["in_use"] = False
     t = T()
     assert pa.tiktok_home(t, "com.ss.android.ugc.trill") and t.taps == ["ปิด"] and t.home == 1
+
+
+# 30 Dec 16:52 tt-search.xml (918f92d4): the sheet's read holds only its head; the cards are pictures only.
+REAL_SEARCH = ('<node text="" resource-id="com.ss.android.ugc.trill:id/if1" class="android.widget.FrameLayout" package="com.ss.android.ugc.trill" content-desc="แผ่นล่าง" bounds="[0,597][1080,2208]" />'
+               '<node text="" resource-id="com.ss.android.ugc.trill:id/j_w" class="android.view.ViewGroup" package="com.ss.android.ugc.trill" content-desc="" bounds="[0,639][1080,795]" />'
+               '<node text="" resource-id="com.ss.android.ugc.trill:id/xcu" class="android.widget.ImageView" package="com.ss.android.ugc.trill" content-desc="ปิด" bounds="[54,681][126,753]" />'
+               '<node text="" resource-id="com.ss.android.ugc.trill:id/mrs" class="android.widget.ImageView" package="com.ss.android.ugc.trill" content-desc="ค้นหา" bounds="[180,693][228,741]" />'
+               '<node text="หม้ออบลมร้อนไฟฟ้า" resource-id="com.ss.android.ugc.trill:id/tv_search_input" class="android.widget.TextView" package="com.ss.android.ugc.trill" content-desc="" bounds="[252,690][1008,744]" />'
+               '<node text="" resource-id="com.ss.android.ugc.trill:id/r_3" class="androidx.recyclerview.widget.RecyclerView" package="com.ss.android.ugc.trill" content-desc="" bounds="[0,795][1080,2208]" />'
+               '<node text="" resource-id="com.ss.android.ugc.trill:id/nr2" class="android.widget.ImageView" package="com.ss.android.ugc.trill" content-desc="" bounds="[549,915][1062,1428]" />')
+H12 = "HAN RIVER หม้อทอดไร้น้ำมัน 12L หม้ออบลมร้อนไฟฟ้า 1800W ความจุใหญ่"
+
+
+def pdp_page(name, price):
+    row = '<node text="{}" resource-id="" class="android.widget.TextView" package="com.ss.android.ugc.trill" content-desc="" bounds="[{},{}][{},{}]" />'
+    return row.format(price, 40, 1300, 400, 1360) + row.format(name, 40, 1400, 1040, 1460)
+
+
+class Pages(Phone):
+    """The search sheet, then the page of whichever card was tapped (left or right)."""
+    def __init__(self, left, right):
+        super().__init__("", ""); self.left, self.right = left, right
+    def xml(self):
+        return {"sheet": REAL_SEARCH, "pdp": self.pdp}.get(self.screen, "")
+    def click(self, x, y):
+        self.clicks.append((int(x), int(y)))
+        if self.screen == "sheet":
+            self.screen, self.pdp = "pdp", (self.left if x < 540 else self.right)
+
+
+def test_the_search_box_is_no_product():
+    assert pa.showcase_cards(REAL_SEARCH, 1080, 2340) == []
+    assert pa.search_head_bottom(pa._tt_nodes(REAL_SEARCH), 2340) >= 795
+
+
+def test_another_size_is_another_product():
+    p = {"tiktokId": "9", "title": H12}
+    assert pa.showcase_name_ok(p, "HAN RIVER หม้อทอดไร้น้ำมัน 12L") and pa.showcase_name_ok(p, "HAN RIVER หม้อทอดไร้น้ำมัน 12 ลิตร")
+    assert not pa.showcase_name_ok(p, "HAN RIVER หม้อทอดไร้น้ำมัน 10L") and not pa.name_box_passes(H12, "HAN RIVER หม้อทอดไร้น้ำมัน 10L")
+
+
+def run_pages(left, right, title=H12):
+    global PRODUCT
+    keep, PRODUCT = PRODUCT, {"tiktokId": "9", "title": title}
+    logs.clear()
+    try:
+        phone = Pages(left, right)
+        return phone, opened(phone)
+    finally:
+        PRODUCT = keep
+
+
+def test_12l_first_card_is_taken_from_its_own_page():
+    pa._showcase_ticked = lambda d: True
+    phone, _ = run_pages(pdp_page("HAN RIVER หม้อทอดไร้น้ำมัน 12L หม้ออบลมร้อน", "฿1,199"), pdp_page("HAN RIVER หม้อทอดไร้น้ำมัน 10L", "฿800.80"))
+    assert [c for c in phone.clicks if isinstance(c, tuple)][0] == (259, 1310)
+    assert any("clip's product is already" in m for m in logs) and not any("another product" in m for m in logs)
+
+
+def test_10l_page_is_refused_then_12l_taken():
+    pa._showcase_ticked = lambda d: True
+    phone, _ = run_pages(pdp_page("HAN RIVER หม้อทอดไร้น้ำมัน 10L", "฿800.80"), pdp_page("HAN RIVER หม้อทอดไร้น้ำมัน 12L", "฿1,199"))
+    assert any("result 1 is another product" in m and "10L" in m and "฿800.80" in m for m in logs)
+    assert any("clip's product is already" in m for m in logs)
+
+
+def test_a_page_without_a_priced_title_is_not_another_product():
+    ticks = []
+    pa._showcase_ticked = lambda d: ticks.append(1) or True
+    words = '<node text="ขายดีที่สุด อันดับ 1 ในหมวดเครื่องใช้ไฟฟ้า" resource-id="" class="android.widget.TextView" package="com.ss.android.ugc.trill" content-desc="" bounds="[40,1400][1040,1460]" />'
+    phone, _ = run_pages(words, words)
+    assert not ticks and not any("another product" in m for m in logs) and any("cannot be read" in m for m in logs)
+
+
+def test_name_page_labels_are_no_product():
+    restarts = []
+    pa.restart_reader = lambda d: restarts.append(1)
+    pa._screen_texts = lambda d: ["เปลี่ยนชื่อสินค้า", "30/30"]
+    assert pa.verify_tiktok_product(None, H12, lambda *a: (_ for _ in ()).throw(AssertionError("called another product"))) is False
+    pa._screen_texts = SCREEN_TEXTS
 
 
 if __name__ == "__main__":

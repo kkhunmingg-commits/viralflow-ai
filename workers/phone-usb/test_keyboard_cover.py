@@ -9,6 +9,8 @@ spec.loader.exec_module(pa)
 pa.time.sleep = lambda s: None
 pa.log = lambda *a, **k: None
 pa.adb = lambda *a, **k: ""
+pa.reader_blind = lambda d: False
+pa.restart_reader = lambda d: None
 SRC = pathlib.Path(__file__).with_name("phone_agent.py").read_text(encoding="utf-8")
 
 KB = ('<node resource-id="" package="com.google.android.inputmethod.latin" bounds="[0,96][1080,2340]" visible-to-user="true" />'
@@ -57,12 +59,12 @@ def test_keyboard_found_in_the_read():
 def test_button_under_the_keyboard_is_cleared_first():
     ph = Phone(True, False)
     assert pa.covered(ph, Sel(ph))
-    assert pa.clear_to_tap(ph, Sel(ph)) and ph.backs == 1
+    assert pa.clear_to_tap(ph, Sel(ph)) == "" and ph.backs == 1
 
 
 def test_no_back_without_a_keyboard_and_no_tap_on_a_hidden_button():
     ph = Phone(False, True)
-    assert not pa.clear_to_tap(ph, Sel(ph)) and ph.backs == 0
+    assert pa.clear_to_tap(ph, Sel(ph)) == "ถูกคีย์บอร์ดบังหรือมองไม่เห็น" and ph.backs == 0
     ph = Phone(False, False)
     assert pa.keyboard_down(ph) and ph.backs == 0
 
@@ -79,6 +81,7 @@ def test_every_final_button_is_cleared_before_its_tap():
         at = SRC.index(f'post_tapped("{app}")')
         before = SRC[at - 700:at]
         assert f"clear_to_tap(d, {sel})" in before, app
+        assert "if why:" in before, app
 
 
 if __name__ == "__main__":

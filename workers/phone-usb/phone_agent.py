@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 202
+AGENT_REV = 203
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -748,9 +748,12 @@ def covered(d, sel) -> bool:
     return top is not None and b["bottom"] > top
 
 
-def clear_to_tap(d, sel, tries: int = 3) -> bool:
+def clear_to_tap(d, sel, tries: int = 3) -> str:
     """Before a bottom button is tapped after typing: hide the keyboard when it is up, read the button again, and only
-    when it is visible to the user and not under the keyboard is it tapped (True)."""
+    when it is visible to the user and not under the keyboard is it tapped ("" then). Otherwise the Thai reason:
+    covered, or (30 Dec 16:49: not readable is never called something else) the screen could not be read, after one
+    restart of the reader."""
+    restarted = False
     for i in range(tries):
         keyboard_down(d)
         try:
@@ -758,9 +761,15 @@ def clear_to_tap(d, sel, tries: int = 3) -> bool:
         except Exception:
             there = False
         if there and not covered(d, sel):
-            return True
+            return ""
+        if not there and not restarted and reader_blind(d):
+            restart_reader(d); restarted = True; continue
         time.sleep(1.5)
-    return False
+    try:
+        there = sel.exists
+    except Exception:
+        there = False
+    return "ถูกคีย์บอร์ดบังหรือมองไม่เห็น" if there else "อ่านปุ่มบนจอไม่ได้ (ยืนยันไม่ได้ว่ากดได้)"
 
 
 def first_installed(d, packages: list[str]) -> str | None:
@@ -1425,26 +1434,64 @@ def result_rows(xml: str) -> list[tuple[str, str]]:
     return out
 
 
+_TT_SEARCH_HEAD = ("ค้นหา", "Search", "ปิด", "Close", "ล้าง", "Clear", "ย้อนกลับ", "Back")
+_TT_FILTERS = ("ตัวกรอง", "กรอง", "เกี่ยวข้อง", "ยอดขาย", "ขายดี", "ราคา", "ล่าสุด", "ใหม่", "Filter", "Relevance", "Sales", "Price", "Latest")
+
+
+def search_head_bottom(nodes: list[dict], h: int) -> int:
+    """The bottom of the search sheet's head: its search box, icons and filter row, read from the page (every phone).
+    30 Dec 16:49 (918f92d4): the search box's own words "หม้ออบลมร้อนไฟฟ้า" at [252,690][1008,744] were taken as a product."""
+    head = [n for n in nodes if n["box"][1] < h * 0.6 and (
+        "EditText" in n["cls"] or n["text"] in _TT_SEARCH_HEAD or n["desc"] in _TT_SEARCH_HEAD
+        or (len(n["text"] or n["desc"]) <= 14 and any(f in (n["text"] or n["desc"]) for f in _TT_FILTERS)))]
+    # the search text sits on the same row as the search icon or box
+    rows = [n["box"] for n in head]
+    for n in nodes:
+        mid = (n["box"][1] + n["box"][3]) / 2
+        if any(r[1] <= mid <= r[3] for r in rows):
+            rows.append(n["box"])
+    return max((r[3] for r in rows), default=0)
+
+
 def showcase_cards(xml: str, w: int, h: int) -> list[dict]:
-    """The readable result cards of TikTok Shop's search sheet: each product name, the price shown under it ("" when
-    none can be read) and a point on the name to open it, top to bottom, left to right. Typed text never counts."""
-    nodes = _tt_nodes(xml)
+    """The readable result cards of TikTok Shop's search sheet: each product name, the price shown under it and a point
+    on the name to open it, top to bottom, left to right. 30 Dec 16:49: a card lies below the search box and filter row
+    and has a price; the search box's or the filter row's words never count, nor typed text."""
+    nodes = [n for n in _tt_nodes(xml) if n["desc"] != "แผ่นล่าง"]
+    head = search_head_bottom(nodes, h)
     out = []
     for n in nodes:
         t = n["text"] or n["desc"]
         l, top, r, b = n["box"]
-        if not t or "EditText" in n["cls"] or "฿" in t or len(_norm_title(t)) < 8 or not (h * 0.12 < top and b < h * 0.94):
+        if not t or "EditText" in n["cls"] or "฿" in t or len(_norm_title(t)) < 8 or top < head or b > h * 0.94:
             continue
         prices = [m for m in nodes if "฿" in (m["text"] or m["desc"]) and m["box"][0] < r and m["box"][2] > l
-                  and top - 20 <= m["box"][1] <= b + 400]
-        price = min(prices, key=lambda m: m["box"][1])["text"] if prices else ""
-        out.append({"name": t, "price": (price or "").strip(), "at": ((l + r) // 2, (top + b) // 2)})
+                  and b - 10 <= m["box"][1] <= b + 400]
+        if not prices:
+            continue
+        price = min(prices, key=lambda m: m["box"][1])
+        out.append({"name": t, "price": (price["text"] or price["desc"]).strip(), "at": ((l + r) // 2, (top + b) // 2)})
     out.sort(key=lambda c: (c["at"][1] // 200, c["at"][0]))
     return out
 
 
 def _seen(name: str, price: str) -> str:
     return f"'{name[:60]}' {price or '(ราคาอ่านไม่ได้)'}"
+
+
+def pdp_titles(xml: str, h: int) -> list[tuple[str, str]]:
+    """Product titles on an opened product page that have a price within 400 px above or below them: (title, price)."""
+    nodes = _tt_nodes(xml)
+    out = []
+    for n in nodes:
+        t = n["text"] or n["desc"]
+        if not t or "EditText" in n["cls"] or "฿" in t or len(_norm_title(t)) < 12 or n["box"][1] < h * 0.05:
+            continue
+        near = [m for m in nodes if "฿" in (m["text"] or m["desc"]) and abs(m["box"][1] - n["box"][1]) <= 400]
+        if near:
+            m = min(near, key=lambda m: abs(m["box"][1] - n["box"][1]))
+            out.append((t, (m["text"] or m["desc"]).strip()))
+    return out
 
 
 def pdp_names(texts: list[str]) -> list[str]:
@@ -1472,16 +1519,19 @@ def tiktok_add_to_showcase(d, pkg: str, product: dict) -> None:
     w, h = d.window_size()
     confirmed, others = None, []   # None: the opened product could not be read
     def opened_verdict() -> bool | None:
-        names = pdp_names(_screen_texts(d))
-        if not names:
+        """True: the page names the clip's product. False: it names another product (a title with its price beside it).
+        None: nothing that can be told apart (30 Dec 16:49: not readable is never "another product")."""
+        try:
+            xml = d.dump_hierarchy()
+        except Exception:
             return None
+        names = pdp_names(_screen_texts(d))
         if any(showcase_name_ok(product, t) for t in names):
             return True
-        try:
-            price = next((n["text"] or n["desc"] for n in _tt_nodes(d.dump_hierarchy()) if "฿" in (n["text"] or n["desc"])), "")
-        except Exception:
-            price = ""
-        others.append(_seen(names[0], price))
+        titled = pdp_titles(xml, h)
+        if not titled:
+            return None
+        others.append(_seen(*titled[0]))
         return False
     for i, link in enumerate(links[:1] + links[-1:] if len(links) > 1 else links):
         adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", link, "-p", pkg)
@@ -1773,9 +1823,10 @@ def tiktok_add_product(d, product: dict, fail) -> None:
     still_open = lambda: d(descriptionContains="button_add_product").exists or d(descriptionContains="edit_anchor_name_input").exists \
         or d(resourceIdMatches=".*edit_anchor_name_input").exists or d(descriptionContains="edit_anchor_add_button").exists
     if addb.wait(timeout=5):
-        if not clear_to_tap(d, addb):
+        why = clear_to_tap(d, addb)
+        if why:
             snap(d, "tt-prod-5-covered", picture=True)
-            fail("prod-confirm", "ปุ่มเพิ่มบนหน้าเปลี่ยนชื่อสินค้าถูกคีย์บอร์ดบังหรือมองไม่เห็น ไม่ได้กด ไม่โพสต์")
+            fail("prod-confirm", f"ปุ่มเพิ่มบนหน้าเปลี่ยนชื่อสินค้า{why} ไม่ได้กด ไม่โพสต์")
         # the name must still be the one checked (or the one typed): a stray tap or key may have changed it
         want, now = typed or named, name_now()
         if want and now and _norm_title(now) != _norm_title(want):
@@ -1789,9 +1840,15 @@ def tiktok_add_product(d, product: dict, fail) -> None:
     while still_open() and time.time() < end:
         time.sleep(1.5)
     snap(d, "tt-prod-5-after")
+    if not still_open() and reader_blind(d):
+        restart_reader(d)   # 30 Dec 16:49: a blind read is not a closed page
     if still_open():
         fail("prod-confirm", "ยืนยันสินค้าไม่สำเร็จ ยังค้างหน้าเลือกสินค้า")
-    log("TikTok: product name confirmed (the name page closed)")
+    if reader_blind(d):
+        log("TikTok: the screen cannot be read after the add tap; the basket is checked on the post screen")
+        verified = False
+    else:
+        log("TikTok: product name confirmed (the name page closed)")
     snap(d, "tt-prod-6-post")
     refused = refusal_shown(d, wait=0)
     if refused:
@@ -2073,7 +2130,24 @@ def name_box_passes(title: str, t: str, shared=False) -> bool:
     box = _raw(t).rstrip("…. ")
     exact = len(box) >= 12 and _raw(title).startswith(box)
     verdict = pin_confirmed(title, t)
-    return titles_match(title, t) and (verdict != "wrong" or exact) and (verdict == "right" or own_cut or raw_cut(title, t, shared))
+    return titles_match(title, t) and (verdict != "wrong" or exact) and (verdict == "right" or own_cut or raw_cut(title, t, shared)) \
+        and amounts_fit(title, t)
+
+
+def amounts_fit(title: str, shown: str) -> bool:
+    """30 Dec 16:49 (918f92d4: HAN RIVER หม้อทอดไร้น้ำมัน 12L, the 10L beside it read "right"): a size, weight or count the
+    shown name states must be one the clip's title states too (a name cut before its size states none)."""
+    return not (_amounts(shown) - _amounts(title))
+
+
+_NAME_PAGE_LABELS = ("เปลี่ยนชื่อสินค้า", "ชื่อสินค้า", "ลบตัวอักษร", "Edit product name", "Product name", "Remove invalid")
+
+
+def name_page_label(t: str) -> bool:
+    """30 Dec 16:49: the name page's own words (its heading, the counter, the warning) are never a product's name: a page
+    showing only them is not readable, never "another product"."""
+    t = (t or "").strip()
+    return any(t.startswith(x) for x in _NAME_PAGE_LABELS) or bool(re.fullmatch(r"\d+\s*/\s*\d+", t))
 
 
 def verify_tiktok_product(d, title: str, fail, shared=False, twins=None, accept_twin=False) -> bool:
@@ -2094,7 +2168,7 @@ def verify_tiktok_product(d, title: str, fail, shared=False, twins=None, accept_
             # product, and the reader was restarted twice per result for nothing (about 18 s). Restart only a blank read.
             if attempt >= 2 and not texts:
                 restart_reader(d)
-        texts = _screen_texts(d)
+        texts = [t for t in _screen_texts(d) if not name_page_label(t)]
         # 27 Dec (another shop's table was accepted by its words): the same proof as Shopee's pin check, never words alone.
         # 27 Dec (PLAYBOY 3076: TikTok's name box holds only the first 30 letters, before "รุ่น 3076"): the box's text being
         # the clip's own title cut short is the clip's product too; another shop's look-alike never starts the same way.
@@ -3674,8 +3748,9 @@ def cmd_tiktok_post(args: list[str]) -> None:
     human_pause()
     if tiktok_shop_page(d):
         fail("post-shop-page", "หน้าจอเป็นหน้าร้านค้า ไม่ใช่หน้าโพสต์ ไม่กดโพสต์")
-    if not red and not clear_to_tap(d, post_btn):
-        fail("post-covered", "ปุ่มโพสต์ถูกคีย์บอร์ดบังหรือมองไม่เห็น ไม่ได้กด")
+    why = "" if red else clear_to_tap(d, post_btn)
+    if why:
+        fail("post-covered", f"ปุ่มโพสต์{why} ไม่ได้กด")
     post_tapped("tiktok")
     if red:
         d.click(*red)
@@ -3947,8 +4022,9 @@ def cmd_fb_post(args: list[str]) -> None:
             sys.exit("ซ้อมถึงปุ่มโพสต์ Facebook แล้ว แต่ปิดหน้าแก้ไขไม่ได้ (ยังค้างในแอป ไม่ได้โพสต์)")
         log("FB DRY RUN ok: reached the Post button with caption typed; draft discarded.")
         return
-    if not clear_to_tap(d, post):
-        fail("post-covered", "ปุ่มแชร์ถูกคีย์บอร์ดบังหรือมองไม่เห็น ไม่ได้กด")
+    why = clear_to_tap(d, post)
+    if why:
+        fail("post-covered", f"ปุ่มแชร์{why} ไม่ได้กด")
     human_pause(); post_tapped("facebook")
     post.click(); time.sleep(random.uniform(10, 20))
     record_post("facebook", account, video)
@@ -4466,8 +4542,9 @@ def cmd_shopee_post(args: list[str]) -> None:
         return
     held_before_post(d)
     human_pause()
-    if not clear_to_tap(d, post):
-        fail("post-covered", "ปุ่มโพสต์ถูกคีย์บอร์ดบังหรือมองไม่เห็น ไม่ได้กด")
+    why = clear_to_tap(d, post)
+    if why:
+        fail("post-covered", f"ปุ่มโพสต์{why} ไม่ได้กด")
     post_tapped("shopee")  # from here on the job is never put back in the queue (cmd_web_run)
     post.click()
     # 29 Dec (coordinator: nine of 28 Dec's posts were still on the caption page 17-27 s after the tap and never showed
@@ -6180,8 +6257,9 @@ def cmd_ig_post(args: list[str]) -> None:
     ig_ai_label(d)  # 30 Dec: before the final tap, read back; a version without the switch goes on
     share = next((sel for sel in (d(resourceIdMatches="(.*:id/)?share_button"), d(text="แชร์"), d(description="แชร์"), d(text="Share"), d(description="Share")) if sel.exists), share)
     human_pause()
-    if not clear_to_tap(d, share):
-        fail("share-covered", "ปุ่มแชร์ถูกคีย์บอร์ดบังหรือมองไม่เห็น ไม่ได้กด")
+    why = clear_to_tap(d, share)
+    if why:
+        fail("share-covered", f"ปุ่มแชร์{why} ไม่ได้กด")
     post_tapped("instagram")  # from here on the job is never put back in the queue (cmd_web_run)
     share.click(); time.sleep(random.uniform(6, 9))
     snap(d, "ig-7-after-share")
@@ -6482,8 +6560,9 @@ def cmd_yt_post(args: list[str]) -> None:
             sys.exit("ซ้อมถึงปุ่มอัปโหลด Shorts แล้ว แต่ปิดหน้าแก้ไขไม่ได้ (คลิปยังค้างในแอป ไม่ได้อัปโหลด)")
         log("YOUTUBE DRY RUN ok: reached the Upload Shorts button with the title typed; discarded.")
         return
-    if not clear_to_tap(d, post):
-        fail("post-covered", "ปุ่มอัปโหลด Shorts ถูกคีย์บอร์ดบังหรือมองไม่เห็น ไม่ได้กด")
+    why = clear_to_tap(d, post)
+    if why:
+        fail("post-covered", f"ปุ่มอัปโหลด Shorts{why} ไม่ได้กด")
     human_pause(); post_tapped("youtube")
     post.click(); time.sleep(random.uniform(15, 25))
     seen = yt_upload_result(d, caption)
