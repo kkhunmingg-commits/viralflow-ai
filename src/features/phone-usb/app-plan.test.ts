@@ -34,7 +34,14 @@ const start = (over = {}) => startAppPlan(admin, owner, { serial, accounts: [{ i
 const make = async (answer: string) => {
   const job = (await state()).jobs[0]; expect(job.kind).toBe("metaClip");
   await say(job.id, { status: "RUNNING" }); await say(job.id, { status: "DONE", kept: "phone", sha256: sha, bytes: 5, seconds: 10, width: 720, height: 1280 });
-  return { id: job.id, answer: await say(job.id, { status: "CHECKED", answer }) };
+  let said = await say(job.id, { status: "CHECKED", answer });
+  if (answer === SAME) said = await askAgain(SAME, job.id);
+  return { id: job.id, answer: said };
+};
+/** The second question about the same file. */
+const askAgain = async (answer: string, clipJob: string) => {
+  const [again] = (await state()).jobs; expect(again).toMatchObject({ kind: "metaCheck", clipJob, sha256: sha });
+  await say(again.id, { status: "RUNNING" }); return say(again.id, answer ? { status: "CHECKED", answer } : { status: "FAILED", note: "Meta AI ไม่ตอบ" });
 };
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime("2026-12-31T03:00:00Z"); clock = Date.now(); picked = 0;
@@ -74,10 +81,7 @@ describe("31 Dec: a plan the phone does by itself", () => {
     await start(); const [job] = (await state()).jobs;
     await say(job.id, { status: "RUNNING" }); await say(job.id, { status: "DONE", kept: "phone", sha256: sha, bytes: 5, seconds: 10, width: 720, height: 1280 });
     expect(await say(job.id, { status: "FAILED", note: "ไม่มีคำตอบ" })).toEqual({ ok: true });
-    for (const answered of [false, true]) {
-      const [again] = (await state()).jobs; expect(again).toMatchObject({ kind: "metaCheck", clipJob: job.id, sha256: sha, question: "same?" });
-      await say(again.id, { status: "RUNNING" }); await say(again.id, answered ? { status: "CHECKED", answer: SAME } : { status: "FAILED" });
-    }
+    await askAgain("", job.id); await askAgain(SAME, job.id); await askAgain("", job.id); await askAgain(SAME, job.id);
     expect((await state()).jobs).toMatchObject([{ kind: "post", clip_id: job.id }]); expect(picked).toBe(1);
   });
   it("a made clip whose check never got an answer: asked again after a few minutes, by the phone's own next call", async () => {
@@ -86,9 +90,15 @@ describe("31 Dec: a plan the phone does by itself", () => {
     const call = async (minutes: number) => { clock += minutes * 60_000; vi.setSystemTime(clock); return ((await phoneAppState(admin, { ...who, live: false }, REV, clock, true)).body as State).jobs; }; // quiet memory left as it is
     expect(await call(1)).toEqual([]); await call(5);
     const [again] = await call(5); expect(again).toMatchObject({ kind: "metaCheck", clipJob: job.id });
-    // The first answer comes late after all: it counts, and the second question is taken back.
-    await say(job.id, { status: "CHECKED", answer: SAME });
+    // The first answer comes late after all: it counts, and the waiting question is the second one.
+    await say(job.id, { status: "CHECKED", answer: SAME }); await askAgain(SAME, job.id);
     expect((await state()).jobs).toMatchObject([{ kind: "post", clip_id: job.id }]);
+  });
+  it("SAME, then another answer about the same file: not passed, a new clip", async () => {
+    await start(); const [job] = (await state()).jobs;
+    await say(job.id, { status: "RUNNING" }); await say(job.id, { status: "DONE", kept: "phone", sha256: sha, bytes: 5, seconds: 10, width: 720, height: 1280 });
+    await say(job.id, { status: "CHECKED", answer: SAME }); expect(await askAgain(DIFFERENT, job.id)).toMatchObject({ pass: false });
+    const [next] = (await state()).jobs; expect(next.kind).toBe("metaClip"); expect(next.id).not.toBe(job.id); expect(picked).toBe(1); expect((await plan()).items[0]).toMatchObject({ clips: 2, posts: [] });
   });
   it("a practice plan stays practice when the switch is turned on later", async () => {
     await start(); await make(SAME); await setPhoneAppLive(admin, owner, serial, true);

@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { oneAtATime } from "@/lib/pc-lock";
 import { readStateFile, saveStateFile } from "@/features/flow-farm/service";
 import { YT_DAILY_LIMIT, type PhoneAccounts, type PhoneJobProduct, type PhonePlatform } from "./contracts";
-import { endPlanJobs, planPractice, practiceJobs, putPlanJob, CHECK_AGAIN, type PracticeCheckJob, type PracticeClipJob, type PracticeJob } from "./phone-practice";
+import { endPlanJobs, planPractice, practiceJobs, putPlanJob, sameTwice, CHECK_AGAIN, type PracticeCheckJob, type PracticeClipJob, type PracticeJob } from "./phone-practice";
 import { phoneChanged } from "./phone-memory";
 
 /**
@@ -12,7 +12,7 @@ import { phoneChanged } from "./phone-memory";
  * beside the computer's plan (affiliate/rotation.ts), which it never touches. The phone makes each clip, asks Meta AI whether
  * it shows the shop's product, keeps the file and posts it from there at the round's time; only text passes through here.
  *
- * - Only SAME counts. Any other answer: a new clip, at most MAX_REMAKES times, then another product, at most MAX_PRODUCTS in all.
+ * - Only SAME counts, twice in a row about the same file (phone-practice.ts sameTwice). Any other answer: a new clip, at most MAX_REMAKES times, then another product, at most MAX_PRODUCTS in all.
  * - live is fixed when the plan starts, from the phone's own switch. A practice plan can never post: its posts are practice jobs
  *   (phone-practice.ts), held at the button. A live plan's posts also ask the switch again at every step (phone-live.ts mayPostNow).
  * - One post job per clip, app, account and try, its id worked out from them, so a second one cannot be saved. A post that may
@@ -21,13 +21,14 @@ import { phoneChanged } from "./phone-memory";
  */
 export const MAX_REMAKES = 2, MAX_PRODUCTS = 3;
 const MIN = 60_000, HOUR = 60 * MIN;
-/** The clips of a later round are made this long before its time, so they are ready when it comes. */
-export const LEAD_MS = 45 * MIN;
+/** The clips of a later round are made this long before its time, so they are ready when it comes: a clip with its two
+ * checks takes a phone about 15 minutes. */
+export const leadMs = (plan: Pick<AppPlan, "accounts">) => Math.max(45, 15 + 15 * plan.accounts.length) * MIN;
 /** A started job with no report for this long is over (the longest takes about 15 minutes). */
 export const LOST_MS = 40 * MIN;
 /** Said on the page from here; a post still not started after GIVE_UP_MS is taken off and not posted. */
 export const SLOW_MS = 30 * MIN, GIVE_UP_MS = 9 * HOUR;
-const MAKE_AGAIN_MS = 10 * MIN, MAX_MAKE_FAILS = 4, MAX_CHECKS = 3, /** The app ends a clip job DONE, with no word, when Meta AI gave no answer; the check itself takes a few minutes. */ NO_ANSWER_MS = 7 * MIN, USED_MS = 3 * 24 * HOUR, KEEP_ITEMS = 120;
+const MAKE_AGAIN_MS = 10 * MIN, MAX_MAKE_FAILS = 4, MAX_CHECKS = 5, /** The app ends a clip job DONE, with no word, when Meta AI gave no answer; the check itself takes a few minutes. */ NO_ANSWER_MS = 7 * MIN, USED_MS = 3 * 24 * HOUR, KEEP_ITEMS = 120;
 
 export interface AppPlanProduct { id: string; title: string; url: string | null; photo: string; category?: string | null; caption: string; hashtags: string[];
   shopee?: { itemId: string; title: string; link: string; price?: number; rate?: number } }
@@ -176,7 +177,7 @@ export async function tickAppPlan(admin: SupabaseClient, phone: Phone, now = new
     if (!appPlanRunning(plan)) return Infinity;
     const before = JSON.stringify(file), save = async () => { await saveStateFile(admin, planPath(phone.owner), file, "phone_plan_not_saved"); };
     const all = await practiceJobs(admin, phone), clips = new Map(all.filter((j): j is PracticeClipJob => "kind" in j && j.kind === "metaClip").map(j => [j.id, j]));
-    const mayBeOut = (await import("./service")).mayBeOut, { tiktokRefusedNote } = await import("./service");
+    const { checkQuestion } = await import("@/features/affiliate/meta-check"), mayBeOut = (await import("./service")).mayBeOut, { tiktokRefusedNote } = await import("./service");
 
     // 1. What the open posts came to.
     const rows = await openPosts(admin, phone, plan, all.filter((j): j is PracticeJob => !("kind" in j)));
@@ -208,21 +209,19 @@ export async function tickAppPlan(admin: SupabaseClient, phone: Phone, now = new
     let sent = false;
     for (const item of plan.items.filter(i => i.state === "MAKING")) {
       const job = clips.get(item.job ?? ""), age = t - Date.parse(job?.updated_at ?? item.jobAt ?? now.toISOString());
-      if (job?.status === "CHECKED") {
-        if (job.check?.word === "SAME" && job.clip?.sha256 && job.clip.bytes) {
-          item.state = "READY"; item.note = undefined;
-          if (item.check) { await endPlanJobs(admin, phone, plan.id, [item.check], now); item.check = undefined; } // answered after all
-        }
+      const once = job?.status === "CHECKED" && job.check?.word === "SAME" && !sameTwice(job.check); // asked a second time below
+      if (job?.status === "CHECKED" && !(once && job.clip?.sha256)) {
+        if (sameTwice(job.check) && job.clip?.sha256 && job.clip.bytes) { item.state = "READY"; item.note = undefined; item.check = undefined; }
         else notThisClip(item, `ตรวจแล้ว ${clipNote(job) || "ไม่ผ่าน"}`, t);
-      } else if (job?.status === "DONE" && job.clip?.sha256 && job.clip.bytes && (item.check || job.note === CHECK_AGAIN || age > NO_ANSWER_MS)) {
-        // The clip is made, only its check has no answer: the same file is asked about again, never posted without SAME.
+      } else if (job && (once || job.status === "DONE") && job.clip?.sha256 && job.clip.bytes && (once || item.check || job.note === CHECK_AGAIN || age > NO_ANSWER_MS)) {
+        // The clip is made, and its check has no answer yet, or a first SAME: the same file is asked about again.
         const asked = all.find((j): j is PracticeCheckJob => j.id === item.check && "kind" in j && j.kind === "metaCheck");
         if (asked && (asked.status === "QUEUED" || (asked.status === "RUNNING" && t - Date.parse(asked.updated_at) < LOST_MS))) continue;
         if ((item.checks ?? 0) >= MAX_CHECKS) { notThisClip(item, `ตรวจ ${MAX_CHECKS + 1} ครั้งแล้วไม่ได้คำตอบ`, t); continue; }
         const at = now.toISOString();
         item.checks = (item.checks ?? 0) + 1; item.check = crypto.randomUUID();
         await save();
-        await putPlanJob(admin, phone, { id: item.check, kind: "metaCheck", live: false, plan: plan.id, clipJob: job.id, sha256: job.clip.sha256, bytes: job.clip.bytes, photoUrl: job.photoUrl, question: job.question, title: job.title, created_at: at, status: "QUEUED", updated_at: at }, now);
+        await putPlanJob(admin, phone, { id: item.check, kind: "metaCheck", live: false, plan: plan.id, clipJob: job.id, sha256: job.clip.sha256, bytes: job.clip.bytes, photoUrl: job.photoUrl, question: job.question || checkQuestion(job.title, "joined"), title: job.title, created_at: at, status: "QUEUED", updated_at: at }, now);
         sent = true;
       } else if (job?.status === "FAILED" || (!job && age > 2 * MIN) || (job && job.status !== "QUEUED" && age > LOST_MS)) {
         item.makeFails++;
@@ -233,7 +232,7 @@ export async function tickAppPlan(admin: SupabaseClient, phone: Phone, now = new
     }
 
     // 3. The next round, a little before its time, once the clips before it are made.
-    if (plan.roundsStarted < plan.rounds && t >= Date.parse(plan.nextRoundAt) - (plan.roundsStarted ? LEAD_MS : 0) && !plan.items.some(i => ["MAKE", "MAKING"].includes(i.state))) {
+    if (plan.roundsStarted < plan.rounds && t >= Date.parse(plan.nextRoundAt) - (plan.roundsStarted ? leadMs(plan) : 0) && !plan.items.some(i => ["MAKE", "MAKING"].includes(i.state))) {
       const due = new Date(Math.max(Date.parse(plan.nextRoundAt), t)).toISOString(), round = plan.roundsStarted;
       plan.items.push(...plan.accounts.map((a, slot): AppPlanItem => ({ id: crypto.randomUUID(), round, slot, accountId: a.id, account: a.name, due, state: "MAKE", clips: 0, products: 0, makeFails: 0, posts: [] })));
       plan.roundsStarted++;
@@ -249,7 +248,7 @@ export async function tickAppPlan(admin: SupabaseClient, phone: Phone, now = new
       if (item.posts.some(p => p.status === "OPEN")) continue;
       const post = item.posts.find(p => p.status === "WAITING");
       if (!post) { item.state = "DONE"; continue; }
-      if (!job?.clip?.sha256 || !job.clip.bytes || job.check?.word !== "SAME") { for (const p of item.posts) if (p.status === "WAITING") { p.status = "FAILED"; p.note = "คลิปนี้ใช้ไม่ได้แล้ว"; } item.state = "DONE"; continue; }
+      if (!job?.clip?.sha256 || !job.clip.bytes || !sameTwice(job.check)) { for (const p of item.posts) if (p.status === "WAITING") { p.status = "FAILED"; p.note = "คลิปนี้ใช้ไม่ได้แล้ว"; } item.state = "DONE"; continue; }
       const id = planPostId(job.id, post.platform, post.account, post.tries + 1), at = now.toISOString();
       const { caption, product } = await postText(admin, phone.owner, item.product!, post.platform, now);
       const carried: PhoneJobProduct = { ...product, phoneClip: { jobId: job.id, sha256: job.clip.sha256, bytes: job.clip.bytes }, appPlan: plan.id };
@@ -297,7 +296,7 @@ export async function tickAppPlan(admin: SupabaseClient, phone: Phone, now = new
 export function nextLook(plan: AppPlan, now: number) {
   if (!appPlanRunning(plan)) return Infinity;
   const times: number[] = [];
-  if (plan.roundsStarted < plan.rounds && !plan.items.some(i => ["MAKE", "MAKING"].includes(i.state))) times.push(Date.parse(plan.nextRoundAt) - LEAD_MS);
+  if (plan.roundsStarted < plan.rounds && !plan.items.some(i => ["MAKE", "MAKING"].includes(i.state))) times.push(Date.parse(plan.nextRoundAt) - leadMs(plan));
   const making = plan.items.some(i => i.state === "MAKING");
   for (const item of plan.items) {
     if (item.state === "MAKE" && !making) times.push(Date.parse(item.again ?? "1970-01-01"));
@@ -314,7 +313,7 @@ export async function planLetsPost(admin: SupabaseClient, phone: Phone, job: { i
   if (!own || !appPlanRunning(plan) || !plan.live || plan.id !== job.product?.appPlan) return null;
   if (!plan.items.some(i => i.job === own.jobId && i.posts.some(p => p.id === job.id && p.status === "OPEN"))) return null;
   const clip = (await practiceJobs(admin, phone)).find((j): j is PracticeClipJob => j.id === own.jobId && "kind" in j && j.kind === "metaClip");
-  return clip?.check?.word === "SAME" && clip.clip?.sha256 === own.sha256 && clip.clip.bytes === own.bytes ? { by: "phone" as const, at: clip.updated_at } : null;
+  return sameTwice(clip?.check) && clip?.clip?.sha256 === own.sha256 && clip.clip.bytes === own.bytes ? { by: "phone" as const, at: clip.updated_at } : null;
 }
 
 /** The live plan's next post for the phone, TikTok first; none while one of its posts runs. */
