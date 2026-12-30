@@ -1,4 +1,5 @@
 /* Mobile-first shell: compact header, bottom tab bar, tighter spacing on every app page. */
+.aff-presenter-full { display: none; }
 .topbar-brand, .mobile-tabbar { display: none; }
 .avatar-link { display: inline-flex; }
 
@@ -124,4 +125,25 @@
     min-height: 44px; padding: 0 12px; border: 1px solid var(--aff-line, #2a3448); border-radius: 12px; background: #121826; color: #eef2fb;
   }
   .app-frame .aff .aff-auto-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* 30 Dec (Lucky: "text still runs out of its frame"): at 360 px with large phone text nothing may leave its card. */
+@media (max-width: 640px) {
+  .app-frame .page-content { overflow-wrap: anywhere; }
+  .app-frame :is(.aff-chip, .studio-chip, .aff-tab-count) { white-space: normal; max-width: 100%; text-align: center; }
+  /* Clip card: the status pill goes above the product name instead of squeezing beside it. */
+  .app-frame .aff-clip-head { flex-direction: column-reverse; align-items: flex-start; gap: 8px; }
+  .app-frame .aff-clip-head h3 { font-size: 1.05rem; }
+  /* "Saved on the PC · <file name>": one wrapping line, the whole name shown, no lone dot. */
+  .app-frame .aff-kept { display: block; line-height: 1.5; }
+  .app-frame .aff-kept .aff-dot { display: inline-block; margin-right: 6px; vertical-align: middle; }
+  .app-frame .aff-kept span[title] { white-space: normal; overflow: visible; }
+  /* Presenter menu: full width, so the chosen presenter's description is readable. */
+  .app-frame .aff .aff-presenter-pick { display: flex; flex-wrap: wrap; width: 100%; }
+  .app-frame .aff .aff-presenter-pick select { flex: 1 1 100%; width: 100%; max-width: 100%; min-height: 44px; }
+  .app-frame .aff .aff-rot-account { flex-direction: column; align-items: stretch; }
+  .app-frame .aff .aff-presenter-full { display: block; flex-basis: 100%; color: #c3cce0; font-size: .82rem; line-height: 1.45; }
+  .app-frame .aff .aff-buttons { flex-wrap: wrap; }
+  .app-frame .aff .aff-buttons > :is(a, button, form) { flex: 1 1 100%; }
+  .app-frame .aff .aff-btn { white-space: normal; text-align: center; padding: 8px 14px; line-height: 1.35; }
 }
