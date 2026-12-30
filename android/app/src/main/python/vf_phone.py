@@ -316,11 +316,24 @@ class _Sub:
         return _Done(code, text)
 
 
+_ROUND = {"screen_was_off": False}
+
+
+def _front(serial: str = "") -> str:
+    """The app in front, for phone_agent's "someone is using the phone" check. 30 Dec: ViralFlow Phone itself doesn't
+    count (its button or its service starts the round), and a screen that was off when the round began means nobody is
+    using the phone. Any other app in front with the screen on still makes jobs wait."""
+    if _ROUND["screen_was_off"]:
+        return ""
+    pkg = str(B.currentPackage() or "")
+    return "" if pkg == "ai.viralflow.phone" else pkg
+
+
 def _for_jobs(pa) -> None:
     pa.web_call = _web_call
     pa.subprocess = _Sub()
     pa.find_phone = lambda owner, platform, account: "phone"   # the phone token only ever sees this phone's jobs
-    pa.phone_front = lambda serial: str(B.currentPackage() or "")
+    pa.phone_front = _front
     pa.phone_idle_seconds = lambda serial: None
     pa.get_mode = lambda: "phone"
     pa.apply_web_accounts = lambda devices: None
@@ -341,6 +354,7 @@ def jobs_once(say) -> int:
             return 0
         jobs = state.get("jobs") or []
         if jobs:
+            _ROUND["screen_was_off"] = not B.screenOn()
             B.wake()  # screen on and kept on for the round, swipe lock opened (cable-free runs)
         clips = [j for j in jobs if j.get("kind") == "metaClip"]
         jobs = [j for j in jobs if j.get("kind") != "metaClip"]
@@ -367,6 +381,7 @@ def jobs_once(say) -> int:
     except Exception as e:
         print(f"รับงานไม่สำเร็จ: {e}"); return 0
     finally:
+        _ROUND["screen_was_off"] = False
         B.stayAwake(False)
         sys.stdout.flush()
         sys.stdout, sys.stderr = out, err
