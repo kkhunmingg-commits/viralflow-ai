@@ -685,11 +685,22 @@ def jobs_once(say) -> int:
         jobs = [j for j in jobs if all(j is not x for x, _ in left)]
         for j, why in left:
             print(f"ปล่อยงาน {str(j.get('id'))[:8]} ไว้ในคิว: {why}")
-        for j in jobs:
+        for j in list(jobs):
+            if not (j.get("product") or {}).get("phoneClip"):
+                continue
             path = _kept_clip(j)
             if path:
                 j["localPath"] = path
                 print(f"ใช้คลิปที่เก็บในเครื่อง ไม่ต้องโหลด ({Path(path).name})")
+            elif j.get("live"):
+                # 30 Dec: the web's link gives the library clip it was made from, another file than the one checked:
+                # a real post of it is refused.
+                jobs.remove(j)
+                print(f"ปล่อยงาน {str(j.get('id'))[:8]} ไว้ในคิว: คลิปที่ทำบนมือถือไม่อยู่ในเครื่องหรือไม่ตรง (ลิงก์เว็บเป็นคลิปต้นฉบับ คนละไฟล์)")
+            else:
+                print("⚠️ คลิปที่ทำบนมือถือไม่อยู่ในเครื่องหรือไม่ตรง: งานซ้อมนี้ใช้คลิปต้นฉบับจากเว็บแทน (คนละไฟล์กับที่ตรวจ)")
+        if not jobs:
+            return len(clips)
         if not jobs:
             if not clips:
                 print("ไม่มีงานซ้อมหรืองานดูอย่างเดียวรออยู่")
