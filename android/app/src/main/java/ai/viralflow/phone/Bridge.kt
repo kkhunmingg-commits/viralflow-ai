@@ -149,9 +149,24 @@ object Bridge {
     }
 
     /** The screen as a PNG (Android 11+). */
+    /** 30 Dec: the screen picture at the display's real size. Android allows one about every second: a picture asked
+     *  for too soon is taken again after the wait (up to 4 tries), never left blank. */
     @JvmStatic fun screenshot(path: String): Boolean {
         if (Build.VERSION.SDK_INT < 30) return false
-        val latch = CountDownLatch(1); var ok = false
+        repeat(4) {
+            when (val code = screenshotOnce(path)) {
+                0 -> return true
+                AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT, -1 -> Thread.sleep(1100)
+                else -> { if (code == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR) Thread.sleep(600) else return false }
+            }
+        }
+        return false
+    }
+
+    /** 0 = saved; else Android's failure code (-1 = no answer within 5 s or no picture). */
+    private fun screenshotOnce(path: String): Int {
+        if (Build.VERSION.SDK_INT < 30) return -2
+        val latch = CountDownLatch(1); var ok = false; var fail = -1
         svc.takeScreenshot(Display.DEFAULT_DISPLAY, ctx.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
             override fun onSuccess(s: AccessibilityService.ScreenshotResult) {
                 try {
@@ -162,9 +177,9 @@ object Bridge {
                     ok = bmp != null
                 } finally { latch.countDown() }
             }
-            override fun onFailure(code: Int) { latch.countDown() }
+            override fun onFailure(code: Int) { fail = code; latch.countDown() }
         })
-        latch.await(5, TimeUnit.SECONDS); return ok
+        latch.await(5, TimeUnit.SECONDS); return if (ok) 0 else fail
     }
 
     /** The screen as uiautomator's XML, so phone_agent reads it as it does on the laptop. */
