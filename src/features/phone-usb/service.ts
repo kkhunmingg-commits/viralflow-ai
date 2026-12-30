@@ -1492,6 +1492,7 @@ export function phoneHelp(status: PhoneStatus | null, now = new Date()): string 
     return "โปรแกรม ViralFlow ในคอมยังไม่ได้รายงาน: เปิดคอมที่ลงโปรแกรมไว้ (ถ้ายังไม่เคยลง กด “ตัวติดตั้ง Windows” ด้านบน) ครั้งแรกโปรแกรมจะอัปเดตและติดตั้งโหมดมือถือเองภายใน 10–20 นาที";
   if (status.setup === "installing") return "คอมกำลังติดตั้งโหมดมือถือครั้งแรก (3–10 นาที) เสียบมือถือรอไว้ได้เลย";
   if (status.setup === "failed") return `ติดตั้งโหมดมือถือในคอมไม่สำเร็จ ระบบจะลองใหม่เองใน 10 นาที (เช็กว่าคอมต่อเน็ตอยู่) · ${status.note}`;
+  if (status.setup === "ready" && status.note) return status.note.slice(0, 200); // 30 Dec: the phone program failed twice in a row
   if (status.setup !== "ready") return "คอมกำลังเตรียมโหมดมือถือ รอสักครู่แล้วรีเฟรชหน้านี้";
   const states = status.phones.map(phone => phone.state);
   if (states.includes("unauthorized")) return "คอมเห็นมือถือแล้ว แต่ยังไม่ได้อนุญาต: ดูที่จอมือถือ ติ๊ก “อนุญาตจากคอมพิวเตอร์นี้เสมอ” แล้วกด “อนุญาต” (ถ้าไม่ขึ้น ถอดสายแล้วเสียบใหม่)";

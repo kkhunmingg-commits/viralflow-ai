@@ -6863,6 +6863,7 @@ def held_before_post(d) -> None:
 def web_call(action: str, body: dict | None = None) -> dict:
     import os
     import urllib.request
+    use_valid_certs()
     portal, token = os.environ.get("VF_PORTAL", ""), os.environ.get("VF_WORKER_TOKEN", "")
     if not portal or not token:
         raise RuntimeError("ไม่มีที่อยู่เว็บ/โทเคน (ต้องเริ่มจากโปรแกรม ClipMaker)")
@@ -6888,6 +6889,52 @@ def web_call(action: str, body: dict | None = None) -> dict:
                 raise
             log(f"web: {action} got no answer from the posting host ({code or type(e).__name__}), {'asking again' if i == 0 else 'trying the next address'}")
     return {}
+
+
+def store_certs(certs) -> list[bytes]:
+    """The CA certificates out of Windows' own stores that may vouch for a website and have not run out."""
+    import ssl
+    good = []
+    for der, kind, trust in certs:
+        if kind != "x509_asn" or not (trust is True or "1.3.6.1.5.5.7.3.1" in trust):
+            continue
+        try:
+            one = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT); one.load_verify_locations(cadata=der)
+            if one.get_ca_certs() and ssl.cert_time_to_seconds(one.get_ca_certs()[0]["notAfter"]) > time.time():
+                good.append(der)
+        except (ssl.SSLError, ValueError):
+            continue
+    return good
+
+
+_CERTS_SET = False
+
+
+def use_valid_certs() -> None:
+    """30 Dec ("certificate has expired" on every call to the owner's PC, whose certificate was fine): Windows still held
+    Let's Encrypt's old "ISRG Root X2" (ended Sep 2025), and Python's OpenSSL takes a store's certificate before the
+    valid one the site sends. Certificates that ran out are left out, certifi's list is added when it is there, and
+    every check stays on: the site's own certificate must still be valid and carry the right name."""
+    global _CERTS_SET
+    if _CERTS_SET or sys.platform != "win32":
+        return
+    _CERTS_SET = True
+    import ssl
+    import urllib.request
+    try:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # name and certificate are checked
+        for der in store_certs([c for store in ("ROOT", "CA") for c in ssl.enum_certificates(store)]):
+            context.load_verify_locations(cadata=der)
+        try:
+            import certifi
+            context.load_verify_locations(certifi.where())
+        except (ImportError, OSError):
+            pass
+        if not context.get_ca_certs():
+            return
+        urllib.request.install_opener(urllib.request.build_opener(urllib.request.HTTPSHandler(context=context)))
+    except Exception as e:
+        log(f"web: Windows' certificates could not be sorted ({type(e).__name__}), Python's own way is used")
 
 
 def apply_web_accounts(devices: list[dict]) -> None:

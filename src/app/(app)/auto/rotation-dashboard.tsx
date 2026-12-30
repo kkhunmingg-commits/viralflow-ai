@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { readRotation } from "@/features/affiliate/rotation";
+import { siteCertWarning } from "@/lib/site-cert";
 import { planRunning, type RotationMark } from "@/features/affiliate/rotation-plan";
 
 type Row = { id: string; status: string; tiktok_account_id: string; title: string; published_at: string | null; created_at: string; rotation: RotationMark | null };
@@ -18,10 +19,11 @@ export async function RotationDashboard({ client, owner, accounts, dayStart }: {
   client: SupabaseClient; owner: string; accounts: Array<{ id: string; display_name: string; username?: string | null }>; dayStart: string;
 }) {
   if (!accounts.length) return null;
-  const [plan, result] = await Promise.all([
+  const [plan, result, certificate] = await Promise.all([
     readRotation(createAdminClient(), owner).catch(() => null),
     client.from("product_link_clips").select("id,status,tiktok_account_id,title,published_at,created_at,rotation:script->rotation")
       .eq("owner_id", owner).or(`created_at.gte.${dayStart},published_at.gte.${dayStart}`).order("created_at", { ascending: false }).limit(150),
+    siteCertWarning().catch(() => null),
   ]);
   const rows = (result.data ?? []) as unknown as Row[];
   const running = planRunning(plan) ? plan : null;
@@ -31,6 +33,7 @@ export async function RotationDashboard({ client, owner, accounts, dayStart }: {
     <p className="operator-empty-copy">{running
       ? `🔁 โพสต์ออโต้กำลังทำงาน · รอบ ${Math.min(running.roundsStarted, running.rounds)}/${running.rounds} · ทุก ${running.gapHours} ชม.${running.roundsStarted < running.rounds ? ` · รอบถัดไป ${time(running.nextRoundAt)} น.` : " · กำลังโพสต์คลิปสุดท้าย"}`
       : plan?.finishedAt ? `โพสต์ออโต้รอบล่าสุดเสร็จแล้ว ${time(plan.finishedAt)} น.` : "ยังไม่ได้เปิดโพสต์ออโต้วนหลายบัญชี"}</p>
+    {certificate && <p className="rot-dash-warn" role="alert">{certificate}</p>}
     {running?.note && <p className="rot-dash-warn">{running.note}</p>}
     <div className="rot-dash-grid">{accounts.map(account => {
       const mine = rows.filter(r => r.tiktok_account_id === account.id);

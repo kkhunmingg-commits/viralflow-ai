@@ -592,6 +592,7 @@ let phoneSetupStarted = false;
  * plain Thai (installing, waiting for the "allow" tap on the phone, no phone found...). Sent only when it changes.
  */
 const phoneStatus = { setup: "none", note: "", phones: [] };
+const PHONE_FAILED = "โปรแกรมมือถือในคอมทำงานไม่สำเร็จ";
 let phoneStatusSent = "", phoneSettings = null;
 function setPhoneStatus(change) {
   Object.assign(phoneStatus, change);
@@ -641,7 +642,27 @@ async function ensurePhoneRuntime() {
   setPhoneStatus({ setup: "ready", note: "" });
   stamp("โหมดมือถือ: ติดตั้งเสร็จแล้ว เสียบมือถือ Android (เปิด USB debugging) แล้วเว็บจะเห็นภายใน 10 นาที");
 }
-let phoneChild = null, updateWaiting = false;
+/**
+ * 30 Dec (the owner's PC still ran the phone program of 26 Dec while this worker told the web the newest revision, which is
+ * what lets a live job through): the program that runs is always the one shipped with this worker. Another copy there is
+ * kept once beside it. False: it could not be put in place, so nothing may run.
+ */
+export async function placePhoneAgent(dir, shippedPath = join(here, "phone_agent.py")) {
+  const shipped = await readFile(shippedPath, "utf8").catch(() => "");
+  if (!shipped) return false;
+  const target = join(dir, "phone_agent.py"), there = await readFile(target, "utf8").catch(() => null);
+  if (there === shipped) return true;
+  try {
+    if (there !== null) await writeFile(join(dir, "phone_agent.previous.py"), there, "utf8");
+    await writeFile(`${target}.new`, shipped, "utf8");
+    await rename(`${target}.new`, target);
+    return true;
+  } catch { return false; }
+}
+/** The last line a failed run left, for the web page: no links and nothing that looks like a key. */
+export const lastError = text => (String(text).split(/\r?\n/).map(line => line.trim()).filter(Boolean).pop() ?? "")
+  .replace(/https?:\/\/\S+/g, "").replace(/[A-Za-z0-9_-]{24,}/g, "…").slice(0, 150);
+let phoneChild = null, updateWaiting = false, phoneFailures = 0;
 let phoneStarting = false;
 async function phoneAgent(settings, command, state) {
   if (phoneChild || phoneStarting) return false;
@@ -650,11 +671,16 @@ async function phoneAgent(settings, command, state) {
 }
 async function startPhoneAgent(settings, command, state) {
   const dir = phoneDir(), python = join(dir, ".venv", process.platform === "win32" ? "Scripts\\python.exe" : "bin/python");
+  if (process.env.FLOW_INSTALLED === "1" && !process.env.PHONE_AGENT_DIR && await access(python).then(() => true, () => false) && !(await placePhoneAgent(dir))) {
+    setPhoneStatus({ note: "โปรแกรมมือถือในคอมอัปเดตไม่ได้ เปิดคอมใหม่แล้วรอ 10 นาที" }); return false;
+  }
   if (!(await access(join(dir, "phone_agent.py")).then(() => true, () => false)) || !(await access(python).then(() => true, () => false))) return false;
   await mkdir(join(dir, "out"), { recursive: true });
   if (state) await writeFile(join(dir, "out", "web-state.json"), JSON.stringify(state));
   const { spawn } = await import("node:child_process");
   const log = await open(join(dir, "out", "web-run.log"), "a");
+  await log.write(`[${new Date().toISOString()}] ${command}\n`).catch(() => {});
+  const logFrom = (await log.stat().catch(() => null))?.size ?? 0;
   phoneChildAt = Date.now(); phoneChildCmd = command;
   phoneChild = spawn(python, [join(dir, "phone_agent.py"), command], { cwd: dir, windowsHide: true, stdio: ["ignore", log.fd, log.fd],
     env: { ...process.env, VF_PORTAL: apiBase(settings.portal), VF_PORTAL_FALLBACK: otherBases(settings.portal).join(","), VF_WORKER_TOKEN: settings.token, PYTHONIOENCODING: "utf-8" } });
@@ -667,7 +693,15 @@ async function startPhoneAgent(settings, command, state) {
     if (ran && Date.now() - phoneChildAt >= 60_000 && !updateWaiting)
       setTimeout(() => { if (!phoneChild) portalApi(settings).accounts().catch(() => {}); }, 20_000).unref();
   };
-  child.on("exit", done); child.on("error", done);
+  // 30 Dec: a run that fails twice in a row says so on the web (its calls failed for two days and only the log knew).
+  const heard = async code => {
+    if (code === null) return; // stopped by this worker
+    if (code === 0) { phoneFailures = 0; if (phoneStatus.note.startsWith(PHONE_FAILED)) setPhoneStatus({ note: "" }); return; }
+    if (++phoneFailures < 2) return;
+    const text = (await readFile(join(dir, "out", "web-run.log")).catch(() => Buffer.alloc(0))).subarray(logFrom).toString("utf8");
+    setPhoneStatus({ note: `${PHONE_FAILED}: ${lastError(text) || `code ${code}`}` });
+  };
+  child.on("exit", code => { done(); void heard(code).catch(() => {}); }); child.on("error", done);
   return true;
 }
 /**
