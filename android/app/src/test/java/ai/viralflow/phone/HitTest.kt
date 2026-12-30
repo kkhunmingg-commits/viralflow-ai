@@ -197,4 +197,27 @@ class HitTest {
         assertNotNull(tap(profile(editBox = true), 124, 951))
         Guard.practice = false; Guard.platform = ""; Guard.deleting = ""
     }
+
+    // 30 Dec (job 32b4e863): the profile page (x33) and, drawn after it, a full-screen holder (ck0) whose only child is
+    // an empty FrameLayout. The hit path goes into the empty holder and finds nothing clickable: the old rule decides.
+    private fun profileWithHolder(editBox: Boolean = false, videosLabel: Boolean = true): N {
+        val page = profile(editBox = editBox, videosLabel = videosLabel)
+        val x33 = N("", 0, 0, 1080, 2208, pkg = tt, cls = "android.widget.FrameLayout", kids = page.kids)
+        val ck0 = N("", 0, 0, 1080, 2208, pkg = tt, cls = "android.widget.LinearLayout", kids = listOf(
+            N("", 0, 0, 1080, 2208, pkg = tt, cls = "android.widget.FrameLayout")))
+        return N("", 0, 0, 1080, 2340, pkg = tt, kids = listOf(x33, ck0))
+    }
+
+    @Test fun tiktokVideosTabUnderAnEmptyHolder() {
+        Guard.practice = true; Guard.platform = "tiktok"
+        Guard.deleting = "look"
+        val v = Hit.judge(listOf(profileWithHolder()), Hit.allAt(listOf(profileWithHolder()), 130, 951), 130, 951, tt)
+        assertNull(v.refused); assertEquals(false, v.certain)
+        val bad = tap(profileWithHolder(videosLabel = false), 130, 951)
+        assertNotNull(bad); assertTrue(bad!!, bad.contains("verdict=old") && bad.contains("tab: no วิดีโอ parent"))
+        assertNotNull(tap(profileWithHolder(editBox = true), 130, 951))
+        Guard.deleting = ""
+        assertNotNull(tap(profileWithHolder(), 130, 951))
+        Guard.practice = false; Guard.platform = ""
+    }
 }

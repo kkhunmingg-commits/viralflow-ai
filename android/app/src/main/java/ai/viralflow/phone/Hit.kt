@@ -46,13 +46,20 @@ object Hit {
     /** 30 Dec (TikTok look ae0fc9f7): the profile's videos tab, a small grid icon TikTok labels "โพสต์". Allowed only
      *  in TikTok's look, menu and delete jobs, and only when all of this is read: a small ImageView, in a row of at
      *  least three tabs of its size beside it, and no edit box anywhere on the page (no composer or editor open). */
-    fun profileTab(n: HitNode, path: List<HitNode>, root: HitNode): Boolean {
-        if (Guard.deleting.isEmpty() || Guard.platform != "tiktok" || n.pkg !in tiktokApps) return false
-        if (n.label.trim() != "โพสต์" || !n.cls.endsWith("ImageView") || !n.visible) return false
+    fun profileTab(n: HitNode, path: List<HitNode>, root: HitNode): Boolean = profileTabWhy(n, path, root) == null
+
+    /** null when the tab test passes, else which condition failed (for the log). */
+    fun profileTabWhy(n: HitNode, path: List<HitNode>, root: HitNode): String? {
+        if (Guard.deleting.isEmpty()) return "not a look/menu/delete job"
+        if (Guard.platform != "tiktok" || n.pkg !in tiktokApps) return "not TikTok"
+        if (n.label.trim() != "โพสต์") return "label"
+        if (!n.cls.endsWith("ImageView")) return "not an ImageView"
+        if (!n.visible) return "not visible"
         val w = n.r - n.l; val h = n.b - n.t; val rootW = root.r - root.l
-        if (w <= 0 || h <= 0 || w > rootW / 6 || h > 200) return false
+        if (w <= 0 || h <= 0 || w > rootW / 6 || h > 200) return "size ${w}x$h"
         val cy = (n.t + n.b) / 2
-        val at = path.indexOf(n).let { if (it < 0) path.size else it }
+        val at = path.indexOf(n)
+        if (at < 0) return "its parents unknown"
         // 30 Dec (job 0f9b6253): the real chain is icon > FrameLayout > LinearLayout > RelativeLayout "วิดีโอ" >
         // LinearLayout > the row (6 tabs, 164 px each): up to 6 parents up, and the tab's own "วิดีโอ" parent is needed
         // on the way (the post button has none).
@@ -60,9 +67,26 @@ object Hit {
         val rowAt = ups.indexOfFirst { a ->
             a.kids().count { k -> val kh = k.b - k.t; kotlin.math.abs((k.t + k.b) / 2 - cy) < 40 && kh in 1..260 && (k.r - k.l) < rootW / 2 } >= 3
         }
-        if (rowAt < 0) return false
-        if (ups.subList(0, rowAt).none { it.label.trim() in setOf("วิดีโอ", "Videos") }) return false
-        return !anyEditText(root)
+        if (rowAt < 0) return "no tab row within 6 parents"
+        if (ups.subList(0, rowAt).none { it.label.trim() in setOf("วิดีโอ", "Videos") }) return "no วิดีโอ parent"
+        if (anyEditText(root)) return "an edit box is on the page"
+        return null
+    }
+
+    /** The chain root..target through visible nodes that hold the point (the parents of a node found by allAt). */
+    fun chainTo(roots: List<HitNode>, target: HitNode, x: Int, y: Int): Pair<List<HitNode>, HitNode>? {
+        for (root in roots) {
+            val path = ArrayList<HitNode>()
+            fun walk(n: HitNode, depth: Int): Boolean {
+                if (depth > 120 || !n.visible || !n.has(x, y)) return false
+                path.add(n)
+                if (n === target) return true
+                for (k in n.kids()) if (walk(k, depth + 1)) return true
+                path.removeAt(path.size - 1); return false
+            }
+            if (walk(root, 0)) return path to root
+        }
+        return null
     }
 
     private fun anyEditText(root: HitNode): Boolean {
@@ -113,20 +137,35 @@ object Hit {
     fun judge(windowsTopFirst: List<HitNode>, everyNode: List<HitNode>, x: Int, y: Int, front: String): Verdict {
         val path = windowsTopFirst.firstOrNull()?.let { topPath(it, x, y) }
         val at = path?.indexOfLast { it.clickable } ?: -1
-        if (path == null || at < 0) return old(everyNode, front)
+        if (path == null || at < 0) return old(windowsTopFirst, everyNode, x, y, front)
         val receiver = path[at]
         val chain = path.subList(at, path.size)               // the receiver and the nodes inside it down to the point
         // A real button is judged with everything inside it; a big wrapper only by the nodes at the tap point.
         val inside = if (container(receiver, path[0])) allAt(listOf(receiver), x, y) else subtree(receiver)
         val bad = (chain + inside).firstOrNull { (Guard.forbidden(it.label, it.pkg) || Guard.buying(it.label)) && !profileTab(it, path, path[0]) }
-        if (bad != null) return Verdict(name(bad, front), false, true)
+        if (bad != null) return Verdict(name(bad, front) + " · verdict=certain" + tabNote(bad, path, path[0]), false, true)
         return Verdict(null, chain.any { Guard.isFinal(it.label) }, true, chain.any { Guard.isDelete(it.label, it.pkg) })
     }
 
-    private fun old(everyNode: List<HitNode>, front: String): Verdict {
-        val bad = everyNode.firstOrNull { Guard.forbidden(it.label, it.pkg) }
-        return Verdict(bad?.let { name(it, front) }, everyNode.any { Guard.isFinal(it.label) }, false, everyNode.any { Guard.isDelete(it.label, it.pkg) })
+    /** No receiver could be told: every node at the point is judged. 30 Dec (job 32b4e863): TikTok's profile has an
+     *  empty full-screen holder drawn after the page, so the videos tab is judged here: its own parents are found and the
+     *  same profileTab test, with all its conditions, is applied. Nothing else is relaxed. */
+    private fun old(roots: List<HitNode>, everyNode: List<HitNode>, x: Int, y: Int, front: String): Verdict {
+        var note = ""
+        val bad = everyNode.firstOrNull { n ->
+            Guard.forbidden(n.label, n.pkg) && run {
+                val c = if (n.label.trim() == "โพสต์" && Guard.deleting.isNotEmpty()) chainTo(roots, n, x, y) else null
+                val why = c?.let { profileTabWhy(n, it.first, it.second) } ?: "not checked"
+                if (c != null && why != "not checked") note = " · tab: $why"
+                c == null || why != null
+            }
+        }
+        return Verdict(bad?.let { name(it, front) + " · verdict=old" + note }, everyNode.any { Guard.isFinal(it.label) }, false,
+            everyNode.any { Guard.isDelete(it.label, it.pkg) })
     }
+
+    private fun tabNote(n: HitNode, path: List<HitNode>, root: HitNode): String =
+        if (n.label.trim() == "โพสต์" && Guard.deleting.isNotEmpty()) " · tab: ${profileTabWhy(n, path, root) ?: "ok"}" else ""
 
     // Another app's words (a notification) are private: only the app in front's button is named.
     private fun name(n: HitNode, front: String) =
