@@ -908,10 +908,15 @@ def _said(r: dict) -> None:
 
 def _prune_kept(keep: Path, days: int = 7) -> None:
     """30 Dec: kept clips (with their sheet and photo) older than 7 days leave the phone, so a plan running every day
-    does not fill it."""
+    does not fill it. The newest 20 clips are always kept."""
     gone = 0
+    # the newest 20 clips stay whatever their age (with their sheet and photo)
+    clips = sorted((f for f in keep.glob("*.mp4") if f.is_file()), key=lambda f: f.stat().st_mtime, reverse=True)
+    newest = {f.stem for f in clips[:20]}
     for f in keep.glob("*"):
         try:
+            if f.name.split("-sheet")[0].split("-photo")[0].split(".")[0] in newest:
+                continue
             if f.is_file() and time.time() - f.stat().st_mtime > days * 86400:
                 f.unlink(); gone += 1
         except Exception:
