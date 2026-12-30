@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 206
+AGENT_REV = 207
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -4838,6 +4838,32 @@ def shown_age_seconds(words: str):
 SHOPEE_AGE_REACH = 40
 
 
+_CARD_CLOSE = ("close product panel",)
+
+
+def close_product_card(d, tag: str = "") -> bool | None:
+    """30 Dec 21:38 (9e71064a, MAPLE'S): Shopee showed a big product card ("… ซื้อเลย, close product panel") instead of
+    the small strip. The card is closed by its "close product panel" button only, never ซื้อเลย or the card itself.
+    None: no card; True: closed; False: still there after two taps."""
+    def button():
+        for n in _nodes(d.dump_hierarchy()):
+            label = (n["desc"] or n["text"] or "").strip().lower()
+            if label in _CARD_CLOSE:
+                return n
+        return None
+    b = button()
+    if b is None:
+        return None
+    for _ in range(2):
+        x1, y1, x2, y2 = b["box"]
+        d.click((x1 + x2) // 2, (y1 + y2) // 2); time.sleep(2.5)
+        log(f"Shopee: closed the big product card by its close button{f' ({tag})' if tag else ''}")
+        b = button()
+        if b is None:
+            return True
+    return False
+
+
 def past_post_age(age, posted_at: str) -> bool:
     """29 Dec 17:03 (Lefant f617ffb8: a batch of clips not in our records sat on top, so the counted place was short):
     a video older than the post by more than two days means the list went past where the post can be."""
@@ -5044,6 +5070,7 @@ def cmd_shopee_delete(_: list[str]) -> None:
     def open_and_read(i: int, box: tuple, shots: str) -> bool:
         """Open one video, unfold its caption (Shopee shows it whole in the comment panel) and say whether it is the one."""
         d.click((box[0] + box[2]) // 2, (box[1] + box[3]) // 2); time.sleep(random.uniform(5, 7))
+        close_product_card(d, f"{shots}{i + 1}")
         for n in _nodes(d.dump_hierarchy()):
             if "ดูเพิ่มเติม" in n["text"]:
                 d.click(n["box"][2] - 40, n["box"][3] - 20); time.sleep(2.5); break
@@ -5155,6 +5182,9 @@ def cmd_shopee_delete(_: list[str]) -> None:
         if not open_and_read(0, near[here], "sd-2-again"):
             fail("again", "เปิดคลิปเดิมซ้ำแล้วไม่ตรงทุกข้อ จึงไม่ลบ")
     if look:
+        snap(d, "sd-found", picture=True)   # 30 Dec: a picture once the clip is found
+        if close_product_card(d, "found") is False:
+            fail("card", "เจอคลิปแล้ว แต่ปิดการ์ดสินค้าใหญ่ไม่ได้ จึงอ่านแถบตะกร้าไม่ได้ (ไม่ได้ลบ)")
         # 27 Dec (read on 20 clips by hand, OPPO 1080 wide, comment panel open): the strip is the label right above the
         # price ("฿…"); the "0 Comment" row sits lower when there is a strip. No price and no strip is a clip shown
         # without a basket, which is not the same as a screen that could not be read.
@@ -5168,6 +5198,7 @@ def cmd_shopee_delete(_: list[str]) -> None:
             for n in _nodes(d.dump_hierarchy()):
                 if "ดูเพิ่มเติม" in n["text"]:
                     d.click(n["box"][2] - 40, n["box"][3] - 20); time.sleep(2.5); break
+            close_product_card(d, "after play")
             snap(d, "sc-0-panel", picture=True)
             nodes = _nodes(d.dump_hierarchy())
             price = next((n for n in nodes if n["text"].startswith("฿") and n["box"][1] < h * 0.45), None)
