@@ -210,7 +210,10 @@ class Device:
             B.key("back"); time.sleep(0.9)
         B.key("home")
 
-    def app_current(self) -> dict: return {"package": str(B.currentPackage() or ""), "activity": ""}
+    def app_current(self) -> dict:
+        # 30 Dec: ViralFlow Phone's own screen is never "someone using the phone", at any point of a job.
+        pkg = str(B.currentPackage() or "")
+        return {"package": "" if pkg == "ai.viralflow.phone" else pkg, "activity": ""}
 
     def app_list(self, *a) -> list[str]: return [str(p) for p in B.installedApps()]
 

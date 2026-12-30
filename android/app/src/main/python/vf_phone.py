@@ -317,6 +317,7 @@ class _Sub:
         buf = _Tee()
         sys.stdout = buf
         code = 0
+        _ROUND["dumps"] = []
         B.setLive(live_platform)
         B.setPlatform(next((p for p, c in pa.PLATFORM_COMMANDS.items() if c in argv), ""))
         try:
@@ -328,6 +329,8 @@ class _Sub:
         except Exception:
             print(traceback.format_exc()[-800:]); code = 1
         finally:
+            if B.finalPresses() > 0 and os.environ.get("VF_JOB_ID"):
+                _mark_final(os.environ["VF_JOB_ID"])
             B.setLive(""); B.setPlatform("")
             sys.stdout = out
             for x, v in keep_env.items():
@@ -336,7 +339,18 @@ class _Sub:
                 else:
                     os.environ[x] = v
         text = buf.getvalue()
-        echoed = True
+        # 30 Dec: once a job reached its end point (the post screen was seen, or it was held or done), nothing that
+        # happens while cleaning up may put it back in the queue: "someone is using the phone" then only goes in the log.
+        ended = any(e in n for n in _ROUND.get("dumps", []) for e in _END_DUMPS) or "DRY RUN" in text or "HELD:" in text
+        if ended and "PHONE_IN_USE" in text and "POST_TAPPED" not in text:
+            print("หมายเหตุ: มีแอปอื่นขึ้นมาตอนเก็บงาน งานนี้จบแล้ว ไม่กลับเข้าคิว")
+            text = "\n".join(l for l in text.splitlines() if "PHONE_IN_USE" not in l)
+            # Practice: it reached the post button, so it is done. A live job that was not tapped is never called posted:
+            # it ends as failed (never queued again by this, never posted twice).
+            if "--live" in argv:
+                code = 1; text += "\nหยุดหลังถึงหน้าโพสต์ (ยังไม่กดโพสต์) มีแอปอื่นขึ้นมา"
+            else:
+                code = 0
         if code and "HELD:" in text and "งานซ้อม" in text:
             code = 0  # 30 Dec: the server holds every practice job at the post button: a finished practice, not a failure
         return _Done(code, text)
@@ -355,8 +369,56 @@ def _front(serial: str = "") -> str:
     return "" if pkg == "ai.viralflow.phone" else pkg
 
 
+_END_DUMPS = ("before-post", "before-share")
+
+
+def _starts_ok(jid: str) -> bool:
+    """30 Dec: a job is started at most twice by this phone, and never again once its final button was pressed."""
+    c = conf()
+    if jid in (c.get("finalJobs") or []):
+        print(f"❌ งาน {jid[:8]} กดปุ่มโพสต์ไปแล้ว ไม่เริ่มซ้ำ"); return False
+    starts = c.get("starts") or {}
+    if starts.get(jid, 0) >= 2:
+        print(f"❌ งาน {jid[:8]} เริ่มไปแล้ว 2 ครั้ง ไม่เริ่มอีก"); return False
+    starts[jid] = starts.get(jid, 0) + 1
+    c["starts"] = dict(list(starts.items())[-200:])
+    _save(c)
+    return True
+
+
+def _mark_final(jid: str) -> None:
+    c = conf()
+    c["finalJobs"] = [*(c.get("finalJobs") or [])[-200:], jid]
+    _save(c)
+
+
+def _guarded_web_call(action: str, body: dict | None = None) -> dict:
+    """phone_agent's own web calls. Claiming a job (RUNNING) goes through the start limit first."""
+    if action == "phone-job" and body and body.get("status") == "RUNNING" and not _starts_ok(str(body.get("jobId"))):
+        try:
+            _web_call("phone-job", {"jobId": body["jobId"], "status": "FAILED", "note": "มือถือไม่เริ่มงานนี้ซ้ำ (เริ่มไปแล้ว 2 ครั้ง หรือกดโพสต์ไปแล้ว)"})
+        except Exception:
+            pass
+        return {"ok": False}
+    return _web_call(action, body)
+
+
 def _for_jobs(pa) -> None:
-    pa.web_call = _web_call
+    pa.web_call = _guarded_web_call
+    real_dump = getattr(pa, "_vf_real_dump", pa.dump)
+    pa._vf_real_dump = real_dump
+
+    def dump(d, name, *a, **k):
+        _ROUND.setdefault("dumps", []).append(str(name))
+        return real_dump(d, name, *a, **k)
+    pa.dump = dump
+    real_snap = getattr(pa, "_vf_real_snap", pa.snap)
+    pa._vf_real_snap = real_snap
+
+    def snap(d, name, *a, **k):
+        _ROUND.setdefault("dumps", []).append(str(name))
+        return real_snap(d, name, *a, **k)
+    pa.snap = snap
     pa.subprocess = _Sub()
     pa.find_phone = lambda owner, platform, account: "phone"   # the phone token only ever sees this phone's jobs
     pa.phone_front = _front
@@ -447,6 +509,8 @@ def clip_job(job: dict, say) -> None:
     front = _front()  # 30 Dec: clip jobs wait like posting jobs while someone uses the phone (left queued, not claimed)
     if front and not pa.is_home_screen(front) and front not in pa._SYSTEM_FRONT:
         print(f"มีคนใช้มือถืออยู่ (แอป {front}) งานคลิป {jid[:8]} รอก่อน"); return
+    if not _starts_ok(jid):
+        _report({"jobId": jid, "status": "FAILED", "note": "มือถือไม่เริ่มงานนี้ซ้ำ (เริ่มไปแล้ว 2 ครั้ง)"}); return
     if _web_call("phone-job", {"jobId": jid, "status": "RUNNING"}).get("ok") is False:
         print(f"งานคลิป {jid[:8]} มีเครื่องอื่นรับไปแล้ว"); return
     print(f"งานทำคลิป {jid[:8]}: เริ่ม")
