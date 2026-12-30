@@ -245,6 +245,10 @@ class MainActivity : Activity() {
                     else "⚪ ยังไม่ได้เปิดเช็คงานอัตโนมัติ"
                 textSize = 15f
             })
+            if (auto && !JobService.exactAllowed(this) && Build.VERSION.SDK_INT >= 31) {
+                add(TextView(this).apply { text = "⚠️ ให้แอปตั้งเวลาปลุกเช็คงานได้ตรงเวลา (ตอนจอดับ): กดปุ่มด้านล่าง แล้วเปิด \"อนุญาต\""; textSize = 15f; setTextColor(Color.rgb(200, 0, 0)) })
+                add(big("เปิดหน้าตั้งค่าการปลุก") { startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName"))) })
+            }
             if (JobService.overdue(this)) {
                 add(TextView(this).apply { text = "⚠️ เลยเวลาเช็คงานแล้ว ระบบเช็คงานอาจหยุดไป กดปุ่มด้านล่างเพื่อเริ่มใหม่"; textSize = 15f; setTextColor(Color.rgb(200, 0, 0)) })
                 add(big("▶ เริ่มเช็คงานอัตโนมัติใหม่") { JobService.beat = 0L; JobService.ensure(applicationContext, "กดเริ่มใหม่"); draw() })

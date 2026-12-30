@@ -39,6 +39,10 @@ class JobService : Service() {
         @Volatile var beat = 0L
         /** True while the loop's thread lives in this process (a long job doesn't beat). */
         @Volatile var alive = false
+        @Volatile var me: JobService? = null
+        /** Exact alarms: always on Android 11 and older; on 12+ only when the person allowed them. */
+        fun exactAllowed(ctx: Context): Boolean = Build.VERSION.SDK_INT < 31 ||
+            ctx.getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()
         fun lastCheck(ctx: Context) = ctx.getSharedPreferences("vf", MODE_PRIVATE).getLong("lastCheck", 0L)
         fun nextCheck(ctx: Context) = ctx.getSharedPreferences("vf", MODE_PRIVATE).getLong("nextCheck", 0L)
         /** 30 Dec: started again after an update, a restart, opening the app, or the system ending it, when switched
@@ -63,13 +67,15 @@ class JobService : Service() {
 
     override fun onBind(i: Intent?): IBinder? = null
 
+    override fun onCreate() { super.onCreate(); me = this }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(1, note("ViralFlow Phone รอรับงานจากเว็บ"))
         if (!running) { running = true; Thread(::loop, "vf-jobs").start() }
         return START_STICKY
     }
 
-    override fun onDestroy() { running = false; beat = 0L; super.onDestroy() }
+    override fun onDestroy() { running = false; beat = 0L; if (me === this) me = null; poke(); super.onDestroy() }
 
     private fun note(text: String): Notification {
         val nm = getSystemService(NotificationManager::class.java)
@@ -104,8 +110,7 @@ class JobService : Service() {
         val planned = nextCheck(this) - System.currentTimeMillis()
         if (planned in 1..IDLE_S * 1000) {
             status("เช็คงานครั้งต่อไป ${SimpleDateFormat("HH:mm", Locale.US).format(Date(nextCheck(this)))}")
-            val end = System.currentTimeMillis() + planned
-            while (running && enabled(this) && System.currentTimeMillis() < end) { beat = System.currentTimeMillis(); Thread.sleep(2000) }
+            waitUntil(System.currentTimeMillis() + planned)
         }
         while (running && enabled(this)) {
             beat = System.currentTimeMillis()
@@ -118,23 +123,76 @@ class JobService : Service() {
                 else -> {
                     countAsk()
                     p.edit().putLong("lastCheck", System.currentTimeMillis()).apply()
-                    val took = try { synchronized(Agent.lock) { Agent.jobsOnce(this, say) } } catch (e: Exception) { say("❌ ${e.message}"); 0 }
+                    // 30 Dec: awake from the check to its end (the whole job), with Wi-Fi kept up; always released.
+                    val wl = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vf:check")
+                    @Suppress("DEPRECATION")
+                    val wifi = (applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager)
+                        .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "vf:check")
+                    var took = 0
+                    try {
+                        wl.acquire(25 * 60_000L); wifi.acquire()
+                        took = try { synchronized(Agent.lock) { Agent.jobsOnce(this, say) } } catch (e: Exception) { say("❌ ${e.message}"); 0 }
+                        if (took > 0) try { Agent.sendLog(this) } catch (e: Exception) { say("ส่ง log ไม่สำเร็จ: ${e.message}") }
+                    } finally {
+                        try { if (wifi.isHeld) wifi.release() } catch (e: Exception) {}
+                        try { if (wl.isHeld) wl.release() } catch (e: Exception) {}
+                    }
                     if (took < 0) {
                         setEnabled(this, false); status("⚠️ ต้องจับคู่มือถือกับเว็บใหม่ (เปิดแอป)"); break
                     }
-                    if (took > 0) {
-                        wait = BUSY_S
-                        try { Agent.sendLog(this) } catch (e: Exception) { say("ส่ง log ไม่สำเร็จ: ${e.message}") }
-                    }
+                    if (took > 0) wait = BUSY_S
                     status(if (took > 0) "ทำงานเสร็จ $took งาน เช็คอีกครั้งใน 1 นาที" else "ไม่มีงาน เช็คอีกครั้งใน 5 นาที")
                 }
             }
             val end = System.currentTimeMillis() + wait * 1000
             p.edit().putLong("nextCheck", end).apply()
-            while (running && enabled(this) && System.currentTimeMillis() < end) { beat = System.currentTimeMillis(); Thread.sleep(2000) }
+            waitUntil(end)
         }
         running = false
+        cancelAlarm()
         stopSelf()
+    }
+
+    private val tick = Object()
+
+    /** 30 Dec: with the screen off and no cable the processor sleeps, and a sleeping thread doesn't count the time.
+     *  An alarm that also fires in idle mode wakes the phone for each next check (Android may stretch it to about
+     *  9-15 min in deep idle); planned and real times go to the log. */
+    private fun waitUntil(end: Long) {
+        setAlarm(end)
+        while (running && enabled(this) && System.currentTimeMillis() < end) {
+            beat = System.currentTimeMillis()
+            synchronized(tick) { tick.wait(2000) }
+        }
+        val late = (System.currentTimeMillis() - end) / 1000
+        val hm = SimpleDateFormat("HH:mm:ss", Locale.US)
+        if (running && enabled(this)) log(this, "ปลุกเช็คงาน: ตั้งไว้ ${hm.format(Date(end))} · จริง ${hm.format(Date())}${if (late > 20) " (ช้า $late วินาที)" else ""}")
+    }
+
+    private fun alarmIntent(): PendingIntent =
+        PendingIntent.getBroadcast(this, 7, Intent(this, AlarmReceiver::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    private fun setAlarm(at: Long) {
+        val am = getSystemService(android.app.AlarmManager::class.java)
+        try {
+            if (exactAllowed(this)) am.setExactAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, at, alarmIntent())
+            else am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, at, alarmIntent())
+        } catch (e: SecurityException) {
+            am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, at, alarmIntent())
+        }
+    }
+
+    private fun cancelAlarm() { try { getSystemService(android.app.AlarmManager::class.java).cancel(alarmIntent()) } catch (e: Exception) {} }
+
+    fun poke() { synchronized(tick) { tick.notifyAll() } }
+}
+
+/** The next-check alarm: wakes the loop (holding the phone awake for a moment), or starts it again if it was ended. */
+class AlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, i: Intent) {
+        ctx.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vf:alarm").acquire(30_000)
+        val svc = JobService.me
+        if (svc != null && JobService.alive) svc.poke() else { JobService.beat = 0L; JobService.ensure(ctx, "นาฬิกาปลุก") }
     }
 }
 
