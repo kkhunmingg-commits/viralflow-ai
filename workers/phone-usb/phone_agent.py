@@ -585,6 +585,17 @@ def job_end(why: str) -> None:
         print(f"JOB_END: {why}", flush=True)
 
 
+def posted_before(platform: str, account: str, video: Path) -> bool:
+    """30 Dec (17-18 Dec: one YouTube clip went out four times): this phone already posted this clip to this account."""
+    return any(e.get("live") and e.get("platform") == platform and e.get("account") == account and e.get("video") == video.name
+               and e.get("serial") == SERIAL for e in ledger())
+
+
+def no_second_post(platform: str, account: str, video: Path, live: bool) -> None:
+    if live and posted_before(platform, account, video):
+        sys.exit(f"คลิปนี้เคยลง {platform} บัญชี {account} จากมือถือนี้แล้ว ไม่ลงซ้ำ")
+
+
 def record_post(platform: str, account: str, video: Path) -> None:
     job_end("posted")
     entries = ledger() + [{"at": datetime.now().isoformat(), "platform": platform, "account": account,
@@ -3476,6 +3487,7 @@ def cmd_fb_post(args: list[str]) -> None:
             sys.exit(f"ยังไม่โพสต์: {why}")
     d = connect()
     account = account_for("facebook")
+    no_second_post("facebook", account, video, live)
     push_to_gallery(video)
     d.screen_on(); d.unlock()
     global _FB_LINK
@@ -5174,6 +5186,175 @@ def fb_feed(d) -> bool:
     return False
 
 
+YT_LIMIT_TEXT = "อัปโหลดวิดีโอครบจำนวนที่จำกัดต่อวันแล้ว"
+YT_LIMIT_NOTE = "YouTube ไม่รับคลิปนี้: อัปโหลดวิดีโอครบจำนวนที่จำกัดต่อวันแล้ว (คลิปไม่ได้ขึ้นช่อง งาน YouTube อื่นของบัญชีนี้รอถึงพรุ่งนี้)"
+YT_KIDS_NO = "ไม่ วิดีโอนี้ไม่ได้สร้างมาเพื่อเด็ก"
+YT_SAVE_DRAFT = ("บันทึกเป็นฉบับร่าง", "บันทึกฉบับร่าง", "Save draft", "Save as draft")
+
+
+def radio_filled(img, label_box: tuple) -> bool | None:
+    """30 Dec (YouTube's audience and AI pages: the dump marks no choice, checked is always false): the round button left
+    of a choice's label, from the screen picture. A ring with a dot in the middle is chosen, an empty ring is not; None
+    when no ring is found. label_box is the label's (l, t, r, b) in screen pixels; img a PIL picture of the screen."""
+    px, W = img.load(), img.size[0]
+    l, t, r, b = label_box
+    cy = (t + b) // 2
+    bg = px[min(W - 1, max(0, l - 4)), max(0, t - 20)]
+    far = lambda p: sum(abs(p[i] - bg[i]) for i in range(3)) > 120
+    marks = [x for x in range(max(0, l - 150), max(0, l - 6)) if far(px[x, cy])]
+    if len(marks) < 2:
+        return None
+    x0, x1 = marks[0], marks[-1]
+    if x1 - x0 < 20:
+        return None
+    cx = (x0 + x1) // 2
+    core = [px[x, y] for x in range(cx - 3, cx + 4) for y in range(cy - 3, cy + 4)]
+    return sum(1 for p in core if far(p)) >= len(core) // 2
+
+
+def _yt_choose(d, label: str, page: str) -> bool | None:
+    """Tap the choice whose label is label and read it back from the picture: True chosen, False not, None unreadable."""
+    sel = d(text=label)
+    if not sel.wait(timeout=6):
+        sel = d(description=label)
+        if not sel.exists:
+            return None
+    b = sel.info["bounds"]
+    box = (b["left"], b["top"], b["right"], b["bottom"])
+    try:
+        before = radio_filled(d.screenshot().convert("RGB"), box)
+    except Exception:
+        before = None
+    if before is not True:
+        human_pause(); d.click((box[0] + box[2]) // 2, (box[1] + box[3]) // 2); time.sleep(2)
+    try:
+        after = radio_filled(d.screenshot().convert("RGB"), box)
+    except Exception:
+        after = None
+    snap(d, f"yt-{page}-chosen", picture=True)
+    return after
+
+
+def _yt_back_to_details(d) -> bool:
+    for _ in range(3):
+        if d(resourceIdMatches="(.*:id/)?upload_bottom_button").exists or d(text="อัปโหลด Shorts").exists:
+            return True
+        if not tap_exact(d, ["กลับ", "Back"], timeout=3):
+            d.press("back")
+        time.sleep(2)
+    return d(resourceIdMatches="(.*:id/)?upload_bottom_button").exists or d(text="อัปโหลด Shorts").exists
+
+
+def yt_details(d, fail) -> None:
+    """30 Dec (coordinator): on "เพิ่มรายละเอียด", before the upload button: visibility must read สาธารณะ; the audience is
+    "not made for kids", chosen and read back; AI use (แสดงเพิ่มเติม > การใช้งาน AIและแท็ก > การใช้งาน AI) is "ใช่", read
+    back, and a version without it goes on with AILABEL saying so. Paid promotion is left alone."""
+    w, h = d.window_size()
+    seen = yt_visibility(d.dump_hierarchy())
+    if seen not in ("สาธารณะ", "Public"):
+        fail("visibility", f"ระดับการแชร์ของ Shorts เป็น '{seen or 'อ่านไม่ได้'}' ไม่ใช่ สาธารณะ จึงไม่อัปโหลด")
+    # audience
+    if not tap_exact(d, ["เลือกผู้ชม", "Select audience"], timeout=6):
+        fail("audience", "หาช่องเลือกผู้ชมไม่เจอ จึงไม่อัปโหลด")
+    time.sleep(3); dump(d, "yt-step-audience")
+    kids = _yt_choose(d, YT_KIDS_NO, "audience")
+    if kids is not True:
+        fail("audience", "เลือก 'ไม่ได้สร้างมาเพื่อเด็ก' แล้วอ่านกลับไม่ได้ จึงไม่อัปโหลด")
+    if not _yt_back_to_details(d):
+        fail("audience-back", "กลับหน้ารายละเอียดหลังเลือกผู้ชมไม่ได้")
+    log("YouTube: audience set to not made for kids (read back)")
+    # AI use
+    why = ""
+    if tap_exact(d, ["แสดงเพิ่มเติม", "Show more"], timeout=4):
+        time.sleep(2)
+    for _ in range(4):
+        if d(text="การใช้งาน AIและแท็ก").exists or d(textStartsWith="การใช้งาน AI").exists:
+            break
+        d.swipe(w * 0.5, h * 0.7, w * 0.5, h * 0.4, duration=0.3); time.sleep(1.5)
+    row = d(text="การใช้งาน AIและแท็ก")
+    if not row.exists:
+        row = d(textStartsWith="การใช้งาน AI")
+    if not row.exists:
+        why = "ไม่มีหัวข้อการใช้งาน AI ในแอปเวอร์ชันนี้"
+    else:
+        row.click(); time.sleep(3); dump(d, "yt-step-ai-tags")
+        if not tap_exact(d, ["การใช้งาน AI", "AI use"], timeout=6):
+            why = "ไม่มีหัวข้อการใช้งาน AI ในหน้าแอตทริบิวต์"
+        else:
+            time.sleep(3); dump(d, "yt-step-ai-use")
+            on = _yt_choose(d, "ใช่", "ai-use")
+            if on is not True:
+                _yt_back_to_details(d)
+                fail("ai-label", "เลือก 'ใช่' ในการใช้งาน AI แล้วอ่านกลับไม่ได้ จึงไม่อัปโหลด")
+        if not _yt_back_to_details(d):
+            fail("ai-back", "กลับหน้ารายละเอียดหลังตั้งการใช้งาน AI ไม่ได้")
+    print("AILABEL: on" if not why else f"AILABEL: missing {why}", flush=True)
+    log("YouTube: AI use set to yes (read back)" if not why else f"YouTube: {why}, going on")
+
+
+def yt_leave(d) -> bool:
+    """Leave the Shorts editor without keeping anything. 30 Dec: "ทิ้งการแก้ไข" goes back to the camera with the clip still
+    loaded, and closing the app there kept a draft; so go on with the camera's X until YouTube's own page (bottom bar)
+    shows. A choice that only offers to keep a draft, or that is not known, is never tapped: the screen is dumped and the
+    job stops. True once the normal page shows."""
+    job_end("backing out")
+    for step in range(8):
+        try:
+            xml = d.dump_hierarchy()
+        except Exception:
+            xml = ""
+        nodes = _tt_nodes(xml)
+        if any(re.search(r"(^|:id/)pivot_bar$", n["rid"]) for n in nodes):
+            return True
+        words = [(n["text"] or n["desc"]).strip() for n in nodes]
+        sheet = next((n for n in nodes if re.search(r"(^|:id/)close_bottom_sheet_reshoot$", n["rid"])), None)
+        if sheet is not None:
+            l, t, r, b = sheet["box"]; d.click((l + r) // 2, (t + b) // 2); time.sleep(2); continue
+        hit = next((n for n in nodes if (n["text"] or n["desc"]).strip() in YT_DISCARD), None)
+        if hit is not None:
+            l, t, r, b = hit["box"]; d.click((l + r) // 2, (t + b) // 2); time.sleep(2); continue
+        on_page = any(re.search(r"(^|:id/)(upload_bottom_button|shorts_post_bottom_button|shorts_edit_back)$", n["rid"]) for n in nodes)
+        if not on_page and any(w in YT_SAVE_DRAFT for w in words):  # a choice box, not the details page's own draft button
+            dump(d, "yt-leave-unknown")
+            log("YouTube: leaving offers only to keep a draft or an unknown choice: stopped, nothing tapped")
+            return False
+        x = next((n for n in nodes if (n["desc"] or n["text"]).strip() in ("ปิด", "Close", "ออก", "Exit", "ออกจากเครื่องมือแก้ไข")
+                  or re.search(r"(^|:id/)(close|exit|cancel)(_button)?$", n["rid"])), None)
+        if x is not None:
+            l, t, r, b = x["box"]; d.click((l + r) // 2, (t + b) // 2)
+        else:
+            d.press("back")
+        time.sleep(2.5)
+    dump(d, "yt-leave-unknown")
+    return False
+
+
+def yt_upload_result(d, title: str) -> str:
+    """30 Dec (18 Dec: two clips refused for the daily limit were marked posted): after the upload, the channel's own
+    Shorts list. "limit" when the new clip's tile carries the daily-limit message, "up" when it is there without it,
+    "" when it is not seen."""
+    key = acct_key(title)[:20]
+    for attempt in range(4):
+        try:
+            d.app_start("com.google.android.youtube", stop=True); time.sleep(8)
+            tap_exact(d, ["คุณ", "You"], timeout=8); time.sleep(4)
+            if not tap_exact(d, ["ดูช่อง", "View channel"], timeout=6):
+                continue
+            time.sleep(5)
+            tap_exact(d, ["ยังก่อน", "Not now"], timeout=3)
+            for t in (d(resourceIdMatches="(.*:id/)?tabs_bar_text_tab_view", description="Shorts"),):
+                if t.exists:
+                    t[0].click(); time.sleep(3)
+            dump(d, "yt-after-upload")
+            for n in _tt_nodes(d.dump_hierarchy()):
+                if key and acct_key(n["desc"]).startswith(key):
+                    return "limit" if YT_LIMIT_TEXT in n["desc"] else "up"
+        except Exception as e:
+            log(f"YouTube: reading the channel after the upload failed: {str(e)[:60]}")
+        time.sleep(20)
+    return ""
+
+
 def yt_visibility(xml: str) -> str:
     """30 Dec (details page "เพิ่มรายละเอียด"): the value shown right under "ระดับการแชร์" ("สาธารณะ"); "" if not read."""
     nodes = _tt_nodes(xml)
@@ -5489,6 +5670,7 @@ def cmd_ig_post(args: list[str]) -> None:
         sys.exit(f"ไม่พบไฟล์ {video}")
     d = connect()
     account = account_for("instagram")
+    no_second_post("instagram", account, video, live)
     push_to_gallery(video)
     d.screen_on(); d.unlock()
     d.app_start("com.instagram.android", stop=True); time.sleep(random.uniform(8, 12))
@@ -5799,13 +5981,14 @@ def cmd_yt_post(args: list[str]) -> None:
             sys.exit(f"ยังไม่โพสต์: {why}")
     d = connect()
     account = account_for("youtube")
+    no_second_post("youtube", account, video, live)
     push_to_gallery(video)
     d.screen_on(); d.unlock()
     d.app_start("com.google.android.youtube", stop=True); time.sleep(random.uniform(8, 12))
     w, h = d.window_size()
 
     def fail(name, msg):
-        words = screen_words(d); dump(d, f"yt-{name}"); back_out(d, discard=YT_DISCARD); sys.exit(f"{msg}{words}")
+        words = screen_words(d); dump(d, f"yt-{name}"); yt_leave(d); d.press("home"); sys.exit(f"{msg}{words}")
 
     tap_any(d, ["ไว้คราวหน้า", "ไม่ใช่ตอนนี้", "ไม่เป็นไร", "No thanks", "Not now"], timeout=2, desc=False, _again=False)
     for t in ("ดำเนินการต่อในชื่อ", "Continue as"):  # the account is read on the You tab right after
@@ -5869,26 +6052,32 @@ def cmd_yt_post(args: list[str]) -> None:
     box.click(); human_pause()
     type_human(d, caption)
     if not caption_matches(d, caption):
-        dump(d, "caption-mismatch"); back_out(d, discard=YT_DISCARD)
+        dump(d, "caption-mismatch"); yt_leave(d); d.press("home")
         sys.exit("คำบรรยายในช่องไม่ตรงกับที่ส่งไป (แอปแก้ข้อความระหว่างพิมพ์) ไม่ไปต่อ")
     hide_keyboard(d); human_pause()
+    yt_details(d, fail)
     post = d(text="อัปโหลด Shorts")
     if not post.exists:
         post = d(description="อัปโหลด Shorts")
     dump(d, "yt-before-post")
     if not post.exists:
         fail("post-btn", "หาปุ่มอัปโหลด Shorts ไม่เจอ")
-    seen = yt_visibility(d.dump_hierarchy())
-    if seen not in ("สาธารณะ", "Public"):  # 30 Dec: our Shorts go out public, nothing else
-        fail("visibility", f"ระดับการแชร์ของ Shorts เป็น '{seen or 'อ่านไม่ได้'}' ไม่ใช่ สาธารณะ จึงไม่อัปโหลด")
     check_post_account(d, "youtube", account, fail)
     if not live:
-        if not back_out(d, discard=YT_DISCARD):
+        if not yt_leave(d):
             sys.exit("ซ้อมถึงปุ่มอัปโหลด Shorts แล้ว แต่ปิดหน้าแก้ไขไม่ได้ (คลิปยังค้างในแอป ไม่ได้อัปโหลด)")
         log("YOUTUBE DRY RUN ok: reached the Upload Shorts button with the title typed; discarded.")
         return
     human_pause(); job_end("final button pressed"); print("POST_TAPPED: youtube", flush=True)
     post.click(); time.sleep(random.uniform(15, 25))
+    seen = yt_upload_result(d, caption)
+    if seen == "limit":
+        print("YT_LIMIT", flush=True)
+        d.press("home")
+        sys.exit(YT_LIMIT_NOTE)
+    if not seen:
+        d.press("home")
+        sys.exit("กดอัปโหลด Shorts แล้ว แต่ไม่เห็นคลิปใหม่ในช่อง (ยืนยันไม่ได้)")
     record_post("youtube", account, video)
     log(f"POSTED to YouTube Shorts: {video.name}")
     # 17 Dec (Lucky): Shorts links cannot be tapped, so the Shopee link goes in a comment pinned at the top.
@@ -6557,6 +6746,8 @@ def cmd_web_run(_: list[str]) -> None:
             if r.returncode != 0:
                 pinned += f" · ⚠️ หยุดหลังโพสต์: {lines[-1] if lines else r.returncode}"
             report("POSTED", f"โพสต์จริงแล้ว{pinned}"[:300]) if live else report("DRY_RUN_OK", f"ซ้อมถึงปุ่มโพสต์แล้วถอยออก (ยังไม่โพสต์จริง){pinned}"[:300])
+        elif "YT_LIMIT" in r.stdout:  # 30 Dec: refused by YouTube's daily limit: not posted, the account waits for tomorrow
+            report("FAILED", YT_LIMIT_NOTE)
         elif "POST_TAPPED" in r.stdout:
             # 29 Dec: Post was tapped and the post was not confirmed: never queued again (it may have gone out).
             words = next((l.split(":", 1)[1].strip() for l in r.stdout.splitlines() if l.startswith("SHOPEE_UNCONFIRMED:")), "")

@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { clipSignedUrl, closeClip, readStateFile, saveStateFile } from "@/features/flow-farm/service";
 import { stripFiller } from "@/features/product-links/shopee-match";
 import { foundByAccount, MISSING_DAYS, missingByAccount, productMissingNote, type TikTokPhoneJob } from "@/features/affiliate/showcase-fit";
-import { addFoundAccounts, leftFromEarlierDay, MAX_QUEUED_PHONE_JOBS, ONE_AT_A_TIME_REV, TIKTOK_SAFE_REV, ACCOUNT_SAFE_REV, onUnpluggedPhone, TWIN_LISTING_REV, phoneAgentCan, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
+import { addFoundAccounts, leftFromEarlierDay, MAX_QUEUED_PHONE_JOBS, ONE_AT_A_TIME_REV, TIKTOK_SAFE_REV, ACCOUNT_SAFE_REV, YT_DAILY_LIMIT, onUnpluggedPhone, TWIN_LISTING_REV, phoneAgentCan, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
 
 function check<T>(result: { data: T; error: { message: string } | null }, code: string): T {
   if (result.error) throw new Error(code);
@@ -364,8 +364,17 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   const walkOk = (j: { product: PhoneJobProduct | null }) => !tiktokWalk(j) || walkFirst.has(j as (typeof queued)[number]);
   // 28 Dec 16:55 (coordinator: TIME PHORIA waited behind two usmile jobs handed out 25 minutes earlier): a PC that asks
   // again right after a phone run gets one job at a time, so each next job follows the current order (postsFirst).
+  // 30 Dec (18 Dec: YouTube refused two clips for its daily upload limit): an account YouTube refused today waits for
+  // tomorrow (Bangkok day), its other YouTube jobs stay queued.
+  const ytLimited = new Set<string>();
+  if (queued.some(job => job.platform === "youtube")) {
+    const dayStart = new Date(Math.floor((Date.now() + 7 * 3600_000) / 86_400_000) * 86_400_000 - 7 * 3600_000).toISOString();
+    const refused = (await admin.from("phone_post_jobs").select("account").eq("owner_id", owner).eq("platform", "youtube").eq("status", "FAILED")
+      .like("note", `%${YT_DAILY_LIMIT}%`).gte("updated_at", dayStart).limit(20)).data as { account: string }[] | null;
+    for (const row of refused ?? []) ytLimited.add(row.account);
+  }
   await addTwins(admin, owner, queued, now).catch(() => {});
-  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder((await postsFirst(admin, owner, queued, now)).filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (agentRev >= (job.platform === "shopee" ? 159 : 161) || !["tiktok", "shopee"].includes(job.platform)) && (!job.live || agentRev >= (job.platform === "tiktok" ? TIKTOK_SAFE_REV : ACCOUNT_SAFE_REV)) && (!(job.product?.deleteTikTok || job.product?.checkPost) || agentRev >= 166) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= (job.product?.checkVideo ? 162 : 156)) && (!job.product?.minRev || agentRev >= job.product.minRev) && walkOk(job)))).slice(0, agentRev >= ONE_AT_A_TIME_REV ? 1 : 3);
+  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder((await postsFirst(admin, owner, queued, now)).filter(job => !onUnpluggedPhone(job, devices) && !(job.platform === "youtube" && ytLimited.has(job.account)) && phoneAgentCan(job.platform, agentRev) && (agentRev >= (job.platform === "shopee" ? 159 : 161) || !["tiktok", "shopee"].includes(job.platform)) && (!job.live || agentRev >= (job.platform === "tiktok" ? TIKTOK_SAFE_REV : ACCOUNT_SAFE_REV)) && (!(job.product?.deleteTikTok || job.product?.checkPost) || agentRev >= 166) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= (job.product?.checkVideo ? 162 : 156)) && (!job.product?.minRev || agentRev >= job.product.minRev) && walkOk(job)))).slice(0, agentRev >= ONE_AT_A_TIME_REV ? 1 : 3);
   await addLateShopee(admin, owner, jobs);
   await freshCaptions(admin, owner, jobs).catch(() => {});
   await freshCounts(admin, owner, jobs).catch(() => {});
@@ -537,6 +546,16 @@ export async function queuePhoneJob(admin: SupabaseClient, owner: string, input:
   const clip = check(await admin.from("flow_clips").select("id,caption,hashtags").eq("owner_id", owner).eq("id", input.clipId).in("status", ["READY", "SCHEDULED"]).maybeSingle(),
     "flow_clips_unavailable") as { id: string; caption: string | null; hashtags: string[] | null } | null;
   if (!clip) throw new Error("CLIP_NOT_IN_LIBRARY");
+  // 30 Dec (coordinator: on 17-18 Dec one YouTube clip went out four times and three others twice): one clip goes to one
+  // account of a platform once. A live post already waiting, running or posted there is not queued again (looks and
+  // deletions do not count; a failed post may be tried again).
+  if (live) {
+    const same = await admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("clip_id", input.clipId)
+      .eq("platform", platform).eq("account", account).eq("live", true).in("status", ["QUEUED", "RUNNING", "POSTED"])
+      .is("product->checkOf", null).is("product->checkPost", null).is("product->checkVideo", null).is("product->deleteVideo", null).is("product->deleteTikTok", null).is("product->storyOnly", null);
+    if (same.error) throw new Error("phone_jobs_unavailable");
+    if ((same.count ?? 0) > 0) return;
+  }
   // Product clip captions already end with their tags: add only the tags that are missing.
   const base = clip.caption ?? "", tags = (clip.hashtags ?? []).filter(tag => !base.includes(tag)).join(" ");
   let caption = input.caption.trim() || [base, tags].filter(Boolean).join("\n").slice(0, 2200);
