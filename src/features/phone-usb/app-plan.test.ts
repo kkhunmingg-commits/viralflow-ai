@@ -80,6 +80,16 @@ describe("31 Dec: a plan the phone does by itself", () => {
     }
     expect((await state()).jobs).toMatchObject([{ kind: "post", clip_id: job.id }]); expect(picked).toBe(1);
   });
+  it("a made clip whose check never got an answer: asked again after a few minutes, by the phone's own next call", async () => {
+    await start(); const [job] = (await state()).jobs;
+    await say(job.id, { status: "RUNNING" }); await say(job.id, { status: "DONE", kept: "phone", sha256: sha, bytes: 5, seconds: 10, width: 720, height: 1280 });
+    const call = async (minutes: number) => { clock += minutes * 60_000; vi.setSystemTime(clock); return ((await phoneAppState(admin, { ...who, live: false }, REV, clock, true)).body as State).jobs; }; // quiet memory left as it is
+    expect(await call(1)).toEqual([]); await call(5);
+    const [again] = await call(5); expect(again).toMatchObject({ kind: "metaCheck", clipJob: job.id });
+    // The first answer comes late after all: it counts, and the second question is taken back.
+    await say(job.id, { status: "CHECKED", answer: SAME });
+    expect((await state()).jobs).toMatchObject([{ kind: "post", clip_id: job.id }]);
+  });
   it("a practice plan stays practice when the switch is turned on later", async () => {
     await start(); await make(SAME); await setPhoneAppLive(admin, owner, serial, true);
     expect((await state()).jobs).toMatchObject([{ kind: "post", live: false }]); expect(rows).toEqual([]);

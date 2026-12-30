@@ -27,7 +27,7 @@ export const LEAD_MS = 45 * MIN;
 export const LOST_MS = 40 * MIN;
 /** Said on the page from here; a post still not started after GIVE_UP_MS is taken off and not posted. */
 export const SLOW_MS = 30 * MIN, GIVE_UP_MS = 9 * HOUR;
-const MAKE_AGAIN_MS = 10 * MIN, MAX_MAKE_FAILS = 4, MAX_CHECKS = 3, USED_MS = 3 * 24 * HOUR, KEEP_ITEMS = 120;
+const MAKE_AGAIN_MS = 10 * MIN, MAX_MAKE_FAILS = 4, MAX_CHECKS = 3, /** The app ends a clip job DONE, with no word, when Meta AI gave no answer; the check itself takes a few minutes. */ NO_ANSWER_MS = 7 * MIN, USED_MS = 3 * 24 * HOUR, KEEP_ITEMS = 120;
 
 export interface AppPlanProduct { id: string; title: string; url: string | null; photo: string; category?: string | null; caption: string; hashtags: string[];
   shopee?: { itemId: string; title: string; link: string; price?: number; rate?: number } }
@@ -209,9 +209,12 @@ export async function tickAppPlan(admin: SupabaseClient, phone: Phone, now = new
     for (const item of plan.items.filter(i => i.state === "MAKING")) {
       const job = clips.get(item.job ?? ""), age = t - Date.parse(job?.updated_at ?? item.jobAt ?? now.toISOString());
       if (job?.status === "CHECKED") {
-        if (job.check?.word === "SAME" && job.clip?.sha256 && job.clip.bytes) { item.state = "READY"; item.note = undefined; }
+        if (job.check?.word === "SAME" && job.clip?.sha256 && job.clip.bytes) {
+          item.state = "READY"; item.note = undefined;
+          if (item.check) { await endPlanJobs(admin, phone, plan.id, [item.check], now); item.check = undefined; } // answered after all
+        }
         else notThisClip(item, `ตรวจแล้ว ${clipNote(job) || "ไม่ผ่าน"}`, t);
-      } else if (job?.status === "DONE" && job.clip?.sha256 && job.clip.bytes && (item.check || job.note === CHECK_AGAIN || age > LOST_MS)) {
+      } else if (job?.status === "DONE" && job.clip?.sha256 && job.clip.bytes && (item.check || job.note === CHECK_AGAIN || age > NO_ANSWER_MS)) {
         // The clip is made, only its check has no answer: the same file is asked about again, never posted without SAME.
         const asked = all.find((j): j is PracticeCheckJob => j.id === item.check && "kind" in j && j.kind === "metaCheck");
         if (asked && (asked.status === "QUEUED" || (asked.status === "RUNNING" && t - Date.parse(asked.updated_at) < LOST_MS))) continue;
@@ -298,7 +301,7 @@ export function nextLook(plan: AppPlan, now: number) {
   const making = plan.items.some(i => i.state === "MAKING");
   for (const item of plan.items) {
     if (item.state === "MAKE" && !making) times.push(Date.parse(item.again ?? "1970-01-01"));
-    if (item.state === "MAKING") times.push(now + 15 * MIN);
+    if (item.state === "MAKING") times.push(now + 4 * MIN);
     if (item.state === "READY") times.push(Date.parse(item.due));
     if (item.state === "POSTING") times.push(now + 15 * MIN);
   }
