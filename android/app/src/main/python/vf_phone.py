@@ -378,6 +378,7 @@ class _Sub:
         argv = cmd[2:]
         live_platform = ""
         if "--live" in argv and _ROUND.get("phoneLive"):
+            # Only a posting command gets its final button; a live deletion gets ลบ (below), never the post button.
             live_platform = next((p for p, c in pa.PLATFORM_COMMANDS.items() if c in argv), "")
         if "--device" in argv:
             i = argv.index("--device"); del argv[i:i + 2]
@@ -417,8 +418,15 @@ class _Sub:
         _ROUND["dumps"] = []
         B.jobAwake(True)
         out.write(f"เริ่มงาน {argv[0]} {jid_now[:8]} · ต่อเว็บทาง: {_ROUND.get('via', '-')} · ไฟ: {_power_word()}\n")
+        prod = {}
+        try:
+            prod = json.loads((env or {}).get("VF_PRODUCT") or os.environ.get("VF_PRODUCT") or "{}")
+        except Exception:
+            pass
+        dk = _delete_kind({"product": prod})
+        B.setDeleting("real" if dk == "real" and "--live" in argv and _ROUND.get("phoneLive") else "look" if dk else "")
         B.setLive(live_platform)
-        B.setPlatform(next((p for p, c in pa.PLATFORM_COMMANDS.items() if c in argv), ""))
+        B.setPlatform(_platform_of(pa, argv))
         try:
             pa.COMMANDS[argv[0]](argv[1:])
         except SystemExit as e:
@@ -435,7 +443,7 @@ class _Sub:
         finally:
             if B.finalPresses() > 0 and os.environ.get("VF_JOB_ID"):
                 _mark_final(os.environ["VF_JOB_ID"])
-            B.setLive(""); B.setPlatform("")
+            B.setLive(""); B.setPlatform(""); B.setDeleting("")
             B.jobAwake(False)
             sys.stdout = out
             out.write(f"จบงาน {argv[0]} {jid_now[:8]} · ต่อเว็บทาง: {_ROUND.get('via', '-')} · ไฟ: {_power_word()}\n")
@@ -654,10 +662,25 @@ def jobs_once(say) -> int:
         _ROUND["phoneLive"] = real
         if any(j.get("live") for j in jobs) and not real:
             print("❌ เว็บส่งงานโพสต์จริงมา แต่มือถือเครื่องนี้ยังไม่ได้เปิดโพสต์จริง: ไม่ทำงานนั้น")
-        live = [j for j in jobs if (j.get("live") and not real) or {"deleteVideo", "deleteTikTok"} & set(j.get("product") or {})]
-        jobs = [j for j in jobs if j not in live]
-        if live:
-            print(f"มีงานโพสต์จริงหรืองานลบ {len(live)} งาน: รุ่นนี้ยังไม่ทำ ปล่อยไว้ในคิว")
+        # 30 Dec: a real deletion needs the job marked live and phoneLive, like a post. A live post also needs the
+        # server's counted product check (checkPassed, from the PC or a phone check that counts); without it, refused.
+        left = []
+        for j in jobs:
+            kind = _delete_kind(j)
+            if kind == "real" and not (j.get("live") and real):
+                left.append((j, "งานลบจริงต้องเปิดโพสต์จริงก่อน"))
+            elif j.get("live") and not real:
+                left.append((j, "ยังไม่ได้เปิดโพสต์จริง"))
+            elif j.get("live") and not kind and (j.get("product") or {}).get("checkPassed") is not True:
+                left.append((j, "สินค้ายังไม่ผ่านการตรวจที่นับจริง"))
+        jobs = [j for j in jobs if all(j is not x for x, _ in left)]
+        for j, why in left:
+            print(f"ปล่อยงาน {str(j.get('id'))[:8]} ไว้ในคิว: {why}")
+        for j in jobs:
+            path = _kept_clip(j)
+            if path:
+                j["localPath"] = path
+                print(f"ใช้คลิปที่เก็บในเครื่อง ไม่ต้องโหลด ({Path(path).name})")
         if not jobs:
             if not clips:
                 print("ไม่มีงานซ้อมหรืองานดูอย่างเดียวรออยู่")
@@ -684,6 +707,59 @@ def jobs_once(say) -> int:
         sys.stdout.flush()
         sys.stdout, sys.stderr = out, err
 
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _kept_clip(job: dict) -> str:
+    """30 Dec: a posting job made from this phone's own clip job uses the file kept on the phone (no download, no
+    Supabase egress) when its size and sha256 match what the clip job reported; else "" (the link, as before)."""
+    pc = (job.get("product") or {}).get("phoneClip") or {}
+    jid = str(pc.get("jobId") or "")
+    if not jid or "/" in jid or ".." in jid:
+        return ""
+    f = Path(str(B.filesDir())) / "clips" / f"{jid}.mp4"
+    try:
+        if f.is_file() and f.stat().st_size == int(pc.get("bytes") or -1) and _sha256(f) == str(pc.get("sha256") or ""):
+            return str(f)
+        if f.is_file():
+            print(f"คลิปที่เก็บในเครื่อง ({jid[:8]}) ไม่ตรงกับที่เว็บบันทึกไว้ จะโหลดจากเว็บแทน")
+    except Exception as e:
+        print(f"อ่านคลิปที่เก็บในเครื่องไม่ได้ ({e}) จะโหลดจากเว็บแทน")
+    return ""
+
+
+def _platform_of(pa, argv: list) -> str:
+    """The platform of a phone_agent command, deletions and looks included (tiktok-delete, shopee-delete, ...)."""
+    for p, c in pa.PLATFORM_COMMANDS.items():
+        if c in argv:
+            return p
+    if any(str(a).startswith("tiktok-") for a in argv):
+        return "tiktok"
+    if any(str(a).startswith("shopee-") for a in argv):
+        return "shopee"
+    return ""
+
+
+def _delete_kind(job: dict) -> str:
+    """"" for a normal job; "look" for a look-only or menu-only deletion practice (nothing deleted); "real" for a
+    deletion that presses ลบ."""
+    p = job.get("product") or {}
+    if "checkVideo" in p:
+        return "look"
+    if "deleteTikTok" in p:
+        d = p.get("deleteTikTok") or {}
+        return "look" if (d.get("look") or d.get("menuOnly")) else "real"
+    if "deleteVideo" in p:
+        return "real"
+    return ""
 
 
 def _report(body: dict) -> dict:
@@ -725,7 +801,8 @@ def clip_job(job: dict, say) -> None:
         msg = str(e).splitlines()[0][:250] if str(e) else type(e).__name__
         print(f"ทำคลิปไม่สำเร็จ: {msg}")
         _report({"jobId": jid, "status": "FAILED", "note": f"ทำคลิปบนมือถือไม่สำเร็จ: {msg}"}); return
-    _report({"jobId": jid, "status": "DONE", "kept": "phone", "seconds": int(secs), "width": int(w), "height": int(h)})
+    _report({"jobId": jid, "status": "DONE", "kept": "phone", "seconds": int(secs), "width": int(w), "height": int(h),
+             "sha256": _sha256(Path(str(clip))), "bytes": Path(str(clip)).stat().st_size})
     print(f"✅ ได้คลิป {int(secs)} วิ {w}x{h} เก็บไว้ในเครื่อง ไม่ได้โพสต์")
     question = job.get("question") or ""
     if not question:

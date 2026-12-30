@@ -185,6 +185,7 @@ class VfAccessibility : AccessibilityService() {
         v.refused?.let { throw Guard.Refused(it) }
         actions++
         if (v.final) Guard.finalPresses++
+        if (v.delete) Guard.deletes++
         val p = Path().apply { moveTo(x, y) }
         return dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 80)).build(), null, null)
     }
@@ -269,9 +270,23 @@ object Guard {
     fun isFinal(label: String) = live.isNotEmpty() && !buying(label) && label.trim() in (finals[live] ?: emptySet())
     /** 30 Dec: harmless in these jobs: Facebook and Instagram jobs open the Shopee app's product page and press its
      *  แชร์ to copy the product link (คัดลอกลิงก์), and Instagram's camera has a "โพสต์" mode tab. */
+    /** 30 Dec: deletion jobs (a wrong automatic post). "look": find the post, open its menu, press nothing that deletes
+     *  (look-only and menu-only practice). "real": also the exact ลบ / Delete inside the job's own app, at most twice
+     *  (the menu row, then the confirmation), set only for a live delete job with the server's phoneLive switch. */
+    @Volatile var deleting = ""
+        set(v) { field = v; deletes = 0 }
+    @Volatile var deletes = 0
+    private val deleteWords = setOf("ลบ", "Delete", "delete")
+    private val appsOf = mapOf("tiktok" to setOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill"), "shopee" to setOf("com.shopee.th"))
+    fun isDelete(label: String, pkg: String) = deleting == "real" && label.trim() in deleteWords && pkg in (appsOf[platform] ?: emptySet())
+
     private fun harmless(label: String, pkg: String): Boolean {
         if (buying(label)) return false
         val l = label.lowercase()
+        // Deletion jobs: TikTok's own-video menu sits behind its share icon ("แชร์วิดีโอ"); no composer is open there.
+        if (deleting.isNotEmpty() && platform == "tiktok" && pkg in appsOf.getValue("tiktok") && (l.contains("แชร์") || l.contains("share"))
+            && label.trim() !in setOf("แชร์", "Share", "แชร์เลย", "Share now") && !l.startsWith("แชร์ไปยัง") && !l.startsWith("share to")) return true
+        if (isDelete(label, pkg)) return deletes < 2
         if (platform in setOf("facebook", "instagram") && pkg == "com.shopee.th" && (l.contains("แชร์") || l.contains("share"))) return true
         if (platform == "instagram" && pkg == "com.instagram.android" && label.trim() in setOf("โพสต์", "POST", "Post")) return true
         return false

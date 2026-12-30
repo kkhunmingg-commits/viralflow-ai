@@ -18,7 +18,7 @@ interface HitNode {
 }
 
 object Hit {
-    class Verdict(val refused: String?, val final: Boolean, val certain: Boolean)
+    class Verdict(val refused: String?, val final: Boolean, val certain: Boolean, val delete: Boolean = false)
 
     /** The topmost visible node holding (x, y), with the nodes above it, root first. Null when none does. */
     fun topPath(root: HitNode, x: Int, y: Int): List<HitNode>? {
@@ -85,12 +85,12 @@ object Hit {
         val inside = if (container(receiver, path[0])) allAt(listOf(receiver), x, y) else subtree(receiver)
         val bad = (chain + inside).firstOrNull { Guard.forbidden(it.label, it.pkg) || Guard.buying(it.label) }
         if (bad != null) return Verdict(name(bad, front), false, true)
-        return Verdict(null, chain.any { Guard.isFinal(it.label) }, true)
+        return Verdict(null, chain.any { Guard.isFinal(it.label) }, true, chain.any { Guard.isDelete(it.label, it.pkg) })
     }
 
     private fun old(everyNode: List<HitNode>, front: String): Verdict {
         val bad = everyNode.firstOrNull { Guard.forbidden(it.label, it.pkg) }
-        return Verdict(bad?.let { name(it, front) }, everyNode.any { Guard.isFinal(it.label) }, false)
+        return Verdict(bad?.let { name(it, front) }, everyNode.any { Guard.isFinal(it.label) }, false, everyNode.any { Guard.isDelete(it.label, it.pkg) })
     }
 
     // Another app's words (a notification) are private: only the app in front's button is named.

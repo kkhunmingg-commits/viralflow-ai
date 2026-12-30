@@ -62,4 +62,23 @@ class GuardTest {
     }
 
     @Test fun ordinaryLabels() = both { fine.forEach { assertFalse(it, Guard.forbidden(it)) } }
+
+    // 30 Dec: deletion jobs. Look-only and menu-only practice never press ลบ; a real one (live + phoneLive) presses the
+    // exact ลบ inside the job's app at most twice; buying and posting stay refused in every deletion mode.
+    @Test fun deletionModes() {
+        val tt = "com.zhiliaoapp.musically"
+        Guard.practice = true; Guard.platform = "tiktok"
+        Guard.deleting = "look"
+        assertTrue(Guard.forbidden("ลบ", tt)); assertFalse(Guard.forbidden("แชร์วิดีโอ", tt))
+        listOf("แชร์", "Share", "แชร์ไปยัง Facebook", "โพสต์", "ซื้อเลย", "ลบและแก้ไขอีกครั้ง").forEach { assertTrue(it, Guard.forbidden(it, tt)) }
+        Guard.deleting = "real"
+        assertFalse(Guard.forbidden("ลบ", tt)); assertTrue(Guard.isDelete("ลบ", tt))
+        assertTrue(Guard.forbidden("ลบ", "com.instagram.android")); assertFalse(Guard.isDelete("ลบ", "com.instagram.android"))
+        listOf("ลบและแก้ไขอีกครั้ง", "โพสต์", "ซื้อเลย", "ชำระเงิน").forEach { assertTrue(it, Guard.forbidden(it, tt)) }
+        Guard.deletes = 2
+        assertTrue(Guard.forbidden("ลบ", tt))
+        Guard.deleting = ""
+        assertTrue(Guard.forbidden("ลบ", tt)); assertTrue(Guard.forbidden("แชร์วิดีโอ", tt))
+        Guard.practice = false; Guard.platform = ""
+    }
 }
