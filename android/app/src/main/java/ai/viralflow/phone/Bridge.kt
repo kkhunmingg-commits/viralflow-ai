@@ -165,21 +165,40 @@ object Bridge {
     private fun it_is_keyboard(r: AccessibilityNodeInfo): Boolean =
         svc.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD && it.root?.packageName == r.packageName }
 
+    /** 30 Dec: some notices (TikTok's "สินค้าไม่พร้อมจำหน่าย") were dumped with no words though the picture shows them.
+     *  Read again after a short wait with every window (except the status bar); if the app in front still shows no words,
+     *  the dump says so: <hierarchy vf-no-words="1"> and a node resource-id="vf:no-words", so phone_agent never takes an
+     *  empty dump for an empty screen. */
     @JvmStatic fun dumpXml(): String {
+        val first = dumpXmlOnce(false)
+        if (hasWords(first)) return first
+        Thread.sleep(1500)
+        val second = dumpXmlOnce(true)
+        if (hasWords(second)) return second
+        return second.replaceFirst("<hierarchy rotation=\"0\">", "<hierarchy rotation=\"0\" vf-no-words=\"1\">")
+            .replace("</hierarchy>", "<node index=\"0\" text=\"\" resource-id=\"vf:no-words\" class=\"vf.NoWords\" package=\"${svc.rootInActiveWindow?.packageName ?: ""}\" content-desc=\"\" checkable=\"false\" checked=\"false\" clickable=\"false\" enabled=\"true\" focusable=\"false\" focused=\"false\" scrollable=\"false\" long-clickable=\"false\" password=\"false\" selected=\"false\" bounds=\"[0,0][0,0]\"></node>\n</hierarchy>")
+    }
+
+    private fun hasWords(xml: String): Boolean = Regex("(?:text|content-desc)=\"[^\"]*\\p{L}[^\"]*\"").containsMatchIn(xml)
+
+    private fun dumpXmlOnce(everyWindow: Boolean): String {
         val sb = StringBuilder("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>\n<hierarchy rotation=\"0\">\n")
         // 30 Dec: the app in use, its pop-ups, the keyboard and system dialogs only. The status bar and notification
         // shade (systemui) and other apps' floating windows are left out, so their text never reaches notes on the web.
         val front = svc.rootInActiveWindow?.packageName?.toString()
         val roots = svc.windows.filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }.mapNotNull { it.root }
-            .filter { r -> val p = r.packageName?.toString() ?: ""; p != "com.android.systemui" && (p == front || p == "android" || p == ctx.packageName || it_is_keyboard(r)) }
+            .filter { r -> val p = r.packageName?.toString() ?: ""; p != "com.android.systemui" && (everyWindow || p == front || p == "android" || p == ctx.packageName || it_is_keyboard(r)) }
             .ifEmpty { listOfNotNull(svc.rootInActiveWindow) }
+        val screenH = size()[1]
         var count = 0
         fun esc(s: CharSequence?) = (s ?: "").toString().replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "&#10;")
         fun walk(n: AccessibilityNodeInfo, i: Int) {
             if (count++ > 6000) return
             val r = Rect().also { n.getBoundsInScreen(it) }
             // 30 Dec: Shopee keeps the next video's items below the screen (top larger than bottom). uiautomator leaves them out too.
-            if (!n.isVisibleToUser || r.top >= r.bottom || r.left >= r.right) return
+            if (r.top >= r.bottom || r.left >= r.right) return
+            // Second read: nodes Android marks not visible are kept when they lie on the screen (some notices are).
+            if (!n.isVisibleToUser && (!everyWindow || r.bottom <= 0 || r.top >= screenH || r.right <= 0)) return
             sb.append("<node index=\"$i\" text=\"${esc(if (n.isShowingHintText) "" else n.text)}\" resource-id=\"${esc(n.viewIdResourceName)}\" class=\"${esc(n.className)}\" package=\"${esc(n.packageName)}\" ")
               .append("content-desc=\"${esc(n.contentDescription)}\" checkable=\"${n.isCheckable}\" checked=\"${n.isChecked}\" clickable=\"${n.isClickable}\" enabled=\"${n.isEnabled}\" ")
               .append("focusable=\"${n.isFocusable}\" focused=\"${n.isFocused}\" scrollable=\"${n.isScrollable}\" long-clickable=\"${n.isLongClickable}\" password=\"${n.isPassword}\" ")
