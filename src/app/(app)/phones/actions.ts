@@ -124,7 +124,7 @@ export async function pairPhoneAction(): Promise<{ code?: string; qr?: string; l
 export async function practicePhoneAction(formData: FormData) {
   const ownerId = await owner(), admin = createAdminClient();
   const clipId = z.uuid().safeParse(formData.get("clipId")), account = parseAccountField(formData.get("account"))[0];
-  const making = formData.get("kind") === "metaClip", platform = formData.get("platform") === "shopee" ? "shopee" as const : "tiktok" as const;
+  const making = formData.get("kind") === "metaClip", platform = PHONE_PLATFORMS.find(p => p === formData.get("platform")) ?? "tiktok";
   if (!clipId.success || (!account && !making)) done("เลือกคลิปและใส่ชื่อบัญชีก่อน", formData);
   try {
     const phone = (await admin.from("phone_devices").select("serial").eq("owner_id", ownerId).eq("id", id(formData)).maybeSingle()).data as { serial: string } | null;

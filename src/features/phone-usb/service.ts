@@ -539,9 +539,9 @@ export async function queuePhoneJob(admin: SupabaseClient, owner: string, input:
     .order("created_at", { ascending: false }).limit(1).maybeSingle()).data as { platform: string; external_id: string | null; product_url: string | null; title: string; script: { caption?: string; shortName?: string; shopee?: { itemId: string; title: string; link: string; price?: number; rate?: number } } } | null;
   let product: PhoneJobProduct | null = null;
   if (made) {
-    const { shopeeSocialText } = await import("@/features/product-links/shopee-match"), { clipJobProduct } = await import("./phone-product"), carried = await clipJobProduct(made), shopee = carried.shopee;
+    const { clipJobProduct, socialCaption } = await import("./phone-product"), carried = await clipJobProduct(made), shopee = carried.shopee;
     product = carried.product;
-    if (shopee && ["facebook", "instagram", "youtube"].includes(platform)) caption = shopeeSocialText(made.script.caption ?? caption, shopee).caption.slice(0, 2200);
+    if (shopee && ["facebook", "instagram", "youtube"].includes(platform)) caption = await socialCaption(made.script.caption ?? caption, shopee.link);
     // 28 Dec 16:05 (ff93a834): the phone takes TikTok's name box (its first 30 letters) as proof when the clip's title
     // starts with it exactly, unless another showcase product's name starts with what the box shows.
     if (platform === "tiktok" && product) {

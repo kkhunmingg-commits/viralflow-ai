@@ -2,14 +2,14 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { clipSignedUrl, readStateFile, saveStateFile } from "@/features/flow-farm/service";
-import { phoneJobUpdateSchema, type PhoneJobProduct } from "./contracts";
+import { phoneJobUpdateSchema, type PhoneJobProduct, type PhonePlatform } from "./contracts";
 
 /**
  * 30 Dec 2026: practice jobs of phones running the ViralFlow app. A phone is practice only until its pairing entry says
  * live: true, which nothing sets yet. Its job is kept here, one per phone, and never in phone_post_jobs: a computer cannot
  * take it, no plan, count or make-up sees it, and the phone gets nothing from the real queue.
  */
-export type PracticeJob = { id: string; clip_id: string; platform: "tiktok" | "shopee"; account: string; caption: string; live: false; product: PhoneJobProduct | null; created_at: string;
+export type PracticeJob = { id: string; clip_id: string; platform: PhonePlatform; account: string; caption: string; live: false; product: PhoneJobProduct | null; created_at: string;
   status: z.infer<typeof phoneJobUpdateSchema>["status"] | "CANCELLED"; note?: string; updated_at: string };
 /**
  * 30 Dec: a practice clip job. The phone makes one Meta AI clip from a saved take's prompt and the shop's photo, keeps it, and
@@ -59,18 +59,19 @@ export async function queuePracticeClip(admin: SupabaseClient, phone: Phone, inp
   return job;
 }
 
-/** Shopee (30 Dec): only a clip whose Shopee item was confirmed, and the job carries what a real Shopee post does. */
-export async function queuePractice(admin: SupabaseClient, phone: Phone, input: { clipId: string; account: string; platform?: "tiktok" | "shopee" }, now = new Date()) {
-  const platform = input.platform ?? "tiktok";
+/** 30 Dec: every app the phone posts to. Apart from TikTok's look-alike names, the job carries what a real post of the clip does; Shopee only with a confirmed item. */
+export async function queuePractice(admin: SupabaseClient, phone: Phone, input: { clipId: string; account: string; platform?: PhonePlatform }, now = new Date()) {
+  const platform = input.platform ?? "tiktok", tiktok = platform === "tiktok";
   const clip = (await admin.from("flow_clips").select("id,caption,hashtags").eq("owner_id", phone.owner).eq("id", input.clipId).in("status", ["READY", "SCHEDULED"]).not("storage_path", "is", null).maybeSingle()).data as { id: string; caption: string | null; hashtags: string[] | null } | null;
   if (!clip) throw new Error("CLIP_NOT_IN_LIBRARY");
-  const made = (await admin.from("product_link_clips").select("platform,external_id,product_url,title,shopee:script->shopee").eq("owner_id", phone.owner).eq("final_clip_id", clip.id)
-    .order("created_at", { ascending: false }).limit(1).maybeSingle()).data as { platform: string; external_id: string | null; product_url: string | null; title: string; shopee?: { itemId: string; title: string; link: string; price?: number; rate?: number } | null } | null;
-  const { clipJobProduct, shopeeCaption } = await import("./phone-product");
-  const carried = made && (platform === "shopee" || made.platform === "TIKTOK") ? await clipJobProduct({ ...made, script: platform === "shopee" && made.shopee ? { shopee: made.shopee } : null }) : null;
+  const made = (await admin.from("product_link_clips").select("platform,external_id,product_url,title,shopee:script->shopee,words:script->>caption").eq("owner_id", phone.owner).eq("final_clip_id", clip.id)
+    .order("created_at", { ascending: false }).limit(1).maybeSingle()).data as { platform: string; external_id: string | null; product_url: string | null; title: string; words?: string | null; shopee?: { itemId: string; title: string; link: string; price?: number; rate?: number } | null } | null;
+  const { clipJobProduct, shopeeCaption, socialCaption } = await import("./phone-product");
+  const carried = made && (!tiktok || made.platform === "TIKTOK") ? await clipJobProduct({ ...made, script: !tiktok && made.shopee ? { shopee: made.shopee } : null }) : null;
   if (platform === "shopee" && !carried?.shopee) throw new Error("SHOPEE_NOT_CONFIRMED");
   const product = carried?.product ?? null, base = clip.caption ?? "", tags = (clip.hashtags ?? []).filter(tag => !base.includes(tag)).join(" ");
-  const caption = platform === "shopee" ? shopeeCaption([base, tags].filter(Boolean).join("\n").slice(0, 2200)) : base.slice(0, 2200);
+  const whole = [base, tags].filter(Boolean).join("\n").slice(0, 2200);
+  const caption = tiktok ? base.slice(0, 2200) : platform === "shopee" ? shopeeCaption(whole) : carried?.shopee ? await socialCaption(made?.words ?? whole, carried.shopee.link) : whole;
   const at = now.toISOString();
   const job: PracticeJob = { id: crypto.randomUUID(), clip_id: clip.id, platform, account: input.account, caption, live: false, product, created_at: at, status: "QUEUED", updated_at: at };
   await put(admin, phone, job);

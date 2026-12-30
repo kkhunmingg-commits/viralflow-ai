@@ -13,3 +13,7 @@ export async function clipJobProduct(made: MadeClip) {
 }
 /** 27 Dec: a Shopee post never carries TikTok's own tag. */
 export const shopeeCaption = (caption: string) => caption.replace(/[ \t]*#tiktokshop\b/gi, "").replace(/[ \t]+$/gm, "").trim();
+/** 16 Dec: Facebook, Instagram and YouTube carry the confirmed Shopee item's link in the text. */
+export async function socialCaption(caption: string, link: string) {
+  return (await import("@/features/product-links/shopee-match")).shopeeSocialText(caption, { link }).caption.slice(0, 2200);
+}
