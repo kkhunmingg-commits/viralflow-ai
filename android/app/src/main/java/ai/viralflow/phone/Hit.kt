@@ -27,12 +27,26 @@ object Hit {
         val path = arrayListOf(root)
         var guard = 0
         while (guard++ < 200) {
-            val kids = n.kids().withIndex().filter { it.value.visible && it.value.has(x, y) }
+            val holding = n.kids().withIndex().filter { it.value.has(x, y) }
+            // 30 Dec (IG): a node that reports not visible doesn't end the path when a clickable node under it holds the
+            // point (Compose wrappers do this); a visible one is always preferred.
+            val kids = holding.filter { it.value.visible }.ifEmpty { holding.filter { clickableAt(it.value, x, y) } }
             if (kids.isEmpty()) break
             n = kids.maxWith(compareBy({ it.value.order }, { it.index })).value
             path.add(n)
         }
         return path
+    }
+
+    private fun clickableAt(n: HitNode, x: Int, y: Int, depth: Int = 0): Boolean =
+        depth < 40 && n.has(x, y) && (n.clickable && n.visible || n.kids().any { clickableAt(it, x, y, depth + 1) })
+
+    private val containerClasses = listOf("Layout", "ViewGroup", "RecyclerView", "ScrollView", "ListView", "ViewPager", "ComposeView")
+
+    /** A big wrapper (a layout with no words of its own, over a fifth of the window) rather than a real button. */
+    fun container(n: HitNode, root: HitNode): Boolean {
+        val area = (n.r - n.l).toLong() * (n.b - n.t); val whole = (root.r - root.l).toLong() * (root.b - root.t)
+        return n.label.isEmpty() && whole > 0 && area * 5 > whole && containerClasses.any { n.cls.contains(it) }
     }
 
     /** Inside a button: visible nodes with some area inside it (a row scrolled out of its list is left out). */
@@ -67,7 +81,8 @@ object Hit {
         if (path == null || at < 0) return old(everyNode, front)
         val receiver = path[at]
         val chain = path.subList(at, path.size)               // the receiver and the nodes inside it down to the point
-        val inside = subtree(receiver)
+        // A real button is judged with everything inside it; a big wrapper only by the nodes at the tap point.
+        val inside = if (container(receiver, path[0])) allAt(listOf(receiver), x, y) else subtree(receiver)
         val bad = (chain + inside).firstOrNull { Guard.forbidden(it.label, it.pkg) || Guard.buying(it.label) }
         if (bad != null) return Verdict(name(bad, front), false, true)
         return Verdict(null, chain.any { Guard.isFinal(it.label) }, true)

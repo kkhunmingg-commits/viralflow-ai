@@ -26,4 +26,13 @@ class CoverTest {
     }
     @Test fun belowTheAppIsNot() = assertEquals(Kind.NONE, judge(Win("com.line.android", Cover.APP, 0, "", 0, 0, 1080, 2340)))
     @Test fun elsewhereOnScreenIsNot() = assertEquals(Kind.NONE, judge(Win("com.android.systemui", Cover.SYSTEM, 5, "", 0, 1500, 1080, 2000)))
+    // 30 Dec (YT way out): "package=? type=1 layer=1 [0,0][1080,2340]", YouTube's own window redrawing.
+    @Test fun unreadableActiveWindowIsTheAppItself() {
+        val app0 = Win(yt, Cover.APP, 0, "", 0, 0, 1080, 2340, id = 7)
+        val redraw = Win("", Cover.APP, 1, "", 0, 0, 1080, 2340, id = 9)
+        assertEquals(Kind.NONE, Cover.judge(listOf(app0, Win("", Cover.APP, 1, "", 0, 0, 1080, 2340, id = 7)), yt, "me", 96, 200, 2340, activeId = 7).kind)
+        assertEquals(Kind.NONE, Cover.judge(listOf(app0, redraw), yt, "me", 96, 200, 2340, activeId = 7, known = mapOf(9 to yt)).kind)
+        assertEquals(Kind.UNSURE, Cover.judge(listOf(app0, redraw), yt, "me", 96, 200, 2340, activeId = 7).kind)
+        assertEquals(Kind.COVER, Cover.judge(listOf(app0, redraw), yt, "me", 96, 200, 2340, activeId = 7, known = mapOf(9 to "com.line.android")).kind)
+    }
 }

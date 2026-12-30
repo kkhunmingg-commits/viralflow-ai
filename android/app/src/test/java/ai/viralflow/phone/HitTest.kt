@@ -1,6 +1,7 @@
 package ai.viralflow.phone
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -9,7 +10,7 @@ import org.junit.Test
 class HitTest {
     private class N(override val label: String, override val l: Int, override val t: Int, override val r: Int, override val b: Int,
                     override val clickable: Boolean = false, override val order: Int = 0, val kids: List<N> = emptyList(),
-                    override val visible: Boolean = true, override val pkg: String = "com.facebook.katana") : HitNode {
+                    override val visible: Boolean = true, override val pkg: String = "com.facebook.katana", override val cls: String = "") : HitNode {
         override fun kids(): List<HitNode> = kids
     }
 
@@ -107,5 +108,44 @@ class HitTest {
         // Still refused when it is really there.
         val real = N("", 0, 0, 1080, 2340, kids = listOf(N("แชร์", 0, 1100, 1080, 1300)))
         assertNotNull(Hit.judge(listOf(real), Hit.allAt(listOf(real), 540, 1200), 540, 1200, "com.facebook.katana").refused)
+    }
+
+    // 30 Dec (IG ig-crash2): content_view (clickable wrapper) > ComposeView (not visible) > View > LinearLayout > the
+    // caption EditText at the point; the location explanation 540 px below.
+    @Test fun captionBoxUnderAWrapperIsTheReceiver() {
+        Guard.practice = true; Guard.platform = "instagram"
+        val ig = "com.instagram.android"
+        val page = N("", 0, 0, 1080, 2340, pkg = ig, kids = listOf(
+            N("", 0, 264, 1080, 1973, clickable = true, pkg = ig, cls = "android.widget.LinearLayout", kids = listOf(
+                N("", 0, 264, 1080, 1973, visible = false, pkg = ig, cls = "androidx.compose.ui.platform.ComposeView", kids = listOf(
+                    N("", 0, 264, 1080, 1973, pkg = ig, cls = "android.view.View", kids = listOf(
+                        N("", 0, 1150, 1080, 1400, pkg = ig, cls = "android.widget.LinearLayout", kids = listOf(
+                            N("", 48, 1195, 1032, 1339, clickable = true, pkg = ig, cls = "android.widget.EditText"))),
+                        N("คนที่คุณแชร์เนื้อหานี้ด้วยจะมองเห็นตำแหน่งที่ตั้งที่คุณเพิ่ม", 48, 1811, 1032, 1908, pkg = ig, cls = "android.widget.TextView"),
+                    ))))))))
+        assertNull(Hit.judge(listOf(page), Hit.allAt(listOf(page), 540, 1267), 540, 1267, ig).refused)
+        Guard.practice = false; Guard.platform = ""
+    }
+
+    @Test fun bigWrapperStillRefusesAShareButtonAtThePoint() {
+        Guard.practice = true
+        val page = N("", 0, 0, 1080, 2340, kids = listOf(
+            N("", 0, 264, 1080, 1973, clickable = true, cls = "android.widget.LinearLayout", kids = listOf(
+                N("แชร์เพิ่มบน Facebook", 48, 1195, 1032, 1339)))))
+        assertNotNull(Hit.judge(listOf(page), Hit.allAt(listOf(page), 540, 1267), 540, 1267, "com.facebook.katana").refused)
+        Guard.practice = false
+    }
+
+    @Test fun realButtonIsJudgedWithEverythingInside() {
+        Guard.practice = false
+        val button = N("", 864, 2140, 1080, 2340, clickable = true, cls = "android.widget.Button", kids = listOf(N("ซื้อเลย", 870, 2290, 1070, 2330)))
+        assertNotNull(judge(screen(button), 970, 2160).refused)
+    }
+
+    @Test fun explanationsAreNotShareButtonsButBuyingStaysStrict() {
+        Guard.practice = false
+        assertFalse(Guard.forbidden("คนที่คุณแชร์เนื้อหานี้ด้วยจะมองเห็นตำแหน่งที่ตั้งที่คุณเพิ่ม"))
+        listOf("แชร์", "แชร์เลย", "แชร์เพิ่มบน Facebook", "Share to Facebook", "click video share icon", "ปุ่มแชร์ของโพสต์นี้ที่อยู่ด้านล่างสุดของหน้า",
+            "สินค้านี้ขายดีมาก กดซื้อเลยตอนนี้ราคาพิเศษสำหรับคุณ", "ข้อความยาวที่บอกให้ชำระเงินภายในวันนี้เท่านั้นนะ").forEach { assertTrue(it, Guard.forbidden(it)) }
     }
 }

@@ -8,7 +8,7 @@ package ai.viralflow.phone
 object Cover {
     const val APP = 1; const val IME = 2; const val SYSTEM = 3; const val OVERLAY = 4
 
-    class Win(val pkg: String, val type: Int, val layer: Int, val title: String, val l: Int, val t: Int, val r: Int, val b: Int) {
+    class Win(val pkg: String, val type: Int, val layer: Int, val title: String, val l: Int, val t: Int, val r: Int, val b: Int, val id: Int = -1) {
         fun has(x: Int, y: Int) = x in l until r && y in t until b
         /** For the log only: never the window's words. */
         fun describe() = "package=${pkg.ifEmpty { "?" }} type=$type layer=$layer bounds=[$l,$t][$r,$b]"
@@ -19,7 +19,11 @@ object Cover {
 
     private fun shadeTitle(t: String) = listOf("NotificationShade", "StatusBar", "HeadsUp", "Heads-up", "NotificationPanel").any { t.contains(it, true) }
 
-    fun judge(ws: List<Win>, front: String, me: String, x: Int, y: Int, screenH: Int): Result {
+    /** activeId: the id of the window in front (rootInActiveWindow's). known: the package last read for a window id,
+     *  for a window whose root can't be read this moment (YouTube redrawing its own window). */
+    fun judge(raw: List<Win>, front: String, me: String, x: Int, y: Int, screenH: Int, activeId: Int = -1, known: Map<Int, String> = emptyMap()): Result {
+        val ws = raw.map { w -> if (w.pkg.isEmpty() && (w.id == activeId && activeId >= 0)) Win(front, w.type, w.layer, w.title, w.l, w.t, w.r, w.b, w.id)
+            else if (w.pkg.isEmpty() && known[w.id] != null) Win(known.getValue(w.id), w.type, w.layer, w.title, w.l, w.t, w.r, w.b, w.id) else w }
         val target = ws.filter { it.pkg == front && it.has(x, y) }.maxByOrNull { it.layer } ?: return Result(Kind.NONE, "", null)
         var unsure: Win? = null
         for (w in ws) {

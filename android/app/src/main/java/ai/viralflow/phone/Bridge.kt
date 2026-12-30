@@ -248,7 +248,7 @@ object Bridge {
             sb.append("<node index=\"$i\" text=\"${esc(if (n.isShowingHintText) "" else n.text)}\" resource-id=\"${esc(n.viewIdResourceName)}\" class=\"${esc(n.className)}\" package=\"${esc(n.packageName)}\" ")
               .append("content-desc=\"${esc(n.contentDescription)}\" checkable=\"${n.isCheckable}\" checked=\"${n.isChecked}\" clickable=\"${n.isClickable}\" enabled=\"${n.isEnabled}\" ")
               .append("focusable=\"${n.isFocusable}\" focused=\"${n.isFocused}\" scrollable=\"${n.isScrollable}\" long-clickable=\"${n.isLongClickable}\" password=\"${n.isPassword}\" ")
-              .append("selected=\"${n.isSelected}\" bounds=\"[${r.left},${r.top}][${r.right},${r.bottom}]\">")
+              .append("visible-to-user=\"${n.isVisibleToUser}\" selected=\"${n.isSelected}\" bounds=\"[${r.left},${r.top}][${r.right},${r.bottom}]\">")
             for (c in 0 until n.childCount) n.getChild(c)?.let { walk(it, c) }
             sb.append("</node>\n")
         }
