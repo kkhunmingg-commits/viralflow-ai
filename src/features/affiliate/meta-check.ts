@@ -57,11 +57,14 @@ export function checkQuestion(listingName: string, form: CheckForm = "two") {
     `"${name}". ` +
     "Step 1. From the listing name and photo, write the 3 features a buyer cares about most (for example: brand, kind of " +
     "product, corded or cordless, how many pieces in the set, shoe style, what is in the box). " +
-    "Step 2. For each feature write one line: the feature, then YES, NO or NOT SHOWN (does the video show the same?). " +
-    "Step 3. Reply RESULT- and one word. DIFFERENT if the brand is different, or it is another kind of product or model, or " +
-    "a feature from step 1 is clearly NO (it would mislead a buyer). SAME if they match and only small things differ " +
-    "(colour shade, pattern, angle, light, background, button places, a slightly different bottle shape). UNSURE only if " +
-    "the pictures cannot tell. Do not make a picture or a video.";
+    "Step 2. For each feature write one line: the feature, then YES, NO or NOT SHOWN (does the video show the same?); after " +
+    "a NO, the video frames where it differs (count the frames left to right, top to bottom, from 1). " +
+    "Step 3. Reply RESULT- and one word. DIFFERENT if the brand is different, or it is another kind of product, model, shape, " +
+    "count or size, or a feature from step 1 is clearly NO (it would mislead a buyer). SAME if they match and only small things " +
+    "differ (colour shade, pattern, angle, light, background, button places, a slightly different bottle shape, slightly " +
+    "rounder or squarer corners, a thin trim or edge line missing, one blurred moment or unreadable small letters). UNSURE " +
+    "only if the pictures cannot tell. Step 4. Reply REASON- and one short line: the feature that differs and its frames, or " +
+    "none. Do not make a picture or a video.";
 }
 
 /** What a buyer is told the listing holds: a count, a set, a pack, what is in the box. */
@@ -73,7 +76,7 @@ export type CheckWord = "SAME" | "DIFFERENT" | "UNSURE";
  * the set of 2 or the brownies in the box ("NOT SHOWN"): a count, set or contents the listing promises and the video does
  * not show is UNSURE here. Only SAME passes.
  */
-export function checkVerdict(reply: string): { word: CheckWord; ok: boolean; why: string } {
+export function checkVerdict(reply: string): { word: CheckWord; ok: boolean; why: string; reason: string } {
   const text = String(reply ?? "");
   const words = [...text.toUpperCase().matchAll(/RESULT-\s*\**\s*(SAME|DIFFERENT|UNSURE)/g)].map(m => m[1] as CheckWord);
   let word: CheckWord = words.length ? words[words.length - 1] : "UNSURE";
@@ -81,7 +84,13 @@ export function checkVerdict(reply: string): { word: CheckWord; ok: boolean; why
   if (word === "SAME" && unshown) word = "UNSURE";
   const reason = (word === "UNSURE" && unshown ? unshown : (/RESULT-[^\n]*/i.exec(text)?.[0] ?? (words.length ? "" : "no RESULT- word")))
     .replace(/[*_#`]/g, "").replace(/\s+/g, " ").trim();
-  return { word, ok: word === "SAME", why: `Meta AI: ${word}${reason ? ` · ${reason}` : ""}`.slice(0, 160) };
+  // 30 Dec (d441e506): every answer keeps a short reason: Meta AI's own REASON- line, else the first feature it marked NO,
+  // else the line behind the word (which feature differs, and in which frames when it says).
+  const clean = (t: string) => t.replace(/[*_#`]/g, "").replace(/\s+/g, " ").trim();
+  const said = /REASON-\s*([^\n]+)/i.exec(text)?.[1];
+  const no = text.split(/\n|•/).find(line => /[:\-–]\s*\**\s*NO\b/.test(line) && !/NOT\s+SHOWN/i.test(line));
+  const because = clean(said ?? no ?? reason).slice(0, 200);
+  return { word, ok: word === "SAME", why: `Meta AI: ${word}${because ? ` · ${because}` : reason ? ` · ${reason}` : ""}`.slice(0, 220), reason: because };
 }
 
 /** Meta AI's answer, kept on the clip (rotation.metaCheck). */

@@ -87,7 +87,7 @@ describe("30 Dec: real posts by the app, off until the owner switches a phone on
       clips[0].script = { rotation: { checked } }; phoneMemory.quiet.clear();
       expect(await app()).toEqual([]); expect(await pc()).toEqual([id(11)]); expect(await say({ status: "RUNNING" })).toEqual({ ok: false });
     }
-    expect((await phoneAppCall(admin, phone(true), "phone-check", { clipId: file, answer: "RESULT- SAME" })).body).toEqual({ ok: true, word: "SAME", pass: false, trial: true });
+    expect((await phoneAppCall(admin, phone(true), "phone-check", { clipId: file, answer: "RESULT- SAME" })).body).toMatchObject({ ok: true, word: "SAME", pass: false, trial: true });
     clips[0].script = {}; phoneMemory.quiet.clear();
     expect(await app()).toEqual([]);
     const own = { clipId: file, at: "t", title: "", word: "SAME", ok: true, why: "", answer: "" };

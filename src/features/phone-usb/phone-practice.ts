@@ -200,20 +200,20 @@ export async function phoneCheck(admin: SupabaseClient, phone: Phone, body: unkn
   if (!made) return null;
   const { checkVerdict, JOINED_ENFORCE } = await import("@/features/affiliate/meta-check"), verdict = checkVerdict(input.answer);
   await keepCheck(admin, phone, { clipId: input.clipId, counted: JOINED_ENFORCE, at: now.toISOString(), title: made.title.slice(0, 160), ...verdict, answer: input.answer.slice(-2000) });
-  return { ok: true, word: verdict.word, pass: JOINED_ENFORCE && verdict.ok, trial: !JOINED_ENFORCE };
+  return { ok: true, word: verdict.word, why: verdict.why, pass: JOINED_ENFORCE && verdict.ok, trial: !JOINED_ENFORCE };
 }
 
 async function clipReport(admin: SupabaseClient, phone: Phone, job: PracticeClipJob, body: unknown, now: Date): Promise<{ next?: PracticeClipJob; answer: Record<string, unknown> | null }> {
   const input = clipJobSchema.parse(body);
   const { checkVerdict, JOINED_ENFORCE } = await import("@/features/affiliate/meta-check");
   // The app repeats a report it got no answer to: the same answer, and a made or checked clip never goes back.
-  if (job.status === "CHECKED") return { answer: input.status === "CHECKED" ? { ok: true, word: job.check?.word, pass: JOINED_ENFORCE && job.check?.ok === true, trial: !JOINED_ENFORCE } : input.status === "DONE" ? { ok: true } : null };
+  if (job.status === "CHECKED") return { answer: input.status === "CHECKED" ? { ok: true, word: job.check?.word, why: job.check?.why, pass: JOINED_ENFORCE && job.check?.ok === true, trial: !JOINED_ENFORCE } : input.status === "DONE" ? { ok: true } : null };
   if (input.status === "CHECKED") {
     if (job.status !== "DONE") return { answer: null };
     const verdict = checkVerdict(input.answer), answer = input.answer.slice(-2000);
     await keepCheck(admin, phone, { jobId: job.id, counted: JOINED_ENFORCE, at: now.toISOString(), title: job.title, ...verdict, answer });
     // Until this form has had its own trial its answer neither passes nor holds a clip.
-    return { next: { ...job, status: "CHECKED", check: { form: "joined", counted: JOINED_ENFORCE, ...verdict, answer } }, answer: { ok: true, word: verdict.word, pass: JOINED_ENFORCE && verdict.ok, trial: !JOINED_ENFORCE } };
+    return { next: { ...job, status: "CHECKED", check: { form: "joined", counted: JOINED_ENFORCE, ...verdict, answer } }, answer: { ok: true, word: verdict.word, why: verdict.why, pass: JOINED_ENFORCE && verdict.ok, trial: !JOINED_ENFORCE } };
   }
   if (job.status === "DONE") return { answer: input.status === "DONE" ? { ok: true } : null };
   if (job.status === "FAILED" && input.status !== "DONE") return { answer: { ok: input.status === "FAILED" } };

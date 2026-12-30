@@ -104,11 +104,13 @@ describe("30 Dec: a phone with the app signs in with its own token", () => {
     expect((await send(done)).body).toEqual({ ok: true });
     expect((await send(done)).body).toEqual({ ok: true });
     expect((await send({ status: "QUEUED" })).status).toBe(403);
-    expect((await send({ status: "CHECKED", answer: "Set of 2 pieces: NOT SHOWN\nRESULT- SAME" })).body).toEqual({ ok: true, word: "UNSURE", pass: false, trial: true });
-    expect((await send({ status: "CHECKED", answer: "RESULT- SAME" })).body).toEqual({ ok: true, word: "UNSURE", pass: false, trial: true }); // the first answer stands
+    expect((await send({ status: "CHECKED", answer: "Set of 2 pieces: NOT SHOWN\nRESULT- SAME" })).body).toMatchObject({ ok: true, word: "UNSURE", pass: false, trial: true });
+    // 30 Dec (d441e506): the answer carries its reason, for the app's log
+    expect(((await send({ status: "CHECKED", answer: "RESULT- SAME" })).body as { why?: string }).why).toMatch(/^Meta AI: UNSURE · Set of 2 pieces: NOT SHOWN/);
+    expect((await send({ status: "CHECKED", answer: "RESULT- SAME" })).body).toMatchObject({ ok: true, word: "UNSURE", pass: false, trial: true }); // the first answer stands
     send = await start();
     await send({ status: "RUNNING" }); await send(done);
-    expect((await send({ status: "CHECKED", answer: "Brand: YES\nRESULT- SAME" })).body).toEqual({ ok: true, word: "SAME", pass: false, trial: true });
+    expect((await send({ status: "CHECKED", answer: "Brand: YES\nRESULT- SAME" })).body).toMatchObject({ ok: true, word: "SAME", pass: false, trial: true });
     expect((await joinedChecks(admin, phone)).map(c => [c.word, c.title])).toEqual([["SAME", "Fan 2 pcs"], ["UNSURE", "Fan 2 pcs"]]);
   });
 });

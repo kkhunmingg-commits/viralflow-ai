@@ -33,6 +33,15 @@ describe("30 Dec: ViralFlow's rule on Meta AI's answer", () => {
     // another feature not shown (an angle) does not stop it
     expect(checkVerdict("1. Back side - NOT SHOWN\n2. Brand - YES\nRESULT- SAME").ok).toBe(true);
   });
+  it("30 Dec (d441e506): keeps a short reason with every answer", () => {
+    const d441 = "Step 1 / Step 2:\n• Cheerlux C10NE Pro projector: NOT SHOWN • Wide oval black body with very large lens on the left: NO • U-shaped stand/handle underneath for free-standing tilt: YES \nStep 3:\nRESULT-DIFFERENT";
+    expect(checkVerdict(d441)).toMatchObject({ word: "DIFFERENT", reason: "Wide oval black body with very large lens on the left: NO" });
+    expect(checkVerdict("1. Brand: YES\n2. Shape: NO (frames 3, 4)\nRESULT- DIFFERENT\nREASON- the body is round, not square, frames 3-4").reason).toBe("the body is round, not square, frames 3-4");
+    expect(checkVerdict("1. Brand: YES\nRESULT- SAME\nREASON- none").why).toBe("Meta AI: SAME · none");
+    const q = checkQuestion("x", "joined");
+    expect(q).toContain("Step 4. Reply REASON-");
+    expect(q).toMatch(/model, shape, count or size/);
+  });
   it("asks feature by feature with the listing name", () => {
     const q = checkQuestion('ชุด "2 ชิ้น"\nใหม่');
     expect(q).toContain('Listing name: "ชุด 2 ชิ้น ใหม่"');
