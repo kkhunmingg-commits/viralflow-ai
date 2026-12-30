@@ -82,6 +82,9 @@ class JobService : Service() {
                 else -> {
                     countAsk()
                     val took = try { synchronized(Agent.lock) { Agent.jobsOnce(this, say) } } catch (e: Exception) { say("❌ ${e.message}"); 0 }
+                    if (took < 0) {
+                        setEnabled(this, false); status("⚠️ ต้องจับคู่มือถือกับเว็บใหม่ (เปิดแอป)"); break
+                    }
                     if (took > 0) {
                         wait = BUSY_S
                         try { Agent.sendLog(this) } catch (e: Exception) { say("ส่ง log ไม่สำเร็จ: ${e.message}") }

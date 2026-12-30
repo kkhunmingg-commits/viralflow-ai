@@ -147,6 +147,10 @@ def _save(c: dict) -> None:
     _conf_path().write_text(json.dumps(c), encoding="utf-8")
 
 
+class TokenRejected(RuntimeError):
+    pass
+
+
 _OWN_JOB = {"phone-job", "phone-clip", "phone-hold"}  # 403 there means "not this phone's job": final
 
 
@@ -213,6 +217,8 @@ def _call(addresses: list[str], action: str, body: dict | None, token: str = "")
                 raise
         except Exception as e:
             last = e
+    if token and getattr(last, "code", None) == 401:
+        raise TokenRejected("เว็บไม่รับรหัสของมือถือเครื่องนี้แล้ว: จับคู่ใหม่")
     raise RuntimeError(f"ติดต่อเว็บไม่ได้ทุกที่อยู่ ({getattr(last, 'code', None) or type(last).__name__})")
 
 
@@ -378,6 +384,8 @@ def jobs_once(say) -> int:
         finally:
             B.setPractice(False)
         return len(jobs)
+    except TokenRejected as e:
+        print(f"❌ {e}"); unpair(); return -1  # 30 Dec: stop asking with a dead token (each call is a database lookup)
     except Exception as e:
         print(f"รับงานไม่สำเร็จ: {e}"); return 0
     finally:
