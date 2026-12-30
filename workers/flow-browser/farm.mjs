@@ -154,6 +154,8 @@ export function portalApi({ portal, token }, fetchImpl = fetch) {
       lookupWaiting = data.lookups === true;
       // 25 Dec (Lucky: posting earns the money): an auto-post run, a scheduled post or phone posts keep the 5-min pace.
       postingBusy = data.posting === true;
+      // 31 Dec: finished clips a phone's plan waits for (sendPass).
+      clipsWanted = Array.isArray(data.send) ? data.send.filter(id => /^[0-9a-f-]{36}$/i.test(id)).slice(0, 10) : [];
       return data.accounts;
     },
     claim: async accountId => (await call("claim", { flowAccountId: accountId })).clip,
@@ -504,6 +506,28 @@ async function startLocalClipServer(settings = null) {
  * joins them like the site did, the cut goes straight into the clip library on D: and to the cloud (upload is free), and
  * the site only records it. If anything fails the site is told and cuts the clip itself, so no clip is ever stuck.
  */
+let clipsWanted = [];
+/**
+ * 31 Dec ("คอมทำคลิป มือถือโพสต์"): the finished clips a phone's plan waits for go from this drive to the PC that serves
+ * ViralFlow, which hands them to the phone. Only files in this computer's library; never through Supabase.
+ */
+async function sendPass(settings) {
+  const wanted = clipsWanted; clipsWanted = [];
+  for (const id of wanted) {
+    try {
+      const path = await findLocalClip(id);
+      if (!path) continue; // on another computer
+      const bytes = await readFile(path);
+      let sent = null;
+      for (const base of hostsUp()) {
+        sent = await fetch(`${base}/api/flow-worker/plan-clip?clipId=${id}`, { method: "POST", headers: { authorization: `Bearer ${settings.token}`, "content-type": "video/mp4", "x-flow-worker": "self-update-1" },
+          body: bytes, signal: AbortSignal.timeout(180_000) }).catch(() => null);
+        if (sent?.ok) break;
+      }
+      stamp(sent?.ok ? `  ส่งคลิปให้มือถือแล้ว: ${path}` : `  ส่งคลิป ${id.slice(0, 8)} ให้มือถือไม่สำเร็จ: ${sent?.status ?? "ไม่มีสัญญาณ"} (ลองใหม่รอบหน้า)`);
+    } catch (error) { stamp(`  ส่งคลิป ${id.slice(0, 8)} ให้มือถือไม่สำเร็จ: ${message(error)}`); }
+  }
+}
 let cutWaiting = false, lookupWaiting = false, postingBusy = false;
 let cutBrokenUntil = 0;
 async function cutPass(settings) {
@@ -977,6 +1001,7 @@ async function main() {
       let summary = null;
       try { summary = await pass(settings, false); } catch (error) { stamp(`รอบนี้ผิดพลาด: ${message(error)}`); }
       try { await cutPass(settings); } catch (error) { stamp(`ตัดต่อในคอม: ${message(error)}`); }
+      await sendPass(settings);
       // 20 Dec (Vercel Hobby free quota): nothing queued (or no Flow account) and nothing made → look again in 5 min, so a
       // newly ordered clip still starts within 5 min. Work in hand, or a cut waiting, keeps the 3-minute pace.
       // 25 Dec (Lucky: Vercel must not fill before 8 Jan): idle → 20 min (was 5). Work in hand keeps the 3-minute pace.

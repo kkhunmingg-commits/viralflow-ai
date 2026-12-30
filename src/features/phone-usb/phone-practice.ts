@@ -19,8 +19,9 @@ export type PracticeJob = { id: string; clip_id: string; platform: PhonePlatform
  * Supabase. The rule on the answer is the one every clip gets (affiliate/meta-check.ts). It joins no library, plan or post.
  */
 export type PracticeClipJob = { id: string; kind: "metaClip"; live: false; prompt: string; photoUrl: string; question: string; created_at: string; status: "QUEUED" | "RUNNING" | "DONE" | "CHECKED" | "FAILED";
-  note?: string; clip?: { kept: "phone"; seconds: number; width: number; height: number; /** Of the file kept on the phone. */ sha256?: string; bytes?: number };
+  /** Ended by Meta AI's limit in the phone, not by the product. */ quota?: true; note?: string; clip?: { kept: "phone"; seconds: number; width: number; height: number; /** Of the file kept on the phone. */ sha256?: string; bytes?: number };
   /** The library clip it was made from. */ from?: string; /** Part of a plan the phone does by itself (app-plan.ts): its check counts. */ plan?: string;
+  /** 31 Dec: not made by the phone: a computer's finished clip that the phone fetches (phone-files.ts) and keeps as its own (handed out as "keepClip"). */ file?: { clipId: string; sha256: string; bytes: number };
   title: string; check?: { form: "joined"; counted: boolean; word: string; ok: boolean; why: string; answer: string; /** Earlier answers about the same file, oldest first. */ before?: string[] }; updated_at: string };
 /**
  * 30 Dec: the check question once more about a clip the phone kept, without making the clip again. The app proves the file
@@ -40,8 +41,16 @@ const clipJobSchema = z.discriminatedUnion("status", [
   z.object({ jobId: z.uuid(), status: z.literal("DONE"), note: z.string().max(300).optional(), kept: z.literal("phone"), sha256: z.string().regex(/^[0-9a-f]{64}$/i).optional(), bytes: z.number().int().positive().optional(), seconds: z.number().min(1).max(120), width: z.number().int().min(100).max(4000), height: z.number().int().min(100).max(4000) }),
   // 30 Dec (d441e506): again: a kept clip asked once more (a new question): its new answer replaces the old one.
   z.object({ jobId: z.uuid(), status: z.literal("CHECKED"), answer: z.string().trim().min(1).max(8000), again: z.boolean().optional() }),
+  // 31 Dec (app 0.87): Meta AI's own limit in the phone's app; until: the day it said, or "".
+  z.object({ jobId: z.uuid(), status: z.literal("QUOTA"), until: z.string().max(40).optional(), made: z.number().int().min(0).max(10_000).optional(), note: z.string().max(300).optional() }),
   z.object({ jobId: z.uuid(), status: z.enum(["QUEUED", "RUNNING", "FAILED"]), note: z.string().max(300).optional() }),
 ]);
+/** Meta AI's clip limit of one phone, never of the computer's Chrome: no clip is made on it before `until`. Checks go on. */
+export interface PhoneQuota { until: string; /** The day came from Meta AI itself. */ said: boolean; made?: number; at: string }
+export function quotaFrom(until: string | undefined, made: number | undefined, now: Date): PhoneQuota {
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(until ?? "") ? Date.parse(`${until}T00:00:00+07:00`) : NaN, said = day > now.getTime() && day - now.getTime() < 45 * KEEP_MS;
+  return { until: new Date(said ? day : now.getTime() + KEEP_MS).toISOString(), said, ...(made === undefined ? {} : { made }), at: now.toISOString() };
+}
 
 type Job = PracticeJob | PracticeClipJob | PracticeCheckJob;
 const isClip = (job: Job): job is PracticeClipJob => "kind" in job && job.kind === "metaClip";
@@ -53,25 +62,31 @@ const waits = (job: Job, now: number) => job.live === false && job.status === "Q
 const ended = (job: Job) => ["DRY_RUN_OK", "POSTED", "FAILED", "CANCELLED", "CHECKED"].includes(job.status);
 
 /** A phone's practice jobs, the first to go first. Until 30 Dec 18:00 the file held one job by itself: that one counts too. */
-export async function practiceJobs(admin: SupabaseClient, phone: Phone): Promise<Job[]> {
-  const file = await readStateFile<Job | { jobs: Job[] }>(admin, path(phone));
-  return !file ? [] : "jobs" in file ? file.jobs : [file];
+export const practiceJobs = async (admin: SupabaseClient, phone: Phone): Promise<Job[]> => (await practiceFile(admin, phone)).jobs;
+type PracticeFile = { jobs: Job[]; quota?: PhoneQuota };
+async function practiceFile(admin: SupabaseClient, phone: Phone): Promise<PracticeFile> {
+  const file = await readStateFile<Job | PracticeFile>(admin, path(phone));
+  return !file ? { jobs: [] } : "jobs" in file ? file : { jobs: [file] };
 }
+/** This phone's clip limit while it lasts. */
+export async function phoneQuota(admin: SupabaseClient, phone: Phone, now = Date.now()) { const { quota } = await practiceFile(admin, phone); return quota && Date.parse(quota.until) > now ? quota : null; }
 /** A finished clip job whose file the phone kept and can prove (sha256, bytes): it can practise a post with it. */
 export const keptClip = (job: Job) => isClip(job) && ["DONE", "CHECKED"].includes(job.status) && job.from && job.clip?.sha256 && job.clip.bytes ? { from: job.from, phoneClip: { jobId: job.id, sha256: job.clip.sha256, bytes: job.clip.bytes } } : null;
+/** A clip whose file the phone kept, also one of its plan's: it can be checked again. */
+const fileKept = (job: Job) => isClip(job) && ["DONE", "CHECKED"].includes(job.status) && job.clip?.sha256 && job.clip.bytes ? { sha256: job.clip.sha256, bytes: job.clip.bytes } : null;
 /** 31 Dec (Cheerlux: DIFFERENT, then SAME for the same file): one answer is not steady enough. A clip is posted only after two
  * SAME answers in a row about the same file, the second from asking again. */
 export const sameTwice = (check: { word?: string | null; before?: string[] } | null | undefined) => check?.word === "SAME" && check.before?.at(-1) === "SAME";
 const wordsBefore = (check: PracticeClipJob["check"]) => [...(check?.before ?? []), ...(check ? [check.word] : [])].slice(-5);
 /** What /phones lists: waiting, running, and the last results. */
 export async function practiceList(admin: SupabaseClient, phone: Phone, now = Date.now()) {
-  return (await practiceJobs(admin, phone)).filter(job => !planOf(job) && (job.status !== "QUEUED" || waits(job, now))).map(job => ({ id: job.id, status: job.status, note: job.note ?? null, created_at: job.created_at,
-    ...(isClip(job) ? { kind: "metaClip" as const, title: job.title, word: job.check?.word ?? null, why: job.check?.why ?? null, before: job.check?.before ?? [], kept: !!keptClip(job) } : isCheck(job) ? { kind: "metaCheck" as const, title: job.title, clipJob: job.clipJob } : { kind: "post" as const, platform: job.platform, account: job.account, clip_id: job.clip_id, look: lookKind(job) }) }));
+  return (await practiceJobs(admin, phone)).filter(job => (!planOf(job) || fileKept(job)) && (job.status !== "QUEUED" || waits(job, now))).map(job => ({ id: job.id, status: job.status, note: job.note ?? null, created_at: job.created_at,
+    ...(isClip(job) ? { kind: "metaClip" as const, title: job.title, word: job.check?.word ?? null, why: job.check?.why ?? null, before: job.check?.before ?? [], kept: !!keptClip(job), recheck: !!fileKept(job) } : isCheck(job) ? { kind: "metaCheck" as const, title: job.title, clipJob: job.clipJob } : { kind: "post" as const, platform: job.platform, account: job.account, clip_id: job.clip_id, look: lookKind(job) }) }));
 }
 /** Read, change and save as one step (pc-lock.ts); `change` returns null to leave the file as it is. */
-async function changeJobs<T>(admin: SupabaseClient, phone: Phone, change: (jobs: Job[]) => Promise<{ jobs: Job[] | null; answer: T }>, now: Date): Promise<T> {
+async function changeJobs<T>(admin: SupabaseClient, phone: Phone, change: (jobs: Job[]) => Promise<{ jobs: Job[] | null; answer: T; quota?: PhoneQuota }>, now: Date): Promise<T> {
   return oneAtATime(path(phone), async () => {
-    const { jobs, answer } = await change(await practiceJobs(admin, phone));
+    const file = await practiceFile(admin, phone), { jobs, answer, quota = file.quota } = await change(file.jobs);
     if (jobs) {
       // Small: what waits or runs, and the newest results without the texts they no longer need.
       // Clip jobs apart: each names a file the phone kept, and posts must not push it off the list.
@@ -81,7 +96,7 @@ async function changeJobs<T>(admin: SupabaseClient, phone: Phone, change: (jobs:
         ...newest(jobs.filter(job => ended(job) && planOf(job) && now.getTime() - Date.parse(job.updated_at) <= KEEP_MS), 60)]);
       const kept = jobs.filter(job => ended(job) ? done.has(job.id) : job.status === "QUEUED" ? waits(job, now.getTime()) : now.getTime() - Date.parse(job.updated_at) <= KEEP_MS)
         .map(job => !ended(job) ? job : isClip(job) ? { ...job, prompt: "", question: "", ...(job.check ? { check: { ...job.check, answer: job.check.answer.slice(-300) } } : {}) } : isCheck(job) ? { ...job, question: "" } : { ...job, caption: job.caption.slice(0, 100), product: job.product?.deleteTikTok ? { deleteTikTok: { ...job.product.deleteTikTok, has: [], basket: [], near: [] } } : job.product?.checkVideo ? { checkVideo: { ...job.product.checkVideo, has: [], hasNot: [] } } : null });
-      await saveStateFile(admin, path(phone), { jobs: kept }, "practice_not_saved");
+      await saveStateFile(admin, path(phone), { jobs: kept, ...(quota && Date.parse(quota.until) > now.getTime() ? { quota } : {}) }, "practice_not_saved");
     }
     return answer;
   });
@@ -134,10 +149,10 @@ export async function queuePracticeClip(admin: SupabaseClient, phone: Phone, inp
 }
 
 export async function queuePracticeCheck(admin: SupabaseClient, phone: Phone, clipJob: string, now = new Date()) {
-  const made = (await practiceJobs(admin, phone)).find(job => job.id === clipJob), own = made && keptClip(made);
+  const made = (await practiceJobs(admin, phone)).find(job => job.id === clipJob), own = made && fileKept(made);
   if (!made || !isClip(made) || !own) throw new Error("CLIP_NOT_KEPT");
   const { checkQuestion } = await import("@/features/affiliate/meta-check"), at = now.toISOString();
-  const job: PracticeCheckJob = { id: crypto.randomUUID(), kind: "metaCheck", live: false, clipJob, sha256: own.phoneClip.sha256, bytes: own.phoneClip.bytes, photoUrl: made.photoUrl, question: checkQuestion(made.title, "joined"), title: made.title, created_at: at, status: "QUEUED", updated_at: at };
+  const job: PracticeCheckJob = { id: crypto.randomUUID(), kind: "metaCheck", live: false, clipJob, sha256: own.sha256, bytes: own.bytes, photoUrl: made.photoUrl, question: checkQuestion(made.title, "joined"), title: made.title, created_at: at, status: "QUEUED", updated_at: at };
   await put(admin, phone, job, now);
   return job;
 }
@@ -191,12 +206,13 @@ export async function queuePracticeLook(admin: SupabaseClient, phone: Phone, inp
 }
 
 /** phone-state of a practice-only phone: the first of its waiting practice jobs, or nothing. */
-export async function practiceState(admin: SupabaseClient, phone: Phone, now = Date.now(), canCheck = false) {
-  const waiting = (await practiceJobs(admin, phone)).filter(one => waits(one, now) && (canCheck || !isCheck(one)));
+export async function practiceState(admin: SupabaseClient, phone: Phone, now = Date.now(), canCheck = false, canKeep = false) {
+  const waiting = (await practiceJobs(admin, phone)).filter(one => waits(one, now) && (canCheck || !isCheck(one)) && (canKeep || !isClip(one) || !one.file));
   // A plan's post has its time: before clips still to be made.
   const job = waiting.find(one => planOf(one) && !isClip(one)) ?? waiting[0];
   if (!job) return [];
   if (isCheck(job)) return [{ id: job.id, kind: job.kind, live: job.live, clipJob: job.clipJob, sha256: job.sha256, bytes: job.bytes, photoUrl: job.photoUrl, question: job.question, created_at: job.created_at }];
+  if (isClip(job) && job.file) return [{ id: job.id, kind: "keepClip" as const, live: job.live, title: job.title, sha256: job.file.sha256, bytes: job.file.bytes, photoUrl: job.photoUrl, question: job.question, created_at: job.created_at }];
   if (isClip(job)) return [{ id: job.id, kind: job.kind, live: job.live, prompt: job.prompt, photoUrl: job.photoUrl, question: job.question, created_at: job.created_at }];
   const { status: _s, note: _n, updated_at: _u, plan: _p, ...sent } = job; void _s; void _n; void _u; void _p;
   return [{ kind: "post" as const, ...sent, localPath: null }];
@@ -214,11 +230,11 @@ export async function practiceCall(admin: SupabaseClient, phone: Phone, action: 
   return changeJobs<Record<string, unknown> | null>(admin, phone, async jobs => {
     const job = mine(jobs), saved = (next: Job) => jobs.map(other => other.id === jobId ? { ...next, updated_at: now.toISOString() } : other);
     if (!job) return { jobs: null, answer: null };
-    if (isClip(job)) { const { next, answer } = await clipReport(admin, phone, job, body, now); return { jobs: next ? saved(next) : null, answer }; }
+    if (isClip(job)) { const { next, answer, quota } = await clipReport(admin, phone, job, body, now); return { jobs: next ? saved(next) : null, answer, quota }; }
     if (isCheck(job)) {
       const input = clipJobSchema.parse(body), { checkVerdict, JOINED_ENFORCE: enforced } = await import("@/features/affiliate/meta-check"), JOINED_ENFORCE = enforced || !!job.plan, clip = jobs.find(other => other.id === job.clipJob);
       const said = (check: { word: string; ok: boolean; why: string }) => ({ ok: true, word: check.word, why: check.why, pass: JOINED_ENFORCE && check.ok, trial: !JOINED_ENFORCE });
-      if (input.status === "DONE") return { jobs: null, answer: null };
+      if (input.status === "DONE" || input.status === "QUOTA") return { jobs: null, answer: null };
       // A repeated report gets the same answer; an ended check is not started again.
       if (ended(job)) return { jobs: null, answer: input.status === "CHECKED" && job.status === "CHECKED" && clip && isClip(clip) && clip.check ? said(clip.check) : { ok: input.status === job.status } };
       if (input.status !== "CHECKED") return { jobs: saved({ ...job, status: input.status, note: input.note }), answer: { ok: true } };
@@ -258,8 +274,15 @@ export async function phoneCheck(admin: SupabaseClient, phone: Phone, body: unkn
 
 /** On a plan's made clip: its check ended without an answer. */
 export const CHECK_AGAIN = "ตรวจแล้วไม่ได้คำตอบ จะถามใหม่";
-async function clipReport(admin: SupabaseClient, phone: Phone, job: PracticeClipJob, body: unknown, now: Date): Promise<{ next?: PracticeClipJob; answer: Record<string, unknown> | null }> {
+async function clipReport(admin: SupabaseClient, phone: Phone, job: PracticeClipJob, body: unknown, now: Date): Promise<{ next?: PracticeClipJob; answer: Record<string, unknown> | null; quota?: PhoneQuota }> {
   const input = clipJobSchema.parse(body);
+  // Meta AI's limit: nothing is wrong with the product, and this phone makes no clip until then. A repeated report changes nothing.
+  if (input.status === "QUOTA" || (input.status === "FAILED" && input.note?.startsWith("QUOTA:"))) {
+    if (job.quota) return { answer: { ok: true } };
+    if (!["QUEUED", "RUNNING"].includes(job.status)) return { answer: { ok: false } };
+    const quota = input.status === "QUOTA" ? quotaFrom(input.until, input.made, now) : quotaFrom(undefined, undefined, now);
+    return { next: { ...job, status: "FAILED", quota: true, note: input.note || "Meta AI ในมือถือหมดโควตาทำคลิป" }, answer: { ok: true }, quota };
+  }
   const { checkVerdict, JOINED_ENFORCE: enforced } = await import("@/features/affiliate/meta-check"), JOINED_ENFORCE = enforced || !!job.plan; // a plan's own clips: only SAME is posted
 
   // The app repeats a report it got no answer to: the same answer, and a made or checked clip never goes back.
@@ -279,6 +302,22 @@ async function clipReport(admin: SupabaseClient, phone: Phone, job: PracticeClip
   // 31 Dec: the check got no answer (Meta AI said nothing readable): the clip is still good; a plan asks again about it, a practice clip can be checked again on /phones.
   if (job.status === "DONE" && input.status === "FAILED") return { next: { ...job, note: CHECK_AGAIN }, answer: { ok: true } };
   if (job.status === "DONE") return { answer: input.status === "DONE" ? { ok: true } : null };
+  // Only the very file that was sent.
+  if (job.file && input.status === "DONE" && (input.sha256?.toLowerCase() !== job.file.sha256.toLowerCase() || input.bytes !== job.file.bytes)) return { next: { ...job, status: "FAILED", note: "ไฟล์ที่มือถือได้ไม่ตรงกับคลิปในคอม" }, answer: { ok: false } };
   if (job.status === "FAILED" && input.status !== "DONE") return { answer: { ok: input.status === "FAILED" } };
   return { next: { ...job, status: input.status, note: input.note, ...(input.status === "DONE" ? { clip: { kept: input.kept, seconds: input.seconds, width: input.width, height: input.height, sha256: input.sha256, bytes: input.bytes } } : {}) }, answer: { ok: true } };
 }
+
+/** phone-file: the clip a keepClip job of this phone names, from the PC's disk. */
+export async function keepClipFile(admin: SupabaseClient, phone: Phone, jobId: string) {
+  const job = (await practiceJobs(admin, phone)).find(one => one.id === jobId);
+  return job && isClip(job) && job.file && ["QUEUED", "RUNNING"].includes(job.status) ? (await import("./phone-files")).readClipFile(job.file.clipId) : null;
+}
+
+/** The product check of a clip on the phone, answered SAME twice in the computer's Chrome instead (the phone's Meta AI gave no answer). */
+export const passInComputer = (admin: SupabaseClient, phone: Phone, jobId: string, now: Date) => changeJobs(admin, phone, async jobs => {
+  const job = jobs.find(one => one.id === jobId);
+  if (!job || !isClip(job) || !fileKept(job)) return { jobs: null, answer: null };
+  const next: PracticeClipJob = { ...job, status: "CHECKED", updated_at: now.toISOString(), check: { form: "joined", counted: true, word: "SAME", ok: true, why: "ตรวจในคอมแล้ว SAME 2 ครั้ง", answer: "", before: ["SAME"] } };
+  return { jobs: jobs.map(one => one.id === jobId ? next : one), answer: next };
+}, now);

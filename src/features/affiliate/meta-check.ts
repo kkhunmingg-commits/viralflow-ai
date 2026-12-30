@@ -29,8 +29,11 @@ const AWAY_MS = 6 * 60 * 60_000;
 export const checkDay = (now: Date) => new Date(now.getTime() + 7 * 60 * 60_000).toISOString().slice(0, 10);
 /** After a look that found nothing to check, this owner's list is not read again for a while (fewer database reads). */
 const IDLE_MS = 30 * 60_000;
-const idleUntil = new Map<string, number>();
+const idleStore = globalThis as typeof globalThis & { __vfCheckIdle?: Map<string, number> };
+const idleUntil = idleStore.__vfCheckIdle ??= new Map();
 export const resetCheckIdle = () => idleUntil.clear();
+/** A check was just asked for: this owner's list is read again on the next call. */
+export const checkWaits = (owner: string) => { idleUntil.delete(owner); };
 /**
  * 30 Dec (coordinator): the 43 clips of 29 Dec the question was tuned on (plan 32192a39, stopped) never count in the
  * trial; only clips finished after it.

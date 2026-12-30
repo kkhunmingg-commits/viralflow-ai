@@ -11,14 +11,16 @@ export async function postingActive(admin: SupabaseClient, owner: string, now = 
   const hit = cache.get(owner);
   if (hit && hit.until > now.getTime()) return hit.busy;
   const soon = new Date(now.getTime() + 25 * 60_000).toISOString();
-  const [rotation, scheduled, phone] = await Promise.all([
+  const [rotation, scheduled, phone, app] = await Promise.all([
     import("./rotation").then(m => m.readRotation(admin, owner)).then(async plan => (await import("./rotation-plan")).planRunning(plan)).catch(() => false),
     admin.from("product_link_clips").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("status", "APPROVED")
       .lte("script->schedule->>at", soon).then(r => (r.count ?? 0) > 0, () => false),
     admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"])
       .then(r => (r.count ?? 0) > 0, () => false),
+    // 31 Dec: a phone's plan whose clips this owner's computer makes.
+    import("@/features/phone-usb/app-plan").then(m => m.computerWorks(admin, owner)).catch(() => false),
   ]);
-  const busy = Boolean(rotation || scheduled || phone);
+  const busy = Boolean(rotation || scheduled || phone || app);
   if (cache.size > 1000) cache.clear();
   cache.set(owner, { busy, until: now.getTime() + 60_000 });
   return busy;

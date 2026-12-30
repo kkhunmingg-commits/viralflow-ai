@@ -4,8 +4,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { oneAtATime } from "@/lib/pc-lock";
 import { readStateFile, saveStateFile } from "@/features/flow-farm/service";
 import { YT_DAILY_LIMIT, type PhoneAccounts, type PhoneJobProduct, type PhonePlatform } from "./contracts";
-import { endPlanJobs, planPractice, practiceJobs, putPlanJob, sameTwice, CHECK_AGAIN, type PracticeCheckJob, type PracticeClipJob, type PracticeJob } from "./phone-practice";
+import { endPlanJobs, passInComputer, phoneQuota, planPractice, practiceJobs, putPlanJob, sameTwice, CHECK_AGAIN, type PracticeCheckJob, type PracticeClipJob, type PracticeJob } from "./phone-practice";
 import { phoneChanged } from "./phone-memory";
+import type { ComputerTools } from "./computer-clips";
 
 /**
  * 31 Dec 2026 (Lucky: "ทำทั้งวันในมือถือต้องมากดโพสเองหรอ"): a whole auto-post plan done by a phone with the ViralFlow app,
@@ -17,13 +18,19 @@ import { phoneChanged } from "./phone-memory";
  *   (phone-practice.ts), held at the button. A live plan's posts also ask the switch again at every step (phone-live.ts mayPostNow).
  * - One post job per clip, app, account and try, its id worked out from them, so a second one cannot be saved. A post that may
  *   be out is never tried again.
+ * - makes "computer" (31 Dec, "คอมทำคลิป มือถือโพสต์"): the clips come from the owner's computer (computer-clips.ts), finished ones
+ *   never posted first. The file reaches the phone through the PC's disk (phone-files.ts) and is then the
+ *   phone's own clip: check, posts and rules are the same. No answer from the phone's Meta AI: the computer's Chrome is asked.
+ * - Meta AI's clip limit in the phone (30 Dec, about 10 clips, back on 2 Jan) pauses only that phone's own clip making.
  * One small file per owner. It changes only under a lock: on the phone's reports and calls, and when the owner starts or stops it.
  */
 export const MAX_REMAKES = 2, MAX_PRODUCTS = 3;
 const MIN = 60_000, HOUR = 60 * MIN;
 /** The clips of a later round are made this long before its time, so they are ready when it comes: a clip with its two
  * checks takes a phone about 15 minutes. */
-export const leadMs = (plan: Pick<AppPlan, "accounts">) => Math.max(45, 15 + 15 * plan.accounts.length) * MIN;
+export const leadMs = (plan: Pick<AppPlan, "accounts" | "makes">) => (plan.makes === "computer" ? 60 + 15 * plan.accounts.length : Math.max(45, 15 + 15 * plan.accounts.length)) * MIN;
+/** The computer's Chrome is asked the check this long, for each of the two answers. */
+export const PC_CHECK_MS = 60 * MIN;
 /** A started job with no report for this long is over (the longest takes about 15 minutes). */
 export const LOST_MS = 40 * MIN;
 /** Said on the page from here; a post still not started after GIVE_UP_MS is taken off and not posted. */
@@ -36,10 +43,12 @@ export type AppPostStatus = "WAITING" | "OPEN" | "OK" | "FAILED" | "SKIPPED" | "
 export interface AppPlanPost { platform: PhonePlatform; account: string; status: AppPostStatus; tries: number; id?: string; at?: string; /** When its result came. */ doneAt?: string; note?: string }
 export interface AppPlanItem { id: string; round: number; slot: number; accountId: string; account: string; due: string; state: "MAKE" | "MAKING" | "READY" | "POSTING" | "DONE" | "STOPPED";
   product?: AppPlanProduct; /** The clip job on the phone, waiting, running or kept. */ job?: string; jobAt?: string; again?: string;
-  /** Clips of this product, and products of this place, so far. */ clips: number; products: number; makeFails: number; /** Checks of this clip asked again because no answer came. */ checks?: number; /** The one waiting or running now. */ check?: string; posts: AppPlanPost[]; note?: string; /** One line per clip that did not count. */ log?: string[] }
-export interface AppPlan { id: string; serial: string; live: boolean; accounts: { id: string; name: string }[]; /** Besides TikTok: "shopee:name". */ socials: string[];
+  /** Clips of this product, and products of this place, so far. */ clips: number; products: number; makeFails: number; /** Checks of this clip asked again because no answer came. */ checks?: number; /** The one waiting or running now. */ check?: string; posts: AppPlanPost[];
+  /** Made by the computer: its row (product_link_clips), where it stands since when, the words its Chrome answered (CHECK), and the file. */ pc?: { row: string; stage: "MAKE" | "SEND" | "CHECK"; since: string; words: string[]; clip?: { clipId: string; sha256: string; bytes: number } };
+  note?: string; /** One line per clip that did not count. */ log?: string[] }
+export interface AppPlan { id: string; serial: string; live: boolean; accounts: { id: string; name: string }[]; /** Who makes the clips; not set: the phone. */ makes?: "computer"; /** Besides TikTok: "shopee:name". */ socials: string[];
   rounds: number; gapHours: number; socialGapHours: number; dailyCap: number; startedAt: string; nextRoundAt: string; roundsStarted: number; stoppedAt?: string; finishedAt?: string;
-  /** The products the owner wants first, by product id. */ first?: string[]; items: AppPlanItem[]; note?: string }
+  /** The products the owner wants first, by product id. */ first?: string[]; /** Meta AI's clip limit in this phone, while it lasts. */ quota?: { until: string; said: boolean }; items: AppPlanItem[]; note?: string }
 export interface AppPlanFile { plans: Record<string, AppPlan>; /** Products taken lately, so neither this plan nor the computer's picks them again. */ used: { id: string; title: string; at: string }[] }
 
 const planPath = (owner: string) => { if (!/^[0-9a-f-]{36}$/i.test(owner)) throw new Error("INVALID_OWNER"); return `owner/${owner}/phone-plans.json`; };
@@ -76,7 +85,7 @@ export function postsFor(plan: AppPlan, item: AppPlanItem, now: number): AppPlan
 type Phone = { owner: string; serial: string };
 export type PickProduct = (admin: SupabaseClient, owner: string, plan: AppPlan, item: AppPlanItem, used: string[], now: Date) => Promise<AppPlanProduct | null>;
 export type WriteClip = (admin: SupabaseClient, owner: string, item: AppPlanItem, product: AppPlanProduct, now: Date) => Promise<{ prompt: string; question: string }>;
-export interface PlanTools { pick: PickProduct; write: WriteClip }
+export interface PlanTools { pick: PickProduct; write: WriteClip; computer?: ComputerTools; hasFile?: (clipId: string, bytes: number) => boolean }
 const SHOP_PHOTO = /^https:\/\/[a-z0-9.-]+\.(?:ibyteimg|byteimg|tiktokcdn|tiktokcdn-us|tiktokcdn-eu|susercontent)\.com\//i;
 
 async function script(admin: SupabaseClient, owner: string, accountId: string, p: { title: string; url: string | null; category?: string | null }, variant: number) {
@@ -132,6 +141,39 @@ const writeClip: WriteClip = async (admin, owner, item, product) => {
   return { prompt: (await script(admin, owner, item.accountId, product, item.clips)).shots[0].prompt, question: checkQuestion(product.title, "joined") };
 };
 const TOOLS: PlanTools = { pick: pickProduct, write: writeClip };
+const computerOf = async (tools: PlanTools) => tools.computer ?? (await import("./computer-clips")).COMPUTER;
+const hasFile = async (tools: PlanTools, clip: { clipId: string; bytes: number }) => (tools.hasFile ?? (await import("./phone-files")).hasClipFile)(clip.clipId, clip.bytes);
+
+/** A clip the computer makes, up to the moment its file is on the PC and the phone can fetch it. Returns the job to put in line. */
+async function computerClip(admin: SupabaseClient, owner: string, plan: AppPlan, item: AppPlanItem, tools: PlanTools, now: Date): Promise<PracticeClipJob | null> {
+  const pc = item.pc!, computer = await computerOf(tools), t = now.getTime(), at = now.toISOString();
+  const seen = await computer.look(admin, owner, pc.row);
+  if (seen.state === "FAILED") {
+    if (++item.makeFails >= MAX_MAKE_FAILS) { log(item, seen.why); item.state = "STOPPED"; item.note = `ทำคลิปไม่สำเร็จ ${MAX_MAKE_FAILS} ครั้ง: ${seen.why}`.slice(0, 200); }
+    else notThisClip(item, seen.why, t);
+    return null;
+  }
+  if (t - Date.parse(pc.since) > GIVE_UP_MS) { item.state = "STOPPED"; item.note = pc.stage === "MAKE" ? "คอมไม่ได้ทำคลิปนี้ภายใน 9 ชั่วโมง" : "คอมไม่ได้ส่งคลิปให้มือถือภายใน 9 ชั่วโมง"; return null; }
+  if (seen.state === "MAKING") return null;
+  if (pc.stage === "MAKE") Object.assign(pc, { stage: "SEND", since: at, clip: seen.clip });
+  if (seen.clip.sha256 !== pc.clip?.sha256) { notThisClip(item, "ไฟล์คลิปในคอมเปลี่ยนไป", t); return null; }
+  if (!await hasFile(tools, pc.clip)) return null;
+  const { checkQuestion } = await import("@/features/affiliate/meta-check"), product = item.product!;
+  item.job = crypto.randomUUID(); item.jobAt = at;
+  return { id: item.job, kind: "metaClip", live: false, plan: plan.id, title: product.title.slice(0, 160), prompt: "", question: checkQuestion(product.title, "joined"), photoUrl: product.photo, file: pc.clip, created_at: at, status: "QUEUED", updated_at: at };
+}
+/** The phone has the clip but its Meta AI gave no answer: the computer's Chrome is asked, twice as well. True: it passed. */
+async function computerCheck(admin: SupabaseClient, owner: string, plan: AppPlan, item: AppPlanItem, tools: PlanTools, now: Date) {
+  const pc = item.pc!, computer = await computerOf(tools), seen = await computer.look(admin, owner, pc.row), t = now.getTime();
+  if (seen.state === "FAILED") notThisClip(item, seen.why, t);
+  else if (seen.state === "READY" && seen.word && seen.clip.sha256 === pc.clip?.sha256) {
+    pc.words.push(seen.word);
+    if (seen.word !== "SAME") notThisClip(item, `ตรวจแล้ว ${seen.why ?? seen.word}`, t);
+    else if (pc.words.at(-2) === "SAME") return true;
+    else { await computer.ask(admin, owner, pc.row, plan.id); pc.since = now.toISOString(); }
+  } else if (t - Date.parse(pc.since) > PC_CHECK_MS) notThisClip(item, "ตรวจทั้งในมือถือและในคอมแล้วไม่ได้คำตอบ", t);
+  return false;
+}
 
 async function postText(admin: SupabaseClient, owner: string, product: AppPlanProduct, platform: PhonePlatform, now: Date) {
   const { partsOf } = await import("./phone-practice");
@@ -162,7 +204,7 @@ const log = (item: AppPlanItem, line: string) => { item.log = [...(item.log ?? [
 /** This clip does not count: the same product again, or after its last remake another one, or the place is given up. */
 function notThisClip(item: AppPlanItem, why: string, now: number, otherProduct = false) {
   log(item, `${item.product?.title.slice(0, 40) ?? "?"}: ${why}`);
-  item.job = undefined; item.jobAt = undefined; item.posts = []; item.checks = undefined; item.check = undefined;
+  item.job = undefined; item.jobAt = undefined; item.posts = []; item.checks = undefined; item.check = undefined; item.pc = undefined;
   if (!otherProduct && item.clips <= MAX_REMAKES) { item.state = "MAKE"; item.again = new Date(now).toISOString(); return; }
   if (item.products >= MAX_PRODUCTS) { item.state = "STOPPED"; item.note = `ลองครบ ${MAX_PRODUCTS} สินค้าแล้วยังไม่ได้คลิปที่ใช้ได้ (${why})`.slice(0, 200); return; }
   item.product = undefined; item.clips = 0; item.state = "MAKE"; item.again = new Date(now).toISOString();
@@ -208,24 +250,48 @@ export async function tickAppPlan(admin: SupabaseClient, phone: Phone, now = new
     // 2. The clip being made.
     let sent = false;
     for (const item of plan.items.filter(i => i.state === "MAKING")) {
+      if (item.pc && !item.job) {
+        const was = JSON.stringify(file), ready = await computerClip(admin, phone.owner, plan, item, tools, now);
+        if (JSON.stringify(file) !== was) await save();
+        if (ready) { await putPlanJob(admin, phone, ready, now); sent = true; }
+        continue;
+      }
+      if (item.pc?.stage === "CHECK") {
+        const was = JSON.stringify(file), good = await computerCheck(admin, phone.owner, plan, item, tools, now);
+        const passed = good ? await passInComputer(admin, phone, item.job!, now) : null;
+        if (passed) { clips.set(passed.id, passed); item.state = "READY"; item.note = undefined; item.check = undefined; }
+        else if (good) notThisClip(item, "คลิปในมือถือหายไป", t);
+        if (JSON.stringify(file) !== was) await save();
+        continue;
+      }
       const job = clips.get(item.job ?? ""), age = t - Date.parse(job?.updated_at ?? item.jobAt ?? now.toISOString());
       const once = job?.status === "CHECKED" && job.check?.word === "SAME" && !sameTwice(job.check); // asked a second time below
       if (job?.status === "CHECKED" && !(once && job.clip?.sha256)) {
         if (sameTwice(job.check) && job.clip?.sha256 && job.clip.bytes) { item.state = "READY"; item.note = undefined; item.check = undefined; }
         else notThisClip(item, `ตรวจแล้ว ${clipNote(job) || "ไม่ผ่าน"}`, t);
-      } else if (job && (once || job.status === "DONE") && job.clip?.sha256 && job.clip.bytes && (once || item.check || job.note === CHECK_AGAIN || age > NO_ANSWER_MS)) {
+      } else if (job && (once || job.status === "DONE") && job.clip?.sha256 && job.clip.bytes && (once || item.check || job.file || job.note === CHECK_AGAIN || age > NO_ANSWER_MS)) {
         // The clip is made, and its check has no answer yet, or a first SAME: the same file is asked about again.
         const asked = all.find((j): j is PracticeCheckJob => j.id === item.check && "kind" in j && j.kind === "metaCheck");
         if (asked && (asked.status === "QUEUED" || (asked.status === "RUNNING" && t - Date.parse(asked.updated_at) < LOST_MS))) continue;
+        if ((item.checks ?? 0) >= MAX_CHECKS && item.pc && !once) {
+          await (await computerOf(tools)).ask(admin, phone.owner, item.pc.row, plan.id);
+          Object.assign(item.pc, { stage: "CHECK", since: now.toISOString(), words: [] });
+          await save(); continue;
+        }
         if ((item.checks ?? 0) >= MAX_CHECKS) { notThisClip(item, `ตรวจ ${MAX_CHECKS + 1} ครั้งแล้วไม่ได้คำตอบ`, t); continue; }
         const at = now.toISOString();
         item.checks = (item.checks ?? 0) + 1; item.check = crypto.randomUUID();
         await save();
         await putPlanJob(admin, phone, { id: item.check, kind: "metaCheck", live: false, plan: plan.id, clipJob: job.id, sha256: job.clip.sha256, bytes: job.clip.bytes, photoUrl: job.photoUrl, question: job.question || checkQuestion(job.title, "joined"), title: job.title, created_at: at, status: "QUEUED", updated_at: at }, now);
         sent = true;
+      } else if (job?.quota) {
+        // Meta AI's limit in the phone: the same product waits for its clip; nothing is counted against it.
+        item.state = "MAKE"; item.clips = Math.max(0, item.clips - 1); item.job = undefined; item.jobAt = undefined;
       } else if (job?.status === "FAILED" || (!job && age > 2 * MIN) || (job && job.status !== "QUEUED" && age > LOST_MS)) {
         item.makeFails++;
         const why = job?.note?.slice(0, 120) || "มือถือทำคลิปไม่สำเร็จ";
+        // The computer's clip is good; only its way to the phone failed: once more.
+        if (item.pc && item.makeFails < MAX_MAKE_FAILS) { log(item, `ส่งคลิปเข้ามือถือไม่สำเร็จ: ${why}`); item.job = undefined; item.jobAt = undefined; Object.assign(item.pc, { stage: "SEND", since: now.toISOString() }); continue; }
         if (item.makeFails >= MAX_MAKE_FAILS) { log(item, why); item.state = "STOPPED"; item.job = undefined; item.note = `ทำคลิปไม่สำเร็จ ${MAX_MAKE_FAILS} ครั้ง: ${why}`; }
         else { notThisClip(item, why, t); if (item.state === "MAKE") item.again = new Date(t + MAKE_AGAIN_MS).toISOString(); }
       }
@@ -249,9 +315,14 @@ export async function tickAppPlan(admin: SupabaseClient, phone: Phone, now = new
       const post = item.posts.find(p => p.status === "WAITING");
       if (!post) { item.state = "DONE"; continue; }
       if (!job?.clip?.sha256 || !job.clip.bytes || !sameTwice(job.check)) { for (const p of item.posts) if (p.status === "WAITING") { p.status = "FAILED"; p.note = "คลิปนี้ใช้ไม่ได้แล้ว"; } item.state = "DONE"; continue; }
+      // Held by a person since: another clip.
+      if (item.pc && item.posts.every(p => p.status === "WAITING")) {
+        const seen = await (await computerOf(tools)).look(admin, phone.owner, item.pc.row);
+        if (seen.state === "FAILED") { notThisClip(item, seen.why, t); continue; }
+      }
       const id = planPostId(job.id, post.platform, post.account, post.tries + 1), at = now.toISOString();
       const { caption, product } = await postText(admin, phone.owner, item.product!, post.platform, now);
-      const carried: PhoneJobProduct = { ...product, phoneClip: { jobId: job.id, sha256: job.clip.sha256, bytes: job.clip.bytes }, appPlan: plan.id };
+      const carried: PhoneJobProduct = { ...product, phoneClip: { jobId: job.id, sha256: job.clip.sha256, bytes: job.clip.bytes }, appPlan: plan.id, ...(job.file ? { fromClip: job.file.clipId } : {}) };
       // Written down first: if anything fails after this, the same id is found again and never doubled.
       Object.assign(post, { status: "OPEN", id, at, tries: post.tries + 1, note: undefined, doneAt: undefined });
       await save();
@@ -263,16 +334,35 @@ export async function tickAppPlan(admin: SupabaseClient, phone: Phone, now = new
       sent = true;
     }
 
+    // The phone's own clip limit: its places wait for the day, and only the clips do.
+    const quota = plan.makes ? null : await phoneQuota(admin, phone, t);
+    if (quota) for (const item of plan.items) if (item.state === "MAKE" && Date.parse(item.again ?? "1970-01-01") < Date.parse(quota.until)) item.again = quota.until;
+    plan.quota = quota ? { until: quota.until, said: quota.said } : undefined;
+
     // 5. One clip at a time on a phone: the next place that needs one.
-    const next = plan.items.some(i => i.state === "MAKING") ? undefined : plan.items.find(i => i.state === "MAKE" && Date.parse(i.again ?? "1970-01-01") <= t);
+    const next = !plan.makes && plan.items.some(i => i.state === "MAKING") ? undefined : plan.items.find(i => i.state === "MAKE" && Date.parse(i.again ?? "1970-01-01") <= t);
     if (next) {
+      let row: string | undefined;
       if (!next.product) {
         const used = [...file.used.filter(u => t - Date.parse(u.at) < USED_MS).map(u => u.id), ...plan.items.flatMap(i => i.product ? [i.product.id] : [])];
-        const product = await tools.pick(admin, phone.owner, plan, next, used, now);
+        const ready = plan.makes === "computer" ? await (await computerOf(tools)).made(admin, phone.owner, plan, used, now) : null;
+        row = ready?.row;
+        const product = ready?.product ?? await tools.pick(admin, phone.owner, plan, next, used, now);
         if (!product) { next.state = "STOPPED"; next.note = "ไม่มีสินค้าว่างในโชว์เคสให้ทำคลิป"; }
         else { next.product = product; next.products++; next.clips = 0; file.used = [...file.used.filter(u => t - Date.parse(u.at) < USED_MS && u.id !== product.id), { id: product.id, title: product.title.slice(0, 120), at: now.toISOString() }].slice(-300); }
       }
-      if (next.product) {
+      if (next.product && plan.makes === "computer") {
+        // Ordering takes a while: written down first, so a call beside this one does not order the same place too.
+        next.again = new Date(t + MAKE_AGAIN_MS).toISOString();
+        await save();
+        const made = row ? { row } : await (await computerOf(tools)).make(admin, phone.owner, plan, next, next.product, now).catch(error => { console.error("[phone] computer clip", error); return null; });
+        if (!made) notThisClip(next, "สั่งคอมทำคลิปไม่ได้", t, true);
+        else {
+          if ("caption" in made) Object.assign(next.product, { caption: made.caption, hashtags: made.hashtags });
+          next.clips++; next.state = "MAKING"; next.again = undefined; next.job = undefined; next.jobAt = undefined;
+          next.pc = { row: made.row, stage: "MAKE", since: now.toISOString(), words: [] };
+        }
+      } else if (next.product) {
         const text = await tools.write(admin, phone.owner, next, next.product, now).catch(() => null);
         if (!text) notThisClip(next, "เขียนสคริปต์ไม่ได้", t, true);
         else {
@@ -299,7 +389,7 @@ export function nextLook(plan: AppPlan, now: number) {
   if (plan.roundsStarted < plan.rounds && !plan.items.some(i => ["MAKE", "MAKING"].includes(i.state))) times.push(Date.parse(plan.nextRoundAt) - leadMs(plan));
   const making = plan.items.some(i => i.state === "MAKING");
   for (const item of plan.items) {
-    if (item.state === "MAKE" && !making) times.push(Date.parse(item.again ?? "1970-01-01"));
+    if (item.state === "MAKE" && (!making || plan.makes)) times.push(Math.max(Date.parse(item.again ?? "1970-01-01"), making ? now + MIN : 0));
     if (item.state === "MAKING") times.push(now + 4 * MIN);
     if (item.state === "READY") times.push(Date.parse(item.due));
     if (item.state === "POSTING") times.push(now + 15 * MIN);
@@ -336,7 +426,7 @@ export async function planPost(admin: SupabaseClient, phone: Phone, agentRev: nu
   return [];
 }
 
-export interface AppPhone { serial: string; model: string | null; live: boolean; seenAt: string | null; accounts: PhoneAccounts }
+export interface AppPhone { serial: string; model: string | null; live: boolean; seenAt: string | null; accounts: PhoneAccounts; /** No clip is made on it before this. */ quotaUntil?: string }
 /** The owner's phones with the app, each with the accounts it is known to have: its own, the ones kept while its switch is
  * off, and those the same phone showed on a computer's cable. */
 export async function appPhones(admin: SupabaseClient, owner: string): Promise<AppPhone[]> {
@@ -344,15 +434,42 @@ export async function appPhones(admin: SupabaseClient, owner: string): Promise<A
   if (!Object.keys(paired).length) return [];
   const { samePhone } = await import("./phone-shared");
   const devices = ((await admin.from("phone_devices").select("serial,model,accounts,last_seen_at").eq("owner_id", owner)).data ?? []) as { serial: string; model: string | null; accounts: PhoneAccounts | null; last_seen_at: string }[];
-  return Object.entries(paired).map(([serial, p]) => {
+  return Promise.all(Object.entries(paired).map(async ([serial, p]) => {
     const own = devices.find(d => d.serial === serial), model = own?.model ?? p.model, accounts: Record<string, string[]> = {};
     const twins = model ? devices.filter(d => !d.serial.startsWith("app-") && d.model && samePhone({ serial, model, accounts: {} }, { ...d, accounts: d.accounts ?? {} })) : [];
     for (const list of [own?.accounts, p.accounts, ...twins.map(d => d.accounts)]) for (const [platform, names] of Object.entries(list ?? {})) accounts[platform] = [...new Set([...(accounts[platform] ?? []), ...(names ?? [])])];
-    return { serial, model, live: p.live === true, seenAt: own?.last_seen_at ?? null, accounts: accounts as PhoneAccounts };
-  });
+    return { serial, model, live: p.live === true, seenAt: own?.last_seen_at ?? null, accounts: accounts as PhoneAccounts, quotaUntil: (await phoneQuota(admin, { owner, serial }).catch(() => null))?.until };
+  }));
 }
 
-export type AppPlanInput = Pick<AppPlan, "serial" | "accounts" | "socials" | "rounds" | "gapHours" | "socialGapHours" | "dailyCap" | "first">;
+const none = globalThis as typeof globalThis & { __vfNoPhonePlan?: Map<string, number> };
+const noPlan = none.__vfNoPhonePlan ??= new Map();
+/** The owner's running plans whose clips a computer makes. Owners without one: read at most every ten minutes. */
+async function computerPlans(admin: SupabaseClient, owner: string, now = Date.now()) {
+  if ((noPlan.get(owner) ?? 0) > now) return [];
+  const plans = Object.values((await readAppPlans(admin, owner)).plans).filter(p => p.makes === "computer" && appPlanRunning(p));
+  if (noPlan.size > 2000) noPlan.clear();
+  if (plans.length) noPlan.delete(owner); else noPlan.set(owner, now + 10 * MIN);
+  return plans;
+}
+export const computerWorks = async (admin: SupabaseClient, owner: string) => (await computerPlans(admin, owner)).length > 0;
+const waitsForFile = (item: AppPlanItem) => item.state === "MAKING" && !item.job && item.pc?.stage === "SEND" ? item.pc.clip : undefined;
+/** Finished clips the plans wait for and this PC does not have yet. */
+export async function clipsToSend(admin: SupabaseClient, owner: string) {
+  const { hasClipFile } = await import("./phone-files");
+  return (await computerPlans(admin, owner)).flatMap(p => p.items).flatMap(i => waitsForFile(i) ?? []).filter(c => !hasClipFile(c.clipId, c.bytes)).map(c => c.clipId).slice(0, 10);
+}
+/** A computer sends one of them. False: nobody waits for it (the bytes are not even read). */
+export async function clipArrived(admin: SupabaseClient, owner: string, clipId: string, read: () => Promise<Uint8Array>) {
+  const plan = Object.values((await readAppPlans(admin, owner)).plans).find(p => appPlanRunning(p) && p.items.some(i => waitsForFile(i)?.clipId === clipId));
+  const clip = plan?.items.map(waitsForFile).find(c => c?.clipId === clipId);
+  if (!plan || !clip) return false;
+  await (await import("./phone-files")).saveClipFile(clip, await read());
+  await phoneChanged(owner, plan.serial);
+  return true;
+}
+
+export type AppPlanInput = Pick<AppPlan, "makes" | "serial" | "accounts" | "socials" | "rounds" | "gapHours" | "socialGapHours" | "dailyCap" | "first">;
 /** Practice or live is decided here, once, by the phone's switch at this moment. */
 export async function startAppPlan(admin: SupabaseClient, owner: string, input: AppPlanInput, now = new Date()) {
   const paired = (await (await import("./phone-auth")).pairedPhones(admin, owner))[input.serial];
@@ -363,6 +480,7 @@ export async function startAppPlan(admin: SupabaseClient, owner: string, input: 
     if (appPlanRunning(file.plans[input.serial])) throw new Error("PLAN_RUNNING");
     await saveStateFile(admin, planPath(owner), { ...file, plans: { ...file.plans, [input.serial]: plan } }, "phone_plan_not_saved");
   });
+  noPlan.delete(owner);
   await phoneChanged(owner, input.serial);
   return plan;
 }
@@ -379,6 +497,7 @@ export async function stopAppPlan(admin: SupabaseClient, owner: string, serial: 
     const open = plan.items.flatMap(i => i.posts).filter(p => p.status === "OPEN" && p.id);
     if (plan.live && open.length) await admin.from("phone_post_jobs").update({ status: "CANCELLED", note: "หยุดแผนแล้ว ไม่ได้โพสต์", finished_at: now.toISOString(), updated_at: now.toISOString() }).eq("owner_id", owner).in("id", open.map(p => p.id!)).eq("status", "QUEUED");
     await endPlanJobs(admin, phone, plan.id, null, now);
+    for (const item of plan.items) if (item.state === "MAKING" && item.pc?.stage === "MAKE") await (await import("./computer-clips")).COMPUTER.drop(admin, owner, item.pc.row).catch(error => console.error("[phone] clip not dropped", error));
   });
   await phoneChanged(owner, serial);
 }

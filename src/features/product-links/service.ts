@@ -837,6 +837,7 @@ export async function deleteProductClip(admin: SupabaseClient, owner: string, id
  * Runs on the clip claims that already happen, at most once an hour per owner per server; nothing is deleted.
  */
 export const STALE_QUEUE_MIN_AGE_MS = 6 * 3_600_000;
+const markOf = (job: { script: ProductClipScript | null }) => (job.script as { rotation?: { appPlan?: string } } | null)?.rotation ?? {};
 const staleSweepAt = new Map<string, number>();
 export function staleQueueCutoff(now = new Date()) {
   const dayStart = Date.parse(`${bangkokDate(now)}T00:00:00+07:00`);
@@ -847,6 +848,11 @@ export async function cancelStaleProductQueue(admin: SupabaseClient, owner: stri
   staleSweepAt.set(owner, now.getTime());
   let old = (await admin.from("product_link_clips").select("id,shot_clip_ids,length_seconds,script").eq("owner_id", owner).eq("status", "PRODUCING")
     .lt("created_at", staleQueueCutoff(now).toISOString())).data as Array<{ id: string; shot_clip_ids: string[]; length_seconds: number; script: ProductClipScript | null }> | null;
+  // 31 Dec: clips a phone's running plan waits for are the plan's to give up, not this sweep's.
+  if (old?.some(job => markOf(job).appPlan)) {
+    const running = await import("@/features/phone-usb/app-plan").then(async m => Object.values((await m.readAppPlans(admin, owner)).plans).filter(m.appPlanRunning).map(p => p.id));
+    old = old.filter(job => !running.includes(markOf(job).appPlan ?? ""));
+  }
   if (!old?.length) return 0;
   // 28 Dec: a 60 s clip that misses only one take is not thrown away.
   const reels = old.filter(job => isReelsClip(job.length_seconds, job.script?.shotSeconds ?? 8));

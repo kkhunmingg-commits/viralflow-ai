@@ -59,9 +59,15 @@ async function phoneApp(request: Request, action: string) {
     }
     const phone = await authorizePhone(request, createAdminClient);
     if (!phone) return reply({ error: "unauthorized" }, 401);
+    // 31 Dec: a clip a computer made for this phone's plan, from the PC's own disk (phone-files.ts).
+    if (request.method === "GET" && action === "phone-file") {
+      const jobId = z.uuid().parse(new URL(request.url).searchParams.get("jobId"));
+      const file = await (await import("@/features/phone-usb/phone-practice")).keepClipFile(createAdminClient(), phone, jobId);
+      return file ? new Response(new Uint8Array(file), { headers: { ...headers, "Content-Type": "video/mp4", "Content-Length": String(file.byteLength) } }) : reply({ error: "not_found" }, 404);
+    }
     const { phoneAppCall, phoneAppState } = await import("@/features/phone-usb/phone-app");
     const answer = request.method === "GET"
-      ? action === "phone-state" ? await phoneAppState(createAdminClient(), phone, Number(request.headers.get("x-phone-agent")) || 0, Date.now(), /\bmetaCheck\b/.test(request.headers.get("x-phone-kinds") ?? "")) : { body: { error: "forbidden" }, status: 403 }
+      ? action === "phone-state" ? await phoneAppState(createAdminClient(), phone, Number(request.headers.get("x-phone-agent")) || 0, Date.now(), /\bmetaCheck\b/.test(request.headers.get("x-phone-kinds") ?? ""), /\bkeepClip\b/.test(request.headers.get("x-phone-kinds") ?? "")) : { body: { error: "forbidden" }, status: 403 }
       : await phoneAppCall(createAdminClient(), phone, action, await request.json().catch(() => ({})));
     return reply(answer.body, answer.status);
   } catch (error) {
@@ -159,7 +165,9 @@ export async function GET(request: Request, context: { params: Promise<{ action:
   // 25 Dec (Lucky: posting earns the money): an auto-post run, a scheduled post or phone posts keep the worker's fast pace.
   const posting = request.headers.get("x-flow-lookups") === "1"
     && await import("@/features/affiliate/posting-active").then(m => m.postingActive(admin, auth.owner)).catch(() => true);
-  const body = { accounts: flow, ...(phone ? { phone } : {}), ...(cut ? { cut: true } : {}), ...(lookups ? { lookups: true } : {}), ...(posting ? { posting: true } : {}) };
+  // 31 Dec: finished clips a phone's plan waits for: the computer that has the file sends it (POST plan-clip).
+  const send = await import("@/features/phone-usb/app-plan").then(m => m.clipsToSend(admin, auth.owner)).catch(() => []);
+  const body = { accounts: flow, ...(phone ? { phone } : {}), ...(cut ? { cut: true } : {}), ...(lookups ? { lookups: true } : {}), ...(posting ? { posting: true } : {}), ...(send.length ? { send } : {}) };
   // Queued phone posts are never served from the copy.
   if (accountsCache.size > 1000) accountsCache.clear();
   if (!phone?.jobs?.length) accountsCache.set(cacheKey, { body, until: Date.now() + 60_000 });
@@ -172,6 +180,17 @@ export async function POST(request: Request, context: { params: Promise<{ action
   const auth = await authorizeFlowWorker(request);
   if (!auth.ok) return reply({ error: "unauthorized" }, auth.status);
   const { action } = await context.params;
+  if (action === "plan-clip") {
+    // The mp4 itself, only for a clip the owner's running plan waits for; kept on this PC's disk, never in Supabase.
+    try {
+      const size = Number(request.headers.get("content-length"));
+      const { clipArrived } = await import("@/features/phone-usb/app-plan"), { MAX_CLIP_BYTES } = await import("@/features/phone-usb/phone-files");
+      if (!(size > 0 && size <= MAX_CLIP_BYTES)) return reply({ error: "invalid_request" }, 413);
+      const ok = await clipArrived(createAdminClient(), auth.owner, z.uuid().parse(new URL(request.url).searchParams.get("clipId")), async () => new Uint8Array(await request.arrayBuffer()));
+      if (ok) accountsCache.clear();
+      return ok ? reply({ ok: true }) : reply({ error: "not_found" }, 404);
+    } catch (error) { console.error("[phone] plan clip", error); return reply({ error: "clip_not_saved" }, 409); }
+  }
   let body: unknown = {};
   try { body = await request.json(); } catch { body = {}; }
   const admin = createAdminClient(), owner = auth.owner;

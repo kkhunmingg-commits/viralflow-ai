@@ -24,6 +24,8 @@ const CHECK_WORD: Record<string, string> = { SAME: "ตรวจแล้วส�
 type ListedJob = Awaited<ReturnType<typeof practiceList>>[number];
 type ListedClip = Extract<ListedJob, { kind: "metaClip" }>;
 /** 30 Dec: two clips of one product carry the same name: newest first, each with its time and check result. */
+/** Clips a plan of the phone made can be checked again too; practice posts and the one real post keep to the others. */
+const checkable = (jobs: ListedJob[] | undefined) => (jobs ?? []).filter((job): job is ListedClip => job.kind === "metaClip" && job.recheck).sort((a, b) => b.created_at.localeCompare(a.created_at));
 const newestClips = (jobs: ListedJob[] | undefined) => (jobs ?? []).filter((job): job is ListedClip => job.kind === "metaClip" && job.kept).sort((a, b) => b.created_at.localeCompare(a.created_at));
 const clipLine = (job: ListedClip) => `${bangkok(job.created_at)} · ${CHECK_WORD[job.word ?? ""] ?? "ยังไม่ได้ตรวจ"}${job.before.length ? ` (ตรวจ ${job.before.length + 1} ครั้ง)` : ""} · ${job.title}`;
 type PracticeLists = Map<string, Awaited<ReturnType<typeof practiceList>>>;
@@ -108,9 +110,9 @@ export default async function PhonesPage({ searchParams }: { searchParams: Promi
             {!paired[phone.serial].live && <label><input type="checkbox" name="sure" value="1" required /> ให้แอปในเครื่องนี้โพสต์จริง</label>}
             <button className={paired[phone.serial].live ? "manual-primary" : "manual-secondary"} type="submit">{paired[phone.serial].live ? "ปิดโพสต์จริงเดี๋ยวนี้" : "เปิดโพสต์จริง"}</button>
           </form>}
-          {newestClips(practice.get(phone.id)).length > 0 && <form action={recheckClipAction} className="manual-fields phones-form"><input type="hidden" name="app" value="1" />
+          {checkable(practice.get(phone.id)).length > 0 && <form action={recheckClipAction} className="manual-fields phones-form"><input type="hidden" name="app" value="1" />
             <input type="hidden" name="id" value={phone.id} />
-            <label>ตรวจสินค้าซ้ำ (ใช้คลิปเดิมในมือถือ)<select name="clipJob" required>{newestClips(practice.get(phone.id)).map(job => <option key={job.id} value={job.id}>{clipLine(job)}</option>)}</select></label>
+            <label>ตรวจสินค้าซ้ำ (ใช้คลิปเดิมในมือถือ)<select name="clipJob" required>{checkable(practice.get(phone.id)).map(job => <option key={job.id} value={job.id}>{clipLine(job)}</option>)}</select></label>
             <button className="manual-secondary" type="submit">ตรวจซ้ำ 1 คลิป (ไม่ทำคลิปใหม่)</button>
           </form>}
           {(practice.get(phone.id) ?? []).some(mayPostOnce) && <form action={postOnceAction} className="manual-fields phones-form"><input type="hidden" name="app" value="1" />

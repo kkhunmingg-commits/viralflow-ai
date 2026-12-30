@@ -30,4 +30,13 @@ describe("the phone's own plan on the affiliate page", () => {
     const text = html({ [serial]: plan({ live: true, finishedAt: undefined }) }, { ...phone, seenAt: "2026-12-30T16:00:00Z" });
     expect(text).toContain("มือถือเงียบไป"); expect(text).toContain("สวิตช์โพสต์จริงของมือถือปิดอยู่"); expect(text).toContain("🔴 โพสต์จริง");
   });
+  it("says how many clips a plan needs, and warns when the phone would make too many", async () => {
+    const { needText } = await import("./plan-need");
+    expect(needText(2, 3, "computer")).toMatchObject({ warn: false, text: expect.stringContaining("6 คลิป") }); expect(needText(2, 3, "phone").warn).toBe(true); expect(needText(1, 1, "phone").warn).toBe(false);
+  });
+  it("the computer makes the clips: where each stands, and a computer that is off is said", () => {
+    const item = { ...plan().items[0], state: "MAKING" as const, posts: [], pc: { row: "r", stage: "MAKE" as const, since: "2026-12-30T17:00:00Z", words: [] } };
+    const text = html({ [serial]: plan({ makes: "computer", finishedAt: undefined, items: [item] }) });
+    expect(text).toContain("คอมกำลังทำคลิป"); expect(text).toContain("คอมยังทำคลิปไม่เสร็จเกิน 40 นาทีแล้ว");
+  });
 });

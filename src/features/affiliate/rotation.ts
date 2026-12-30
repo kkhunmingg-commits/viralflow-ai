@@ -940,7 +940,7 @@ async function accountShowcases(admin: SupabaseClient, owner: string, accounts: 
  * 2aa5737a are the CAMEL blender again, after its clip da88d112 was held for shape. */
 const HOLD_CLIPS = ["a19de512", "2aa5737a", "15a1e3ef", "31151ba0", "a91a929f", "9240458a", "d7e59e48", "87a20709", "49d9994f", "ec475c94", "477b04f0", "399e8e90", "a0a1a847"];
 /** 27 Dec: MAONO DM40's clip shows another microphone than its photo. */
-const HOLD_LOOK_CLIPS = ["a19de512", "2aa5737a", "31151ba0", "a91a929f", "9240458a", "d7e59e48", "87a20709", "49d9994f", "ec475c94", "477b04f0", "399e8e90", "a0a1a847"];
+export const HOLD_LOOK_CLIPS = ["a19de512", "2aa5737a", "31151ba0", "a91a929f", "9240458a", "d7e59e48", "87a20709", "49d9994f", "ec475c94", "477b04f0", "399e8e90", "a0a1a847"];
 
 async function handOff(admin: SupabaseClient, owner: string, plan: RotationPlan, clip: RotationClip, now: Date, sent: Array<{ at: string; socials: string[] }>, slow: SocialPlan | null) {
   // 29 Dec 23:40 (Lucky: "ลงเฉพาะที่ตรวจแล้ว"): only a clip checked and found right is handed out. With no check it

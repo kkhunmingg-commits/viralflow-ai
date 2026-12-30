@@ -47,7 +47,7 @@ async function realJobs(admin: SupabaseClient, phone: Phone, accounts: PhoneAcco
  * GET phone-state: this phone's waiting jobs. An empty answer is kept (phone-memory.ts), so an empty check costs no Supabase
  * call but one every 20 minutes that notes when the phone last called.
  */
-export async function phoneAppState(admin: SupabaseClient, phone: Phone, agentRev: number, now = Date.now(), canCheck = false): Promise<Answer> {
+export async function phoneAppState(admin: SupabaseClient, phone: Phone, agentRev: number, now = Date.now(), canCheck = false, canKeep = false): Promise<Answer> {
   const key = phoneKey(phone.owner, phone.serial);
   const note = async () => { seen.set(key, now); await admin.from("phone_devices").update({ connected: true, last_seen_at: new Date(now).toISOString() }).eq("owner_id", phone.owner).eq("serial", phone.serial); };
   if ((quiet.get(key) ?? 0) > now) {
@@ -73,13 +73,13 @@ export async function phoneAppState(admin: SupabaseClient, phone: Phone, agentRe
   planAt = await planTick(admin, phone, now);
   // Practice only: its own practice job, and the real queue is not even read.
   if (!phone.live) {
-    const jobs = await practiceState(admin, phone, now, canCheck);
+    const jobs = await practiceState(admin, phone, now, canCheck, canKeep);
     // A computer works on this phone over the cable: the practice job waits, asked again next time (nothing remembered).
     if (jobs.length && await computerHasPhone(admin, phone, now)) return { body: { practiceOnly: true, phoneLive: false, accounts: device.accounts, jobs: [] } };
     settle(jobs);
     return { body: { practiceOnly: true, phoneLive: false, accounts: device.accounts, jobs } };
   }
-  const planned = await planPost(admin, phone, agentRev), real = planned.length ? planned : await realJobs(admin, phone, device.accounts, agentRev, now), jobs = real.length ? real : await practiceState(admin, phone, now, canCheck);
+  const planned = await planPost(admin, phone, agentRev), real = planned.length ? planned : await realJobs(admin, phone, device.accounts, agentRev, now), jobs = real.length ? real : await practiceState(admin, phone, now, canCheck, canKeep);
   if (jobs.length && await computerHasPhone(admin, phone, now)) return { body: { phoneLive: true, accounts: device.accounts, jobs: [] } };
   settle(jobs);
   return { body: { phoneLive: true, accounts: device.accounts, jobs } };

@@ -204,12 +204,12 @@ export async function stopSocialPlanAction() {
 const appPlanSchema = z.object({
   serial: z.string().regex(/^app-[A-Za-z0-9-]{8,56}$/), accounts: z.array(z.uuid()).min(1).max(20), socials: z.array(z.string().regex(/^(shopee|facebook|instagram|youtube):.{1,80}$/)).max(12),
   rounds: z.coerce.number().int().min(1).max(ROTATION_MAX_ROUNDS), gapHours: z.coerce.number().min(ROTATION_MIN_GAP_HOURS).max(ROTATION_MAX_GAP_HOURS),
-  dailyCap: z.coerce.number().int().min(1).max(70), socialGapHours: z.coerce.number().min(1).max(24), first: z.string().max(40),
+  dailyCap: z.coerce.number().int().min(1).max(70), socialGapHours: z.coerce.number().min(1).max(24), first: z.string().max(40), makes: z.enum(["phone", "computer"]),
 });
 /** 31 Dec: a plan done by a phone with the app alone (phone-usb/app-plan.ts). Practice or live by that phone's own switch, fixed here. */
 export async function startAppPlanAction(formData: FormData) {
   const parsed = appPlanSchema.safeParse({ serial: formData.get("serial"), accounts: formData.getAll("account").map(String), socials: formData.getAll("social").map(String), rounds: formData.get("rounds"), gapHours: formData.get("gapHours"),
-    dailyCap: formData.get("dailyCap") ?? 10, socialGapHours: formData.get("socialGapHours") ?? 3, first: formData.get("first") ?? "" });
+    dailyCap: formData.get("dailyCap") ?? 10, socialGapHours: formData.get("socialGapHours") ?? 3, first: formData.get("first") ?? "", makes: formData.get("makes") ?? "phone" });
   if (!parsed.success) done("ติ๊กบัญชี TikTok อย่างน้อย 1 บัญชี และเช็กจำนวนรอบกับชั่วโมงอีกครั้ง");
   const owner = await ownerFor("affiliate-rotation"), admin = createAdminClient(), input = parsed.data;
   const { appPhones, startAppPlan } = await import("@/features/phone-usb/app-plan"), { handle } = await import("@/features/affiliate/rotation-plan");
@@ -221,9 +221,9 @@ export async function startAppPlanAction(formData: FormData) {
   if (!accounts.length) done("มือถือเครื่องนี้ไม่มีบัญชี TikTok ที่เลือก");
   const socials = input.socials.filter(s => { const [platform, ...rest] = s.split(":"); return (phone.accounts as Record<string, string[] | undefined>)[platform]?.includes(rest.join(":")); });
   let plan;
-  try { plan = await startAppPlan(admin, owner, { serial: input.serial, accounts, socials, rounds: input.rounds, gapHours: input.gapHours, dailyCap: input.dailyCap, socialGapHours: input.socialGapHours, ...(input.first ? { first: [input.first] } : {}) }); }
+  try { plan = await startAppPlan(admin, owner, { serial: input.serial, accounts, socials, rounds: input.rounds, gapHours: input.gapHours, dailyCap: input.dailyCap, socialGapHours: input.socialGapHours, ...(input.first ? { first: [input.first] } : {}), ...(input.makes === "computer" ? { makes: "computer" as const } : {}) }); }
   catch (error) { done(error instanceof Error && error.message === "PLAN_RUNNING" ? "มือถือนี้มีแผนทำงานอยู่แล้ว หยุดแผนเดิมก่อน" : "เริ่มแผนไม่สำเร็จ ลองใหม่อีกครั้ง"); }
-  done(`${plan.live ? "เริ่มแผนโพสต์จริงในมือถือแล้ว" : "เริ่มแผนซ้อมในมือถือแล้ว (ไม่โพสต์จริง)"} ${accounts.length} บัญชี × ${input.rounds} รอบ · มือถือจะเริ่มทำคลิปแรกภายในประมาณ 5 นาที`);
+  done(`${plan.live ? "เริ่มแผนโพสต์จริงในมือถือแล้ว" : "เริ่มแผนซ้อมในมือถือแล้ว (ไม่โพสต์จริง)"} ${accounts.length} บัญชี × ${input.rounds} รอบ · ${input.makes === "computer" ? "เปิดคอมที่ทำคลิปและ Chrome ค้างไว้" : "มือถือจะเริ่มทำคลิปแรกภายในประมาณ 5 นาที"}`);
 }
 export async function stopAppPlanAction(formData: FormData) {
   const serial = String(formData.get("serial") ?? ""), owner = await ownerFor("affiliate-rotation");
