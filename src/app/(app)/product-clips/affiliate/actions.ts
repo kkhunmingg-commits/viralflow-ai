@@ -201,6 +201,37 @@ export async function stopSocialPlanAction() {
   done("หยุดโพสต์ FB · IG · YouTube แล้ว โพสต์ออโต้หลัก TikTok + Shopee ยังทำงานต่อ");
 }
 
+const appPlanSchema = z.object({
+  serial: z.string().regex(/^app-[A-Za-z0-9-]{8,56}$/), accounts: z.array(z.uuid()).min(1).max(20), socials: z.array(z.string().regex(/^(shopee|facebook|instagram|youtube):.{1,80}$/)).max(12),
+  rounds: z.coerce.number().int().min(1).max(ROTATION_MAX_ROUNDS), gapHours: z.coerce.number().min(ROTATION_MIN_GAP_HOURS).max(ROTATION_MAX_GAP_HOURS),
+  dailyCap: z.coerce.number().int().min(1).max(70), socialGapHours: z.coerce.number().min(1).max(24), first: z.string().max(40),
+});
+/** 31 Dec: a plan done by a phone with the app alone (phone-usb/app-plan.ts). Practice or live by that phone's own switch, fixed here. */
+export async function startAppPlanAction(formData: FormData) {
+  const parsed = appPlanSchema.safeParse({ serial: formData.get("serial"), accounts: formData.getAll("account").map(String), socials: formData.getAll("social").map(String), rounds: formData.get("rounds"), gapHours: formData.get("gapHours"),
+    dailyCap: formData.get("dailyCap") ?? 10, socialGapHours: formData.get("socialGapHours") ?? 3, first: formData.get("first") ?? "" });
+  if (!parsed.success) done("ติ๊กบัญชี TikTok อย่างน้อย 1 บัญชี และเช็กจำนวนรอบกับชั่วโมงอีกครั้ง");
+  const owner = await ownerFor("affiliate-rotation"), admin = createAdminClient(), input = parsed.data;
+  const { appPhones, startAppPlan } = await import("@/features/phone-usb/app-plan"), { handle } = await import("@/features/affiliate/rotation-plan");
+  const phone = (await appPhones(admin, owner)).find(p => p.serial === input.serial);
+  if (!phone) done("ไม่พบมือถือเครื่องนี้");
+  const rows = ((await admin.from("tiktok_accounts").select("id,username,display_name").eq("owner_id", owner).is("hidden_at", null).in("id", input.accounts)).data ?? []) as { id: string; username: string | null; display_name: string | null }[];
+  // The name as the phone itself knows it.
+  const accounts = input.accounts.flatMap(id => { const row = rows.find(r => r.id === id), name = row && (phone.accounts.tiktok ?? []).find(n => [row.username, row.display_name].some(x => x && handle(x) === handle(n))); return name ? [{ id, name }] : []; });
+  if (!accounts.length) done("มือถือเครื่องนี้ไม่มีบัญชี TikTok ที่เลือก");
+  const socials = input.socials.filter(s => { const [platform, ...rest] = s.split(":"); return (phone.accounts as Record<string, string[] | undefined>)[platform]?.includes(rest.join(":")); });
+  let plan;
+  try { plan = await startAppPlan(admin, owner, { serial: input.serial, accounts, socials, rounds: input.rounds, gapHours: input.gapHours, dailyCap: input.dailyCap, socialGapHours: input.socialGapHours, ...(input.first ? { first: [input.first] } : {}) }); }
+  catch (error) { done(error instanceof Error && error.message === "PLAN_RUNNING" ? "มือถือนี้มีแผนทำงานอยู่แล้ว หยุดแผนเดิมก่อน" : "เริ่มแผนไม่สำเร็จ ลองใหม่อีกครั้ง"); }
+  done(`${plan.live ? "เริ่มแผนโพสต์จริงในมือถือแล้ว" : "เริ่มแผนซ้อมในมือถือแล้ว (ไม่โพสต์จริง)"} ${accounts.length} บัญชี × ${input.rounds} รอบ · มือถือจะเริ่มทำคลิปแรกภายในประมาณ 5 นาที`);
+}
+export async function stopAppPlanAction(formData: FormData) {
+  const serial = String(formData.get("serial") ?? ""), owner = await ownerFor("affiliate-rotation");
+  try { await (await import("@/features/phone-usb/app-plan")).stopAppPlan(createAdminClient(), owner, serial); }
+  catch { done("หยุดแผนไม่สำเร็จ กดอีกครั้ง"); }
+  done("หยุดแผนในมือถือแล้ว งานที่ยังไม่เริ่มถูกยกเลิก และจะไม่มีโพสต์ใหม่");
+}
+
 export async function stopRotationAction() {
   const owner = await ownerFor("affiliate-rotation");
   await stopRotation(createAdminClient(), owner);

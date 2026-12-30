@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
+// The listed deletions these rules are about had an end time (31 Dec); the clock stands before it.
+vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-30T10:00:00Z") });
 import { withOldKera } from "@/test/kera-entries";
 import { fakeDb, type Row } from "@/test/fake-db";
 import { LOOK_WALK_REV } from "@/features/phone-usb/contracts";

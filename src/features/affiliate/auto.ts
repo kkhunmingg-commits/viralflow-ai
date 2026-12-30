@@ -54,6 +54,8 @@ export async function affiliateBoard(admin: SupabaseClient, owner: string, now =
     const id = j.product?.tiktokId;
     if (id && !(byProduct.get(id) && byProduct.get(id)! > j.created_at)) byProduct.set(id, j.created_at);
   }
+  // 31 Dec: products a phone's own plan took (phone-usb/app-plan.ts) rest for the computer's plan too.
+  for (const u of await import("@/features/phone-usb/app-plan").then(m => m.appPlanProducts(admin, owner, now.getTime())).catch(() => [])) { keep(u.title, u.at); if (!byProduct.has(u.id)) byProduct.set(u.id, u.at); }
   // 27 Dec (ANKER Space 2 timed out at Meta four times): a product whose clip failed 3 times in a day rests like a posted one.
   const failed = (await admin.from("product_link_clips").select("external_id,updated_at").eq("owner_id", owner).eq("status", "FAILED")
     .gte("updated_at", new Date(now.getTime() - 86_400_000).toISOString()).not("external_id", "is", null).limit(500)).data as Array<{ external_id: string; updated_at: string }> | null;

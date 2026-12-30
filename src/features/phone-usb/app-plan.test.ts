@@ -1,0 +1,136 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("server-only", () => ({}));
+const files = new Map<string, string>();
+vi.mock("@/features/flow-farm/service", () => ({
+  readStateFile: async (_: unknown, path: string) => files.has(path) ? JSON.parse(files.get(path)!) : null,
+  saveStateFile: async (_: unknown, path: string, value: unknown) => { files.set(path, JSON.stringify(value)); },
+  removeStateFile: async (_: unknown, path: string) => { files.delete(path); }, claimStateFile: async () => true,
+  clipSignedUrl: async () => "https://clip", closeClip: async () => {},
+}));
+vi.mock("@/features/affiliate/rotation", () => ({ replaceFailedClip: async () => { throw new Error("computer's plan touched"); }, makeShopeeMakeup: async () => null, tiktokRefused: async () => [] }));
+import { fakeDb, type Row } from "@/test/fake-db";
+import { appPhones, planPostId, readAppPlans, startAppPlan, stopAppPlan, tickAppPlan, type AppPlan, type PlanTools } from "./app-plan";
+import { TIKTOK_SAFE_REV } from "./contracts";
+import { phoneAppCall, phoneAppState } from "./phone-app";
+import { makePairCode, pairPhone, setPhoneAppLive } from "./phone-auth";
+import { phoneMemory } from "./phone-memory";
+import { workerPhoneState } from "./service";
+
+const owner = "00000000-0000-4000-8000-000000000001", serial = "app-planphone1234", who = { owner, serial }, sha = "a".repeat(64), REV = TIKTOK_SAFE_REV + 6;
+const SAME = "RESULT- SAME", DIFFERENT = "RESULT- DIFFERENT\nREASON- another size";
+let rows: Row[], devices: Row[], admin: ReturnType<typeof fakeDb>, clock: number, picked: number;
+const tools: PlanTools = {
+  pick: async (_a, _o, _p, _i, used) => { const n = ++picked; expect(used).not.toContain(`p${n}`); return { id: `p${n}`, title: `Lamp model ${n}`, url: "https://shop.tiktok.com/x", photo: "https://p16.ibyteimg.com/x.jpg", caption: `โคมไฟ ${n}`, hashtags: ["#lamp"], shopee: { itemId: `${n}`, title: `Lamp model ${n}`, link: "https://s.shopee.co.th/x" } }; },
+  write: async (_a, _o, item) => ({ prompt: `make ${item.product?.id}`, question: "same?" }),
+};
+const tick = () => tickAppPlan(admin, who, new Date(clock), tools);
+const plan = async () => (await readAppPlans(admin, owner)).plans[serial] as AppPlan;
+type State = { phoneLive: boolean; jobs: { id: string; kind?: string; live: boolean; platform?: string; account?: string; clip_id?: string; product?: { phoneClip?: { jobId: string }; checkPassed?: boolean } }[] };
+const live = async () => !!(await (await import("./phone-auth")).pairedPhones(admin, owner))[serial]?.live;
+const state = async () => { await tick(); return (await phoneAppState(admin, { ...who, live: await live() }, REV, clock, true)).body as State; };
+const say = async (jobId: string, body: object, action = "phone-job") => { const a = (await phoneAppCall(admin, { ...who, live: await live() }, action, { jobId, ...body })).body as Record<string, unknown>; await tick(); return a; };
+const start = (over = {}) => startAppPlan(admin, owner, { serial, accounts: [{ id: "acc", name: "rosie" }], socials: [], rounds: 1, gapHours: 1, socialGapHours: 3, dailyCap: 10, ...over }, new Date(clock));
+/** The phone makes the waiting clip and answers the check. */
+const make = async (answer: string) => {
+  const job = (await state()).jobs[0]; expect(job.kind).toBe("metaClip");
+  await say(job.id, { status: "RUNNING" }); await say(job.id, { status: "DONE", kept: "phone", sha256: sha, bytes: 5, seconds: 10, width: 720, height: 1280 });
+  return { id: job.id, answer: await say(job.id, { status: "CHECKED", answer }) };
+};
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime("2026-12-31T03:00:00Z"); clock = Date.now(); picked = 0;
+  files.clear(); for (const map of Object.values(phoneMemory)) map.clear();
+  const seen = new Date().toISOString(); rows = [];
+  devices = [{ id: "d1", owner_id: owner, serial, model: "CPH1969", accounts: {}, connected: true, last_seen_at: seen, updated_at: seen }, { id: "d2", owner_id: owner, serial: "USB1", model: "CPH1969", accounts: { tiktok: ["rosie"], shopee: ["shop"] }, connected: false, last_seen_at: seen, updated_at: seen }];
+  admin = fakeDb({ phone_devices: devices, phone_post_jobs: rows, product_link_clips: [], flow_clips: [], tiktok_shop_products: [] });
+  await pairPhone(admin, { code: await makePairCode(admin, owner), serial, model: "CPH1969" });
+});
+const later = (minutes: number) => { clock += minutes * 60_000; vi.setSystemTime(clock); for (const map of [phoneMemory.quiet]) map.clear(); };
+
+describe("31 Dec: a plan the phone does by itself", () => {
+  it("knows the accounts the same phone showed on the cable, with its own switch off", async () => {
+    expect(await appPhones(admin, owner)).toMatchObject([{ serial, live: false, accounts: { tiktok: ["rosie"], shopee: ["shop"] } }]);
+  });
+  it("practice: clip, SAME, then each app in turn with the kept clip, and never a real job", async () => {
+    await start({ socials: ["shopee:shop", "facebook:page"] });
+    const clip = await make(SAME);
+    expect(clip.answer).toMatchObject({ word: "SAME", pass: true, trial: false });
+    for (const platform of ["tiktok", "shopee", "facebook"]) {
+      const { jobs, phoneLive } = await state();
+      expect(phoneLive).toBe(false); expect(jobs).toMatchObject([{ kind: "post", live: false, platform, clip_id: clip.id, product: { phoneClip: { jobId: clip.id, sha256: sha } } }]);
+      await say(jobs[0].id, { status: "RUNNING" });
+      expect(await say(jobs[0].id, {}, "phone-hold")).toMatchObject({ hold: true });
+      await say(jobs[0].id, { status: "DRY_RUN_OK" });
+    }
+    expect((await plan()).finishedAt).toBeTruthy(); expect((await state()).jobs).toEqual([]); expect(rows).toEqual([]);
+  });
+  it("only SAME counts: two remakes, then another product, then the place is given up", async () => {
+    await start();
+    for (let i = 0; i < 9; i++) await make(i % 2 ? DIFFERENT : "อ่านไม่ออก");
+    expect(picked).toBe(3);
+    expect(await plan()).toMatchObject({ finishedAt: expect.any(String), items: [{ state: "STOPPED", posts: [] }] });
+    expect((await plan()).items[0].log).toHaveLength(9); expect(rows).toEqual([]);
+  });
+  it("no answer to the check: the same clip is asked about again, not made again", async () => {
+    await start(); const [job] = (await state()).jobs;
+    await say(job.id, { status: "RUNNING" }); await say(job.id, { status: "DONE", kept: "phone", sha256: sha, bytes: 5, seconds: 10, width: 720, height: 1280 });
+    expect(await say(job.id, { status: "FAILED", note: "ไม่มีคำตอบ" })).toEqual({ ok: true });
+    for (const answered of [false, true]) {
+      const [again] = (await state()).jobs; expect(again).toMatchObject({ kind: "metaCheck", clipJob: job.id, sha256: sha, question: "same?" });
+      await say(again.id, { status: "RUNNING" }); await say(again.id, answered ? { status: "CHECKED", answer: SAME } : { status: "FAILED" });
+    }
+    expect((await state()).jobs).toMatchObject([{ kind: "post", clip_id: job.id }]); expect(picked).toBe(1);
+  });
+  it("a practice plan stays practice when the switch is turned on later", async () => {
+    await start(); await make(SAME); await setPhoneAppLive(admin, owner, serial, true);
+    expect((await state()).jobs).toMatchObject([{ kind: "post", live: false }]); expect(rows).toEqual([]);
+  });
+  it("live: posts once from the kept clip; the computer never sees it; the switch stops it at the last question", async () => {
+    await setPhoneAppLive(admin, owner, serial, true); await start();
+    const clip = await make(SAME), { jobs } = await state();
+    expect(jobs).toMatchObject([{ id: planPostId(clip.id, "tiktok", "rosie", 1), live: true, platform: "tiktok", account: "rosie", product: { checkPassed: true, phoneClip: { jobId: clip.id } } }]);
+    expect((await workerPhoneState(admin, owner, REV))!.jobs).toEqual([]);
+    expect(await say(jobs[0].id, { status: "RUNNING" })).toEqual({ ok: true }); expect((await state()).jobs).toEqual([]);
+    expect(await say(jobs[0].id, {}, "phone-hold")).toEqual({ hold: false });
+    await setPhoneAppLive(admin, owner, serial, false);
+    expect(await say(jobs[0].id, {}, "phone-hold")).toMatchObject({ hold: true });
+    expect((await phoneAppCall(admin, { ...who, live: true }, "phone-clip", { jobId: jobs[0].id })).status).toBe(403);
+    await setPhoneAppLive(admin, owner, serial, true);
+    await say(jobs[0].id, { status: "POSTED" });
+    expect((await plan()).finishedAt).toBeTruthy(); expect((await state()).jobs).toEqual([]); expect(rows).toHaveLength(1);
+  });
+  it("live: a post that may be out is never sent again; one stopped before the button goes once more", async () => {
+    await setPhoneAppLive(admin, owner, serial, true); await start(); await make(SAME);
+    let [job] = (await state()).jobs; await say(job.id, { status: "RUNNING" }); await say(job.id, { status: "FAILED", note: "หาปุ่มคลังภาพไม่เจอ" });
+    [job] = (await state()).jobs; expect(rows).toHaveLength(2);
+    await say(job.id, { status: "RUNNING" }); await say(job.id, { status: "FAILED", note: "เกิดข้อผิดพลาดหลังกดโพสต์" });
+    expect((await plan()).items[0].posts[0].status).toBe("UNSURE"); expect((await state()).jobs).toEqual([]); expect(rows).toHaveLength(2);
+  });
+  it("live: a started post without a report is closed, not repeated", async () => {
+    await setPhoneAppLive(admin, owner, serial, true); await start(); await make(SAME);
+    const [job] = (await state()).jobs; await say(job.id, { status: "RUNNING" });
+    later(41); expect((await state()).jobs).toEqual([]);
+    expect(rows).toMatchObject([{ status: "FAILED" }]); expect((await plan()).items[0].posts[0].status).toBe("UNSURE");
+  });
+  it("stopping takes back what waits and holds what runs, for good", async () => {
+    await setPhoneAppLive(admin, owner, serial, true); await start(); await make(SAME);
+    const [job] = (await state()).jobs; await say(job.id, { status: "RUNNING" });
+    await stopAppPlan(admin, owner, serial);
+    const held = await say(job.id, {}, "phone-hold"); expect(held).toMatchObject({ hold: true });
+    await say(job.id, { status: "FAILED", note: `ระงับก่อนกดโพสต์: ${held.why}` });
+    expect(rows).toMatchObject([{ status: "FAILED" }]); expect((await state()).jobs).toEqual([]);
+    await start(); await tick(); await stopAppPlan(admin, owner, serial); expect((await state()).jobs).toEqual([]);
+  });
+  it("a refused product gives the place another one", async () => {
+    await start(); await make(SAME);
+    const [job] = (await state()).jobs; await say(job.id, { status: "RUNNING" }); await say(job.id, { status: "FAILED", note: "TikTok ไม่ให้ปักสินค้านี้" });
+    expect((await state()).jobs).toMatchObject([{ kind: "metaClip" }]); expect(picked).toBe(2);
+  });
+  it("the next round's clip is made ahead and posted at its time", async () => {
+    await start({ rounds: 2, gapHours: 2 }); await make(SAME);
+    const [job] = (await state()).jobs; await say(job.id, { status: "RUNNING" }); await say(job.id, { status: "DRY_RUN_OK" });
+    expect((await state()).jobs).toEqual([]);
+    later(76); await make(SAME); expect((await state()).jobs).toEqual([]);
+    later(45); expect((await state()).jobs).toMatchObject([{ kind: "post" }]);
+  });
+  it("a second start while one runs is refused", async () => { await start(); await expect(start()).rejects.toThrow("PLAN_RUNNING"); });
+});

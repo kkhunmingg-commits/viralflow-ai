@@ -39,6 +39,8 @@ import { phonePlatformLabels } from "@/features/phone-usb/contracts";
 import { ManualPick, type PickFilter } from "./manual-pick";
 import { TIKTOK_PULL_URLS } from "@/features/tiktok-shop/categories";
 import { PhonePostPanel } from "./phone-post-panel";
+import { AppPlanPanel } from "./app-plan-panel";
+import { appPhones, readAppPlans } from "@/features/phone-usb/app-plan";
 import { RotationPanel } from "./rotation-panel";
 import { rotationView, socialPlanView } from "@/features/affiliate/rotation";
 import { SocialPlanPanel } from "./social-plan-panel";
@@ -78,7 +80,7 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
     <p id="vf-tt-status" className="aff-toast" role="status" hidden />
     <RefreshButton lastPull={null} lastPullAt={null} />
   </StudioPage>;
-  const [board, clips, engineState, accountsResult, lastPullResult, storage, presenters, rotation, made, socialPlan] = await Promise.all([
+  const [board, clips, engineState, accountsResult, lastPullResult, storage, presenters, rotation, made, socialPlan, appPhoneList, appPlans] = await Promise.all([
     affiliateBoard(admin, owner).catch(() => ({ ranking: [] as RankedProduct[], resting: [] as RestingProduct[] })),
     listProductClips(client, owner).catch(() => [] as ProductClipView[]),
     clipEngine(admin, owner).catch(() => ({ engine: DEFAULT_CLIP_ENGINE as ClipEngine, metaLogin: null, device: "PC" as const, phoneLive: false })),
@@ -92,6 +94,8 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
       .then(([list, saved]): MadePresenters => ({ list: list.map(p => ({ id: p.id, name: p.name })), saved: Object.fromEntries(Object.entries(saved).map(([a, c]) => [a, c.id])) }))
       .catch(() => NO_MADE),
     socialPlanView(admin, owner).catch(() => null),
+    appPhones(admin, owner).catch(() => []),
+    readAppPlans(admin, owner).then(file => file.plans, () => ({})),
   ]);
   // 14 Dec (Lucky): the owner works either on the computer or on an Android phone plugged in over USB (picked at the top).
   const viaPhone = engineState.device === "PHONE";
@@ -169,6 +173,8 @@ export default async function AffiliatePage({ searchParams }: { searchParams: Pr
       lengths={lengths.map(l => ({ value: l, label: `${l} วิ · ${scenesLabel(l, shotSeconds)}` }))}
       phoneTikTok={viaPhone ? phoneTargets(plugged).filter(t => t.platform === "tiktok").map(t => t.account.trim().replace(/^@+/, "").toLowerCase()) : undefined}
       phoneSocials={viaPhone ? phoneTargets(plugged).filter(t => t.platform !== "tiktok").map(t => ({ value: t.value, label: `${phonePlatformLabels[t.platform]} · ${t.account}` })) : undefined} />
+    <AppPlanPanel phones={appPhoneList} plans={appPlans} now={new Date().getTime()} accounts={accounts.map(a => ({ id: a.id, label: a.username || a.display_name }))}
+      products={ranking.filter(needsClip).map(r => ({ id: r.product.product_id, title: r.product.title }))} />
     <SocialPlanPanel viaPhone={viaPhone} view={socialPlan} mainRunning={!!rotation && planRunning(rotation.plan)}
       phoneSocials={viaPhone ? phoneTargets(plugged).filter(t => t.platform !== "tiktok").map(t => ({ value: t.value, label: `${phonePlatformLabels[t.platform]} · ${t.account}` })) : undefined} />
     <h2 className="aff-manual-title">ตั้งค่า และทำคลิปเองทีละขั้น</h2>

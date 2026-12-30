@@ -341,7 +341,7 @@ export async function takenProducts(admin: SupabaseClient, owner: string, planId
 /** 29 Dec 20:41 (Lunio: TikTok's box "สินค้าไม่พร้อมจำหน่าย · มีข้อจำกัดโปรโมชั่นแบบชั่วคราว"): a product TikTok refused to an
  * account in the last REFUSED_REST_DAYS days is not picked again for TikTok (the limit is said to be temporary). */
 export const REFUSED_REST_DAYS = 3;
-async function tiktokRefused(admin: SupabaseClient, owner: string, now: Date) {
+export async function tiktokRefused(admin: SupabaseClient, owner: string, now: Date) {
   const { TIKTOK_REFUSED_JOBS, TIKTOK_REFUSED_NOTES, FALSE_REFUSAL } = await import("@/features/phone-usb/service");
   const since = new Date(now.getTime() - REFUSED_REST_DAYS * 86_400_000).toISOString();
   const base = () => admin.from("phone_post_jobs").select("tiktokId:product->>tiktokId,note").eq("owner_id", owner).eq("platform", "tiktok").eq("status", "FAILED").gte("updated_at", since);
@@ -907,7 +907,7 @@ export async function phoneBusy(admin: SupabaseClient, owner: string) {
   const devices = (phones.data ?? []) as Parameters<typeof onUnpluggedPhone>[1];
   // 26 Dec: look-only checks of earlier posts (profile, basket) are not posts waiting and never hold a round back.
   // 28 Dec: nor do TikTok deletions (a queued one would hold the next round back while it waits its turn).
-  const look = (p: Record<string, unknown> | null) => Boolean(p && (p.checkPost || p.checkVideo || p.deleteVideo || p.deleteTikTok));
+  const look = (p: Record<string, unknown> | null) => Boolean(p && (p.checkPost || p.checkVideo || p.deleteVideo || p.deleteTikTok || p.phoneClip /* the app's own */));
   const open = ((waiting.data ?? []) as { platform: string; account: string; product: Record<string, unknown> | null }[])
     .filter(job => !look(job.product) && !onUnpluggedPhone(job, devices));
   // 28 Dec 17:48 (coordinator: round 4, due 17:38, waited on 3 Shopee posts, two of them make-ups; rounds 2 and 3 were

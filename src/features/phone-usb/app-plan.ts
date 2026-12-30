@@ -1,0 +1,366 @@
+import "server-only";
+import { createHash } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { oneAtATime } from "@/lib/pc-lock";
+import { readStateFile, saveStateFile } from "@/features/flow-farm/service";
+import { YT_DAILY_LIMIT, type PhoneAccounts, type PhoneJobProduct, type PhonePlatform } from "./contracts";
+import { endPlanJobs, planPractice, practiceJobs, putPlanJob, CHECK_AGAIN, type PracticeCheckJob, type PracticeClipJob, type PracticeJob } from "./phone-practice";
+import { phoneChanged } from "./phone-memory";
+
+/**
+ * 31 Dec 2026 (Lucky: "ทำทั้งวันในมือถือต้องมากดโพสเองหรอ"): a whole auto-post plan done by a phone with the ViralFlow app,
+ * beside the computer's plan (affiliate/rotation.ts), which it never touches. The phone makes each clip, asks Meta AI whether
+ * it shows the shop's product, keeps the file and posts it from there at the round's time; only text passes through here.
+ *
+ * - Only SAME counts. Any other answer: a new clip, at most MAX_REMAKES times, then another product, at most MAX_PRODUCTS in all.
+ * - live is fixed when the plan starts, from the phone's own switch. A practice plan can never post: its posts are practice jobs
+ *   (phone-practice.ts), held at the button. A live plan's posts also ask the switch again at every step (phone-live.ts mayPostNow).
+ * - One post job per clip, app, account and try, its id worked out from them, so a second one cannot be saved. A post that may
+ *   be out is never tried again.
+ * One small file per owner. It changes only under a lock: on the phone's reports and calls, and when the owner starts or stops it.
+ */
+export const MAX_REMAKES = 2, MAX_PRODUCTS = 3;
+const MIN = 60_000, HOUR = 60 * MIN;
+/** The clips of a later round are made this long before its time, so they are ready when it comes. */
+export const LEAD_MS = 45 * MIN;
+/** A started job with no report for this long is over (the longest takes about 15 minutes). */
+export const LOST_MS = 40 * MIN;
+/** Said on the page from here; a post still not started after GIVE_UP_MS is taken off and not posted. */
+export const SLOW_MS = 30 * MIN, GIVE_UP_MS = 9 * HOUR;
+const MAKE_AGAIN_MS = 10 * MIN, MAX_MAKE_FAILS = 4, MAX_CHECKS = 3, USED_MS = 3 * 24 * HOUR, KEEP_ITEMS = 120;
+
+export interface AppPlanProduct { id: string; title: string; url: string | null; photo: string; category?: string | null; caption: string; hashtags: string[];
+  shopee?: { itemId: string; title: string; link: string; price?: number; rate?: number } }
+export type AppPostStatus = "WAITING" | "OPEN" | "OK" | "FAILED" | "SKIPPED" | "UNSURE";
+export interface AppPlanPost { platform: PhonePlatform; account: string; status: AppPostStatus; tries: number; id?: string; at?: string; note?: string }
+export interface AppPlanItem { id: string; round: number; slot: number; accountId: string; account: string; due: string; state: "MAKE" | "MAKING" | "READY" | "POSTING" | "DONE" | "STOPPED";
+  product?: AppPlanProduct; /** The clip job on the phone, waiting, running or kept. */ job?: string; jobAt?: string; again?: string;
+  /** Clips of this product, and products of this place, so far. */ clips: number; products: number; makeFails: number; /** Checks of this clip asked again because no answer came. */ checks?: number; /** The one waiting or running now. */ check?: string; posts: AppPlanPost[]; note?: string; /** One line per clip that did not count. */ log?: string[] }
+export interface AppPlan { id: string; serial: string; live: boolean; accounts: { id: string; name: string }[]; /** Besides TikTok: "shopee:name". */ socials: string[];
+  rounds: number; gapHours: number; socialGapHours: number; dailyCap: number; startedAt: string; nextRoundAt: string; roundsStarted: number; stoppedAt?: string; finishedAt?: string;
+  /** The products the owner wants first, by product id. */ first?: string[]; items: AppPlanItem[]; note?: string }
+export interface AppPlanFile { plans: Record<string, AppPlan>; /** Products taken lately, so neither this plan nor the computer's picks them again. */ used: { id: string; title: string; at: string }[] }
+
+const planPath = (owner: string) => { if (!/^[0-9a-f-]{36}$/i.test(owner)) throw new Error("INVALID_OWNER"); return `owner/${owner}/phone-plans.json`; };
+export const readAppPlans = async (admin: SupabaseClient, owner: string): Promise<AppPlanFile> => await readStateFile<AppPlanFile>(admin, planPath(owner)) ?? { plans: {}, used: [] };
+export const appPlanRunning = (plan: AppPlan | null | undefined): plan is AppPlan => !!plan && !plan.stoppedAt && !plan.finishedAt;
+/** Products a phone's plan took in the last days (affiliate/auto.ts lets them rest too). */
+export const appPlanProducts = async (admin: SupabaseClient, owner: string, now = Date.now()) => (await readAppPlans(admin, owner)).used.filter(u => now - Date.parse(u.at) < USED_MS);
+
+/** Always the same id for the same clip, app, account and try: the table's key refuses a second one. */
+export function planPostId(clipJob: string, platform: string, account: string, attempt: number) {
+  const h = createHash("sha256").update(`app-plan|${clipJob}|${platform}|${account}|${attempt}`).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+const ORDER: PhonePlatform[] = ["tiktok", "shopee", "facebook", "instagram", "youtube"];
+const parseTarget = (value: string) => { const [platform, ...rest] = value.split(":"); return { platform: platform as PhonePlatform, account: rest.join(":") }; };
+const bangkokDay = (at: string | number) => new Date(new Date(at).getTime() + 7 * HOUR).toISOString().slice(0, 10);
+/** Shopee goes with every clip up to the day's number; the others also keep their hours apart. */
+export function postsFor(plan: AppPlan, item: AppPlanItem, now: number): AppPlanPost[] {
+  const posts: AppPlanPost[] = [{ platform: "tiktok", account: item.account, status: "WAITING", tries: 0 }];
+  for (const target of plan.socials.map(parseTarget)) {
+    const sent = plan.items.flatMap(i => i.posts).filter(p => p.platform === target.platform && p.account === target.account && p.at && !["FAILED", "SKIPPED"].includes(p.status));
+    if (sent.filter(p => bangkokDay(p.at!) === bangkokDay(now)).length >= plan.dailyCap) continue;
+    // The day's limit of the app itself: YouTube's own refusal, or two Shopee posts in a row that never confirmed.
+    const today = plan.items.flatMap(i => i.posts).filter(p => p.platform === target.platform && p.account === target.account && p.at && bangkokDay(p.at) === bangkokDay(now) && !["WAITING", "OPEN", "SKIPPED"].includes(p.status));
+    if (today.some(p => p.note?.includes(YT_DAILY_LIMIT)) || (target.platform === "shopee" && today.length > 1 && today.slice(-2).every(p => p.status === "UNSURE"))) { posts.push({ ...target, status: "SKIPPED", tries: 0, note: "พักแอปนี้ถึงพรุ่งนี้" }); continue; }
+    if (target.platform !== "shopee" && sent.some(p => now - Date.parse(p.at!) < plan.socialGapHours * HOUR - 10 * MIN)) continue;
+    if (target.platform === "shopee" && !item.product?.shopee) { posts.push({ ...target, status: "SKIPPED", tries: 0, note: "ยังไม่ยืนยันว่า Shopee มีสินค้านี้" }); continue; }
+    posts.push({ ...target, status: "WAITING", tries: 0 });
+  }
+  return posts.sort((a, b) => ORDER.indexOf(a.platform) - ORDER.indexOf(b.platform));
+}
+
+type Phone = { owner: string; serial: string };
+export type PickProduct = (admin: SupabaseClient, owner: string, plan: AppPlan, item: AppPlanItem, used: string[], now: Date) => Promise<AppPlanProduct | null>;
+export type WriteClip = (admin: SupabaseClient, owner: string, item: AppPlanItem, product: AppPlanProduct, now: Date) => Promise<{ prompt: string; question: string }>;
+export interface PlanTools { pick: PickProduct; write: WriteClip }
+const SHOP_PHOTO = /^https:\/\/[a-z0-9.-]+\.(?:ibyteimg|byteimg|tiktokcdn|tiktokcdn-us|tiktokcdn-eu|susercontent)\.com\//i;
+
+async function script(admin: SupabaseClient, owner: string, accountId: string, p: { title: string; url: string | null; category?: string | null }, variant: number) {
+  const { writeProductClip } = await import("@/features/product-links/script"), { factsFromTitle } = await import("@/features/tiktok-shop/items");
+  const presenter = await import("@/features/product-links/presenter-choice"), presenters = await import("@/features/product-links/presenters");
+  const presenterIndex = await presenter.accountPresenter(admin, owner, accountId).catch(() => presenters.defaultPresenterFor(accountId));
+  const presenterText = (await presenter.accountCustomPresenter(admin, owner, accountId).catch(() => null))?.description ?? null;
+  const made = writeProductClip({ presenterText, presenterIndex, platform: "TIKTOK", link: p.url ?? "", title: p.title, facts: factsFromTitle(p.title, 6), imageCount: 1, lengthSeconds: 10, shotSeconds: 10,
+    variant, category: p.category, sceneSeed: crypto.getRandomValues(new Uint32Array(1))[0] });
+  if (made.compliance.status === "REJECT" || (made.furniture && !made.furniture.size)) throw new Error("SCRIPT_REJECTED");
+  return made;
+}
+
+/** The next best product, by the same rules as the computer's plan; tries down the list until one can be made. */
+const pickProduct: PickProduct = async (admin, owner, plan, item, used, now) => {
+  const [{ affiliateRanking, needsClip }, { preferSafeShapes }, { furnitureNeedsSize }, { salesClaimName }, { captionKindClash }, rotation, shopeePlan, { modelNameClash, itemRefused }] = await Promise.all([
+    import("@/features/affiliate/auto"), import("@/features/affiliate/shape-risk"), import("@/features/product-links/service"), import("@/features/product-links/script"), import("./caption-check"),
+    import("@/features/affiliate/rotation"), import("@/features/affiliate/shopee-precheck-plan"), import("@/features/product-links/shopee-match")]);
+  const refused = new Set([...used, ...await rotation.tiktokRefused(admin, owner, now)]);
+  const wantsShopee = plan.socials.some(s => s.startsWith("shopee:"));
+  const precheck = wantsShopee ? await (await import("@/features/affiliate/shopee-precheck")).readPrecheck(admin, owner).catch(() => null) : null;
+  const free = (await affiliateRanking(admin, owner, now)).filter(p => needsClip(p) && !refused.has(p.product.product_id) && SHOP_PHOTO.test(p.product.image_url ?? "") && !furnitureNeedsSize(p.product.title, p.product.category));
+  const asked = (plan.first ?? []).flatMap(id => free.filter(p => p.product.product_id === id));
+  for (const { product: p } of [...asked, ...shopeePlan.preferOnShopee(preferSafeShapes(free), precheck, now.getTime()).filter(p => !asked.includes(p))].slice(0, 12)) {
+    try {
+      const made = await script(admin, owner, item.accountId, { title: p.title, url: p.product_url, category: p.category }, 0);
+      if (salesClaimName(made.shortName) || captionKindClash(p.title, made.caption)) continue;
+      const found = shopeePlan.confirmedMatch(precheck, p.product_id, now.getTime());
+      const shopee = found && !modelNameClash(p.title, found.title) && !itemRefused(found.itemId) ? { shopee: found as AppPlanProduct["shopee"] } : {};
+      return { id: p.product_id, title: p.title.slice(0, 300), url: p.product_url, photo: p.image_url!, category: p.category, caption: made.caption, hashtags: made.hashtags, ...shopee };
+    } catch { /* the next product */ }
+  }
+  return null;
+};
+const writeClip: WriteClip = async (admin, owner, item, product) => {
+  const { checkQuestion } = await import("@/features/affiliate/meta-check");
+  return { prompt: (await script(admin, owner, item.accountId, product, item.clips)).shots[0].prompt, question: checkQuestion(product.title, "joined") };
+};
+const TOOLS: PlanTools = { pick: pickProduct, write: writeClip };
+
+async function postText(admin: SupabaseClient, owner: string, product: AppPlanProduct, platform: PhonePlatform, now: Date) {
+  const { partsOf } = await import("./phone-practice");
+  return partsOf(admin, owner, { caption: product.caption, hashtags: product.hashtags, words: product.caption }, { platform: "TIKTOK", external_id: product.id, product_url: product.url, title: product.title, shopee: product.shopee ?? null }, platform, now);
+}
+
+type PostRow = { id: string; status: string; note: string | null; updated_at: string };
+/** What the phone (or the queue) says about the plan's open posts. */
+async function openPosts(admin: SupabaseClient, phone: Phone, plan: AppPlan, jobs: PracticeJob[]): Promise<Map<string, PostRow>> {
+  const ids = plan.items.flatMap(i => i.posts).filter(p => p.status === "OPEN" && p.id).map(p => p.id!);
+  if (!ids.length) return new Map();
+  if (!plan.live) return new Map(jobs.filter(j => ids.includes(j.id)).map(j => [j.id, { id: j.id, status: j.status, note: j.note ?? null, updated_at: j.updated_at }]));
+  const read = await admin.from("phone_post_jobs").select("id,status,note,updated_at").eq("owner_id", phone.owner).in("id", ids).limit(50);
+  if (read.error) throw new Error("phone_jobs_unavailable");
+  return new Map(((read.data ?? []) as PostRow[]).map(r => [r.id, r]));
+}
+
+/** Takes a post that has not started off the phone's line. False when it has started after all. */
+async function takeBack(admin: SupabaseClient, phone: Phone, plan: AppPlan, id: string, note: string, now: Date) {
+  if (!plan.live) return (await endPlanJobs(admin, phone, plan.id, [id], now)) > 0;
+  const gone = await admin.from("phone_post_jobs").update({ status: "CANCELLED", note, finished_at: now.toISOString(), updated_at: now.toISOString() }).eq("owner_id", phone.owner).eq("id", id).eq("status", "QUEUED").select("id");
+  if (gone.error) throw new Error("phone_job_not_saved");
+  return ((gone.data ?? []) as unknown[]).length > 0;
+}
+
+const clipNote = (job: PracticeClipJob) => `${job.check?.word ?? ""} ${job.check?.why ?? ""}`.trim().slice(0, 120);
+const log = (item: AppPlanItem, line: string) => { item.log = [...(item.log ?? []), line.slice(0, 160)].slice(-9); };
+/** This clip does not count: the same product again, or after its last remake another one, or the place is given up. */
+function notThisClip(item: AppPlanItem, why: string, now: number, otherProduct = false) {
+  log(item, `${item.product?.title.slice(0, 40) ?? "?"}: ${why}`);
+  item.job = undefined; item.jobAt = undefined; item.posts = []; item.checks = undefined; item.check = undefined;
+  if (!otherProduct && item.clips <= MAX_REMAKES) { item.state = "MAKE"; item.again = new Date(now).toISOString(); return; }
+  if (item.products >= MAX_PRODUCTS) { item.state = "STOPPED"; item.note = `ลองครบ ${MAX_PRODUCTS} สินค้าแล้วยังไม่ได้คลิปที่ใช้ได้ (${why})`.slice(0, 200); return; }
+  item.product = undefined; item.clips = 0; item.state = "MAKE"; item.again = new Date(now).toISOString();
+}
+
+/** Moves one phone's plan on as far as it can go now. Returns when it wants to be asked again without a report. */
+export async function tickAppPlan(admin: SupabaseClient, phone: Phone, now = new Date(), tools: PlanTools = TOOLS): Promise<number> {
+  const quick = (await readAppPlans(admin, phone.owner)).plans[phone.serial];
+  if (!appPlanRunning(quick)) return Infinity;
+  return oneAtATime(planPath(phone.owner), async () => {
+    const file = await readAppPlans(admin, phone.owner), plan = file.plans[phone.serial], t = now.getTime();
+    if (!appPlanRunning(plan)) return Infinity;
+    const before = JSON.stringify(file), save = async () => { await saveStateFile(admin, planPath(phone.owner), file, "phone_plan_not_saved"); };
+    const all = await practiceJobs(admin, phone), clips = new Map(all.filter((j): j is PracticeClipJob => "kind" in j && j.kind === "metaClip").map(j => [j.id, j]));
+    const mayBeOut = (await import("./service")).mayBeOut, { tiktokRefusedNote } = await import("./service");
+
+    // 1. What the open posts came to.
+    const rows = await openPosts(admin, phone, plan, all.filter((j): j is PracticeJob => !("kind" in j)));
+    for (const item of plan.items) for (const post of item.posts.filter(p => p.status === "OPEN")) {
+      const row = rows.get(post.id!), age = t - Date.parse(row?.updated_at ?? post.at ?? now.toISOString());
+      if (!row) { if (age > LOST_MS) { post.status = "UNSURE"; post.note = "ไม่พบงานนี้แล้ว ไม่ส่งซ้ำ"; } continue; }
+      post.note = row.note?.slice(0, 200) ?? undefined;
+      if (row.status === "QUEUED") {
+        if (t - Date.parse(post.at!) > GIVE_UP_MS && await takeBack(admin, phone, plan, post.id!, "มือถือไม่ได้เริ่มโพสต์ งานนี้หยุดแล้ว ไม่ได้โพสต์", now)) { post.status = "FAILED"; post.tries = 9; post.note = "มือถือไม่ได้เริ่มโพสต์ งานนี้หยุดแล้ว ไม่ได้โพสต์"; }
+      } else if (row.status === "RUNNING") {
+        if (age <= LOST_MS) continue;
+        // Never reported: it may be out, so it is not posted again.
+        post.status = plan.live ? "UNSURE" : "FAILED"; post.tries = 9; post.note = "มือถือหยุดกลางทาง เช็กในแอปว่าโพสต์ไปแล้วหรือยัง (ไม่ส่งซ้ำ)";
+        if (plan.live) await admin.from("phone_post_jobs").update({ status: "FAILED", note: "เกิดข้อผิดพลาดหลังกดโพสต์หรือมือถือหยุดกลางทาง เช็กในแอปว่าโพสต์ไปแล้วหรือยัง", finished_at: now.toISOString(), updated_at: now.toISOString() }).eq("owner_id", phone.owner).eq("id", post.id!).eq("status", "RUNNING");
+      } else if (row.status === "POSTED" || (!plan.live && row.status === "DRY_RUN_OK")) post.status = "OK";
+      else if (mayBeOut(row.note)) post.status = "UNSURE";
+      else if (post.platform === "shopee" && row.note?.includes("ค้น Shopee ")) post.status = "SKIPPED";
+      else if (row.status === "FAILED" && post.tries < 2 && !row.note?.includes(YT_DAILY_LIMIT) && !(post.platform === "tiktok" && tiktokRefusedNote(row.note))) post.status = "WAITING"; // stopped before the button: once more
+      else post.status = "FAILED";
+    }
+    for (const item of plan.items.filter(i => i.state === "POSTING")) {
+      const tiktok = item.posts.find(p => p.platform === "tiktok");
+      // TikTok will not sell it from this account: nothing of this clip is out, so the place gets another product.
+      if (tiktok?.status === "FAILED" && tiktokRefusedNote(tiktok.note) && item.posts.every(p => !["OK", "UNSURE", "OPEN"].includes(p.status))) notThisClip(item, "TikTok ไม่ให้ปักสินค้านี้", t, true);
+      else if (item.posts.every(p => !["WAITING", "OPEN"].includes(p.status))) item.state = "DONE";
+    }
+
+    // 2. The clip being made.
+    let sent = false;
+    for (const item of plan.items.filter(i => i.state === "MAKING")) {
+      const job = clips.get(item.job ?? ""), age = t - Date.parse(job?.updated_at ?? item.jobAt ?? now.toISOString());
+      if (job?.status === "CHECKED") {
+        if (job.check?.word === "SAME" && job.clip?.sha256 && job.clip.bytes) { item.state = "READY"; item.note = undefined; }
+        else notThisClip(item, `ตรวจแล้ว ${clipNote(job) || "ไม่ผ่าน"}`, t);
+      } else if (job?.status === "DONE" && job.clip?.sha256 && job.clip.bytes && (item.check || job.note === CHECK_AGAIN || age > LOST_MS)) {
+        // The clip is made, only its check has no answer: the same file is asked about again, never posted without SAME.
+        const asked = all.find((j): j is PracticeCheckJob => j.id === item.check && "kind" in j && j.kind === "metaCheck");
+        if (asked && (asked.status === "QUEUED" || (asked.status === "RUNNING" && t - Date.parse(asked.updated_at) < LOST_MS))) continue;
+        if ((item.checks ?? 0) >= MAX_CHECKS) { notThisClip(item, `ตรวจ ${MAX_CHECKS + 1} ครั้งแล้วไม่ได้คำตอบ`, t); continue; }
+        const at = now.toISOString();
+        item.checks = (item.checks ?? 0) + 1; item.check = crypto.randomUUID();
+        await save();
+        await putPlanJob(admin, phone, { id: item.check, kind: "metaCheck", live: false, plan: plan.id, clipJob: job.id, sha256: job.clip.sha256, bytes: job.clip.bytes, photoUrl: job.photoUrl, question: job.question, title: job.title, created_at: at, status: "QUEUED", updated_at: at }, now);
+        sent = true;
+      } else if (job?.status === "FAILED" || (!job && age > 2 * MIN) || (job && job.status !== "QUEUED" && age > LOST_MS)) {
+        item.makeFails++;
+        const why = job?.note?.slice(0, 120) || "มือถือทำคลิปไม่สำเร็จ";
+        if (item.makeFails >= MAX_MAKE_FAILS) { log(item, why); item.state = "STOPPED"; item.job = undefined; item.note = `ทำคลิปไม่สำเร็จ ${MAX_MAKE_FAILS} ครั้ง: ${why}`; }
+        else { notThisClip(item, why, t); if (item.state === "MAKE") item.again = new Date(t + MAKE_AGAIN_MS).toISOString(); }
+      }
+    }
+
+    // 3. The next round, a little before its time, once the clips before it are made.
+    if (plan.roundsStarted < plan.rounds && t >= Date.parse(plan.nextRoundAt) - (plan.roundsStarted ? LEAD_MS : 0) && !plan.items.some(i => ["MAKE", "MAKING"].includes(i.state))) {
+      const due = new Date(Math.max(Date.parse(plan.nextRoundAt), t)).toISOString(), round = plan.roundsStarted;
+      plan.items.push(...plan.accounts.map((a, slot): AppPlanItem => ({ id: crypto.randomUUID(), round, slot, accountId: a.id, account: a.name, due, state: "MAKE", clips: 0, products: 0, makeFails: 0, posts: [] })));
+      plan.roundsStarted++;
+      plan.nextRoundAt = new Date(Date.parse(due) + plan.gapHours * HOUR).toISOString();
+      const over = plan.items.length - KEEP_ITEMS;
+      if (over > 0) plan.items = plan.items.filter((i, at) => at >= over || !["DONE", "STOPPED"].includes(i.state));
+    }
+
+    // 4. Posts whose time has come: one app at a time per clip, TikTok first.
+    for (const item of plan.items.filter(i => ["READY", "POSTING"].includes(i.state) && Date.parse(i.due) <= t)) {
+      const job = clips.get(item.job ?? "");
+      if (item.state === "READY") { item.posts = postsFor(plan, item, t); item.state = "POSTING"; }
+      if (item.posts.some(p => p.status === "OPEN")) continue;
+      const post = item.posts.find(p => p.status === "WAITING");
+      if (!post) { item.state = "DONE"; continue; }
+      if (!job?.clip?.sha256 || !job.clip.bytes || job.check?.word !== "SAME") { for (const p of item.posts) if (p.status === "WAITING") { p.status = "FAILED"; p.note = "คลิปนี้ใช้ไม่ได้แล้ว"; } item.state = "DONE"; continue; }
+      const id = planPostId(job.id, post.platform, post.account, post.tries + 1), at = now.toISOString();
+      const { caption, product } = await postText(admin, phone.owner, item.product!, post.platform, now);
+      const carried: PhoneJobProduct = { ...product, phoneClip: { jobId: job.id, sha256: job.clip.sha256, bytes: job.clip.bytes }, appPlan: plan.id };
+      // Written down first: if anything fails after this, the same id is found again and never doubled.
+      Object.assign(post, { status: "OPEN", id, at, tries: post.tries + 1, note: undefined });
+      await save();
+      if (plan.live) {
+        const saved = await admin.from("phone_post_jobs").insert({ id, owner_id: phone.owner, clip_id: job.id, platform: post.platform, account: post.account, caption, live: true, status: "QUEUED", product: carried });
+        const error = (saved as { error?: { code?: string } | null } | undefined)?.error;
+        if (error && error.code !== "23505") { post.status = "WAITING"; post.tries--; throw new Error("phone_job_not_saved"); }
+      } else await putPlanJob(admin, phone, planPractice({ id, clip_id: job.id, platform: post.platform, account: post.account, caption, product: carried, plan: plan.id }, now), now);
+      sent = true;
+    }
+
+    // 5. One clip at a time on a phone: the next place that needs one.
+    const next = plan.items.some(i => i.state === "MAKING") ? undefined : plan.items.find(i => i.state === "MAKE" && Date.parse(i.again ?? "1970-01-01") <= t);
+    if (next) {
+      if (!next.product) {
+        const used = [...file.used.filter(u => t - Date.parse(u.at) < USED_MS).map(u => u.id), ...plan.items.flatMap(i => i.product ? [i.product.id] : [])];
+        const product = await tools.pick(admin, phone.owner, plan, next, used, now);
+        if (!product) { next.state = "STOPPED"; next.note = "ไม่มีสินค้าว่างในโชว์เคสให้ทำคลิป"; }
+        else { next.product = product; next.products++; next.clips = 0; file.used = [...file.used.filter(u => t - Date.parse(u.at) < USED_MS && u.id !== product.id), { id: product.id, title: product.title.slice(0, 120), at: now.toISOString() }].slice(-300); }
+      }
+      if (next.product) {
+        const text = await tools.write(admin, phone.owner, next, next.product, now).catch(() => null);
+        if (!text) notThisClip(next, "เขียนสคริปต์ไม่ได้", t, true);
+        else {
+          next.clips++; next.state = "MAKING"; next.job = crypto.randomUUID(); next.jobAt = now.toISOString(); next.again = undefined;
+          await save();
+          const at = now.toISOString();
+          await putPlanJob(admin, phone, { id: next.job, kind: "metaClip", live: false, plan: plan.id, title: next.product.title.slice(0, 160), prompt: text.prompt, question: text.question, photoUrl: next.product.photo, created_at: at, status: "QUEUED", updated_at: at }, now);
+          sent = true;
+        }
+      }
+    }
+
+    if (plan.roundsStarted >= plan.rounds && plan.items.every(i => ["DONE", "STOPPED"].includes(i.state))) plan.finishedAt = now.toISOString();
+    if (JSON.stringify(file) !== before) await save();
+    if (sent) await phoneChanged(phone.owner, phone.serial);
+    return nextLook(plan, t);
+  });
+}
+
+/** When the plan needs a look although the phone reported nothing: a time that comes, or a job that takes too long. */
+export function nextLook(plan: AppPlan, now: number) {
+  if (!appPlanRunning(plan)) return Infinity;
+  const times: number[] = [];
+  if (plan.roundsStarted < plan.rounds && !plan.items.some(i => ["MAKE", "MAKING"].includes(i.state))) times.push(Date.parse(plan.nextRoundAt) - LEAD_MS);
+  const making = plan.items.some(i => i.state === "MAKING");
+  for (const item of plan.items) {
+    if (item.state === "MAKE" && !making) times.push(Date.parse(item.again ?? "1970-01-01"));
+    if (item.state === "MAKING") times.push(now + 15 * MIN);
+    if (item.state === "READY") times.push(Date.parse(item.due));
+    if (item.state === "POSTING") times.push(now + 15 * MIN);
+  }
+  return times.length ? Math.max(now + MIN, Math.min(...times)) : now + 15 * MIN;
+}
+
+/** For phone-live.ts: may this post of a live plan go now? Read fresh; the phone's switch is asked there. */
+export async function planLetsPost(admin: SupabaseClient, phone: Phone, job: { id: string; product: PhoneJobProduct | null }) {
+  const own = job.product?.phoneClip, plan = (await readAppPlans(admin, phone.owner)).plans[phone.serial];
+  if (!own || !appPlanRunning(plan) || !plan.live || plan.id !== job.product?.appPlan) return null;
+  if (!plan.items.some(i => i.job === own.jobId && i.posts.some(p => p.id === job.id && p.status === "OPEN"))) return null;
+  const clip = (await practiceJobs(admin, phone)).find((j): j is PracticeClipJob => j.id === own.jobId && "kind" in j && j.kind === "metaClip");
+  return clip?.check?.word === "SAME" && clip.clip?.sha256 === own.sha256 && clip.clip.bytes === own.bytes ? { by: "phone" as const, at: clip.updated_at } : null;
+}
+
+/** The live plan's next post for the phone, TikTok first; none while one of its posts runs. */
+export async function planPost(admin: SupabaseClient, phone: Phone, agentRev: number) {
+  const plan = (await readAppPlans(admin, phone.owner)).plans[phone.serial];
+  const ids = appPlanRunning(plan) && plan.live ? plan.items.flatMap(i => i.posts).filter(p => p.status === "OPEN" && p.id).map(p => p.id!) : [];
+  if (!ids.length) return [];
+  const read = await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,live,product,created_at,status").eq("owner_id", phone.owner).in("id", ids).in("status", ["QUEUED", "RUNNING"]).limit(20);
+  if (read.error) throw new Error("phone_jobs_unavailable");
+  const rows = (read.data ?? []) as { id: string; clip_id: string; platform: string; account: string; caption: string; live: boolean; product: PhoneJobProduct | null; created_at: string; status: string }[];
+  if (rows.some(r => r.status === "RUNNING")) return [];
+  const { TIKTOK_SAFE_REV, ACCOUNT_SAFE_REV } = await import("./contracts"), { mayPostNow } = await import("./phone-live");
+  for (const row of rows.sort((a, b) => ORDER.indexOf(a.platform as PhonePlatform) - ORDER.indexOf(b.platform as PhonePlatform))) {
+    if (agentRev < (row.platform === "tiktok" ? TIKTOK_SAFE_REV : ACCOUNT_SAFE_REV)) continue;
+    const pass = await mayPostNow(admin, phone.owner, phone.serial, row);
+    if (!pass) continue;
+    const { status: _s, ...job } = row; void _s;
+    return [{ ...job, product: { ...job.product, checkPassed: true, checkBy: pass.by }, localPath: null }];
+  }
+  return [];
+}
+
+export interface AppPhone { serial: string; model: string | null; live: boolean; seenAt: string | null; accounts: PhoneAccounts }
+/** The owner's phones with the app, each with the accounts it is known to have: its own, the ones kept while its switch is
+ * off, and those the same phone showed on a computer's cable. */
+export async function appPhones(admin: SupabaseClient, owner: string): Promise<AppPhone[]> {
+  const paired = await (await import("./phone-auth")).pairedPhones(admin, owner);
+  if (!Object.keys(paired).length) return [];
+  const { samePhone } = await import("./phone-shared");
+  const devices = ((await admin.from("phone_devices").select("serial,model,accounts,last_seen_at").eq("owner_id", owner)).data ?? []) as { serial: string; model: string | null; accounts: PhoneAccounts | null; last_seen_at: string }[];
+  return Object.entries(paired).map(([serial, p]) => {
+    const own = devices.find(d => d.serial === serial), model = own?.model ?? p.model, accounts: Record<string, string[]> = {};
+    const twins = model ? devices.filter(d => !d.serial.startsWith("app-") && d.model && samePhone({ serial, model, accounts: {} }, { ...d, accounts: d.accounts ?? {} })) : [];
+    for (const list of [own?.accounts, p.accounts, ...twins.map(d => d.accounts)]) for (const [platform, names] of Object.entries(list ?? {})) accounts[platform] = [...new Set([...(accounts[platform] ?? []), ...(names ?? [])])];
+    return { serial, model, live: p.live === true, seenAt: own?.last_seen_at ?? null, accounts: accounts as PhoneAccounts };
+  });
+}
+
+export type AppPlanInput = Pick<AppPlan, "serial" | "accounts" | "socials" | "rounds" | "gapHours" | "socialGapHours" | "dailyCap" | "first">;
+/** Practice or live is decided here, once, by the phone's switch at this moment. */
+export async function startAppPlan(admin: SupabaseClient, owner: string, input: AppPlanInput, now = new Date()) {
+  const paired = (await (await import("./phone-auth")).pairedPhones(admin, owner))[input.serial];
+  if (!paired) throw new Error("PHONE_NOT_PAIRED");
+  const plan: AppPlan = { ...input, id: crypto.randomUUID(), live: paired.live === true, startedAt: now.toISOString(), nextRoundAt: now.toISOString(), roundsStarted: 0, items: [] };
+  await oneAtATime(planPath(owner), async () => {
+    const file = await readAppPlans(admin, owner);
+    if (appPlanRunning(file.plans[input.serial])) throw new Error("PLAN_RUNNING");
+    await saveStateFile(admin, planPath(owner), { ...file, plans: { ...file.plans, [input.serial]: plan } }, "phone_plan_not_saved");
+  });
+  await phoneChanged(owner, input.serial);
+  return plan;
+}
+
+/** Stops at once: nothing new is made or posted, and what waits on the phone is taken back. A post already started is held at
+ * its last question (planLetsPost); one already pressed keeps its own record. */
+export async function stopAppPlan(admin: SupabaseClient, owner: string, serial: string, now = new Date()) {
+  const phone = { owner, serial };
+  await oneAtATime(planPath(owner), async () => {
+    const file = await readAppPlans(admin, owner), plan = file.plans[serial];
+    if (!appPlanRunning(plan)) return;
+    plan.stoppedAt = now.toISOString();
+    await saveStateFile(admin, planPath(owner), file, "phone_plan_not_saved");
+    const open = plan.items.flatMap(i => i.posts).filter(p => p.status === "OPEN" && p.id);
+    if (plan.live && open.length) await admin.from("phone_post_jobs").update({ status: "CANCELLED", note: "หยุดแผนแล้ว ไม่ได้โพสต์", finished_at: now.toISOString(), updated_at: now.toISOString() }).eq("owner_id", owner).in("id", open.map(p => p.id!)).eq("status", "QUEUED");
+    await endPlanJobs(admin, phone, plan.id, null, now);
+  });
+  await phoneChanged(owner, serial);
+}

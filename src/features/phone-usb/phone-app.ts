@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { phoneDevicesSchema, phoneDumpSchema, phoneJobRefSchema, phoneJobUpdateSchema, type PhoneAccounts, type PhoneJobProduct } from "./contracts";
 import { changesOf, phoneChanged, phoneKey, phoneMemory, quietKeepMs, type OnePost } from "./phone-memory";
 import { APP_BACK_NOTE, isPost, mayPostNow, onceJob, onPhone } from "./phone-live";
+import { appPlanRunning, planPost, readAppPlans, tickAppPlan } from "./app-plan";
 import { computerHasPhone } from "./phone-shared";
 import { phoneCheck, practiceCall, practiceState } from "./phone-practice";
 import { phoneJobClipUrl, phoneJobHeld, savePhoneDump, syncPhoneDevices, updatePhoneJob, workerPhoneState } from "./service";
@@ -54,9 +55,11 @@ export async function phoneAppState(admin: SupabaseClient, phone: Phone, agentRe
     return { body: { phoneLive: phone.live, jobs: [] } };
   }
   const changes = changesOf(key);
+  // A plan this phone does by itself moves on here (app-plan.ts); its own time to look again ends the quiet memory.
+  let planAt = Infinity;
   const settle = (jobs: unknown[]) => {
     if (quiet.size > 2000) { quiet.clear(); seen.clear(); }
-    if (jobs.length) quiet.delete(key); else if (changesOf(key) === changes) quiet.set(key, now + quietKeepMs(phone.live));
+    if (jobs.length) quiet.delete(key); else if (changesOf(key) === changes) quiet.set(key, Math.min(now + quietKeepMs(phone.live), planAt));
   };
   const device = await accountsOf(admin, phone);
   if (!device) return { body: { phoneLive: phone.live, jobs: [], register: true } }; // phone-devices first
@@ -67,6 +70,7 @@ export async function phoneAppState(admin: SupabaseClient, phone: Phone, agentRe
     if (jobs?.length && await computerHasPhone(admin, phone, now)) return { body: { phoneLive: true, accounts: device.accounts, jobs: [] } };
     if (jobs) return { body: { phoneLive: true, accounts: device.accounts, jobs } };
   }
+  planAt = await planTick(admin, phone, now);
   // Practice only: its own practice job, and the real queue is not even read.
   if (!phone.live) {
     const jobs = await practiceState(admin, phone, now, canCheck);
@@ -75,7 +79,7 @@ export async function phoneAppState(admin: SupabaseClient, phone: Phone, agentRe
     settle(jobs);
     return { body: { practiceOnly: true, phoneLive: false, accounts: device.accounts, jobs } };
   }
-  const real = await realJobs(admin, phone, device.accounts, agentRev, now), jobs = real.length ? real : await practiceState(admin, phone, now, canCheck);
+  const planned = await planPost(admin, phone, agentRev), real = planned.length ? planned : await realJobs(admin, phone, device.accounts, agentRev, now), jobs = real.length ? real : await practiceState(admin, phone, now, canCheck);
   if (jobs.length && await computerHasPhone(admin, phone, now)) return { body: { phoneLive: true, accounts: device.accounts, jobs: [] } };
   settle(jobs);
   return { body: { phoneLive: true, accounts: device.accounts, jobs } };
@@ -100,13 +104,14 @@ export async function phoneAppCall(admin: SupabaseClient, phone: Phone, action: 
   const practice = await practiceCall(admin, phone, action, jobId, body);
   // Handed back: it waits again.
   if (practice && action === "phone-job" && (body as { status?: unknown }).status === "QUEUED") await phoneChanged(phone.owner, phone.serial);
+  if (practice && action === "phone-job") await planTick(admin, phone, Date.now());
   if (practice) return { body: practice };
 
   const job = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,live,product,status,taken_by").eq("owner_id", phone.owner).eq("id", jobId).maybeSingle()).data as RealJob | null;
   const holds = job?.taken_by === phone.serial, read = action === "phone-job" ? phoneJobUpdateSchema.safeParse(body) : null, input = read?.data ?? null;
   if (job && input?.status === "RUNNING") {
     // The start: only a switched-on phone, its own account, a checked clip, and nobody else's job. The answer is final.
-    if (!isPost(job) || job.status !== "QUEUED" || (phone.once?.postId !== job.id && (!phone.live || !onPhone((await accountsOf(admin, phone))?.accounts, job))) || !await mayPostNow(admin, phone.owner, phone.serial, job).catch(() => null)) return { body: { ok: false } };
+    if (!isPost(job) || job.status !== "QUEUED" || (phone.once?.postId !== job.id && (!phone.live || (!job.product?.appPlan && !onPhone((await accountsOf(admin, phone))?.accounts, job)))) || !await mayPostNow(admin, phone.owner, phone.serial, job).catch(() => null)) return { body: { ok: false } };
     return { body: await updatePhoneJob(admin, phone.owner, input, phone.serial) };
   }
   // Everything after the start is for the phone that holds the job, also when it was switched off in between.
@@ -114,9 +119,15 @@ export async function phoneAppCall(admin: SupabaseClient, phone: Phone, action: 
   // A post of the clip the phone kept never falls back to another file.
   if (!input && job.product?.phoneClip) return { body: { error: "forbidden" }, status: 403 };
   if (!input) return { body: await phoneJobClipUrl(admin, phone.owner, jobId) };
-  const back = input.status === "FAILED" && input.note?.startsWith(`ระงับก่อนกดโพสต์: ${APP_BACK_NOTE}`);
-  return { body: await updatePhoneJob(admin, phone.owner, back ? { ...input, status: "QUEUED" } : input, phone.serial) };
+  const back = input.status === "FAILED" && input.note?.startsWith(`ระงับก่อนกดโพสต์: ${APP_BACK_NOTE}`)
+    // A plan the owner stopped: its post ends here, it does not go back in line.
+    && (!job.product?.appPlan || appPlanRunning((await readAppPlans(admin, phone.owner)).plans[phone.serial]));
+  const saved = await updatePhoneJob(admin, phone.owner, back ? { ...input, status: "QUEUED" } : input, phone.serial);
+  if (job.product?.appPlan) await planTick(admin, phone, Date.now());
+  return { body: saved };
 }
+/** The phone's report or call is answered whatever happens to the plan; it is looked at again in five minutes. */
+const planTick = (admin: SupabaseClient, phone: Phone, now: number) => tickAppPlan(admin, phone, new Date(now)).catch(error => { console.error("[phone] app plan", error); return now + 5 * 60_000; });
 
 type RealJob = { id: string; clip_id: string; platform: string; account: string; live: boolean; product: PhoneJobProduct | null; status: string; taken_by: string | null };
 /** Asked just before the final post button. The switch and the check are read again here, never from memory. */

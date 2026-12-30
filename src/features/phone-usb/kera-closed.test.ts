@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
+// The listed deletions these rules are about had an end time (31 Dec); the clock stands before it.
+vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-30T10:00:00Z") });
 import { fakeDb, type Row } from "@/test/fake-db";
 
 // 29 Dec 23:40 (coordinator): Kera's wrong post was deleted from PC Luck and the profile checked: its entries are closed.

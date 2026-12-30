@@ -19,7 +19,7 @@ const bangkok = (iso: string) => new Intl.DateTimeFormat("th-TH", { timeZone: "A
 const APP_LABELS: Record<string, string> = { tiktok: "TikTok", facebook: "Facebook", shopee: "Shopee", youtube: "YouTube", instagram: "Instagram", meta_ai: "Meta AI" };
 
 /** A clip the phone's own check called another product is never offered for a real post. */
-const mayPostOnce = (job: Awaited<ReturnType<typeof practiceList>>[number]) => job.kind === "metaClip" && job.kept && job.word !== "DIFFERENT";
+const mayPostOnce = (job: Awaited<ReturnType<typeof practiceList>>[number]) => job.kind === "metaClip" && job.kept && job.word === "SAME";
 const CHECK_WORD: Record<string, string> = { SAME: "ตรวจแล้วสินค้าตรง", UNSURE: "ตรวจแล้วไม่แน่ใจ", DIFFERENT: "ตรวจแล้วสินค้าไม่ตรง" };
 type ListedJob = Awaited<ReturnType<typeof practiceList>>[number];
 type ListedClip = Extract<ListedJob, { kind: "metaClip" }>;

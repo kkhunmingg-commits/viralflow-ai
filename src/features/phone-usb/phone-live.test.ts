@@ -142,7 +142,7 @@ describe("30 Dec: real posts by the app, off until the owner switches a phone on
       rows.length = 0; rows.push(post(11), post(12, { platform: "tiktok", account: "rosie" }));
       const db = fakeDb({ phone_devices: devices, phone_post_jobs: rows, tiktok_shop_products: [], flow_clips: [{ id: file, owner_id: owner, status: "POSTED", storage_path: null, caption: "Lamp ดีมาก" }],
         product_link_clips: [{ id: "m", owner_id: owner, final_clip_id: file, platform: "TIKTOK", external_id: "p1", product_url: null, title: "Lamp", status: "APPROVED", script: {} }] });
-      files.set(path, JSON.stringify({ jobs: [{ id: made, kind: "metaClip", live: false, title: "Lamp", from: file, created_at: at, updated_at: at, status: "CHECKED", clip: { kept: "phone", seconds: 10, width: 720, height: 1280, sha256: "a".repeat(64), bytes: 9 } }] }));
+      files.set(path, JSON.stringify({ jobs: [{ id: made, kind: "metaClip", live: false, title: "Lamp", from: file, created_at: at, updated_at: at, status: "CHECKED", check: { word: "SAME", answer: "" }, clip: { kept: "phone", seconds: 10, width: 720, height: 1280, sha256: "a".repeat(64), bytes: 9 } }] }));
       const { token } = (await pairPhone(db, { code: await makePairCode(db, owner), serial }))!;
       const me = async (now = Date.now()) => (await authorizePhone(new Request("https://x/", { headers: { authorization: `Bearer ${token}` } }), () => db, now))!;
       const state = async (rev = REV) => (await phoneAppState(db, await me(), rev)).body as { phoneLive: boolean; jobs: { id: string; clip_id: string; product: unknown }[] };
@@ -151,7 +151,7 @@ describe("30 Dec: real posts by the app, off until the owner switches a phone on
     };
     let { db, me, state, tell } = await setup();
     expect(await state()).toMatchObject({ phoneLive: false, jobs: [] });
-    const listed = files.get(path)!, wrong = JSON.parse(listed); wrong.jobs[0].check = { word: "DIFFERENT" }; files.set(path, JSON.stringify(wrong));
+    const listed = files.get(path)!, wrong = JSON.parse(listed); wrong.jobs[0].check = { word: "UNSURE" }; files.set(path, JSON.stringify(wrong));
     await expect(postOnce(db, { owner, serial }, { clipJob: made, account: "rosie" })).rejects.toThrow("CLIP_DIFFERENT");
     files.set(path, listed); expect(rows).toHaveLength(2);
     const postId = await postOnce(db, { owner, serial }, { clipJob: made, account: "rosie" });

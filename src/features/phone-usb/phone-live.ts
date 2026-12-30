@@ -82,6 +82,7 @@ export async function mayPostNow(admin: SupabaseClient, owner: string, serial: s
   const paired = await (await import("./phone-auth")).pairedPhones(admin, owner);
   // The owner's one post: this job and no other, and a phone's own clip goes out no other way.
   const once = paired[serial]?.once;
+  if (job.product?.appPlan) return paired[serial]?.live === true ? (await import("./app-plan")).planLetsPost(admin, { owner, serial }, job) : null;
   if (job.product?.phoneClip) return once?.postId === job.id && once.until > Date.now() ? { by: "owner", at: new Date().toISOString() } : null;
   if (paired[serial]?.live !== true) return null;
   return (await countedPasses(admin, owner, serial, [job.clip_id])).get(job.clip_id) ?? null;
@@ -98,9 +99,10 @@ export const ONCE_MS = 3 * 3600_000;
 export async function postOnce(admin: SupabaseClient, phone: { owner: string; serial: string }, input: { clipJob: string; account: string }, now = new Date()) {
   const made = (await practiceJobs(admin, phone)).find(job => job.id === input.clipJob), own = made && keptClip(made);
   if (!own) throw new Error("CLIP_NOT_KEPT");
-  // The phone's own check said it is another product (Cheerlux ff96c771: wrong size): not even the owner's press sends it.
-  if ("check" in made && made.check?.word === "DIFFERENT") throw new Error("CLIP_DIFFERENT");
-  const before = await admin.from("phone_post_jobs").select("clip_id,status,note").eq("owner_id", phone.owner).eq("live", true).not("product->phoneClip", "is", null).limit(200);
+  // Only a clip the phone's own check called SAME, not even by the owner's press (Cheerlux ff96c771: wrong size; Madame Fin
+  // df2856f9: UNSURE, one bottle in another colour).
+  if (!("check" in made) || made.check?.word !== "SAME") throw new Error("CLIP_DIFFERENT");
+  const before = await admin.from("phone_post_jobs").select("clip_id,status,note").eq("owner_id", phone.owner).eq("live", true).not("product->phoneClip", "is", null).is("product->appPlan", null).limit(200);
   if (before.error) throw new Error("phone_jobs_unavailable");
   const { mayBeOut } = await import("./service");
   for (const row of (before.data ?? []) as { clip_id: string; status: string; note: string | null }[])
