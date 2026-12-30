@@ -15,13 +15,20 @@ pa.snap = lambda *a, **k: None
 
 class Phone:
     """n posts, the first `pinned` labelled on the grid; `sticky` swipes do nothing (the player did not move)."""
-    def __init__(self, n, pinned=0, sticky=0, twins=()):
+    def __init__(self, n, pinned=0, sticky=0, twins=(), scheduled=0, played=True):
         self.n, self.pinned, self.sticky, self.at, self.ticks, self.twins = n, pinned, sticky, None, 0, set(twins)
+        self.scheduled, self.played, self.grid_swipes, self.opened_at = scheduled, played, 0, None
 
     def dump_hierarchy(self):
         if self.at is None:
+            # 30 Dec: a published tile shows its play count at its bottom left; a scheduled one its date instead
+            def label(k):
+                k += self.grid_swipes * 6
+                return "2027-01-04 18:00" if k < self.scheduled else ("1.2K" if self.played else "")
             return "".join(f'<node text="{"ปักหมุด" if k < self.pinned else ""}" content-desc="" clickable="false" '
-                           f'bounds="[{(k % 3) * 360 + 10},{900 + (k // 3) * 480 + 10}][{(k % 3) * 360 + 100},{900 + (k // 3) * 480 + 60}]">' for k in range(6))
+                           f'bounds="[{(k % 3) * 360 + 10},{900 + (k // 3) * 480 + 10}][{(k % 3) * 360 + 100},{900 + (k // 3) * 480 + 60}]">'
+                           f'<node text="{label(k)}" content-desc="" clickable="false" '
+                           f'bounds="[{(k % 3) * 360 + 10},{900 + (k // 3) * 480 + 400}][{(k % 3) * 360 + 120},{900 + (k // 3) * 480 + 450}]">' for k in range(6))
         self.ticks += 1
         cap = "caption of post 1" if self.at in self.twins else f"caption of post {self.at}"
         # The like count on the right changes on every read (6f090ac0: changed words, the same post).
@@ -33,9 +40,13 @@ class Phone:
         return Image.frombytes("L", (64, 64), bytes(r.randrange(256) for _ in range(4096))).resize((1080, 2340))
 
     def click(self, x, y):
+        k = ((y - 900) // 480) * 3 + x // 360 + self.grid_swipes * 6
+        self.opened_at = k
         self.at = 0
 
     def swipe(self, *a, **k):
+        if self.at is None:
+            self.grid_swipes += 1; return
         if self.sticky:
             self.sticky -= 1
         elif self.at < self.n - 1:
@@ -84,6 +95,59 @@ def test_past_needs_a_known_neighbour():
     assert walk(Phone(12), 2, 4, near=["caption of post 2"])[0] == (True, [2, 3, 4])
     assert walk(Phone(12), 2, 4, near=["nothing like this"])[0] == (False, [2, 3, 4])
     assert walk(Phone(12), 2, 4, near=[])[0] == (False, [2, 3, 4])
+
+
+def test_scheduled_tiles_are_never_opened():
+    # 30 Dec: Lucky's scheduled clips fill the first tiles; the walk starts at the first tile with a play count
+    ph = Phone(12, scheduled=4)
+    out, seen = walk(ph, 1, 2)
+    assert ph.opened_at == 4 and out[1] == [1, 2]
+
+
+def test_a_whole_screen_of_scheduled_tiles_is_scrolled_past():
+    ph = Phone(12, scheduled=8)
+    out, seen = walk(ph, 1, 1)
+    assert ph.grid_swipes == 1 and ph.opened_at == 8
+
+
+def test_no_played_tile_opens_nothing_and_reaches_nothing():
+    ph = Phone(12, played=False)
+    assert walk(ph, 1, 2) == ((False, []), []) and ph.opened_at is None
+
+
+class SchedInPlayer(Phone):
+    """A pinned post first, then posts 1 and 2 of the player are scheduled ones (TikTok shows them so)."""
+    def dump_hierarchy(self):
+        x = super().dump_hierarchy()
+        if self.at in (1, 2):
+            x = x.replace(f"caption of post {self.at}", f"ตั้งเวลาโพสต์ไว้แล้ว คลิป {self.at}")
+        return x
+
+
+def test_scheduled_posts_in_the_player_are_not_counted():
+    ph = SchedInPlayer(12, pinned=1)
+    out, seen = walk(ph, 1, 2)
+    assert seen == [(1, 3), (2, 4)], seen
+
+
+def test_delete_never_touches_a_scheduled_post():
+    src = pathlib.Path(__file__).with_name("phone_agent.py").read_text(encoding="utf-8")
+    body = src[src.index("def cmd_tiktok_delete("):src.index("WALK_SETTLED = ")]
+    one = body[body.index("def this_one("):body.index("reads: list[dict] = []")]
+    assert one.index("scheduled_page(ns)") < one.index("return all(")
+    assert body.index('fail("scheduled"') < body.index("if want.get(\"menuOnly\")") < body.index("delete.click()")
+
+
+def test_shopee_look_goes_by_the_post_age():
+    # 30 Dec (MAPLE'S d4de6c02): 8 clips not in our records sat on top; the look must go on until older videos
+    src = pathlib.Path(__file__).with_name("phone_agent.py").read_text(encoding="utf-8")
+    body = src[src.index("def cmd_shopee_delete("):src.index("def cmd_shopee_delete(") + 12000]
+    assert "most, limit = max(most, SHOPEE_AGE_REACH), max(limit, 15 * 60)" in body
+    assert body.index('fail("notreached"') < body.index('fail("none"')
+    assert pa.SHOPEE_AGE_REACH >= 30
+    import datetime
+    posted = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=5)).isoformat()
+    assert not pa.past_post_age(3600, posted) and not pa.past_post_age(None, posted) and pa.past_post_age(3 * 86400, posted)
 
 
 if __name__ == "__main__":

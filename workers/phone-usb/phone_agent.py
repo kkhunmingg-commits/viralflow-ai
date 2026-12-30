@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 203
+AGENT_REV = 204
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -4642,6 +4642,9 @@ def shown_age_seconds(words: str):
     return int(m.group(1)) * {"วินาที": 1, "นาที": 60, "ชั่วโมง": 3600, "วัน": 86400, "สัปดาห์": 604800, "เดือน": 2592000}[m.group(2)]
 
 
+SHOPEE_AGE_REACH = 40
+
+
 def past_post_age(age, posted_at: str) -> bool:
     """29 Dec 17:03 (Lefant f617ffb8: a batch of clips not in our records sat on top, so the counted place was short):
     a video older than the post by more than two days means the list went past where the post can be."""
@@ -4904,6 +4907,12 @@ def cmd_shopee_delete(_: list[str]) -> None:
     if target:
         most = max(8, int(want.get("reach") or 8))
         limit = (15 if most > 8 else 5) * 60
+    # 30 Dec (MAPLE'S d4de6c02: 8 clips not in our records, posted about 15:00, sat on top; the look opened 8 and said
+    # not found): with the post's time known, a look or deletion goes on down until a video is clearly older than the
+    # post (past_post_age), at most SHOPEE_AGE_REACH videos and 15 minutes; short of that the check could not be made.
+    by_age = bool(want.get("postedAt"))
+    if by_age:
+        most, limit = max(most, SHOPEE_AGE_REACH), max(limit, 15 * 60)
     passed, past = 0, False
     while not found and opened < most and time.time() - start < limit:
         done = last
@@ -4931,8 +4940,12 @@ def cmd_shopee_delete(_: list[str]) -> None:
             grid = tiles()
             if not grid:
                 break
+    if not found and not past:
+        # never "not there": the list was not gone through to videos older than the post
+        print("SHOPEE_LOOK: notreached", flush=True)
+        fail("notreached", f"ดูคลิปไปแล้ว {opened} คลิป แต่ยังไม่ถึงคลิปที่เก่ากว่าโพสต์นี้ จึงตรวจไม่ได้ (ยังไม่สรุป) ไม่ได้แตะอะไร")
     if not found:
-        fail("none", "ไม่เจอคลิปที่ตรงทุกข้อ จึงไม่ลบอะไร")
+        fail("none", "ดูจนถึงคลิปที่เก่ากว่าโพสต์นี้แล้ว ไม่เจอคลิปที่ตรงทุกข้อ จึงไม่ลบอะไร")
     if not look:
         # 27 Dec: two videos that both show the caption, the wrong strip and the age: nobody can say which one, none is deleted.
         if not to_list():
@@ -5163,7 +5176,13 @@ def cmd_tiktok_delete(_: list[str]) -> None:
             if n["text"] in ("เพิ่มเติม", "more", "ดูเพิ่มเติม"):
                 d.click((n["box"][0] + n["box"][2]) // 2, (n["box"][1] + n["box"][3]) // 2); time.sleep(2); break
         snap(d, f"tt-del-{tag}", picture=True)
-        page = _norm_title(" | ".join(t for n in _nodes(d.dump_hierarchy()) for t in (n["text"], n["desc"]) if t))
+        ns = _nodes(d.dump_hierarchy())
+        if scheduled_page(ns):
+            # 30 Dec: a post the open page shows as scheduled is never a match (nor read for "gone")
+            log(f"TikTok delete: the open post ({tag}) is a scheduled one; never touched")
+            reads.append({"caption": False, "basket": False, "read": False, "scheduled": True})
+            return False
+        page = _norm_title(" | ".join(t for n in ns for t in (n["text"], n["desc"]) if t))
         # 28 Dec (checkFirst): what each opened video showed, so "gone" is said only when every one was read.
         reads.append({"caption": all(_norm_title(x) in page for x in has), "basket": bool(basket) and all(_norm_title(x) in page for x in basket),
                       "read": len(page) >= 60})
@@ -5215,6 +5234,8 @@ def cmd_tiktok_delete(_: list[str]) -> None:
         again["ok"] = this_one("again")
         return "stop"
     tiktok_grid_walk(d, w, h, tiles, hits[0], hits[0], reopen)
+    if any(r.get("scheduled") for r in reads[-1:]) or scheduled_page(_nodes(d.dump_hierarchy())):
+        fail("scheduled", "โพสต์ที่เปิดอยู่เป็นคลิปที่ตั้งเวลาไว้ (ยังไม่เผยแพร่) จึงไม่เปิดเมนูและไม่ลบ")
     if not again["ok"]:
         fail("again2", "เปิดโพสต์เดิมซ้ำแล้วไม่ตรงทุกข้อ จึงไม่ลบ")
     held_before_post(d)  # a hold set meanwhile stops the deletion too
@@ -5384,7 +5405,63 @@ def _post_id(nodes: list, w: int, h: int):
     return "|".join(sorted(set(texts)))
 
 
+_SCHEDULED = re.compile(r"\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}(/\d{2,4})?|\b\d{1,2}:\d{2}\b|ตั้งเวลา|กำหนดเวลา|กำหนดการ|scheduled|schedule", re.I)
+_SCHEDULED_WORDS = re.compile(r"ตั้งเวลา|กำหนดเวลา|กำหนดการ|scheduled|schedule", re.I)
+_PLAYS = re.compile(r"^\s*\d[\d.,]*\s*(k|m|b|พัน|หมื่น|แสน|ล้าน)?\s*$", re.I)
+SCHEDULED_POST = "\x00scheduled"
+
+
+def tiles_from_first_played(nodes: list[dict], boxes: list[tuple]) -> tuple[list[tuple], bool]:
+    """30 Dec (ported from the phone app, b821196; Lucky's scheduled clips, e.g. "2027-01-04", fill the first screens of
+    lunarissie and rosierachel._): a tile with a date, a time or a schedule word is a post TikTok hasn't published yet
+    and is never opened. The walk starts at the first tile that shows a play count; tiles before it are left out too.
+    Returns (tiles from there, whether any scheduled tile was seen)."""
+    def inside(b, n):
+        return b[0] <= (n["box"][0] + n["box"][2]) // 2 <= b[2] and b[1] <= (n["box"][1] + n["box"][3]) // 2 <= b[3]
+    def words(b):
+        return [((n.get("text") or "") + " " + (n.get("desc") or "")).strip() for n in nodes if inside(b, n)]
+    def plays(b):
+        return any(_PLAYS.match(n.get("text") or "") or _PLAYS.match(n.get("desc") or "") for n in nodes if inside(b, n) and n["box"] != b)
+    sched = [b for b in boxes if any(_SCHEDULED.search(x) for x in words(b))]
+    out, started = [], False
+    for b in boxes:
+        if b in sched:
+            continue
+        if not started and not plays(b):
+            continue  # before the first played post: unknown, never opened
+        started = True
+        out.append(b)
+    return out, bool(sched)
+
+
+def scheduled_page(nodes: list[dict]) -> bool:
+    """An open post that TikTok shows as scheduled (not published yet): never counted, opened for a menu or deleted."""
+    return any(_SCHEDULED_WORDS.search((n.get("text") or "") + " " + (n.get("desc") or "")) for n in nodes)
+
+
 def tiktok_grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit, near=None) -> tuple:
+    """30 Dec: the grid walk starts only at a published post (tiles_from_first_played); the grid is scrolled past
+    scheduled tiles, up to 10 screens. When no played tile is found for certain, nothing is opened and the walk did not
+    reach anything (never "missing" or "gone")."""
+    for n in range(11):
+        boxes = tiles_fn()
+        try:
+            got, sched = tiles_from_first_played(_nodes(d.dump_hierarchy()), boxes)
+        except Exception:
+            got, sched = [], False
+        if got:
+            if n or sched:
+                log(f"TikTok: ข้ามคลิปที่ตั้งเวลาไว้ เริ่มจากโพสต์แรกที่มียอดดู (เลื่อน {n} หน้า)")
+            return _grid_walk(d, w, h, lambda: got, first, last, visit, near=near)
+        if not boxes or n == 10:
+            break
+        d.swipe(w * 0.5, h * 0.8, w * 0.5, h * 0.35, duration=0.4); time.sleep(2.5)
+    snap(d, "tt-walk-no-played", picture=True)
+    log("TikTok: หาโพสต์ที่เผยแพร่แล้ว (มียอดดู) ไม่เจอแน่ชัด ไม่เปิดคลิปไหนเลย (ไม่แตะคลิปที่ตั้งเวลาไว้); not reached")
+    return False, []
+
+
+def _grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit, near=None) -> tuple:
     """28 Dec (d04e9ba7: six tiles on the first screen, the suitcase 7th): go through the account's posts in order, at
     places first..last (1 = newest, pinned posts not counted). The first tile is opened and the player is swiped up from
     post to post (TikTok's player goes on to the next older post). Pinned posts (always first, labelled on the grid) are
@@ -5405,14 +5482,18 @@ def tiktok_grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit, 
     at, opened = 0, []
     need_near = near is not None
     near = [_norm_title(x)[:8] for x in (near or []) if len(_norm_title(x)) >= 4]
-    near_seen, repeat = {"yes": False}, {"yes": False}
+    near_seen, repeat, skipped = {"yes": False}, {"yes": False}, {"n": 0}
     def look():
         ns = _nodes(d.dump_hierarchy())
+        if scheduled_page(ns):
+            return SCHEDULED_POST
         if near and not near_seen["yes"]:
             page = _norm_title(" | ".join(t for n in ns for t in (n["text"], n["desc"]) if t))
             near_seen["yes"] = any(x in page for x in near)
         return _post_id(ns, w, h)
     here = look()
+    if here == SCHEDULED_POST:
+        here = None   # the first post opened is a scheduled one: nothing can be counted from it
     if here is None:
         snap(d, "tt-walk-unread-1", picture=True)
         log("TikTok walk: the first post's caption could not be read; not reached")
@@ -5427,6 +5508,13 @@ def tiktok_grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit, 
             # the middle of the video, left of the right-hand buttons and above the caption and basket strip.
             d.swipe(w * 0.4, h * 0.72, w * 0.4, h * 0.25, duration=0.35); time.sleep(random.uniform(2.5, 3.5))
             now = look()
+            # 30 Dec: a scheduled post in the player (after pinned ones) is passed without being counted or visited.
+            while now == SCHEDULED_POST and skipped["n"] < 60:
+                skipped["n"] += 1
+                d.swipe(w * 0.4, h * 0.72, w * 0.4, h * 0.25, duration=0.35); time.sleep(random.uniform(2.5, 3.5))
+                now = look()
+            if now == SCHEDULED_POST:
+                now = None
             # A post seen before means the player did not move on (or went back): once that happened, this walk can
             # never say "missing" or "gone", whatever comes after.
             repeat["yes"] |= now in visited

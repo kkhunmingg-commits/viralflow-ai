@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { clipSignedUrl, closeClip, readStateFile, saveStateFile } from "@/features/flow-farm/service";
 import { stripFiller } from "@/features/product-links/shopee-match";
 import { foundByAccount, MISSING_DAYS, missingByAccount, productMissingNote, type TikTokPhoneJob } from "@/features/affiliate/showcase-fit";
-import { addFoundAccounts, leftFromEarlierDay, MAX_QUEUED_PHONE_JOBS, ONE_AT_A_TIME_REV, TIKTOK_SAFE_REV, ACCOUNT_SAFE_REV, YT_DAILY_LIMIT, UNCONFIRMED_POST_NOTE, onUnpluggedPhone, TWIN_LISTING_REV, phoneAgentCan, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
+import { addFoundAccounts, leftFromEarlierDay, MAX_QUEUED_PHONE_JOBS, ONE_AT_A_TIME_REV, TIKTOK_SAFE_REV, LOOK_WALK_REV, ACCOUNT_SAFE_REV, YT_DAILY_LIMIT, UNCONFIRMED_POST_NOTE, onUnpluggedPhone, TWIN_LISTING_REV, phoneAgentCan, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
 
 function check<T>(result: { data: T; error: { message: string } | null }, code: string): T {
   if (result.error) throw new Error(code);
@@ -148,10 +148,11 @@ export async function freshCounts(admin: SupabaseClient, owner: string, jobs: Ar
     else if (p.deleteVideo) {
       // 29 Dec: a listed entry may say the post is further down than our records count (minAt) and how far to open (reach).
       const entry = LISTED_DELETIONS.find(e => checkOf.startsWith(e.job));
-      job.product = { ...p, deleteVideo: { ...p.deleteVideo, at: Math.max(n + 1, entry?.minAt ?? 0),
+      job.product = { ...p, deleteVideo: { ...p.deleteVideo, at: Math.max(n + 1, entry?.minAt ?? 0), postedAt: p.deleteVideo.postedAt ?? original.finished_at,
         ...(entry?.reach ? { reach: entry.reach } : listedJob && !p.deleteVideo.reach ? { reach: LISTED_SHOPEE_REACH } : {}) } };
     }
-    else if (p.checkVideo) job.product = { ...p, checkVideo: { ...p.checkVideo, at: n + 1 } };
+    // 30 Dec (MAPLE'S d4de6c02): the post's time too, so the phone goes on down until the videos are older than it.
+    else if (p.checkVideo) job.product = { ...p, checkVideo: { ...p.checkVideo, at: n + 1, postedAt: original.finished_at } };
   }
 }
 
@@ -377,7 +378,7 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
     for (const row of refused ?? []) ytLimited.add(row.account);
   }
   await addTwins(admin, owner, queued, now).catch(() => {});
-  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder((await postsFirst(admin, owner, queued, now)).filter(job => !onUnpluggedPhone(job, devices) && !(job.platform === "youtube" && ytLimited.has(job.account)) && phoneAgentCan(job.platform, agentRev) && (agentRev >= (job.platform === "shopee" ? 159 : 161) || !["tiktok", "shopee"].includes(job.platform)) && (!job.live || agentRev >= (job.platform === "tiktok" ? TIKTOK_SAFE_REV : ACCOUNT_SAFE_REV)) && (!(job.product?.deleteTikTok || job.product?.checkPost) || agentRev >= 166) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= (job.product?.checkVideo ? 162 : 156)) && (!job.product?.minRev || agentRev >= job.product.minRev) && walkOk(job)))).slice(0, agentRev >= ONE_AT_A_TIME_REV ? 1 : 3);
+  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder((await postsFirst(admin, owner, queued, now)).filter(job => !onUnpluggedPhone(job, devices) && !(job.platform === "youtube" && ytLimited.has(job.account)) && phoneAgentCan(job.platform, agentRev) && (agentRev >= (job.platform === "shopee" ? 159 : 161) || !["tiktok", "shopee"].includes(job.platform)) && (!job.live || agentRev >= (job.platform === "tiktok" ? TIKTOK_SAFE_REV : ACCOUNT_SAFE_REV)) && (!(job.product?.deleteTikTok || job.product?.checkPost) || agentRev >= LOOK_WALK_REV) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= (job.product?.checkVideo ? LOOK_WALK_REV : 156)) && (!job.product?.minRev || agentRev >= job.product.minRev) && walkOk(job)))).slice(0, agentRev >= ONE_AT_A_TIME_REV ? 1 : 3);
   await addLateShopee(admin, owner, jobs);
   await freshCaptions(admin, owner, jobs).catch(() => {});
   await freshCounts(admin, owner, jobs).catch(() => {});

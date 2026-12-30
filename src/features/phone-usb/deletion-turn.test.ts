@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import { withOldKera } from "@/test/kera-entries";
 import { fakeDb, type Row } from "@/test/fake-db";
+import { LOOK_WALK_REV } from "@/features/phone-usb/contracts";
 
 // 29 Dec 21:00 (coordinator): Kera's deletion was never made while the plan kept posts waiting; once an hour a listed
 // deletion takes the next turn, Kera's first.
@@ -92,7 +93,7 @@ describe("29 Dec 21:09: the one TikTok walk slot", () => {
       product_link_clips: [], flow_clips: [], tiktok_shop_products: [],
     });
     const { workerPhoneState } = await import("@/features/phone-usb/service");
-    const state = await workerPhoneState(db, owner, 187);
+    const state = await workerPhoneState(db, owner, LOOK_WALK_REV);
     expect(state?.jobs.map(j => j.id)).toEqual(["kera-del"]);
     // Queued before the menu fix: it goes as the menu-only run first.
     expect(state?.jobs[0].product).toMatchObject({ deleteTikTok: { menuOnly: true, menuRun: 3 } });
