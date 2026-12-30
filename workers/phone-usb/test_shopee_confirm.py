@@ -37,7 +37,7 @@ def test_post_is_tapped_once_and_marked_first():
     src = src_path.read_text(encoding="utf-8")
     body = src[src.index("def cmd_shopee_post("):src.index("\nSHOPEE_POST_WAIT")]
     assert body.count("post.click()") == 1
-    assert body.index('print("POST_TAPPED: shopee"') < body.index("post.click()") < body.index("caption_page_left(")
+    assert body.index('post_tapped("shopee")') < body.index("post.click()") < body.index("caption_page_left(")
     run = src[src.index("def cmd_web_run("):]
     # a tapped post is reported before any branch that puts a job back in the queue
     assert run.index('elif "POST_TAPPED" in r.stdout') < run.index('elif "PHONE_IN_USE" in r.stdout') < run.index("elif dropped_before_any_tap(")

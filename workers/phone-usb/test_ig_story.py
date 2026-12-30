@@ -31,7 +31,7 @@ def test_posted_whatever_the_story_does():
     run = SRC[SRC.index("def cmd_web_run("):]
     assert run.index('"JOB_END: posted" in r.stdout') < run.index('elif "POST_TAPPED" in r.stdout:')
     ig = SRC[SRC.index("def cmd_ig_post("):SRC.index("def ig_story_leave(")]
-    assert ig.index('job_end("final button pressed")') < ig.index("share.click(); time.sleep(random.uniform(6, 9))")
+    assert ig.index('post_tapped("instagram")') < ig.index("share.click(); time.sleep(random.uniform(6, 9))")
     assert ig.index("record_post(\"instagram\"") < ig.index("ig_story_link(d, live=True)")
     only = ig[ig.index('if job_product().get("storyOnly"):'):ig.index("if not video.exists()")]
     assert "ig_story_link(d, live)" in only and "share" not in only and "record_post" not in only
@@ -46,7 +46,7 @@ def test_story_leave_ends_at_the_feed():
 
 def test_ai_label_before_the_final_tap():
     ig = SRC[SRC.index("def cmd_ig_post("):SRC.index("def ig_story_leave(")]
-    assert ig.index("ig_ai_label(d)  #") < ig.index('print("POST_TAPPED: instagram"')
+    assert ig.index("ig_ai_label(d)  #") < ig.index('post_tapped("instagram")')
 
 
 if __name__ == "__main__":

@@ -189,7 +189,7 @@ def test_app_start_brings_the_app_to_the_front():
 def test_every_posting_command_puts_the_account_back():
     src = pathlib.Path(__file__).with_name("phone_agent.py").read_text(encoding="utf-8")
     for c in ("cmd_ig_post", "cmd_fb_post", "cmd_yt_post", "cmd_shopee_post"):
-        assert f"@restores_account\ndef {c}(" in src
+        assert f"\ndef {c}(" in src and "@post_command(" in src[src.index(f"\ndef {c}(") - 40:src.index(f"\ndef {c}(")]
 
 
 def test_youtube_bottom_bar_and_tv_sheet():

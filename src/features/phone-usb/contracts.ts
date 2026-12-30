@@ -38,13 +38,14 @@ export const RAW_CUT_REV = 173;
 export const ONE_AT_A_TIME_REV = 174;
 /** 30 Dec: a live TikTok post goes only to an agent with the refusal and basket guards (rev 189: no tap on an unreadable
  * box, a shop page is a refusal, the basket chip read on both layouts, no red-button press off the post screen). */
-export const TIKTOK_SAFE_REV = 192;
+export const TIKTOK_SAFE_REV = 199;
 /** 30 Dec: a live Instagram, Facebook, YouTube or Shopee post goes only to an agent that reads the signed-in account on the
  * app's profile screen first, switches to the job's account or stops, and checks it again on the post screen (rev 192:
  * Instagram on the OPPO was on another account than the job's; rev 193: an Instagram Reel whose link Story fails still
  * counts as posted, so it is never posted twice; rev 198: all of 30 Dec's fixes, Facebook's Home tab, Shopee's account id,
- * YouTube's discard, visibility, audience, AI use and daily-limit check). */
-export const ACCOUNT_SAFE_REV = 198;
+ * YouTube's discard, visibility, audience, AI use and daily-limit check; rev 199: an error before the final button backs
+ * out like a normal stop, on every app, TikTok included). */
+export const ACCOUNT_SAFE_REV = 199;
 /** 30 Dec: YouTube's own words on a clip it refused for the account's daily upload limit (the phone's note carries them). */
 export const YT_DAILY_LIMIT = "อัปโหลดวิดีโอครบจำนวนที่จำกัดต่อวันแล้ว";
 /** 28 Dec 17:40: the phone tells a shop's other listing of the same name apart (product.twins). */

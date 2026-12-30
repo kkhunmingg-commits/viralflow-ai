@@ -565,23 +565,87 @@ def account_for(platform: str) -> str:
 # 30 Dec (Facebook practice: back_out's 7 Backs closed Facebook, another app came to the front, and the in-use check put
 # the finished job back in the queue): once a job reaches its end point (the final button is next or pressed, or it is
 # backing out), no in-use check can stop it or put it back. cmd_web_run sees "JOB_END" and never queues it again.
-_JOB = {"end": False}
+_JOB = {"end": False, "tapped": False}
 
 
-def restores_account(cmd):
-    """30 Dec: a posting command puts the app back on its earlier account however it ends (put_account_back)."""
-    def run(args):
+def post_tapped(platform: str) -> None:
+    """Right before the final button: from here on nothing is pressed that could post again or remove the post, and the
+    job is never queued again (cmd_web_run sees POST_TAPPED)."""
+    job_end("final button pressed")
+    _JOB["tapped"] = True
+    print(f"POST_TAPPED: {platform}", flush=True)
+
+
+POST_APPS = {"tiktok": None, "instagram": "com.instagram.android", "facebook": "com.facebook.katana",
+             "youtube": "com.google.android.youtube", "shopee": "com.shopee.th"}
+
+
+def leave_post(d, platform: str) -> bool:
+    """The same back-out and discard as a normal stop, for each app (never a draft kept)."""
+    if platform == "youtube":
+        return yt_leave(d)
+    if platform == "instagram":
+        return back_out(d, discard=IG_DISCARD)
+    if platform == "tiktok":
+        dismiss_tiktok_box(d)
+        ok = back_out(d)
         try:
-            return cmd(args)
-        finally:
-            put_account_back()
-    run.__name__ = cmd.__name__
-    return run
+            d.app_stop(d.app_current().get("package", "") or TIKTOK_PACKAGES[0])
+        except Exception:
+            pass
+        return ok
+    return back_out(d)
+
+
+def after_crash(platform: str, e: BaseException) -> None:
+    """30 Dec (Shopee was left on its filled-in page, "โพสต์" one tap away, after an error): a post command that ends in an
+    unexpected error backs out like a normal stop, unless the final button was already pressed (then nothing is pressed:
+    it could post again or remove the post), the app is not in front (someone may be using the phone), or it is already
+    backing out."""
+    if _JOB["tapped"] or _JOB.get("why") == "posted" or _ACCT["in_use"]:
+        return
+    try:
+        d = connect()
+        front = d.app_current().get("package", "")
+        pkg = POST_APPS.get(platform)
+        if not (front == pkg or (platform == "tiktok" and front in TIKTOK_PACKAGES)):
+            log(f"after the error {front or '?'} is in front, not {platform}: nothing pressed")
+            return
+        dump(d, f"{platform}-crash")
+        leave_post(d, platform)
+        d.press("home")
+    except BaseException as again:
+        log(f"backing out after the error failed: {str(again)[:80]}")
+
+
+def post_command(platform: str):
+    """30 Dec: every way a post command ends goes through the same back-out (after_crash) and the account put-back."""
+    def wrap(cmd):
+        def run(args):
+            try:
+                return cmd(args)
+            except SystemExit:
+                after_crash(platform, SystemExit())
+                raise
+            except BaseException as e:
+                log(f"{platform}: unexpected error: {e!r}"[:200])
+                after_crash(platform, e)
+                if _JOB["tapped"]:
+                    raise SystemExit(f"เกิดข้อผิดพลาดหลังกดโพสต์ ({str(e)[:80]}) ไม่ได้กดอะไรต่อ")
+                raise SystemExit(f"เกิดข้อผิดพลาดก่อนกดโพสต์ ({str(e)[:80]}) ถอยออกและทิ้งโพสต์แล้ว ไม่ได้โพสต์")
+            finally:
+                put_account_back()
+        run.__name__ = cmd.__name__
+        return run
+    return wrap
+
+
+restores_account = post_command("")  # kept for older callers
 
 
 def job_end(why: str) -> None:
     if not _JOB["end"]:
-        _JOB["end"] = True
+        _JOB["end"], _JOB["why"] = True, why
         print(f"JOB_END: {why}", flush=True)
 
 
@@ -2718,11 +2782,19 @@ def shopee_add_product(d, product: dict, fail, reopen=None) -> None:
 
 
 def dump(d, name: str) -> Path:
+    """The screen's picture and read, kept on the PC. 30 Dec (Shopee: a failed picture crashed the job with the post one
+    tap away): a picture or read that fails is logged and the job goes on, as snap() does."""
     stamp = f"{datetime.now():%Y%m%d-%H%M%S}-{name}"
-    d.screenshot(str(DUMPS / f"{stamp}.png"))
-    xml = d.dump_hierarchy()
-    (DUMPS / f"{stamp}.xml").write_text(xml, encoding="utf-8")
-    upload_screen(name, xml)
+    try:
+        d.screenshot(str(DUMPS / f"{stamp}.png"))
+    except Exception as e:
+        log(f"dump {name}: no picture ({str(e)[:60]})")
+    try:
+        xml = d.dump_hierarchy()
+        (DUMPS / f"{stamp}.xml").write_text(xml, encoding="utf-8")
+        upload_screen(name, xml)
+    except Exception as e:
+        log(f"dump {name}: no screen read ({str(e)[:60]})")
     log(f"dump saved: {DUMPS / stamp}.png/.xml")
     return DUMPS / stamp
 
@@ -3151,6 +3223,7 @@ def ensure_tiktok_account(d, username: str) -> None:
     tap_any(d, ["หน้าหลัก", "Home"], timeout=5); human_pause()
 
 
+@post_command("tiktok")
 def cmd_tiktok_post(args: list[str]) -> None:
     require_phone_mode()
     live = "--live" in args
@@ -3356,6 +3429,7 @@ def cmd_tiktok_post(args: list[str]) -> None:
     human_pause()
     if tiktok_shop_page(d):
         fail("post-shop-page", "หน้าจอเป็นหน้าร้านค้า ไม่ใช่หน้าโพสต์ ไม่กดโพสต์")
+    post_tapped("tiktok")
     if red:
         d.click(*red)
     else:
@@ -3470,7 +3544,7 @@ def back_out(d, discard=("ทิ้งโพสต์", "ละทิ้งโ�
     return closed
 
 
-@restores_account
+@post_command("facebook")
 def cmd_fb_post(args: list[str]) -> None:
     """Facebook video post (short vertical videos show as Reels). Calibrated 2026-12-14, Thai UI."""
     require_phone_mode()
@@ -3555,7 +3629,7 @@ def cmd_fb_post(args: list[str]) -> None:
             sys.exit("ซ้อมถึงปุ่มโพสต์ Facebook แล้ว แต่ปิดหน้าแก้ไขไม่ได้ (ยังค้างในแอป ไม่ได้โพสต์)")
         log("FB DRY RUN ok: reached the Post button with caption typed; draft discarded.")
         return
-    human_pause(); job_end("final button pressed"); print("POST_TAPPED: facebook", flush=True)
+    human_pause(); post_tapped("facebook")
     post.click(); time.sleep(random.uniform(10, 20))
     record_post("facebook", account, video)
     log(f"POSTED to Facebook: {video.name}")
@@ -3952,7 +4026,7 @@ def shopee_open_gallery(d, w, h, clock=None) -> bool:
     return False
 
 
-@restores_account
+@post_command("shopee")
 def cmd_shopee_post(args: list[str]) -> None:
     """Shopee Video upload (Live & Video tab). Calibrated 2026-12-14, Thai UI."""
     require_phone_mode()
@@ -4072,7 +4146,7 @@ def cmd_shopee_post(args: list[str]) -> None:
         return
     held_before_post(d)
     human_pause()
-    print("POST_TAPPED: shopee", flush=True)  # from here on the job is never put back in the queue (cmd_web_run)
+    post_tapped("shopee")  # from here on the job is never put back in the queue (cmd_web_run)
     post.click()
     # 29 Dec (coordinator: nine of 28 Dec's posts were still on the caption page 17-27 s after the tap and never showed
     # on the profile): POSTED only once the caption page has gone. Post is never tapped again.
@@ -5227,10 +5301,13 @@ def _yt_choose(d, label: str, page: str) -> bool | None:
         before = None
     if before is not True:
         human_pause(); d.click((box[0] + box[2]) // 2, (box[1] + box[3]) // 2); time.sleep(2)
-    try:
-        after = radio_filled(d.screenshot().convert("RGB"), box)
-    except Exception:
-        after = None
+    after = None
+    for _ in range(3):  # 30 Dec: a picture can fail; a few tries, then the caller stops with a Thai note
+        try:
+            after = radio_filled(d.screenshot().convert("RGB"), box)
+            break
+        except Exception as e:
+            log(f"YouTube {page}: no picture to read the choice back ({str(e)[:50]})"); time.sleep(2)
     snap(d, f"yt-{page}-chosen", picture=True)
     return after
 
@@ -5647,7 +5724,7 @@ def ig_caption_box(d):
     return None
 
 
-@restores_account
+@post_command("instagram")
 def cmd_ig_post(args: list[str]) -> None:
     """16 Dec: Instagram Reel upload (first version, screens sent to the web for calibration)."""
     require_phone_mode()
@@ -5767,8 +5844,7 @@ def cmd_ig_post(args: list[str]) -> None:
     ig_ai_label(d)  # 30 Dec: before the final tap, read back; a version without the switch goes on
     share = next((sel for sel in (d(resourceIdMatches="(.*:id/)?share_button"), d(text="แชร์"), d(description="แชร์"), d(text="Share"), d(description="Share")) if sel.exists), share)
     human_pause()
-    job_end("final button pressed")
-    print("POST_TAPPED: instagram", flush=True)  # from here on the job is never put back in the queue (cmd_web_run)
+    post_tapped("instagram")  # from here on the job is never put back in the queue (cmd_web_run)
     share.click(); time.sleep(random.uniform(6, 9))
     snap(d, "ig-7-after-share")
     # 16 Dec: the bottom button reads "ถัดไป"; a last screen may follow with the real Share / "not now" prompts
@@ -5957,7 +6033,7 @@ def shorts_title(caption: str, most: int = 100) -> str:
     return title
 
 
-@restores_account
+@post_command("youtube")
 def cmd_yt_post(args: list[str]) -> None:
     """YouTube Shorts upload. Calibrated 2026-12-15 on channel Kairisza Ai, Thai UI."""
     require_phone_mode()
@@ -6068,7 +6144,7 @@ def cmd_yt_post(args: list[str]) -> None:
             sys.exit("ซ้อมถึงปุ่มอัปโหลด Shorts แล้ว แต่ปิดหน้าแก้ไขไม่ได้ (คลิปยังค้างในแอป ไม่ได้อัปโหลด)")
         log("YOUTUBE DRY RUN ok: reached the Upload Shorts button with the title typed; discarded.")
         return
-    human_pause(); job_end("final button pressed"); print("POST_TAPPED: youtube", flush=True)
+    human_pause(); post_tapped("youtube")
     post.click(); time.sleep(random.uniform(15, 25))
     seen = yt_upload_result(d, caption)
     if seen == "limit":
