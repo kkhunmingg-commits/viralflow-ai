@@ -1178,7 +1178,11 @@ def confirm_add_product_dialog(d) -> None:
         except Exception:
             screen_w = None
         box, lines = box_dividers(raw, screen_w)
-        if box is not None and (marked or not _screen_words(d).strip() or _add_dialog_shown(d)):
+        # 30 Dec (coordinator): the clock and navigation bar count as words in a whole-screen read, so the box itself is
+        # asked: no word inside it, and 1 or 3 dividers, is clear from its shape alone (the picture check not needed).
+        inside_wordless = box is not None and not any((n["text"] or n["desc"]) for n in _tt_nodes(raw)
+                                                       if box["box"][0] <= n["box"][0] and n["box"][2] <= box["box"][2] and box["box"][1] <= n["box"][1] and n["box"][3] <= box["box"][3])
+        if box is not None and ((inside_wordless and len(lines) in (1, 3)) or marked or not _screen_words(d).strip() or _add_dialog_shown(d)):
             snap(d, f"tt-prod-box-{len(lines)}", picture=True)
             if len(lines) == 3:
                 x, y = _box_button(box, lines, "first")
