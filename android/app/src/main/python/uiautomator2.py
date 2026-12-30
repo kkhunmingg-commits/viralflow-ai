@@ -97,6 +97,40 @@ def _wait_uncovered(x: int, y: int, wait: float = 8.0) -> bool:
     raise RuntimeError(f"COVERED: {why} นานเกิน {wait:.0f} วินาที จึงไม่แตะต่อ")
 
 
+def _refused(e: Exception) -> bool:
+    return "Refused" in type(e).__name__ or "Guard$Refused" in str(e) or "Guard.Refused" in str(e)
+
+
+def _tap_judged(x: int, y: int, refind=None) -> None:
+    """30 Dec: a tap the guard refuses is never made there. The page may still be settling (Instagram's Reels page,
+    8 s after ถัดไป): wait a second, read the screen again, find the target again (or, for a bare position, only when
+    the screen changed) and judge afresh, up to 3 times; then stop as before."""
+    before = None
+    for n in range(4):
+        try:
+            if not B.tap(x, y):
+                raise RuntimeError(f"tap {x},{y} was not delivered")
+            return
+        except Exception as e:
+            if not _refused(e) or n == 3:
+                raise
+            print(f"ไม่แตะ: {str(e).split(': ', 1)[-1][:200]} · ลองอ่านหน้าจอใหม่ ({n + 1}/3)", flush=True)
+            if before is None:
+                before = str(B.dumpXml())
+            time.sleep(1.0)
+            if refind is not None:
+                found = refind()
+                if found is None:
+                    raise
+                x, y = found
+            else:
+                now = str(B.dumpXml())
+                if now == before:
+                    raise  # a bare position on an unchanged screen: judged once only
+                before = now
+            _wait_uncovered(x, y)
+
+
 class Selector:
     def __init__(self, dev: "Device", kw: dict, index: int | None = None):
         self.dev, self.kw, self.index = dev, kw, kw.get("instance", index)
@@ -159,15 +193,18 @@ class Selector:
             x, y = self.center()
         return x, y
 
+    def _refind(self):
+        return self._fresh_center() if self.wait(2) else None
+
     def click(self, timeout: float | None = None, offset=None) -> None:
         if not self.wait(timeout if timeout is not None else self.dev.wait_s):
             raise UiObjectNotFoundError(str(self.kw))
-        self.dev.click(*self._fresh_center())
+        _tap_judged(*self._fresh_center(), refind=self._refind)
 
     def click_exists(self, timeout: float = 0) -> bool:
         if not self.wait(timeout):
             return False
-        self.dev.click(*self._fresh_center()); return True
+        _tap_judged(*self._fresh_center(), refind=self._refind); return True
 
     def long_click(self, duration: float = 0.8) -> None:
         x, y = self._fresh_center(); B.swipe(x, y, x, y, int(duration * 1000))
@@ -213,8 +250,7 @@ class Device:
     def click(self, x, y) -> None:
         x, y = self._xy(x, y)
         _wait_uncovered(x, y)
-        if not B.tap(x, y):
-            raise RuntimeError(f"tap {x},{y} was not delivered")
+        _tap_judged(x, y)
 
     def double_click(self, x, y, duration: float = 0.1) -> None:
         self.click(x, y); time.sleep(duration); self.click(x, y)

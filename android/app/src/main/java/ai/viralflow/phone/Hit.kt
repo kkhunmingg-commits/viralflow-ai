@@ -12,6 +12,7 @@ interface HitNode {
     val visible: Boolean
     val label: String
     val pkg: String
+    val cls: String get() = ""
     fun kids(): List<HitNode>
     fun has(x: Int, y: Int) = x in l until r && y in t until b
 }
@@ -34,9 +35,27 @@ object Hit {
         return path
     }
 
+    /** Inside a button: visible nodes with some area inside it (a row scrolled out of its list is left out). */
     private fun subtree(n: HitNode, max: Int = 300): List<HitNode> {
         val out = ArrayList<HitNode>(); val st = ArrayDeque<HitNode>().apply { add(n) }
-        while (st.isNotEmpty() && out.size < max) { val c = st.removeLast(); out.add(c); c.kids().forEach { st.add(it) } }
+        while (st.isNotEmpty() && out.size < max) {
+            val c = st.removeLast(); out.add(c)
+            c.kids().filter { it.visible && overlaps(it, c) }.forEach { st.add(it) }
+        }
+        return out
+    }
+
+    private fun overlaps(a: HitNode, b: HitNode) = a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b
+
+    /** 30 Dec: every node at the point that is really on the screen: visible, and reached through parents that all hold
+     *  the point (a hidden or scrolled-out row of a list is never judged). For the old rule. */
+    fun allAt(roots: List<HitNode>, x: Int, y: Int): List<HitNode> {
+        val out = ArrayList<HitNode>()
+        fun walk(n: HitNode, depth: Int) {
+            if (depth > 120 || out.size > 2000 || !n.visible || !n.has(x, y)) return
+            out.add(n); n.kids().forEach { walk(it, depth + 1) }
+        }
+        roots.forEach { walk(it, 0) }
         return out
     }
 
@@ -60,5 +79,7 @@ object Hit {
     }
 
     // Another app's words (a notification) are private: only the app in front's button is named.
-    private fun name(n: HitNode, front: String) = if (n.pkg == front) "แตะตรงปุ่ม '${n.label}' ไม่ได้" else "แตะไม่ได้: ตรงนั้นมีหน้าต่างของแอปอื่น"
+    private fun name(n: HitNode, front: String) =
+        (if (n.pkg == front) "แตะตรงปุ่ม '${n.label}' ไม่ได้" else "แตะไม่ได้: ตรงนั้นมีหน้าต่างของแอปอื่น") +
+            " · REFUSED_AT bounds=[${n.l},${n.t}][${n.r},${n.b}] class=${n.cls.substringAfterLast('.')}"
 }

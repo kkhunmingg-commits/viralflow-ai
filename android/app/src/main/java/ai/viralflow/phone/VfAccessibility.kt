@@ -124,6 +124,7 @@ class VfAccessibility : AccessibilityService() {
         override val visible get() = n.isVisibleToUser
         override val label get() = Guard.label(n)
         override val pkg get() = n.packageName?.toString() ?: ""
+        override val cls get() = n.className?.toString() ?: ""
         override fun kids() = (0 until n.childCount).mapNotNull { n.getChild(it)?.let(::Wrap) }
     }
 
@@ -135,8 +136,10 @@ class VfAccessibility : AccessibilityService() {
             windows.filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
                 .filter { it.getBoundsInScreen(r); r.contains(x, y) }.sortedByDescending { it.layer }.mapNotNull { it.root?.let(::Wrap) }
         } catch (e: Exception) { emptyList() }
-        val every = allNodes().filter { Rect().also { b -> it.getBoundsInScreen(b) }.contains(x, y) }.map(::Wrap)
-        return Hit.judge(tops, every, x, y, front)
+        val every = Hit.allAt(tops, x, y)
+        return Hit.judge(tops, every, x, y, front).let { v ->
+            if (v.refused != null) Hit.Verdict("${v.refused} at=$x,$y", v.final, v.certain) else v
+        }
     }
 
     fun tapAt(x: Float, y: Float): Boolean {
