@@ -236,6 +236,16 @@ def test_shopee_real_dumps():
     assert pa.account_names_from("instagram", bare, 2208) == ["runarisie"]
 
 
+def test_youtube_visibility_and_discard_sheet():
+    details = (node("ระดับการแชร์", "ระดับการแชร์", box=(156, 1119, 876, 1167)) + node("สาธารณะ", "สาธารณะ", box=(156, 1176, 353, 1236))
+               + node("เลือกผู้ชม", "เลือกผู้ชม", box=(156, 1317, 351, 1377)))
+    assert pa.yt_visibility(details) == "สาธารณะ"
+    assert pa.yt_visibility(details.replace("สาธารณะ", "ไม่เป็นสาธารณะ")) == "ไม่เป็นสาธารณะ"
+    assert pa.yt_visibility(node("แชร์")) == ""
+    assert "ทิ้งการแก้ไข" in pa.YT_DISCARD and "บันทึกเป็นฉบับร่าง" not in pa.YT_DISCARD
+    assert pa._DISCARD_IDS == ("close_bottom_sheet_reshoot",)
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

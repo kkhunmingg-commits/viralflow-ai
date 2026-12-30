@@ -3410,20 +3410,33 @@ def push_to_gallery(video: Path) -> str:
 _HOME_FEED = ("สำหรับคุณ", "For You", "คุณคิดอะไรอยู่", "คุณกำลังคิดอะไรอยู่", "What's on your mind")
 
 
-def back_out(d, discard=("ทิ้งโพสต์", "ละทิ้งโพสต์", "ทิ้ง", "ละทิ้ง", "Discard", "ไม่บันทึก")) -> None:
+# 30 Dec (YouTube practice): the editor's sheet "ทิ้งการแก้ไข" (close_bottom_sheet_reshoot) throws the clip away; its
+# neighbour close_bottom_sheet_exit ("บันทึกเป็นฉบับร่าง") keeps a draft and is never tapped.
+YT_DISCARD = ("ทิ้งการแก้ไข", "ทิ้ง", "ทิ้งฉบับร่าง", "ยกเลิกการอัปโหลด", "Discard edits", "Discard")
+_DISCARD_IDS = ("close_bottom_sheet_reshoot",)
+_FEED_IDS = ("pivot_bar", "feed_tab", "sp_bottom_tab_layout")
+
+
+def back_out(d, discard=("ทิ้งโพสต์", "ละทิ้งโพสต์", "ทิ้ง", "ละทิ้ง", "Discard", "ไม่บันทึก")) -> bool:
     """Back out of a post, discarding it (never a draft). 30 Dec: stops as soon as the app is no longer in front or its home
-    feed shows (more Backs closed Facebook and brought another app forward), and from here on no in-use check applies."""
+    feed shows (more Backs closed Facebook and brought another app forward), and from here on no in-use check applies.
+    True only when the editor really closed (the app left the front or its feed shows): only then is it "discarded"."""
     job_end("backing out")
     try:
         pkg = d.app_current().get("package", "")
     except Exception:
         pkg = ""
+    closed = False
     for _ in range(7):
         d.press("back"); time.sleep(1.8)
         hit = False
         for t in discard:
             if d(text=t).exists:
                 d(text=t).click(); time.sleep(1.5); hit = True
+        for rid in _DISCARD_IDS:
+            sel = d(resourceIdMatches=f"(.*:id/)?{rid}")
+            if sel.exists:
+                sel.click(); time.sleep(1.5); hit = True
         if hit:
             continue
         try:
@@ -3431,14 +3444,19 @@ def back_out(d, discard=("ทิ้งโพสต์", "ละทิ้งโ�
         except Exception:
             front = pkg
         if pkg and front != pkg:
-            break
+            closed = True; break
         try:
-            words = " ".join(n["text"] + " " + n["desc"] for n in _tt_nodes(d.dump_hierarchy()) if "EditText" not in n["cls"])
+            nodes = [n for n in _tt_nodes(d.dump_hierarchy()) if "EditText" not in n["cls"]]
         except Exception:
-            words = ""
-        if any(w in words for w in _HOME_FEED) and not any(t in words for t in discard):
-            break
+            nodes = []
+        words = " ".join(n["text"] + " " + n["desc"] for n in nodes)
+        feed = any(w in words for w in _HOME_FEED) or any(re.search(rf"(^|:id/){i}$", n["rid"]) for n in nodes for i in _FEED_IDS)
+        if feed and not any(t in words for t in discard):
+            closed = True; break
+    if not closed:
+        log("back out: the editor did not close after 7 Backs")
     d.press("home")
+    return closed
 
 
 @restores_account
@@ -3521,7 +3539,8 @@ def cmd_fb_post(args: list[str]) -> None:
         fail("post-btn", "หาปุ่มโพสต์ไม่เจอ")
     check_post_account(d, "facebook", account, fail)
     if not live:
-        back_out(d)
+        if not back_out(d):
+            sys.exit("ซ้อมถึงปุ่มโพสต์ Facebook แล้ว แต่ปิดหน้าแก้ไขไม่ได้ (ยังค้างในแอป ไม่ได้โพสต์)")
         log("FB DRY RUN ok: reached the Post button with caption typed; draft discarded.")
         return
     human_pause(); job_end("final button pressed"); print("POST_TAPPED: facebook", flush=True)
@@ -4035,7 +4054,8 @@ def cmd_shopee_post(args: list[str]) -> None:
         fail("post-btn", "หาปุ่มโพสต์ไม่เจอ")
     check_post_account(d, "shopee", account, fail)
     if not live:
-        back_out(d)
+        if not back_out(d):
+            sys.exit("ซ้อมถึงปุ่มโพสต์ Shopee แล้ว แต่ปิดหน้าแก้ไขไม่ได้ (ยังค้างในแอป ไม่ได้โพสต์)")
         log("SHOPEE DRY RUN ok: reached the Post button with caption typed; discarded.")
         return
     held_before_post(d)
@@ -5154,6 +5174,17 @@ def fb_feed(d) -> bool:
     return False
 
 
+def yt_visibility(xml: str) -> str:
+    """30 Dec (details page "เพิ่มรายละเอียด"): the value shown right under "ระดับการแชร์" ("สาธารณะ"); "" if not read."""
+    nodes = _tt_nodes(xml)
+    label = next((n for n in nodes if (n["text"] or n["desc"]).strip() in ("ระดับการแชร์", "Visibility")), None)
+    if label is None:
+        return ""
+    below = [n for n in nodes if (n["text"] or n["desc"]).strip() and label["box"][3] - 4 <= n["box"][1] <= label["box"][3] + 120
+             and abs(n["box"][0] - label["box"][0]) < 60 and n is not label]
+    return (below[0]["text"] or below[0]["desc"]).strip() if below else ""
+
+
 def yt_bottom_bar(d, w: int, h: int) -> bool:
     """The bottom bar (หน้าแรก / Shorts / สร้าง / คุณ) is showing; a small pull down brings it back when it hid."""
     for k in range(4):
@@ -5546,7 +5577,8 @@ def cmd_ig_post(args: list[str]) -> None:
             else:
                 fail("share-final", "กดถัดไปแล้วไม่เห็นปุ่มแชร์สุดท้าย")
             d.press("back"); human_pause()
-        back_out(d, discard=IG_DISCARD)
+        if not back_out(d, discard=IG_DISCARD):
+            sys.exit("ซ้อมถึงปุ่มแชร์ Instagram แล้ว แต่ปิดหน้าแก้ไขไม่ได้ (ยังค้างในแอป ไม่ได้แชร์)")
         log("IG DRY RUN ok: reached Share with caption typed; discarded.")
         ig_story_link(d, live=False)
         return
@@ -5773,7 +5805,7 @@ def cmd_yt_post(args: list[str]) -> None:
     w, h = d.window_size()
 
     def fail(name, msg):
-        words = screen_words(d); dump(d, f"yt-{name}"); back_out(d, discard=("ทิ้ง", "ทิ้งฉบับร่าง", "ยกเลิกการอัปโหลด", "Discard")); sys.exit(f"{msg}{words}")
+        words = screen_words(d); dump(d, f"yt-{name}"); back_out(d, discard=YT_DISCARD); sys.exit(f"{msg}{words}")
 
     tap_any(d, ["ไว้คราวหน้า", "ไม่ใช่ตอนนี้", "ไม่เป็นไร", "No thanks", "Not now"], timeout=2, desc=False, _again=False)
     for t in ("ดำเนินการต่อในชื่อ", "Continue as"):  # the account is read on the You tab right after
@@ -5837,7 +5869,7 @@ def cmd_yt_post(args: list[str]) -> None:
     box.click(); human_pause()
     type_human(d, caption)
     if not caption_matches(d, caption):
-        dump(d, "caption-mismatch"); back_out(d, discard=("ทิ้ง", "ทิ้งฉบับร่าง", "Discard"))
+        dump(d, "caption-mismatch"); back_out(d, discard=YT_DISCARD)
         sys.exit("คำบรรยายในช่องไม่ตรงกับที่ส่งไป (แอปแก้ข้อความระหว่างพิมพ์) ไม่ไปต่อ")
     hide_keyboard(d); human_pause()
     post = d(text="อัปโหลด Shorts")
@@ -5846,9 +5878,13 @@ def cmd_yt_post(args: list[str]) -> None:
     dump(d, "yt-before-post")
     if not post.exists:
         fail("post-btn", "หาปุ่มอัปโหลด Shorts ไม่เจอ")
+    seen = yt_visibility(d.dump_hierarchy())
+    if seen not in ("สาธารณะ", "Public"):  # 30 Dec: our Shorts go out public, nothing else
+        fail("visibility", f"ระดับการแชร์ของ Shorts เป็น '{seen or 'อ่านไม่ได้'}' ไม่ใช่ สาธารณะ จึงไม่อัปโหลด")
     check_post_account(d, "youtube", account, fail)
     if not live:
-        back_out(d, discard=("ทิ้ง", "ทิ้งฉบับร่าง", "Discard"))
+        if not back_out(d, discard=YT_DISCARD):
+            sys.exit("ซ้อมถึงปุ่มอัปโหลด Shorts แล้ว แต่ปิดหน้าแก้ไขไม่ได้ (คลิปยังค้างในแอป ไม่ได้อัปโหลด)")
         log("YOUTUBE DRY RUN ok: reached the Upload Shorts button with the title typed; discarded.")
         return
     human_pause(); job_end("final button pressed"); print("POST_TAPPED: youtube", flush=True)
