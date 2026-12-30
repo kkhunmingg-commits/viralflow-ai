@@ -1426,9 +1426,10 @@ export async function savePhoneDump(admin: SupabaseClient, owner: string, dump: 
   }
   // 28 Dec 17:02 (coordinator: a drop could not be traced): usb-log rows are kept apart from the screens, the newest 20
   // (each holds that computer's last 40 lines), so a run of screens never pushes them out.
-  const usb = dump.name === "usb-log";
-  const kept = admin.from("phone_dumps").select("id").eq("owner_id", owner);
-  const old = (await (usb ? kept.eq("name", "usb-log") : kept.neq("name", "usb-log")).order("created_at", { ascending: false }).range(usb ? 20 : 60, 200)).data as { id: number }[] | null;
+  // 30 Dec: the phone app's own log ("app-log MM-DD HH:MM", up to 110 KB a round) the same way, the newest 20.
+  const kept = admin.from("phone_dumps").select("id").eq("owner_id", owner), usb = dump.name === "usb-log", app = dump.name.startsWith("app-log ");
+  const mine = usb ? kept.eq("name", "usb-log") : app ? kept.like("name", "app-log %") : kept.neq("name", "usb-log").not("name", "like", "app-log %");
+  const old = (await mine.order("created_at", { ascending: false }).range(usb || app ? 20 : 60, 200)).data as { id: number }[] | null;
   if (old?.length) await admin.from("phone_dumps").delete().in("id", old.map(row => row.id));
 }
 
