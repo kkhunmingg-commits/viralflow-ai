@@ -1238,6 +1238,34 @@ class TikTokUnavailable(Exception):
     """TikTok refused the product for this account (not for sale here, or no commission)."""
 
 
+# 30 Dec 10:39 (Lunio pillow on lunarissie, app 0.22): after the refusal box the product's shop page opened; its name was
+# read as the clip's and "product added as basket" was logged. A shop page is never the post screen.
+_TT_SHOP_PAGE = ("ซื้อเลย", "Buy now", "เพิ่มลงรถเข็น", "Add to cart", "แฟลชเซลในร้านค้า", "จัดส่งวันถัดไป")
+
+
+def _screen_words(d) -> str:
+    try:
+        return " ".join(n["text"] + " " + n["desc"] for n in _nodes(d.dump_hierarchy()))
+    except Exception:
+        return ""
+
+
+def tiktok_shop_page(d, words: str | None = None) -> bool:
+    """True when a product's shop page (with its buy button) is showing."""
+    words = _screen_words(d) if words is None else words
+    return any(t in words for t in _TT_SHOP_PAGE)
+
+
+def tiktok_post_screen(d, words: str | None = None) -> bool:
+    """30 Dec: TikTok's post screen, read from its own words: the caption box or "เพิ่มลิงก์" with the Post button, and no
+    buy button anywhere. An unreadable screen is not the post screen."""
+    words = _screen_words(d) if words is None else words
+    if not words.strip() or tiktok_shop_page(d, words):
+        return False
+    has_post = d(text="โพสต์", className="android.widget.Button").exists or d(text="Post", className="android.widget.Button").exists
+    return has_post and (d(className="android.widget.EditText").exists or "เพิ่มลิงก์" in words or "Add link" in words)
+
+
 def tiktok_add_product(d, product: dict, fail) -> None:
     """16 Dec (Lucky): pin the clip's product as the basket: Add link → Products → search the showcase → Add → confirm."""
     if not (product.get("tiktokId") or product.get("title")):
@@ -1282,6 +1310,15 @@ def tiktok_add_product(d, product: dict, fail) -> None:
             break
         confirm_add_product_dialog(d)
         time.sleep(random.uniform(3, 5)); snap(d, f"tt-prod-4-name{pick}")
+        # 30 Dec 10:24 / 10:39 (Anchi bicycle, Lunio pillow): TikTok's refusal box ("สินค้าไม่พร้อมจำหน่าย …") and, behind
+        # it, the shop page's "no commission" line: a refusal, never a pick.
+        refused = refusal_shown(d, wait=3)
+        if refused:
+            snap(d, "tt-prod-refused", picture=True)
+            raise TikTokUnavailable(refused)
+        if tiktok_shop_page(d):
+            snap(d, "tt-prod-shop-page", picture=True)
+            fail("prod-shop-page", "กดเพิ่มสินค้าแล้วเปิดหน้าร้านค้าแทนหน้าโพสต์ ไม่โพสต์")
         try:
             verified = verify_tiktok_product(d, title, other, shared, twins); done = True
             break
@@ -1324,8 +1361,21 @@ def tiktok_add_product(d, product: dict, fail) -> None:
     if d(descriptionContains="button_add_product").exists or (d(descriptionContains="edit_anchor_name_input").exists or d(resourceIdMatches=".*edit_anchor_name_input").exists):
         fail("prod-confirm", "ยืนยันสินค้าไม่สำเร็จ ยังค้างหน้าเลือกสินค้า")
     snap(d, "tt-prod-6-post")
+    refused = refusal_shown(d, wait=0)
+    if refused:
+        raise TikTokUnavailable(refused)
     if not verified:
         tiktok_anchor_check(d, [title] + ([typed] if typed else []), fail)
+    # 30 Dec: "added" only on the post screen with the basket showing (a shop page's name is not a basket).
+    for attempt in range(3):
+        if attempt:
+            time.sleep(2); restart_reader(d)
+        if tiktok_shop_page(d):
+            fail("prod-shop-page", "หน้าจอเป็นหน้าร้านค้า ไม่ใช่หน้าโพสต์ ไม่โพสต์")
+        if tiktok_post_screen(d) and tiktok_anchor_labels(d):
+            break
+    else:
+        fail("prod-unseen", "ไม่เห็นตะกร้าสินค้าบนหน้าโพสต์ ไม่โพสต์เพื่อกันโพสต์โดยไม่มีตะกร้า")
     log("TikTok: product added as basket")
 
 
@@ -2971,7 +3021,8 @@ def cmd_tiktok_post(args: list[str]) -> None:
         d.swipe(w * 0.5, h * 0.75, w * 0.5, h * 0.25, duration=random.uniform(0.2, 0.45))
         time.sleep(random.uniform(3, 9))
     def fail(name: str, msg: str):
-        words = screen_words(d); dump(d, f"tiktok-{name}"); d.press("home"); time.sleep(1); close_pip()
+        # 30 Dec: back out of the composer, discarding (never "save draft"), so no filled caption is left open.
+        words = screen_words(d); dump(d, f"tiktok-{name}"); back_out(d); time.sleep(1); close_pip()
         sys.exit(f"{msg}{words}")
 
     # 1. "สร้าง" (+) in the bottom bar (calibrated on OPPO CPH1969, TikTok Thai UI, 2026-12-14)
@@ -3056,7 +3107,11 @@ def cmd_tiktok_post(args: list[str]) -> None:
         dump(d, "tiktok-caption-mismatch"); back_out(d)
         sys.exit("คำบรรยายในช่องไม่ตรงกับที่ส่งไป (แอปแก้ข้อความระหว่างพิมพ์) ไม่ไปต่อ")
     human_pause(); d.press("back"); human_pause()
-    tiktok_add_product(d, job_product(), fail)
+    try:
+        tiktok_add_product(d, job_product(), fail)
+    except TikTokUnavailable as e:
+        dump(d, "tiktok-prod-refused"); back_out(d); close_pip()
+        sys.exit(f"TikTok ไม่ให้ปักสินค้านี้ ({e}) ไม่โพสต์ ให้ลงสินค้าอื่นแทน")
     # 27 Dec: TikTok's own AI-generated label, like Facebook's and Shopee's. Not found: posted anyway, and flagged.
     why = tiktok_ai_label(d)
     print("AILABEL: on" if not why else f"AILABEL: missing {why}", flush=True)
@@ -3087,6 +3142,12 @@ def cmd_tiktok_post(args: list[str]) -> None:
     if not post_btn.exists:
         # 18 Dec (seen again): the screen read stayed blind even after a restart. TikTok's Post button is the red
         # button at the bottom right: find it in a screenshot instead (screenshots do not depend on the screen read).
+        # 30 Dec: on a shop page the red button there is "ซื้อเลย". A live post presses by colour only when the screen's
+        # own words show the post screen (caption box or "เพิ่มลิงก์", no buy button); otherwise it stops.
+        words = _screen_words(d)
+        if tiktok_shop_page(d, words) or (live and not (words.strip() and (d(className="android.widget.EditText").exists or "เพิ่มลิงก์" in words or "Add link" in words))):
+            snap(d, "tiktok-err-post", picture=True)
+            fail("post-btn", "หาปุ่มโพสต์ไม่เจอ และยืนยันไม่ได้ว่าอยู่หน้าโพสต์ ไม่กดปุ่มสีแดง")
         red = find_color_button(d, (254, 44, 85), (0.5, 0.8, 1.0, 1.0))
         if not red:
             snap(d, "tiktok-err-post", picture=True)
@@ -3104,6 +3165,8 @@ def cmd_tiktok_post(args: list[str]) -> None:
         return
     held_before_post(d)
     human_pause()
+    if tiktok_shop_page(d):
+        fail("post-shop-page", "หน้าจอเป็นหน้าร้านค้า ไม่ใช่หน้าโพสต์ ไม่กดโพสต์")
     if red:
         d.click(*red)
     else:
