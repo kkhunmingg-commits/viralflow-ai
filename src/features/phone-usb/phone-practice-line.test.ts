@@ -12,7 +12,7 @@ vi.mock("@/features/flow-farm/service", () => ({
 vi.mock("./phone-auth", () => ({ pairedPhones: async () => ({ "app-practice12345": {} }) }));
 import { fakeDb } from "@/test/fake-db";
 import { oneAtATime, useLockDir as setLockDir } from "@/lib/pc-lock";
-import { practiceCall, practiceJobs, practiceList, practiceState, queuePractice, queuePracticeClip, removePractice } from "./phone-practice";
+import { practiceCall, practiceJobs, practiceList, practiceState, queuePractice, queuePracticeCheck, queuePracticeClip, removePractice } from "./phone-practice";
 
 const owner = "00000000-0000-4000-8000-000000000001", phone = { owner, serial: "app-practice12345" }, file = `owner/${owner}/phone-practice/${phone.serial}.json`;
 const clip = (n: number) => `00000000-0000-4000-8000-0000000000c${n}`, photo = "https://p16-oec-sg.ibyteimg.com/a.jpeg";
@@ -54,6 +54,26 @@ describe("30 Dec: up to three practice jobs of a phone wait in line", () => {
     expect(await practiceCall(admin, phone, "phone-job", old.id, { jobId: old.id, status: "RUNNING" })).toEqual({ ok: true });
     expect(await practiceCall(admin, phone, "phone-job", old.id, { jobId: old.id, ...done })).toEqual({ ok: true });
     expect(await next()).toBe(second.id);
+  });
+  it("a kept clip is checked again without being made again, only by an app that knows how, and its last answer counts", async () => {
+    const a = await queuePracticeClip(admin, phone, { clipId: clip(1) }), sha256 = "a".repeat(64);
+    const say = (id: string, body: object) => practiceCall(admin, phone, "phone-job", id, { jobId: id, ...body });
+    await expect(queuePracticeCheck(admin, phone, a.id)).rejects.toThrow("CLIP_NOT_KEPT");
+    await say(a.id, { status: "RUNNING" }); await say(a.id, { ...done, sha256, bytes: 9 }); await say(a.id, { status: "CHECKED", answer: "Size: NO\nRESULT- DIFFERENT" });
+    const c = await queuePracticeCheck(admin, phone, a.id);
+    expect(await practiceState(admin, phone)).toEqual([]); // an app that does not know the kind never sees it
+    expect(await practiceState(admin, phone, Date.now(), true)).toMatchObject([{ id: c.id, kind: "metaCheck", live: false, clipJob: a.id, sha256, bytes: 9, photoUrl: photo }]);
+    expect(await practiceCall(admin, phone, "phone-clip", c.id, { jobId: c.id })).toBeNull(); // no file from the library
+    expect(await say(c.id, { status: "RUNNING" })).toEqual({ ok: true });
+    const answer = { status: "CHECKED", answer: "Size: YES\nRESULT- SAME" };
+    expect(await say(c.id, answer)).toMatchObject({ ok: true, word: "SAME", trial: true, pass: false });
+    expect(await say(c.id, answer)).toMatchObject({ ok: true, word: "SAME" }); // repeated: the same answer, counted once
+    expect(await say(c.id, { status: "RUNNING" })).toEqual({ ok: false });
+    expect((await practiceList(admin, phone)).find(j => j.id === a.id)).toMatchObject({ word: "SAME", before: ["DIFFERENT"], kept: true });
+    const d = await queuePracticeCheck(admin, phone, a.id);
+    await say(d.id, { status: "FAILED", note: "no file" });
+    expect((await practiceList(admin, phone)).find(j => j.id === a.id)).toMatchObject({ word: "SAME", before: ["DIFFERENT"] });
+    expect(real).toHaveLength(0);
   });
   it("a waiting job can be taken off, one that started cannot", async () => {
     const a = await queuePractice(admin, phone, { clipId: clip(1), account: "me" }), b = await queuePractice(admin, phone, { clipId: clip(2), account: "me" });

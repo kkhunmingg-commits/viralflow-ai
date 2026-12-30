@@ -61,7 +61,7 @@ async function phoneApp(request: Request, action: string) {
     if (!phone) return reply({ error: "unauthorized" }, 401);
     const { phoneAppCall, phoneAppState } = await import("@/features/phone-usb/phone-app");
     const answer = request.method === "GET"
-      ? action === "phone-state" ? await phoneAppState(createAdminClient(), phone, Number(request.headers.get("x-phone-agent")) || 0) : { body: { error: "forbidden" }, status: 403 }
+      ? action === "phone-state" ? await phoneAppState(createAdminClient(), phone, Number(request.headers.get("x-phone-agent")) || 0, Date.now(), /\bmetaCheck\b/.test(request.headers.get("x-phone-kinds") ?? "")) : { body: { error: "forbidden" }, status: 403 }
       : await phoneAppCall(createAdminClient(), phone, action, await request.json().catch(() => ({})));
     return reply(answer.body, answer.status);
   } catch (error) {

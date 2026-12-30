@@ -21,7 +21,13 @@ export type PracticeJob = { id: string; clip_id: string; platform: PhonePlatform
 export type PracticeClipJob = { id: string; kind: "metaClip"; live: false; prompt: string; photoUrl: string; question: string; created_at: string; status: "QUEUED" | "RUNNING" | "DONE" | "CHECKED" | "FAILED";
   note?: string; clip?: { kept: "phone"; seconds: number; width: number; height: number; /** Of the file kept on the phone. */ sha256?: string; bytes?: number };
   /** The library clip it was made from. */ from?: string;
-  title: string; check?: { form: "joined"; counted: boolean; word: string; ok: boolean; why: string; answer: string }; updated_at: string };
+  title: string; check?: { form: "joined"; counted: boolean; word: string; ok: boolean; why: string; answer: string; /** Earlier answers about the same file, oldest first. */ before?: string[] }; updated_at: string };
+/**
+ * 30 Dec: the check question once more about a clip the phone kept, without making the clip again. The app proves the file
+ * by sha256 and bytes, asks Meta AI in the one-picture form and reports CHECKED with the answer (or FAILED). The answer
+ * replaces the clip's check; the words before it stay listed. Handed only to an app that says it knows this kind.
+ */
+export type PracticeCheckJob = { id: string; kind: "metaCheck"; live: false; clipJob: string; sha256: string; bytes: number; photoUrl: string; question: string; title: string; created_at: string; status: "QUEUED" | "RUNNING" | "CHECKED" | "FAILED"; note?: string; updated_at: string };
 type Phone = { owner: string; serial: string };
 const KEEP_MS = 24 * 3600_000;
 /** One file per phone: two phones reporting together never overwrite each other. */
@@ -37,8 +43,9 @@ const clipJobSchema = z.discriminatedUnion("status", [
   z.object({ jobId: z.uuid(), status: z.enum(["QUEUED", "RUNNING", "FAILED"]), note: z.string().max(300).optional() }),
 ]);
 
-type Job = PracticeJob | PracticeClipJob;
+type Job = PracticeJob | PracticeClipJob | PracticeCheckJob;
 const isClip = (job: Job): job is PracticeClipJob => "kind" in job && job.kind === "metaClip";
+const isCheck = (job: Job): job is PracticeCheckJob => "kind" in job && job.kind === "metaCheck";
 export const MAX_PRACTICE_WAITING = 3;
 const KEEP_DONE = 5;
 const waits = (job: Job, now: number) => job.live === false && job.status === "QUEUED" && now - Date.parse(job.created_at) <= KEEP_MS;
@@ -54,7 +61,7 @@ export const keptClip = (job: Job) => isClip(job) && ["DONE", "CHECKED"].include
 /** What /phones lists: waiting, running, and the last results. */
 export async function practiceList(admin: SupabaseClient, phone: Phone, now = Date.now()) {
   return (await practiceJobs(admin, phone)).filter(job => job.status !== "QUEUED" || waits(job, now)).map(job => ({ id: job.id, status: job.status, note: job.note ?? null, created_at: job.created_at,
-    ...(isClip(job) ? { kind: "metaClip" as const, title: job.title, word: job.check?.word ?? null, kept: !!keptClip(job) } : { kind: "post" as const, platform: job.platform, account: job.account, clip_id: job.clip_id, look: lookKind(job) }) }));
+    ...(isClip(job) ? { kind: "metaClip" as const, title: job.title, word: job.check?.word ?? null, why: job.check?.why ?? null, before: job.check?.before ?? [], kept: !!keptClip(job) } : isCheck(job) ? { kind: "metaCheck" as const, title: job.title, clipJob: job.clipJob } : { kind: "post" as const, platform: job.platform, account: job.account, clip_id: job.clip_id, look: lookKind(job) }) }));
 }
 /** Read, change and save as one step (pc-lock.ts); `change` returns null to leave the file as it is. */
 async function changeJobs<T>(admin: SupabaseClient, phone: Phone, change: (jobs: Job[]) => Promise<{ jobs: Job[] | null; answer: T }>, now: Date): Promise<T> {
@@ -66,14 +73,14 @@ async function changeJobs<T>(admin: SupabaseClient, phone: Phone, change: (jobs:
       const newest = (list: Job[]) => list.sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, KEEP_DONE).map(job => job.id);
       const done = new Set([...newest(jobs.filter(job => ended(job) && !isClip(job))), ...newest(jobs.filter(job => ended(job) && isClip(job)))]);
       const kept = jobs.filter(job => ended(job) ? done.has(job.id) : job.status === "QUEUED" ? waits(job, now.getTime()) : now.getTime() - Date.parse(job.updated_at) <= KEEP_MS)
-        .map(job => !ended(job) ? job : isClip(job) ? { ...job, prompt: "", question: "", ...(job.check ? { check: { ...job.check, answer: job.check.answer.slice(-300) } } : {}) } : { ...job, caption: job.caption.slice(0, 100), product: job.product?.deleteTikTok ? { deleteTikTok: { ...job.product.deleteTikTok, has: [], basket: [], near: [] } } : job.product?.checkVideo ? { checkVideo: { ...job.product.checkVideo, has: [], hasNot: [] } } : null });
+        .map(job => !ended(job) ? job : isClip(job) ? { ...job, prompt: "", question: "", ...(job.check ? { check: { ...job.check, answer: job.check.answer.slice(-300) } } : {}) } : isCheck(job) ? { ...job, question: "" } : { ...job, caption: job.caption.slice(0, 100), product: job.product?.deleteTikTok ? { deleteTikTok: { ...job.product.deleteTikTok, has: [], basket: [], near: [] } } : job.product?.checkVideo ? { checkVideo: { ...job.product.checkVideo, has: [], hasNot: [] } } : null });
       await saveStateFile(admin, path(phone), { jobs: kept }, "practice_not_saved");
     }
     return answer;
   });
 }
 const lookKind = (job: PracticeJob) => job.product?.checkVideo ? "look" : job.product?.deleteTikTok ? job.product.deleteTikTok.menuOnly ? "menu" : "look" : null;
-const sameWork = (a: Job, b: Job) => isClip(a) ? isClip(b) && (a.from && b.from ? a.from === b.from : a.title === b.title && a.photoUrl === b.photoUrl)
+const sameWork = (a: Job, b: Job) => isCheck(a) || isCheck(b) ? isCheck(a) && isCheck(b) && a.clipJob === b.clipJob : isClip(a) ? isClip(b) && (a.from && b.from ? a.from === b.from : a.title === b.title && a.photoUrl === b.photoUrl)
   : !isClip(b) && a.clip_id === b.clip_id && a.platform === b.platform && a.account === b.account && lookKind(a) === lookKind(b) && a.product?.phoneClip?.jobId === b.product?.phoneClip?.jobId;
 /** At the end of the line; the same work still waiting is replaced where it stands. */
 async function put(admin: SupabaseClient, phone: Phone, job: Job, now: Date) {
@@ -106,6 +113,15 @@ export async function queuePracticeClip(admin: SupabaseClient, phone: Phone, inp
   const { currentSize } = await import("@/features/product-links/script");
   const at = now.toISOString();
   const job: PracticeClipJob = { id: crypto.randomUUID(), kind: "metaClip", from: input.clipId, live: false, title: made.title.slice(0, 160), prompt: currentSize(take.prompt, made.title), photoUrl: photo, question: checkQuestion(made.title, "joined"), created_at: at, status: "QUEUED", updated_at: at };
+  await put(admin, phone, job, now);
+  return job;
+}
+
+export async function queuePracticeCheck(admin: SupabaseClient, phone: Phone, clipJob: string, now = new Date()) {
+  const made = (await practiceJobs(admin, phone)).find(job => job.id === clipJob), own = made && keptClip(made);
+  if (!made || !isClip(made) || !own) throw new Error("CLIP_NOT_KEPT");
+  const { checkQuestion } = await import("@/features/affiliate/meta-check"), at = now.toISOString();
+  const job: PracticeCheckJob = { id: crypto.randomUUID(), kind: "metaCheck", live: false, clipJob, sha256: own.phoneClip.sha256, bytes: own.phoneClip.bytes, photoUrl: made.photoUrl, question: checkQuestion(made.title, "joined"), title: made.title, created_at: at, status: "QUEUED", updated_at: at };
   await put(admin, phone, job, now);
   return job;
 }
@@ -155,9 +171,10 @@ export async function queuePracticeLook(admin: SupabaseClient, phone: Phone, inp
 }
 
 /** phone-state of a practice-only phone: the first of its waiting practice jobs, or nothing. */
-export async function practiceState(admin: SupabaseClient, phone: Phone, now = Date.now()) {
-  const job = (await practiceJobs(admin, phone)).find(one => waits(one, now));
+export async function practiceState(admin: SupabaseClient, phone: Phone, now = Date.now(), canCheck = false) {
+  const job = (await practiceJobs(admin, phone)).find(one => waits(one, now) && (canCheck || !isCheck(one)));
   if (!job) return [];
+  if (isCheck(job)) return [{ id: job.id, kind: job.kind, live: job.live, clipJob: job.clipJob, sha256: job.sha256, bytes: job.bytes, photoUrl: job.photoUrl, question: job.question, created_at: job.created_at }];
   if (isClip(job)) return [{ id: job.id, kind: job.kind, live: job.live, prompt: job.prompt, photoUrl: job.photoUrl, question: job.question, created_at: job.created_at }];
   const { status: _s, note: _n, updated_at: _u, ...sent } = job; void _s; void _n; void _u;
   return [{ kind: "post" as const, ...sent, localPath: null }];
@@ -168,7 +185,7 @@ export async function practiceCall(admin: SupabaseClient, phone: Phone, action: 
   const mine = (jobs: Job[]) => jobs.find(job => job.id === jobId && job.live === false);
   if (action !== "phone-job") {
     const job = mine(await practiceJobs(admin, phone));
-    if (!job || isClip(job)) return null;
+    if (!job || isClip(job) || isCheck(job)) return null;
     // Asked just before the final post button: a practice job is always held there.
     return action === "phone-hold" ? { hold: true, why: "งานซ้อม ไม่กดโพสต์" } : { url: await clipSignedUrl(admin, phone.owner, job.clip_id, true) };
   }
@@ -176,6 +193,19 @@ export async function practiceCall(admin: SupabaseClient, phone: Phone, action: 
     const job = mine(jobs), saved = (next: Job) => jobs.map(other => other.id === jobId ? { ...next, updated_at: now.toISOString() } : other);
     if (!job) return { jobs: null, answer: null };
     if (isClip(job)) { const { next, answer } = await clipReport(admin, phone, job, body, now); return { jobs: next ? saved(next) : null, answer }; }
+    if (isCheck(job)) {
+      const input = clipJobSchema.parse(body), { checkVerdict, JOINED_ENFORCE } = await import("@/features/affiliate/meta-check"), clip = jobs.find(other => other.id === job.clipJob);
+      const said = (check: { word: string; ok: boolean; why: string }) => ({ ok: true, word: check.word, why: check.why, pass: JOINED_ENFORCE && check.ok, trial: !JOINED_ENFORCE });
+      if (input.status === "DONE") return { jobs: null, answer: null };
+      // A repeated report gets the same answer; an ended check is not started again.
+      if (ended(job)) return { jobs: null, answer: input.status === "CHECKED" && job.status === "CHECKED" && clip && isClip(clip) && clip.check ? said(clip.check) : { ok: input.status === job.status } };
+      if (input.status !== "CHECKED") return { jobs: saved({ ...job, status: input.status, note: input.note }), answer: { ok: true } };
+      if (!clip || !isClip(clip) || clip.clip?.sha256 !== job.sha256) return { jobs: saved({ ...job, status: "FAILED", note: "ไม่มีคลิปนี้ในรายการแล้ว" }), answer: { ok: false } };
+      const verdict = checkVerdict(input.answer), answer = input.answer.slice(-2000), before = [...(clip.check?.before ?? []), ...(clip.check ? [clip.check.word] : [])].slice(-5);
+      await keepCheck(admin, phone, { jobId: clip.id, counted: JOINED_ENFORCE, at: now.toISOString(), title: clip.title, ...verdict, answer });
+      const next: PracticeClipJob = { ...clip, status: "CHECKED", updated_at: now.toISOString(), check: { form: "joined", counted: JOINED_ENFORCE, ...verdict, answer, ...(before.length ? { before } : {}) } };
+      return { jobs: saved({ ...job, status: "CHECKED" }).map(other => other.id === clip.id ? next : other), answer: said(verdict) };
+    }
     const { status, note } = phoneJobUpdateSchema.parse(body);
     // An ended job is not handed out again; a repeated report gets the same answer.
     if (ended(job) && (status === "QUEUED" || status === "RUNNING")) return { jobs: null, answer: { ok: false } };

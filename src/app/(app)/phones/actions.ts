@@ -162,6 +162,18 @@ export async function setPhoneAppLiveAction(formData: FormData) {
   done(live ? "เปิดโพสต์จริงจากแอปเครื่องนี้แล้ว" : "ปิดโพสต์จริงจากแอปเครื่องนี้แล้ว", formData);
 }
 
+/** 30 Dec: the product check once more on a clip the phone kept; the clip is not made again. */
+export async function recheckClipAction(formData: FormData) {
+  const ownerId = await owner(), admin = createAdminClient(), clipJob = z.uuid().safeParse(formData.get("clipJob"));
+  if (!clipJob.success) done("เลือกคลิปก่อน", formData);
+  try {
+    const phone = (await admin.from("phone_devices").select("serial").eq("owner_id", ownerId).eq("id", id(formData)).maybeSingle()).data as { serial: string } | null;
+    if (!phone?.serial.startsWith("app-")) throw new Error("PHONE_NOT_PAIRED");
+    await (await import("@/features/phone-usb/phone-practice")).queuePracticeCheck(admin, { owner: ownerId, serial: phone.serial }, clipJob.data);
+  } catch (error) { done((error as Error).message === "PRACTICE_FULL" ? "มีงานซ้อมรออยู่ครบ 3 งานแล้ว รอให้เสร็จหรือเอาออกก่อน" : "ส่งไปตรวจซ้ำไม่สำเร็จ มือถืออาจไม่มีคลิปนี้แล้ว", formData); }
+  done("ส่งไปตรวจซ้ำแล้ว มือถือจะตรวจคลิปเดิม ไม่ทำคลิปใหม่", formData);
+}
+
 /** 30 Dec: practice for deletions: find one posted TikTok or Shopee clip (and open its menu). Nothing is deleted. */
 export async function practiceLookAction(formData: FormData) {
   const ownerId = await owner(), admin = createAdminClient(), postId = z.uuid().safeParse(formData.get("postId"));
