@@ -7,9 +7,9 @@ vi.mock("@/features/flow-farm/service", () => ({
   removeStateFile: async (_: unknown, path: string) => { files.delete(path); }, claimStateFile: async () => true,
   clipSignedUrl: async () => "https://clip", closeClip: async () => {},
 }));
-vi.mock("@/features/affiliate/rotation", () => ({ replaceFailedClip: async () => { throw new Error("computer's plan touched"); }, makeShopeeMakeup: async () => null, tiktokRefused: async () => [] }));
+vi.mock("@/features/affiliate/rotation", () => ({ replaceFailedClip: async () => { throw new Error("computer's plan touched"); }, makeShopeeMakeup: async () => null, DUPLICATE_HOLD: "ระงับไว้: สินค้าซ้ำกับคลิปอื่นในรอบนี้", tiktokRefused: async () => [] }));
 import { fakeDb, type Row } from "@/test/fake-db";
-import { appPhones, planPostId, readAppPlans, startAppPlan, stopAppPlan, tickAppPlan, type AppPlan, type PlanTools } from "./app-plan";
+import { appPhones, heldLately, planPostId, readAppPlans, startAppPlan, stopAppPlan, tickAppPlan, type AppPlan, type PlanTools } from "./app-plan";
 import { TIKTOK_SAFE_REV } from "./contracts";
 import { phoneAppCall, phoneAppState } from "./phone-app";
 import { makePairCode, pairPhone, setPhoneAppLive } from "./phone-auth";
@@ -131,6 +131,11 @@ describe("31 Dec: a plan the phone does by itself", () => {
     expect((await state()).jobs).toEqual([]);
     later(76); await make(SAME); expect((await state()).jobs).toEqual([]);
     later(45); expect((await state()).jobs).toMatchObject([{ kind: "post" }]);
+  });
+  it("a product held lately for a reason is left out, one held as our own double is not", async () => {
+    const clip = (external_id: string, rotation: object, created_at = "2026-12-30T00:00:00Z") => ({ owner_id: owner, external_id, created_at, script: { rotation } });
+    const db = fakeDb({ product_link_clips: [clip("shape", { error: "ระงับไว้: รูปทรงไม่ตรง" }), clip("why", { hold: true, holdWhy: "คนละรุ่น", error: "ยกเลิก" }), clip("double", { error: "ระงับไว้: สินค้าซ้ำกับคลิปอื่นในรอบนี้ (1)" }), clip("fine", {}), clip("old", { error: "ระงับไว้: x" }, "2026-12-01T00:00:00Z")] });
+    expect([...await heldLately(db, owner, new Date(clock))].sort()).toEqual(["shape", "why"]);
   });
   it("a second start while one runs is refused", async () => { await start(); await expect(start()).rejects.toThrow("PLAN_RUNNING"); });
 });

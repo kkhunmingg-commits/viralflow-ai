@@ -89,17 +89,33 @@ async function script(admin: SupabaseClient, owner: string, accountId: string, p
   return made;
 }
 
+/** Paused for posting by decision, with no mark in the database: never picked, not even when asked for. */
+export const PAUSED_PRODUCTS = ["1730657980663367947"]; // 30 Dec: PUMA Caven Mix (clip b5746c11)
+const HELD_DAYS = 14;
+/** Products with a clip that was held for a reason lately (another shape, colour or listing): not picked by itself. A hold
+ * because our own pick doubled a product says nothing about the product. */
+export async function heldLately(admin: SupabaseClient, owner: string, now: Date) {
+  const { DUPLICATE_HOLD } = await import("@/features/affiliate/rotation"), since = new Date(now.getTime() - HELD_DAYS * 24 * HOUR).toISOString();
+  const base = () => admin.from("product_link_clips").select("external_id,why:script->rotation->>holdWhy,error:script->rotation->>error").eq("owner_id", owner).gte("created_at", since);
+  const reads = await Promise.all([base().like("script->rotation->>error", "ระงับไว้%").limit(500), base().not("script->rotation->>holdWhy", "is", null).limit(500)]);
+  // Not known: nothing is picked now, it is asked again.
+  if (reads.some(read => read.error)) throw new Error("product_clips_unavailable");
+  const same = DUPLICATE_HOLD.slice("ระงับไว้: ".length);
+  return new Set(reads.flatMap(read => (read.data ?? []) as { external_id: string | null; why: string | null; error: string | null }[])
+    .filter(row => row.external_id && !(row.why ?? row.error ?? "").includes("สินค้าซ้ำกับคลิปอื่น") && !(row.error ?? "").includes(same)).map(row => row.external_id!));
+}
+
 /** The next best product, by the same rules as the computer's plan; tries down the list until one can be made. */
 const pickProduct: PickProduct = async (admin, owner, plan, item, used, now) => {
   const [{ affiliateRanking, needsClip }, { preferSafeShapes }, { furnitureNeedsSize }, { salesClaimName }, { captionKindClash }, rotation, shopeePlan, { modelNameClash, itemRefused }] = await Promise.all([
     import("@/features/affiliate/auto"), import("@/features/affiliate/shape-risk"), import("@/features/product-links/service"), import("@/features/product-links/script"), import("./caption-check"),
     import("@/features/affiliate/rotation"), import("@/features/affiliate/shopee-precheck-plan"), import("@/features/product-links/shopee-match")]);
-  const refused = new Set([...used, ...await rotation.tiktokRefused(admin, owner, now)]);
+  const refused = new Set([...used, ...PAUSED_PRODUCTS, ...await rotation.tiktokRefused(admin, owner, now)]), held = await heldLately(admin, owner, now);
   const wantsShopee = plan.socials.some(s => s.startsWith("shopee:"));
   const precheck = wantsShopee ? await (await import("@/features/affiliate/shopee-precheck")).readPrecheck(admin, owner).catch(() => null) : null;
   const free = (await affiliateRanking(admin, owner, now)).filter(p => needsClip(p) && !refused.has(p.product.product_id) && SHOP_PHOTO.test(p.product.image_url ?? "") && !furnitureNeedsSize(p.product.title, p.product.category));
   const asked = (plan.first ?? []).flatMap(id => free.filter(p => p.product.product_id === id));
-  for (const { product: p } of [...asked, ...shopeePlan.preferOnShopee(preferSafeShapes(free), precheck, now.getTime()).filter(p => !asked.includes(p))].slice(0, 12)) {
+  for (const { product: p } of [...asked, ...shopeePlan.preferOnShopee(preferSafeShapes(free.filter(p => !held.has(p.product.product_id))), precheck, now.getTime()).filter(p => !asked.includes(p))].slice(0, 12)) {
     try {
       const made = await script(admin, owner, item.accountId, { title: p.title, url: p.product_url, category: p.category }, 0);
       if (salesClaimName(made.shortName) || captionKindClash(p.title, made.caption)) continue;
