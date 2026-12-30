@@ -21,7 +21,7 @@ import java.util.Locale
  *  Every 5 min when nothing waits, every 60 s while jobs come, never 00:00-06:00, at most 250 asks a day. */
 class JobService : Service() {
     companion object {
-        const val IDLE_S = 300L; const val BUSY_S = 60L; const val DAY_CAP = 250
+        const val IDLE_S = 300L; const val BUSY_S = 60L; const val DAY_CAP = 300; const val NIGHT_CAP = 90
         fun enabled(ctx: Context) = ctx.getSharedPreferences("vf", MODE_PRIVATE).getBoolean("autoJobs", false)
         fun setEnabled(ctx: Context, on: Boolean) {
             ctx.getSharedPreferences("vf", MODE_PRIVATE).edit().putBoolean("autoJobs", on).apply()
@@ -91,12 +91,25 @@ class JobService : Service() {
         getSystemService(NotificationManager::class.java).notify(1, note(text))
     }
 
+    /** 30 Dec: checks are counted apart for 00:00-06:00 (night test, at most NIGHT_CAP) and 06:00-24:00 (at most DAY_CAP),
+     *  so a night of testing never eats into the next day's checks. */
+    private fun night() = Calendar.getInstance().get(Calendar.HOUR_OF_DAY) < 6
     private fun asksToday(): Int {
         val p = getSharedPreferences("vf", MODE_PRIVATE); val day = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-        if (p.getString("askDay", "") != day) p.edit().putString("askDay", day).putInt("asks", 0).apply()
-        return p.getInt("asks", 0)
+        if (p.getString("askDay", "") != day) p.edit().putString("askDay", day).putInt("asks", 0).putInt("nightAsks", 0).apply()
+        return p.getInt(if (night()) "nightAsks" else "asks", 0)
     }
-    private fun countAsk() { val p = getSharedPreferences("vf", MODE_PRIVATE); p.edit().putInt("asks", p.getInt("asks", 0) + 1).apply() }
+    private fun capOf() = if (night()) NIGHT_CAP else DAY_CAP
+    private fun countAsk() { val p = getSharedPreferences("vf", MODE_PRIVATE); val k = if (night()) "nightAsks" else "asks"; p.edit().putInt(k, p.getInt(k, 0) + 1).apply() }
+    /** Once per day and part: the cap reached is written to the log, sent to the web (one call) and kept for the page. */
+    private fun capReached() {
+        val p = getSharedPreferences("vf", MODE_PRIVATE)
+        val key = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date()) + if (night()) "n" else "d"
+        if (p.getString("capHit", "") == key) return
+        p.edit().putString("capHit", key).apply()
+        log(this, "⚠️ เช็คงานครบ ${capOf()} ครั้งของ${if (night()) "ช่วงกลางคืน" else "วันนี้"}แล้ว แอปหยุดเช็คงาน${if (night()) "จนถึง 06:00" else "จนถึงเที่ยงคืน"} งานที่เหลือรออยู่ในคิว")
+        try { Agent.sendLog(this) } catch (e: Exception) {}
+    }
 
     private fun loop() {
         alive = true
@@ -119,7 +132,7 @@ class JobService : Service() {
             when {
                 hour < 6 && !Switches.nightTest(this) -> status("พัก 00:00-06:00 ไม่เช็คงาน")
                 Switches.pcBusy(this) -> status("คอมกำลังทำงานกับมือถือเครื่องนี้ รอให้คอมเสร็จก่อน")
-                asksToday() >= DAY_CAP -> status("วันนี้เช็คงานครบ $DAY_CAP ครั้งแล้ว พรุ่งนี้เช็คต่อ")
+                asksToday() >= capOf() -> { capReached(); status("⚠️ เช็คงานครบ ${capOf()} ครั้ง${if (night()) "ของกลางคืนแล้ว เช็คต่อ 06:00" else "ของวันนี้แล้ว เช็คต่อหลังเที่ยงคืน"}") }
                 VfAccessibility.me == null -> status("⚠️ ผู้ช่วยกดหน้าจอปิดอยู่ เปิดแอปเพื่อดูวิธีแก้")
                 else -> {
                     countAsk()
