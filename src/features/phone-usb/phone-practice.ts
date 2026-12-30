@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { oneAtATime } from "@/lib/pc-lock";
@@ -146,6 +147,21 @@ export async function queuePracticeClip(admin: SupabaseClient, phone: Phone, inp
   const job: PracticeClipJob = { id: crypto.randomUUID(), kind: "metaClip", from: input.clipId, live: false, title: made.title.slice(0, 160), prompt: currentSize(take.prompt, made.title), photoUrl: photo, question: checkQuestion(made.title, "joined"), created_at: at, status: "QUEUED", updated_at: at };
   await put(admin, phone, job, now);
   return job;
+}
+
+/** 31 Dec: one finished clip whose file already lies on this PC, handed to the phone to keep, as a plan would. Practice only: it
+ * names no library clip of the phone's owner, so no post, practice or real, can be made of it. */
+export async function queueKeepTest(admin: SupabaseClient, phone: Phone, clipId: string, now = new Date()) {
+  const file = (await admin.from("flow_clips").select("owner_id,video_sha256,video_bytes").eq("id", clipId).maybeSingle()).data as { owner_id: string; video_sha256: string | null; video_bytes: number | null } | null;
+  const made = file && (await admin.from("product_link_clips").select("title,external_id").eq("owner_id", file.owner_id).eq("final_clip_id", clipId).limit(1).maybeSingle()).data as { title: string; external_id: string | null } | null;
+  const photo = made?.external_id && ((await admin.from("tiktok_shop_products").select("image_url").eq("owner_id", file!.owner_id).eq("product_id", made.external_id).limit(1).maybeSingle()).data as { image_url: string | null } | null)?.image_url;
+  if (!file?.video_sha256 || !file.video_bytes || !made || !photo || !SHOP_PHOTO.test(photo)) throw new Error("CLIP_NOT_IN_LIBRARY");
+  const bytes = Number(file.video_bytes), data = await (await import("./phone-files")).readClipFile(clipId);
+  if (!data || data.byteLength !== bytes || createHash("sha256").update(data).digest("hex") !== file.video_sha256) throw new Error("CHECKSUM_MISMATCH");
+  const { checkQuestion } = await import("@/features/affiliate/meta-check"), at = now.toISOString();
+  const job: PracticeClipJob = { id: crypto.randomUUID(), kind: "metaClip", live: false, title: made.title.slice(0, 160), prompt: "", photoUrl: photo, question: checkQuestion(made.title, "joined"), file: { clipId, sha256: file.video_sha256, bytes }, created_at: at, status: "QUEUED", updated_at: at };
+  await put(admin, phone, job, now);
+  return job.id;
 }
 
 export async function queuePracticeCheck(admin: SupabaseClient, phone: Phone, clipJob: string, now = new Date()) {

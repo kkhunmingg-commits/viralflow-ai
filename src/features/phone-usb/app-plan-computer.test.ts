@@ -18,9 +18,10 @@ import { COMPUTER, type ComputerLook, type ComputerTools } from "./computer-clip
 import { TIKTOK_SAFE_REV } from "./contracts";
 import { phoneAppCall, phoneAppState } from "./phone-app";
 import { makePairCode, pairPhone, setPhoneAppLive } from "./phone-auth";
-import { useClipFolder } from "./phone-files";
+import { saveClipFile, useClipFolder } from "./phone-files";
+import { postOnce } from "./phone-live";
 import { phoneMemory } from "./phone-memory";
-import { keepClipFile } from "./phone-practice";
+import { keepClipFile, practiceList, queueKeepTest, queuePractice, queuePracticeCheck } from "./phone-practice";
 
 const owner = "00000000-0000-4000-8000-000000000001", serial = "app-planphone1234", who = { owner, serial }, REV = TIKTOK_SAFE_REV + 6;
 const data = new Uint8Array(20_000).fill(7), sha256 = createHash("sha256").update(data).digest("hex"), clip = { clipId: "11111111-1111-4111-8111-111111111111", sha256, bytes: data.byteLength };
@@ -132,6 +133,20 @@ describe("31 Dec: Meta AI's clip limit in the phone", () => {
   it("does not touch a plan whose clips the computer makes", async () => {
     await quota({ status: "QUOTA", until: "2027-01-02" }); await stopAppPlan(admin, owner, serial, new Date(clock));
     await toPhone(); expect((await plan()).quota).toBeUndefined();
+  });
+});
+
+describe("one clip handed to the phone without a plan", () => {
+  it("is kept and checked twice, and no post can be made of it", async () => {
+    const other = "00000000-0000-4000-8000-000000000009";
+    admin = Object.assign(fakeDb({ phone_devices: [{ id: "d1", owner_id: owner, serial, model: "CPH1969", accounts: { tiktok: ["rosie"] }, connected: true, last_seen_at: new Date().toISOString() }], phone_post_jobs: rows, flow_clips: [{ id: clip.clipId, owner_id: other, video_sha256: sha256, video_bytes: clip.bytes }],
+      product_link_clips: [{ owner_id: other, final_clip_id: clip.clipId, title: "Duchess", external_id: "x" }], tiktok_shop_products: [{ owner_id: other, product_id: "x", image_url: "https://p16.ibyteimg.com/x.jpg" }] }));
+    await expect(queueKeepTest(admin, who, clip.clipId)).rejects.toThrow("CHECKSUM_MISMATCH");
+    await saveClipFile(clip, data); const id = await queueKeepTest(admin, who, clip.clipId);
+    const [job] = await jobs(); expect(job).toMatchObject({ id, kind: "keepClip" }); await take(job);
+    for (let i = 0; i < 2; i++) { await queuePracticeCheck(admin, who, id); await answer(id, "SAME"); }
+    expect((await practiceList(admin, who)).find(j => j.id === id)).toMatchObject({ word: "SAME", before: ["SAME"], recheck: true, kept: false });
+    await expect(queuePractice(admin, who, { clipJob: id, account: "rosie" })).rejects.toThrow(); await expect(postOnce(admin, who, { clipJob: id, account: "rosie" })).rejects.toThrow("CLIP_NOT_KEPT"); expect(rows).toEqual([]);
   });
 });
 
