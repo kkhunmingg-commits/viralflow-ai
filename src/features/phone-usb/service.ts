@@ -539,7 +539,7 @@ async function addTwins(admin: SupabaseClient, owner: string, jobs: { id: string
 /** 30 Dec: a failed live post whose clip may be out anyway: the final button was pressed and the result was never
  * seen (the unconfirmed note), or the PC restarted while it ran. YouTube's daily-limit refusal is not one. */
 export const mayBeOut = (note: string | null | undefined) => !!note && !note.includes(YT_DAILY_LIMIT)
-  && [UNCONFIRMED_POST_NOTE, "ค้างเพราะคอมรีสตาร์ตระหว่างโพสต์"].some(n => note.includes(n));
+  && [UNCONFIRMED_POST_NOTE, "ค้างเพราะคอมรีสตาร์ตระหว่างโพสต์", "เกิดข้อผิดพลาดหลังกดโพสต์", "มือถือค้างหลังกดโพสต์", "กดอัปโหลด Shorts แล้ว"].some(n => note.includes(n));
 
 export async function queuePhoneJob(admin: SupabaseClient, owner: string, input: { clipId: string; target: string; caption: string }) {
   // 16 Dec: real posting once the owner switched it on (Affiliate phone panel); practice runs until then.

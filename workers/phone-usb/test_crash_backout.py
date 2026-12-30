@@ -75,6 +75,18 @@ def test_dump_survives_a_failed_picture():
     assert list(pb.DUMPS.glob("*.xml"))
 
 
+def test_web_knows_the_note_after_the_tap():
+    """The note every failure after POST_TAPPED gets starts with the words the web's mayBeOut looks for."""
+    contracts = (pathlib.Path(__file__).parents[2] / "src/features/phone-usb/contracts.ts").read_text(encoding="utf-8")
+    import re
+    web = re.search(r'UNCONFIRMED_POST_NOTE = "([^"]+)"', contracts).group(1)
+    assert pa.SHOPEE_UNCONFIRMED_NOTE.startswith(web)
+    src = pathlib.Path(__file__).with_name("phone_agent.py").read_text(encoding="utf-8")
+    run = src[src.index("def cmd_web_run("):]
+    tapped = run[run.index('elif "POST_TAPPED" in r.stdout:'):run.index('elif "PHONE_IN_USE" in r.stdout')]
+    assert "SHOPEE_UNCONFIRMED_NOTE" in tapped
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

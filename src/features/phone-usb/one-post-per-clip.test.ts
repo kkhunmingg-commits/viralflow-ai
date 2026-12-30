@@ -39,3 +39,23 @@ describe("30 Dec (17-18 Dec: one YouTube clip went out four times): one clip, on
     expect(jobs).toHaveLength(2);
   });
 });
+
+describe("30 Dec: every note that can follow the final button keeps the clip from being queued again", () => {
+  it("as cmd_web_run writes them, on all five apps, and a stop before the button does not", async () => {
+    const { mayBeOut } = await import("./service");
+    const { YT_DAILY_LIMIT } = await import("./contracts");
+    const unconfirmed = "กดโพสต์แล้วแต่ยังค้างหน้าแคปชัน ยืนยันไม่ได้ว่าโพสต์ออกไป (ไม่กดซ้ำ ไม่ลงแทนเอง)"; // SHOPEE_UNCONFIRMED_NOTE
+    const after = [
+      unconfirmed,                                                                                      // Shopee: page never left
+      `${unconfirmed} · หยุดหลังกดโพสต์: เกิดข้อผิดพลาดหลังกดโพสต์ (OSError) ไม่ได้กดอะไรต่อ`,             // any app, error after the tap
+      `${unconfirmed} · หยุดหลังกดโพสต์: กดอัปโหลด Shorts แล้ว แต่ไม่เห็นคลิปใหม่ในช่อง (ยืนยันไม่ได้)`,   // YouTube, not seen
+      `${unconfirmed} · หยุดหลังกดโพสต์: Traceback`,                                                      // TikTok, Instagram, Facebook
+      `${unconfirmed} · มือถือค้างหลังกดโพสต์`,                                                            // hang after the tap
+      "ค้างเพราะคอมรีสตาร์ตระหว่างโพสต์ เช็กในแอปว่าโพสต์ไปแล้วหรือยัง ถ้ายังให้สั่งใหม่",                  // PC restarted mid-run
+      "เกิดข้อผิดพลาดหลังกดโพสต์ (x) ไม่ได้กดอะไรต่อ",                                                    // the phone's own line alone
+    ];
+    for (const note of after) expect(mayBeOut(note), note).toBe(true);
+    for (const note of [`YouTube ไม่รับคลิปนี้: ${YT_DAILY_LIMIT} (คลิปไม่ได้ขึ้นช่อง)`, "เกิดข้อผิดพลาดก่อนกดโพสต์ (x) ถอยออกและทิ้งโพสต์แล้ว ไม่ได้โพสต์",
+      "TikTok ไม่ให้ปักสินค้านี้", "มือถือค้างเกิน 15 นาที (หน้าจอดับหรือแอปค้าง) ลองใหม่อีกครั้ง", null]) expect(mayBeOut(note), String(note)).toBe(false);
+  });
+});
