@@ -39,9 +39,9 @@ describe("28 Dec 16:20: the phone's waiting list", () => {
     });
     const { workerPhoneState } = await import("@/features/phone-usb/service");
     const state = await workerPhoneState(db, owner, 173);
-    // 30 Dec: a live TikTok post needs the agent with the refusal and basket guards (189); an older one gets the rest.
-    expect(state?.jobs.map(j => j.id)).toEqual(["rad", "kathy"]);
+    // 30 Dec: a live post on any platform needs the agent that checks the signed-in account (192); an older one gets none.
+    expect(state?.jobs.map(j => j.id)).toEqual([]);
     // 28 Dec 16:55: a PC on rev 174 on asks again right after each run, so it gets one job, the first in the current order.
-    expect((await workerPhoneState(db, owner, 191))?.jobs.map(j => j.id)).toEqual(["retry"]);
+    expect((await workerPhoneState(db, owner, 192))?.jobs.map(j => j.id)).toEqual(["retry"]);
   });
 });

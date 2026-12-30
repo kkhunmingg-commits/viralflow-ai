@@ -373,6 +373,7 @@ def guard_taps(d) -> None:
                 return
             time.sleep(3)
         log(f"{front} is in front, not {used['pkg']}: someone is using the phone, nothing more is sent")
+        _ACCT["in_use"] = True  # nothing is put back on a phone someone is using
         print(f"PHONE_IN_USE {front}", flush=True)
         raise SystemExit("มีคนใช้มือถืออยู่ (แอปอื่นอยู่หน้าจอ) ไม่ได้พิมพ์หรือแตะอะไรต่อ งานกลับเข้าคิว")
 
@@ -3440,6 +3441,9 @@ def cmd_fb_post(args: list[str]) -> None:
     def fail(name, msg):
         words = screen_words(d); dump(d, f"fb-{name}"); back_out(d); sys.exit(f"{msg}{words}")
 
+    ensure_app_account(d, "facebook", account)
+    tap_exact(d, ["หน้าหลัก", "Home", "ฟีด", "Feed"], timeout=6); time.sleep(3)
+
     for _ in range(random.randint(1, 2)):  # scroll the feed a bit first
         d.swipe(w * 0.5, h * 0.7, w * 0.5, h * 0.35, duration=random.uniform(0.25, 0.5)); time.sleep(random.uniform(3, 7))
     for _ in range(4):  # back to the top of the feed, where the composer is
@@ -3455,6 +3459,7 @@ def cmd_fb_post(args: list[str]) -> None:
         fail("gallery", "ไม่เจอวิดีโอล่าสุดในแกลเลอรี")
     tile.click(); human_pause("long")
     snap(d, "fb-2-composer")
+    check_post_account(d, "facebook", account, fail)
     box = d(className="android.widget.EditText")
     if not box.wait(timeout=10):
         fail("caption", "หาช่องข้อความไม่เจอ")
@@ -3487,6 +3492,7 @@ def cmd_fb_post(args: list[str]) -> None:
     dump(d, "fb-before-post")
     if post is None:
         fail("post-btn", "หาปุ่มโพสต์ไม่เจอ")
+    check_post_account(d, "facebook", account, fail)
     if not live:
         back_out(d)
         log("FB DRY RUN ok: reached the Post button with caption typed; draft discarded.")
@@ -3901,6 +3907,7 @@ def cmd_shopee_post(args: list[str]) -> None:
             msg = "Shopee ให้ยืนยันตัวตนบนมือถือเครื่องนี้ เปิดแอป Shopee > Live & Video แล้วยืนยันเองครั้งเดียว จากนั้นสั่งโพสต์ใหม่"
         words = screen_words(d); dump(d, f"shopee-{name}"); back_out(d); sys.exit(f"{msg}{words}")
 
+    ensure_app_account(d, "shopee", account)
     if not tap_any(d, ["Live & Video"], timeout=10, desc=False):
         d.app_start("com.shopee.th"); time.sleep(random.uniform(10, 14))  # 16 Dec: the first start sometimes stays on the home screen
         ok = tap_any(d, ["Live & Video"], timeout=10, desc=False)
@@ -3984,6 +3991,7 @@ def cmd_shopee_post(args: list[str]) -> None:
     dump(d, "shopee-before-post")
     if not post.exists:
         fail("post-btn", "หาปุ่มโพสต์ไม่เจอ")
+    check_post_account(d, "shopee", account, fail)
     if not live:
         back_out(d)
         log("SHOPEE DRY RUN ok: reached the Post button with caption typed; discarded.")
@@ -4994,6 +5002,284 @@ def ig_home(d) -> None:
             sel[0].click(); time.sleep(2.5); return
 
 
+# 30 Dec (posting thread: Instagram on the OPPO was on khunmingisone, not on the job's runarisie, and cmd_ig_post never
+# looked): Instagram, Facebook, YouTube and Shopee read the signed-in account on the app's own profile screen before
+# anything is typed or a video is chosen, switch to the job's account when it is signed in on the phone, read it again,
+# and stop with a Thai note when it still differs or cannot be read. The post screen is checked once more just before the
+# final button, and the app is put back on its earlier account when the job is over.
+_ACCT_TAB = {"instagram": ["โปรไฟล์", "Profile"], "facebook": ["เมนู", "Menu"], "youtube": ["คุณ", "You"], "shopee": ["ฉัน", "Me"]}
+_ACCT_SWITCH = {"instagram": ["สลับบัญชี", "Switch accounts", "Switch account"],
+                "facebook": ["สลับโปรไฟล์", "Switch profile", "ดูโปรไฟล์ทั้งหมด", "See all profiles"],
+                "youtube": ["บัญชี", "Account", "สลับบัญชี", "Switch account"], "shopee": []}
+# 30 Dec (OPPO dumps): Facebook's bottom tabs read "โปรไฟล์, แท็บ 6 จาก 6" (a Page) or "เมนู, แท็บ …"; the switcher is
+# the button "เปิดตัวสลับโปรไฟล์" on the same row as the name.
+_FB_TABS = ("โปรไฟล์, แท็บ", "Profile, tab", "เมนู, แท็บ", "Menu, tab")
+_FB_SWITCHER = ("เปิดตัวสลับโปรไฟล์", "Open profile switcher")
+_ACCT_NAME = {"instagram": "Instagram", "facebook": "Facebook", "youtube": "YouTube", "shopee": "Shopee"}
+_ACCT_UI = {"โปรไฟล์", "Profile", "เมนู", "Menu", "คุณ", "You", "ฉัน", "Me", "หน้าหลัก", "Home", "ค้นหา", "Search", "การตั้งค่า",
+            "Settings", "แก้ไขโปรไฟล์", "Edit profile", "แชร์โปรไฟล์", "Share profile", "โพสต์", "ผู้ติดตาม", "กำลังติดตาม",
+            "Followers", "Following", "สลับบัญชี", "Switch account", "ดูช่อง", "View channel", "ร้านค้าของฉัน", "การแจ้งเตือน"}
+_ACCT = {"platform": "", "was": "", "was_all": [], "want": "", "in_use": False, "switched": False}
+
+
+def acct_key(name: str) -> str:
+    """One account name as compared: no @, no spaces, no case (YouTube's "KairiszaAi" is the channel "Kairisza Ai")."""
+    return re.sub(r"[\s\u200b\u200c\u200d\ufeff]+", "", html.unescape(name or "")).lstrip("@").lower()
+
+
+def account_names_from(platform: str, xml: str, h: int) -> list[str]:
+    """The account names the profile screen shows, best first. Instagram: the username in the title bar. YouTube: the
+    @handle and the channel name. Facebook and Shopee: the names at the top of the Menu / Me screen."""
+    nodes = _tt_nodes(xml)
+    top = [n for n in nodes if n["box"][1] < h * 0.45 and "EditText" not in n["cls"]]
+    out: list[str] = []
+
+    def add(s: str) -> None:
+        s = (s or "").strip()
+        if s and s not in out and s not in _ACCT_UI and len(acct_key(s)) >= 2:
+            out.append(s)
+    if platform == "instagram":
+        for n in top:  # never the highlight titles (their id is "username")
+            if re.search(r":id/(action_bar_title|action_bar_large_title(_auto_size)?)$", n["rid"]):
+                add(n["text"] or n["desc"])
+        for n in top:  # "สตอรี่ของ runarisie, 0 จาก 1" on the own avatar
+            m = re.match(r"(?:สตอรี่ของ|Story of|.*'s story)\s*([\w.]+)", n["desc"])
+            if m and n["desc"].startswith(("สตอรี่ของ", "Story of")):
+                add(m.group(1))
+        return out
+    if platform == "youtube":
+        for n in top:
+            for s in (n["text"], *n["desc"].split(",")):
+                s = s.strip()
+                if s.startswith("@") and " " not in s:
+                    add(s)
+                    above = [m for m in top if (m["text"] or m["desc"]) and m["box"][3] <= n["box"][1] + 4 and m["box"][1] >= n["box"][1] - 220]
+                    if above:
+                        add(above[-1]["text"] or above[-1]["desc"])
+        return out
+    if platform == "shopee":  # 30 Dec (OPPO): the Me tab's own username field ("lunarissie"), never a banner or an offer
+        for n in nodes:
+            if n["rid"].endswith(":id/labelUserName"):
+                add(n["text"])
+        return out
+    if platform == "facebook":
+        sw = next((n for n in nodes if n["desc"].startswith(_FB_SWITCHER)), None)
+        if sw is not None:  # the name on the switcher's row, left of it
+            for n in nodes:
+                if n["text"] and abs(n["box"][1] - sw["box"][1]) < 40 and n["box"][2] <= sw["box"][0] + 4:
+                    add(n["text"])
+            return out
+    for n in top:  # Facebook / Shopee: only the top of the screen, where the profile row is (shortcuts sit lower)
+        if n["box"][1] < h * 0.3:
+            add(n["text"])
+            add(n["desc"].split(",")[0])
+    return out
+
+
+def account_matches(names: list[str], want: str) -> bool:
+    k = acct_key(want)
+    return bool(k) and any(acct_key(n) == k for n in names)
+
+
+def _acct_stop(d, msg: str, tag: str) -> None:
+    dump(d, f"acct-{tag}")
+    try:
+        d.press("home")
+    except Exception:
+        pass
+    sys.exit(msg)
+
+
+def _acct_read(d, platform: str) -> list[str]:
+    h = d.window_size()[1]
+    for i in range(3):
+        try:
+            names = account_names_from(platform, d.dump_hierarchy(), h)
+        except Exception:
+            names = []
+        if names:
+            return names
+        if i == 1 and reader_blind(d):
+            restart_reader(d)
+        time.sleep(3)
+    return []
+
+
+def _acct_profile(d, platform: str) -> None:
+    """The app's own profile screen, by exact labels only (a loose match could tap a post)."""
+    if platform == "instagram":
+        tab = d(resourceIdMatches=".*:id/(profile_tab|tab_avatar)")
+        if tab.exists:
+            tab[0].click(); time.sleep(4); return
+    if platform == "facebook":
+        for t in _FB_TABS:
+            tab = d(descriptionStartsWith=t)
+            if tab.exists:
+                human_pause(); tab[0].click(); time.sleep(5); return
+    tap_exact(d, _ACCT_TAB[platform], timeout=8)
+    time.sleep(4)
+
+
+def _acct_switch_to(d, platform: str, name) -> bool:
+    """Open the app's account list from its profile screen and tap the row that is name. False when it is not listed."""
+    if platform == "shopee":
+        return False
+    opened = False
+    if platform == "instagram":
+        title = d(resourceIdMatches=".*:id/(action_bar_title|action_bar_large_title.*|action_bar_username_container)")
+        if title.exists:
+            title[0].click(); opened = True
+    if platform == "facebook":
+        for t in _FB_SWITCHER:
+            sw = d(descriptionStartsWith=t)
+            if sw.exists:
+                human_pause(); sw[0].click(); opened = True; break
+    if not opened:
+        opened = tap_exact(d, _ACCT_SWITCH[platform], timeout=6)
+    if not opened:
+        return False
+    time.sleep(4)
+    keys = {acct_key(x) for x in ([name] if isinstance(name, str) else name)} - {""}
+    h = d.window_size()[1]
+    for n in _tt_nodes(d.dump_hierarchy()):
+        for s in (n["text"], n["desc"].split(",")[0]):
+            if s and acct_key(s) in keys and n["box"][1] > h * 0.1:
+                l, t, r, b = n["box"]
+                human_pause(); d.click((l + r) // 2, (t + b) // 2); time.sleep(random.uniform(8, 12))
+                _ACCT["switched"] = True
+                return True
+    dump(d, f"acct-list-{platform}")
+    d.press("back"); time.sleep(1.5)
+    return False
+
+
+def ensure_app_account(d, platform: str, want: str) -> None:
+    """Before anything is typed or a video is chosen: the app is on the job's account, or the job stops."""
+    app = _ACCT_NAME[platform]
+    _ACCT.update(platform=platform, want=want, was="")
+    _acct_profile(d, platform)
+    names = _acct_read(d, platform)
+    if not want or want == PLACEHOLDER_ACCOUNT:
+        # 30 Dec (coordinator): the job names no account ("บัญชีในมือถือ"): the signed-in name is read and kept as this phone's
+        # account for the app; a later job that finds another account signed in stops instead of posting.
+        if not names:
+            _acct_stop(d, f"อ่านชื่อบัญชี {app} ในหน้าโปรไฟล์ไม่ได้ (งานนี้ไม่ได้ระบุชื่อบัญชี) จึงไม่โพสต์", f"unread-{platform}")
+        reg = registry()
+        seen = reg.get(SERIAL, {}).get("seen", {}).get(platform, "")
+        if seen and not account_matches(names, seen):
+            _acct_stop(d, f"{app} ในมือถือนี้เปลี่ยนเป็นบัญชี {names[0]} ไม่ใช่ {seen} ที่เคยโพสต์ จึงไม่โพสต์ (ระบุชื่อบัญชีในเว็บให้ตรงก่อน)", f"changed-{platform}")
+        if not seen and SERIAL in reg:
+            reg[SERIAL].setdefault("seen", {})[platform] = names[0]; save_registry(reg)
+        _ACCT["want"] = seen or names[0]
+        log(f"{app}: job account not named, signed in as {names[0]}")
+        print(f"ACCOUNT_SEEN: {platform}:{names[0]}", flush=True)
+        return
+    if account_matches(names, want):
+        log(f"{app}: already on {want}")
+        return
+    if not names:
+        _acct_stop(d, f"อ่านชื่อบัญชี {app} ในหน้าโปรไฟล์ไม่ได้ ไม่รู้ว่าเป็นบัญชี {want} หรือไม่ จึงไม่โพสต์", f"unread-{platform}")
+    _ACCT["was"], _ACCT["was_all"] = names[0], names
+    log(f"{app}: on {names[0]}, not {want}: switching")
+    if not _acct_switch_to(d, platform, want):
+        if platform == "shopee":
+            _acct_stop(d, f"Shopee ล็อกอินบัญชี {names[0]} อยู่ ไม่ใช่ {want} (Shopee สลับเองไม่ได้ ต้องล็อกอิน {want} ในมือถือก่อน) จึงไม่โพสต์", "shopee-other")
+        _acct_stop(d, f"{app} อยู่บัญชี {names[0]} ไม่ใช่ {want} และในรายการสลับบัญชีไม่มี {want} (ล็อกอิน {want} ในแอปของมือถือก่อน) จึงไม่โพสต์", f"noswitch-{platform}")
+    _acct_profile(d, platform)
+    again = _acct_read(d, platform)
+    if not account_matches(again, want):
+        _acct_stop(d, f"สลับ {app} ไป {want} แล้วยังเห็นเป็น {again[0] if again else 'บัญชีที่อ่านไม่ได้'} จึงไม่โพสต์", f"switched-{platform}")
+    log(f"{app}: switched to {want} (was {_ACCT['was']})")
+
+
+def post_screen_account_ok(platform: str, xml: str, want: str, strict: bool = False) -> bool:
+    """Just before the final button: False when the screen names another account of this app (the phone's other
+    accounts, or the one the app was on) and not the job's. A screen that names no account passes, unless strict (the
+    Facebook composer always names who posts: there the job's name must show)."""
+    if not want or want == PLACEHOLDER_ACCOUNT:
+        want = _ACCT["want"] if _ACCT["want"] != PLACEHOLDER_ACCOUNT else ""
+    if not want:
+        return True
+    others = {acct_key(a) for a in phone_accounts(SERIAL, platform) + [_ACCT["was"]] if a and a != PLACEHOLDER_ACCOUNT} - {acct_key(want), ""}
+    shown = set()
+    for n in _tt_nodes(xml):
+        if "EditText" in n["cls"]:
+            continue  # the caption may name anything
+        for s in (n["text"], *n["desc"].split(",")):
+            shown.add(acct_key(s.strip()))
+    return acct_key(want) in shown or (not strict and not (others & shown))
+
+
+def check_post_account(d, platform: str, want: str, fail, strict: bool = False) -> None:
+    xml = ""
+    for _ in range(2):
+        try:
+            xml = d.dump_hierarchy()
+        except Exception:
+            xml = ""
+        if xml and post_screen_account_ok(platform, xml, want, strict):
+            return
+        time.sleep(2)
+    if not xml and not strict:
+        return
+    if not post_screen_account_ok(platform, xml, want, strict):
+        fail("acct-post", f"หน้าโพสต์ {_ACCT_NAME[platform]} แสดงบัญชีอื่น ไม่ใช่ {want} จึงไม่โพสต์")
+
+
+def restore_app_account(d) -> None:
+    """When the job is over: the app goes back to the account it was on before the job switched it (best effort)."""
+    platform, was, want = _ACCT["platform"], _ACCT["was"], _ACCT["want"]
+    if not platform or not was or not _ACCT["switched"] or acct_key(was) == acct_key(want) or _ACCT["in_use"]:
+        return
+    _ACCT["was"], _ACCT["switched"] = "", False
+    pkg = {"instagram": "com.instagram.android", "facebook": "com.facebook.katana", "youtube": "com.google.android.youtube"}.get(platform)
+    if not pkg:
+        return
+    try:
+        d.app_start(pkg, stop=True); time.sleep(random.uniform(8, 12))
+        _acct_profile(d, platform)
+        ok = _acct_switch_to(d, platform, _ACCT["was_all"] or [was])
+        _acct_profile(d, platform)
+        back = account_matches(_acct_read(d, platform), was)
+        log(f"{_ACCT_NAME[platform]}: put back on {was}" if ok and back else f"{_ACCT_NAME[platform]}: could not put back on {was}")
+        d.press("home")
+    except Exception as e:
+        log(f"account put-back failed: {str(e)[:80]}")
+
+
+# 30 Dec (Instagram practice): the discard button reads "เริ่มต้นใหม่"; back_out knew only "เริ่มใหม่" and the editor stayed open.
+IG_DISCARD = ("ทิ้ง", "ละทิ้ง", "Discard", "ทิ้งรีล", "เริ่มต้นใหม่", "เริ่มใหม่", "Start over")
+IG_CAPTION_HINT = ("เขียนคำบรรยายและแฮชแท็ก", "เขียนคำบรรยาย", "Write a caption", "Add a caption")
+
+
+def ig_on_share_page(d) -> bool:
+    """30 Dec ("คลิป Reels ใหม่"): the page whose bottom button already reads "แชร์" is the caption page, even when its
+    dump shows no caption box yet."""
+    btn = d(resourceIdMatches=".*:id/share_button")
+    try:
+        if btn.exists and (btn.info.get("text") or btn.info.get("contentDescription") or "") in ("แชร์", "Share"):
+            return True
+    except Exception:
+        pass
+    return bool(d(text="แชร์").exists or d(text="Share").exists)
+
+
+def ig_caption_box(d):
+    """The caption box: an EditText, or the field carrying the hint "เขียนคำบรรยายและแฮชแท็ก…" (read twice). None if neither."""
+    for i in range(2):
+        box = d(className="android.widget.EditText")
+        if box.wait(timeout=8 if i else 5):
+            return box
+        for hint in IG_CAPTION_HINT:
+            for sel in (d(textStartsWith=hint), d(descriptionStartsWith=hint)):
+                if sel.exists:
+                    return sel
+        if reader_blind(d):
+            restart_reader(d)
+        time.sleep(2)
+    return None
+
+
 def cmd_ig_post(args: list[str]) -> None:
     """16 Dec: Instagram Reel upload (first version, screens sent to the web for calibration)."""
     require_phone_mode()
@@ -5012,9 +5298,10 @@ def cmd_ig_post(args: list[str]) -> None:
     w, h = d.window_size()
 
     def fail(name, msg):
-        words = screen_words(d); dump(d, f"ig-{name}"); back_out(d); sys.exit(f"{msg}{words}")
+        words = screen_words(d); dump(d, f"ig-{name}"); back_out(d, discard=IG_DISCARD); sys.exit(f"{msg}{words}")
 
     tap_any(d, ["ไม่ใช่ตอนนี้", "Not now"], timeout=3, desc=False)
+    ensure_app_account(d, "instagram", account)
     ig_home(d)
     snap(d, "ig-0-home")
     if not tap_exact(d, ["สร้าง", "Create", "โพสต์ใหม่", "New post", "กล้อง", "Camera"], timeout=8):
@@ -5052,19 +5339,25 @@ def cmd_ig_post(args: list[str]) -> None:
 
     next_step("4-after-pick")
     for i in range(5):  # edit screen(s) until the caption box shows
-        if d(className="android.widget.EditText").exists:
+        if d(className="android.widget.EditText").exists or ig_on_share_page(d):
             break
         tap_any(d, ["ตกลง", "OK"], timeout=2, desc=False)
         if tap_any(d, ["เฉพาะครั้งนี้", "Only this time"], timeout=2, desc=False):
             human_pause("long"); continue
         next_step(f"5-next{i}")
     snap(d, "ig-5-share")
-    box = d(className="android.widget.EditText")
-    if not box.wait(timeout=15):
-        fail("caption", "หาช่องแคปชันไม่เจอ")
+    box = ig_caption_box(d)
+    if box is None:
+        fail("caption", "หาช่องแคปชันไม่เจอ ไม่โพสต์โดยไม่มีแคปชัน")
     box.click(); human_pause()
     type_human(d, caption)
     human_pause()
+    try:
+        got = (d(className="android.widget.EditText").get_text() or "").strip()
+    except Exception:
+        got = "?"
+    if not caption_matches(d, caption) and (not got or got.startswith(IG_CAPTION_HINT)):
+        fail("caption-empty", "พิมพ์แคปชันแล้วช่องยังว่าง ไม่โพสต์โดยไม่มีแคปชัน")
     if not tap_exact(d, ["เสร็จ", "Done", "ตกลง", "OK"], timeout=4):  # 16 Dec: "เสร็จ" closes the caption editor
         d.press("back")
     human_pause("long")
@@ -5075,6 +5368,7 @@ def cmd_ig_post(args: list[str]) -> None:
             share = sel; break
     if share is None:
         fail("share-btn", "หาปุ่มแชร์ไม่เจอ")
+    check_post_account(d, "instagram", account, fail)
     if not live:
         if (share.info.get("text") or share.info.get("contentDescription") or "") in ("ถัดไป", "Next"):  # not the publish button yet: look at the next screen too
             human_pause(); share.click(); time.sleep(random.uniform(5, 7)); snap(d, "ig-7-dry-next")
@@ -5085,7 +5379,7 @@ def cmd_ig_post(args: list[str]) -> None:
             else:
                 fail("share-final", "กดถัดไปแล้วไม่เห็นปุ่มแชร์สุดท้าย")
             d.press("back"); human_pause()
-        back_out(d, discard=("ทิ้ง", "ละทิ้ง", "Discard", "ทิ้งรีล", "เริ่มใหม่"))
+        back_out(d, discard=IG_DISCARD)
         log("IG DRY RUN ok: reached Share with caption typed; discarded.")
         ig_story_link(d, live=False)
         return
@@ -5114,7 +5408,7 @@ def ig_story_leave(d) -> None:
         if d(resourceIdMatches=".*:id/feed_tab").exists or d.app_current().get("package") != "com.instagram.android":
             return
         d.press("back"); time.sleep(1.8)
-        tap_any(d, ["ทิ้ง", "ละทิ้ง", "Discard", "ทิ้งสตอรี่"], timeout=2, desc=False)
+        tap_any(d, ["ทิ้ง", "ละทิ้ง", "Discard", "ทิ้งสตอรี่", "เริ่มต้นใหม่"], timeout=2, desc=False)
 
 
 def ig_story_link(d, live: bool) -> None:
@@ -5277,6 +5571,13 @@ def cmd_yt_post(args: list[str]) -> None:
     def fail(name, msg):
         words = screen_words(d); dump(d, f"yt-{name}"); back_out(d, discard=("ทิ้ง", "ทิ้งฉบับร่าง", "ยกเลิกการอัปโหลด", "Discard")); sys.exit(f"{msg}{words}")
 
+    tap_any(d, ["ไว้คราวหน้า", "ไม่ใช่ตอนนี้", "ไม่เป็นไร", "No thanks", "Not now"], timeout=2, desc=False, _again=False)
+    for t in ("ดำเนินการต่อในชื่อ", "Continue as"):  # the account is read on the You tab right after
+        if d(textStartsWith=t).exists:
+            d(textStartsWith=t).click(); time.sleep(3)
+    ensure_app_account(d, "youtube", account)
+    tap_exact(d, ["หน้าแรก", "Home"], timeout=6); time.sleep(3)
+
     for _ in range(random.randint(1, 2)):  # look at the feed a moment first
         d.swipe(w * 0.5, h * 0.7, w * 0.5, h * 0.35, duration=random.uniform(0.25, 0.5)); time.sleep(random.uniform(3, 6))
     # 17 Dec (seen): a "Premium free for 1 month" offer can cover the app; say not now
@@ -5336,6 +5637,7 @@ def cmd_yt_post(args: list[str]) -> None:
     dump(d, "yt-before-post")
     if not post.exists:
         fail("post-btn", "หาปุ่มอัปโหลด Shorts ไม่เจอ")
+    check_post_account(d, "youtube", account, fail)
     if not live:
         back_out(d, discard=("ทิ้ง", "ทิ้งฉบับร่าง", "Discard"))
         log("YOUTUBE DRY RUN ok: reached the Upload Shorts button with the title typed; discarded.")
@@ -6006,4 +6308,8 @@ if __name__ == "__main__":
         i = sys.argv.index("--account"); ACCOUNT = sys.argv[i + 1].lstrip("@"); del sys.argv[i:i + 2]
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
         print(__doc__); sys.exit(1)
-    COMMANDS[sys.argv[1]](sys.argv[2:])
+    try:
+        COMMANDS[sys.argv[1]](sys.argv[2:])
+    finally:
+        if _ACCT["was"] and _ACCT["switched"]:
+            restore_app_account(connect())
