@@ -215,6 +215,18 @@ def test_youtube_bottom_bar_and_tv_sheet():
     pa.tap_exact = lambda d, texts, timeout=8: True
 
 
+def test_facebook_switch_message_and_unsure_note():
+    class D:
+        def dump_hierarchy(self): return node("สลับเป็น KG Khunming", box=(100, 1900, 900, 1980))
+    assert pa.switch_toast(D(), secs=1) == "KG Khunming"
+    assert pa.account_matches([pa.switch_toast(D(), secs=1)], "KG Khunming")
+    assert "ยืนยันไม่ได้" in pa.account_left_note("ACCOUNT_LEFT: Facebook|ยืนยันไม่ได้|KG Khunming|x")
+    src = pathlib.Path(__file__).with_name("phone_agent.py").read_text(encoding="utf-8")
+    fb = src[src.index("def cmd_fb_post("):]
+    assert fb.index("fb_feed(d)") < fb.index("pick = d(description=FB_PICKER)")
+    assert 'descriptionStartsWith=t' in src[src.index("def fb_feed("):src.index("def yt_bottom_bar(")]
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

@@ -3469,14 +3469,14 @@ def cmd_fb_post(args: list[str]) -> None:
         words = screen_words(d); dump(d, f"fb-{name}"); back_out(d); sys.exit(f"{msg}{words}")
 
     ensure_app_account(d, "facebook", account)
-    tap_exact(d, ["หน้าหลัก", "Home", "ฟีด", "Feed"], timeout=6); time.sleep(3)
+    fb_feed(d)
 
     for _ in range(random.randint(1, 2)):  # scroll the feed a bit first
         d.swipe(w * 0.5, h * 0.7, w * 0.5, h * 0.35, duration=random.uniform(0.25, 0.5)); time.sleep(random.uniform(3, 7))
     for _ in range(4):  # back to the top of the feed, where the composer is
         d.swipe(w * 0.5, h * 0.3, w * 0.5, h * 0.85, duration=0.15); time.sleep(0.6)
     time.sleep(2)
-    pick = d(description="เลือกรูปภาพหรือวิดีโอสำหรับโพสต์ของคุณ")
+    pick = d(description=FB_PICKER)
     if not pick.wait(timeout=10):
         fail("picker", "หาปุ่มเลือกรูป/วิดีโอไม่เจอ")
     human_pause(); pick.click(); human_pause("long")
@@ -5061,7 +5061,7 @@ _ACCT_NAME = {"instagram": "Instagram", "facebook": "Facebook", "youtube": "YouT
 _ACCT_UI = {"โปรไฟล์", "Profile", "เมนู", "Menu", "คุณ", "You", "ฉัน", "Me", "หน้าหลัก", "Home", "ค้นหา", "Search", "การตั้งค่า",
             "Settings", "แก้ไขโปรไฟล์", "Edit profile", "แชร์โปรไฟล์", "Share profile", "โพสต์", "ผู้ติดตาม", "กำลังติดตาม",
             "Followers", "Following", "สลับบัญชี", "Switch account", "ดูช่อง", "View channel", "ร้านค้าของฉัน", "การแจ้งเตือน"}
-_ACCT = {"platform": "", "was": "", "was_all": [], "want": "", "in_use": False, "switched": False}
+_ACCT = {"platform": "", "was": "", "was_all": [], "want": "", "in_use": False, "switched": False, "toast": ""}
 
 
 def acct_key(name: str) -> str:
@@ -5135,6 +5135,25 @@ def _acct_stop(d, msg: str, tag: str) -> None:
 YT_TV_SHEET = ("แสดงบนทีวี", "รหัสแบบครั้งเดียว", "on your TV", "one-time code")
 
 
+FB_PICKER = "เลือกรูปภาพหรือวิดีโอสำหรับโพสต์ของคุณ"
+
+
+def fb_feed(d) -> bool:
+    """30 Dec (practice from another profile): after the account check Facebook is on its profile tab, and the Home tab
+    reads "หน้าหลัก, แท็บ 1 จาก 6". Tap it by that label (or a plain "หน้าหลัก") and wait for the feed's composer."""
+    for _ in range(3):
+        for t in ("หน้าหลัก, แท็บ", "Home, tab"):
+            tab = d(descriptionStartsWith=t)
+            if tab.exists:
+                human_pause(); tab[0].click(); break
+        else:
+            tap_exact(d, ["หน้าหลัก", "Home", "ฟีด", "Feed"], timeout=4)
+        if d(description=FB_PICKER).wait(timeout=8) or d(textContains="คิดอะไรอยู่").exists:
+            return True
+        log("Facebook: the feed's composer is not showing yet, tapping Home again")
+    return False
+
+
 def yt_bottom_bar(d, w: int, h: int) -> bool:
     """The bottom bar (หน้าแรก / Shorts / สร้าง / คุณ) is showing; a small pull down brings it back when it hid."""
     for k in range(4):
@@ -5196,6 +5215,22 @@ def _acct_profile(d, platform: str) -> None:
     time.sleep(4)
 
 
+def switch_toast(d, secs: float = 5) -> str:
+    """30 Dec: Facebook says "สลับเป็น <name>" right after a switch; the name it gives ("" when none showed)."""
+    end = time.time() + secs
+    while time.time() < end:
+        try:
+            for n in _tt_nodes(d.dump_hierarchy()):
+                for s in (n["text"], n["desc"]):
+                    m = re.match(r"\s*(?:สลับเป็น|Switched to)\s+(.+?)\s*$", s or "")
+                    if m:
+                        return m.group(1)
+        except Exception:
+            return ""
+        time.sleep(0.8)
+    return ""
+
+
 def _acct_switch_to(d, platform: str, name) -> bool:
     """Open the app's account list from its profile screen and tap the row that is name. False when it is not listed."""
     if platform == "shopee":
@@ -5221,7 +5256,9 @@ def _acct_switch_to(d, platform: str, name) -> bool:
         for s in (n["text"], n["desc"].split(",")[0]):
             if s and acct_key(s) in keys and n["box"][1] > h * 0.1:
                 l, t, r, b = n["box"]
-                human_pause(); d.click((l + r) // 2, (t + b) // 2); time.sleep(random.uniform(8, 12))
+                human_pause(); d.click((l + r) // 2, (t + b) // 2)
+                _ACCT["toast"] = switch_toast(d)
+                time.sleep(random.uniform(5, 8))
                 _ACCT["switched"] = True
                 return True
     dump(d, f"acct-list-{platform}")
@@ -5329,6 +5366,10 @@ def restore_app_account(d) -> None:
     def left(why: str, on: str) -> None:
         log(f"{app}: account NOT put back on {was} ({why}), left on {on}")
         print(f"ACCOUNT_LEFT: {app}|{on}|{was}|{why}", flush=True)
+
+    def unsure(why: str) -> None:
+        log(f"{app}: put back on {was} could not be confirmed ({why})")
+        print(f"ACCOUNT_LEFT: {app}|ยืนยันไม่ได้|{was}|{why}", flush=True)
     if _ACCT["in_use"]:
         left("someone is using the phone", want); return
     pkg = {"instagram": "com.instagram.android", "facebook": "com.facebook.katana", "youtube": "com.google.android.youtube"}.get(platform)
@@ -5337,13 +5378,25 @@ def restore_app_account(d) -> None:
     try:
         d.app_start(pkg, stop=True); time.sleep(random.uniform(8, 12))
         _acct_profile(d, platform)
+        _ACCT["toast"] = ""
         ok = _acct_switch_to(d, platform, _ACCT["was_all"] or [was])
-        _acct_profile(d, platform)
-        now = _acct_read(d, platform)
-        if ok and account_matches(now, was):
+        if ok and _ACCT["toast"] and account_matches([_ACCT["toast"]], was):
+            log(f"{app}: put back on {was} (the app said: สลับเป็น {_ACCT['toast']})")
+            d.press("home"); return
+        if not ok:
+            left("the switch list did not take it", want); d.press("home"); return
+        try:
+            _acct_profile(d, platform)
+            now = _acct_read(d, platform)
+        except BaseException as e:
+            now = []
+            log(f"{app}: re-reading the name failed: {str(e)[:60]}")
+        if account_matches(now, was):
             log(f"{app}: put back on {was}")
+        elif now:
+            left("the profile shows another name", now[0])
         else:
-            left("the switch list did not take it" if not ok else "the profile shows another name", now[0] if now else "อ่านไม่ได้")
+            unsure("the name could not be read again")
         d.press("home")
     except BaseException as e:  # SystemExit too: the job's own result stays as it was
         left(f"error {str(e)[:60]}", want)
@@ -6339,6 +6392,8 @@ def account_left_note(out: str) -> str:
     for l in out.splitlines():
         if l.startswith("ACCOUNT_LEFT:"):
             app, on, was, _why = (l.split(":", 1)[1].strip().split("|") + ["", "", "", ""])[:4]
+            if on == "ยืนยันไม่ได้":
+                return f" · ⚠️ {app}: สลับกลับบัญชีเดิม {was} แล้วแต่ยืนยันไม่ได้ (อ่านชื่อซ้ำไม่ได้)"
             return f" · ⚠️ {app} ยังค้างอยู่บัญชี {on} (คืนกลับบัญชีเดิม {was} ไม่สำเร็จ)"
     return ""
 
