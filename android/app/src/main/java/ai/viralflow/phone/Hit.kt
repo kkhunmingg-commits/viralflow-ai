@@ -157,9 +157,9 @@ object Hit {
         val bad = everyNode.firstOrNull { n ->
             Guard.forbidden(n.label, n.pkg) && run {
                 val c = if (n.label.trim() == "โพสต์" && Guard.deleting.isNotEmpty()) chainTo(roots, n, x, y) else null
-                val why = c?.let { profileTabWhy(it.first.last(), it.first, it.second) } ?: "not checked"
-                if (c != null && why != "not checked") note = " · tab: $why"
-                c == null || why != null
+                val why = if (c == null) "its parents not found" else profileTabWhy(c.first.last(), c.first, c.second)
+                if (n.label.trim() == "โพสต์" && Guard.deleting.isNotEmpty()) note = " · tab: ${why ?: "ok"}"
+                why != null
             }
         }
         return Verdict(bad?.let { name(it, front) + " · verdict=old" + note }, everyNode.any { Guard.isFinal(it.label) }, false,
