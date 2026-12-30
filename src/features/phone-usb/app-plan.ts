@@ -21,7 +21,7 @@ import type { ComputerTools } from "./computer-clips";
  * - makes "computer" (31 Dec, "คอมทำคลิป มือถือโพสต์"): the clips come from the owner's computer (computer-clips.ts), finished ones
  *   never posted first. The file reaches the phone through the PC's disk (phone-files.ts) and is then the
  *   phone's own clip: check, posts and rules are the same. No answer from the phone's Meta AI: the computer's Chrome is asked.
- * - Meta AI's clip limit in the phone (30 Dec, about 10 clips, back on 2 Jan) pauses only that phone's own clip making.
+ * - Meta AI's clip limit in the phone (30 Dec, 15 clips in about 24 hours, back on 2 Jan) pauses only that phone's own clip making.
  * One small file per owner. It changes only under a lock: on the phone's reports and calls, and when the owner starts or stops it.
  */
 export const MAX_REMAKES = 2, MAX_PRODUCTS = 3;
