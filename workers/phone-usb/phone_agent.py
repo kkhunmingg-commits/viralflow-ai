@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 209
+AGENT_REV = 210
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -5382,6 +5382,14 @@ def _two_button_sheet(d, w: int, h: int):
     return None if others else dl
 
 
+def tt_amounts_fit(title: str, page: str) -> bool:
+    """30 Dec 22:44 (8079fd05: Madame Fin 10 ml, and a 15 ml post with the same opening words matched): a size, weight
+    or count the open post shows in a unit the clip's title also states must be one the title states."""
+    want, shown = _amounts(title), _amounts(page)
+    keys = {k for _, k in want}
+    return not any(k in keys and (v, k) not in want for v, k in shown)
+
+
 def cmd_tiktok_delete(_: list[str]) -> None:
     """27 Dec (Lucky: "ให้ระบบลบออโต้เลยแล้วหาคลิปใหม่มาลง"): delete ONE own TikTok post that went out wrong. The job names
     the post's caption phrases ("has") and words its basket shows ("basket"). Among the newest videos exactly one must show
@@ -5391,6 +5399,7 @@ def cmd_tiktok_delete(_: list[str]) -> None:
     has = [x for x in want.get("has") or [] if _norm_title(x)]
     basket = [x for x in want.get("basket") or [] if _norm_title(x)]
     look = bool(want.get("look"))  # the first run only finds the post and says what it saw
+    want_title = job_product().get("title") or ""
     if len(has) < 2 or not (basket or look):
         sys.exit("งานลบ TikTok ไม่ได้บอกชัดว่าโพสต์ไหน จึงไม่ลบ")
     d = connect(); d.screen_on(); d.unlock()
@@ -5437,12 +5446,19 @@ def cmd_tiktok_delete(_: list[str]) -> None:
             log(f"TikTok delete: the open post ({tag}) is a scheduled one; never touched")
             reads.append({"caption": False, "basket": False, "read": False, "scheduled": True})
             return False
-        page = _norm_title(" | ".join(t for n in ns for t in (n["text"], n["desc"]) if t))
+        raw = " | ".join(t for n in ns for t in (n["text"], n["desc"]) if t)
+        page = _norm_title(raw)
         # 28 Dec (checkFirst): what each opened video showed, so "gone" is said only when every one was read.
         reads.append({"caption": all(_norm_title(x) in page for x in has), "basket": bool(basket) and all(_norm_title(x) in page for x in basket),
                       "read": len(page) >= 60})
         # 27 Dec: whole phrases and whole basket words ("กระเป๋าเดินทาง Tpartner" alone fits every suitcase there).
-        return all(_norm_title(x) in page for x in has) and (look or all(_norm_title(x) in page for x in basket))
+        # 30 Dec 22:44 (8079fd05): a look checks the basket words too when the job names them, and a size the post
+        # shows that is not the clip's (15 ml for 10 ml) is never a match. Every match keeps a picture.
+        ok = all(_norm_title(x) in page for x in has) and (not basket or all(_norm_title(x) in page for x in basket)) \
+            and tt_amounts_fit(want_title, raw)
+        if ok:
+            snap(d, f"tt-del-match-{tag}", picture=True)
+        return ok
 
     reads: list[dict] = []
 
@@ -5461,7 +5477,8 @@ def cmd_tiktok_delete(_: list[str]) -> None:
     passed, opened = tiktok_grid_walk(d, w, h, tiles, first, last, look_at, near=want.get("near") or [], posted_at=want.get("postedAt"))
     if look:
         d.press("home")
-        print(f"TTDELETE: look {len(hits)} {','.join(str(i) for i in hits)}", flush=True)
+        # 30 Dec 22:44: more than one match is never settled; nothing is taken as the first.
+        print(f"TTDELETE: look {len(hits)} {','.join(str(i) for i in hits)}{' unsettled' if len(hits) > 1 else ''}", flush=True)
         log(f"TikTok delete (look only): {len(hits)} post(s) match, nothing deleted"); return
     # 28 Dec (19d97f6e: ลบ was tapped, the post still showed 2 minutes later): a try after that opens TikTok afresh
     # (open_profile stops the app first) and looks first: the post no longer among a full set of newest videos is
@@ -5697,9 +5714,10 @@ def scheduled_page(nodes: list[dict]) -> bool:
 TT_AGE_REACH = 40
 
 
-def tiktok_age_seconds(nodes: list[dict], w: int, h: int, now=None) -> float | None:
+def tiktok_age_range(nodes: list[dict], w: int, h: int, now=None) -> tuple | None:
     """30 Dec 22:00 (ad59cfea): the age TikTok shows beside the poster's name in the player ("3 ชม. ก่อน", "1 วันก่อน",
-    "เมื่อวาน", "12-28", "2025-12-01", "3h ago"), as the least it can mean in seconds; None when none can be read."""
+    "2 วันที่แล้ว", "เมื่อวาน", "12-28", "2025-12-01", "3h ago"), as the least and the most it can mean in seconds (TikTok
+    rounds down: "2 วันที่แล้ว" is 2 to 3 days); None when none can be read."""
     from datetime import datetime as _dt, timedelta
     now = now or _dt.now()
     units = {"วินาที": 1, "นาที": 60, "ชม": 3600, "ชั่วโมง": 3600, "วัน": 86400, "สัปดาห์": 604800, "สป": 604800, "เดือน": 2592000,
@@ -5714,9 +5732,12 @@ def tiktok_age_seconds(nodes: list[dict], w: int, h: int, now=None) -> float | N
                 m = re.search(r"(\d+)\s*(วินาที|นาที|ชม|ชั่วโมง|วัน|สัปดาห์|สป|เดือน)\.?\s*(?:ก่อน|ที่แล้ว)", part) or \
                     re.fullmatch(r"(\d+)\s*(s|m|h|d|w)\s+ago", part.strip(), re.I)
                 if m:
-                    return int(m.group(1)) * units[m.group(2).lower() if m.group(2).isascii() else m.group(2)]
+                    u = units[m.group(2).lower() if m.group(2).isascii() else m.group(2)]
+                    return int(m.group(1)) * u, (int(m.group(1)) + 1) * u
+                midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
                 if re.fullmatch(r"เมื่อวาน|yesterday", part.strip(), re.I):
-                    return 86400
+                    since = (now - midnight).total_seconds()
+                    return since, since + 86400
                 m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", part.strip()) or re.fullmatch(r"(\d{1,2})-(\d{1,2})", part.strip())
                 if m:
                     g = [int(v) for v in m.groups()]
@@ -5726,8 +5747,25 @@ def tiktok_age_seconds(nodes: list[dict], w: int, h: int, now=None) -> float | N
                             day = day.replace(year=day.year - 1)
                     except ValueError:
                         continue
-                    return max(0.0, (now - (day + timedelta(days=1))).total_seconds())   # the end of that day: the least
+                    return max(0.0, (now - (day + timedelta(days=1))).total_seconds()), max(0.0, (now - day).total_seconds())
     return None
+
+
+def tiktok_age_seconds(nodes: list[dict], w: int, h: int, now=None) -> float | None:
+    """The least age the player shows (tiktok_age_range)."""
+    got = tiktok_age_range(nodes, w, h, now)
+    return got[0] if got else None
+
+
+TT_AGE_SLACK = 3600
+
+
+def tt_age_fits(got, want_age) -> bool:
+    """30 Dec 22:44 (8079fd05: a Madame Fin post marked "2 วันที่แล้ว" matched ours, 25 h old): a post can be ours only
+    when the age it shows can mean our post's age (an hour either way for the clock and TikTok's processing)."""
+    if got is None or want_age is None:
+        return True
+    return got[0] - TT_AGE_SLACK <= want_age <= got[1] + TT_AGE_SLACK
 
 
 def tt_past_post(age, posted_at: str) -> bool:
@@ -5855,13 +5893,16 @@ def _grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit, near=N
             visited.append(now)
             at += 1
         if by_age:
-            age = tiktok_age_seconds(_nodes(d.dump_hierarchy()), w, h)
+            got = tiktok_age_range(_nodes(d.dump_hierarchy()), w, h)
+            age = got[0] if got else None
             if tt_past_post(age, posted_at):
                 older["yes"] = True
                 log(f"TikTok walk: post {place} is clearly older than ours ({age / 3600:.0f} h); settled")
                 break
-            if age is not None and want_age is not None and age < want_age - 2 * 86400:
-                continue   # clearly newer than ours: passed, its caption never counts (not "read")
+            if not tt_age_fits(got, want_age):
+                # 30 Dec 22:44: a post whose shown age cannot be ours is passed; its caption never counts (not "read").
+                log(f"TikTok walk: post {place} shows {got[0] / 3600:.0f}-{got[1] / 3600:.0f} h, ours is {want_age / 3600:.0f} h; passed")
+                continue
         opened.append(place)
         if visit(place) == "stop":
             look()
@@ -5934,6 +5975,8 @@ def cmd_tiktok_check(_: list[str]) -> None:
     # 28 Dec: the post's place is newer + 1 (pinned posts not counted); the walk scrolls to 2 before it and goes 2 past.
     target = int(want.get("newer") or 0) + 1
     found = {"yes": False}
+    hits: list[int] = []
+    want_title = job_product().get("title") or ""
 
     def visit(place):
         for n in _nodes(d.dump_hierarchy()):
@@ -5942,16 +5985,18 @@ def cmd_tiktok_check(_: list[str]) -> None:
         snap(d, f"tt-check-2-video{place}", picture=True)
         page = _norm_title(page_words())
         # 27 Dec (fitness platform: TikTok cut the caption to "แพลตฟอร์มเขย่าฟิต…เพิ่มเติม"): the start of each phrase is enough.
-        if all(_norm_title(x)[:8] in page for x in has):
-            found["yes"] = True
-        return "stop" if found["yes"] else None
+        # 30 Dec 22:44 (8079fd05): a size the post shows that is not the clip's is another post; every post that fits is
+        # looked at (never the first one taken), and each keeps a picture.
+        if all(_norm_title(x)[:8] in page for x in has) and tt_amounts_fit(want_title, page_words()):
+            hits.append(place); snap(d, f"tt-check-match{place}", picture=True)
+        return None
     passed, _ = tiktok_grid_walk(d, w, h, tiles, max(1, target - 2), target + 2, visit, near=want.get("near") or [], posted_at=want.get("postedAt"))
-    found = found["yes"]
-    if found:
-        d.press("back"); time.sleep(2)
+    found = len(hits) == 1
     d.press("home")
-    # "missing" only when the walk went past the post's place, else "not reached".
-    verdict = "found" if found else "missing" if passed else "notreached"
+    # "missing" only when the walk went past the post's place, else "not reached"; two or more that fit: not settled.
+    verdict = "unsure" if len(hits) > 1 else "found" if found else "missing" if passed else "notreached"
+    if len(hits) > 1:
+        log(f"TikTok profile check: {len(hits)} posts fit ({','.join(map(str, hits))}); not settled")
     print(f"TTCHECK: {verdict}", flush=True)
     log(f"TikTok profile check: {'the post is there' if found else 'the post was not among the newest videos'}")
 
@@ -7701,13 +7746,14 @@ def cmd_web_run(_: list[str]) -> None:
         elif r.returncode == 0 and deleting:
             if tt_delete and said["TTDELETE"].startswith("look"):
                 n, at = (said["TTDELETE"].split() + ["", "", ""])[1:3]
-                report("DRY_RUN_OK", f"เปิดดูโพสต์ที่จะลบแล้ว (แค่ดู ยังไม่ลบ) · เจอที่ตรงทุกข้อ {n} โพสต์ (คลิปที่ {at or '-'}) ดูภาพ tt-del-look")
+                report("DRY_RUN_OK", f"เปิดดูโพสต์ที่จะลบแล้ว (แค่ดู ยังไม่ลบ) · เจอที่ตรงทุกข้อ {n} โพสต์ (คลิปที่ {at or '-'}) ดูภาพ tt-del-look"
+                       + (" · ตรงมากกว่า 1 โพสต์ ยังไม่สรุป (ไม่เลือกโพสต์แรก)" if "unsettled" in said["TTDELETE"] else ""))
             elif tt_delete and said["TTDELETE"].startswith("menu"):
                 report("DRY_RUN_OK", "เปิดเมนูโพสต์ที่จะลบแล้ว (แค่เปิดเมนู ยังไม่ลบ) · " + ("เห็นปุ่มลบ" if "delete-shown" in said["TTDELETE"] else "ไม่เห็นปุ่มลบในเมนู"))
             elif tt_delete:
                 report("DRY_RUN_OK", "ลบโพสต์ TikTok ที่ผิดแล้ว เช็กซ้ำไม่เจอโพสต์นั้นแล้ว (งานนี้ไม่ได้โพสต์อะไร) · " + WALK_SETTLED if said["TTDELETE"] == "done" else "กดลบแล้วแต่ยังเห็นโพสต์อยู่")
             elif tt_check:
-                report("DRY_RUN_OK", "เช็กโปรไฟล์ TikTok แล้ว (แค่ดู) · " + ("โพสต์ขึ้นโปรไฟล์แล้ว" if said["TTCHECK"] == "found" else "ยังไม่เห็นโพสต์ในโปรไฟล์ · " + WALK_SETTLED if said["TTCHECK"] == "missing" else "เลื่อนไม่ถึงโพสต์นี้ (ยังไม่สรุป)"))
+                report("DRY_RUN_OK", "เช็กโปรไฟล์ TikTok แล้ว (แค่ดู) · " + ("โพสต์ขึ้นโปรไฟล์แล้ว" if said["TTCHECK"] == "found" else "ยังไม่เห็นโพสต์ในโปรไฟล์ · " + WALK_SETTLED if said["TTCHECK"] == "missing" else "เจอโพสต์ที่ตรงมากกว่า 1 โพสต์ (ยังไม่สรุป)" if said["TTCHECK"] == "unsure" else "เลื่อนไม่ถึงโพสต์นี้ (ยังไม่สรุป)"))
             elif (job.get("product") or {}).get("checkVideo"):
                 report("DRY_RUN_OK", f"เปิดดูตะกร้าของคลิปแล้ว (แค่ดู) · ตะกร้า: {said['BASKET']} · สินค้า: {said['ITEM']}"[:300])
             else:

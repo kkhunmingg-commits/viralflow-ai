@@ -134,7 +134,7 @@ def test_delete_never_touches_a_scheduled_post():
     src = pathlib.Path(__file__).with_name("phone_agent.py").read_text(encoding="utf-8")
     body = src[src.index("def cmd_tiktok_delete("):src.index("WALK_SETTLED = ")]
     one = body[body.index("def this_one("):body.index("reads: list[dict] = []")]
-    assert one.index("scheduled_page(ns)") < one.index("return all(")
+    assert one.index("scheduled_page(ns)") < one.index("ok = all(")
     assert body.index('fail("scheduled"') < body.index("if want.get(\"menuOnly\")") < body.index("delete.click()")
 
 
@@ -172,7 +172,7 @@ def test_age_is_read_as_tiktok_shows_it():
     now = datetime.datetime(2026, 12, 30, 22, 0)
     assert pa.tiktok_age_seconds(node("ร้านดี · 3 ชม. ก่อน"), 1080, 2340, now) == 3 * 3600
     assert pa.tiktok_age_seconds(node("1 วันก่อน"), 1080, 2340, now) == 86400
-    assert pa.tiktok_age_seconds(node("เมื่อวาน"), 1080, 2340, now) == 86400
+    assert pa.tiktok_age_seconds(node("เมื่อวาน"), 1080, 2340, now) == 22 * 3600   # since midnight: the least it can mean
     assert pa.tiktok_age_seconds(node("12-25"), 1080, 2340, now) == 4 * 86400 + 22 * 3600
     assert pa.tiktok_age_seconds(node("2025-12-01"), 1080, 2340, now) > 300 * 86400
     assert pa.tiktok_age_seconds(node("3h ago"), 1080, 2340, now) == 3 * 3600
@@ -188,14 +188,15 @@ def test_walk_by_age_passes_posts_made_outside_viralflow():
         seen.append(ph.at)
         return "stop" if ph.at == 5 else None
     went, opened = pa.tiktok_grid_walk(ph, 1080, 2340, tiles, 1, 3, visit, near=["x"], posted_at=posted(25))
-    assert seen == [1, 2, 3, 4, 5] and went   # the pinned clip (5 days) never counted as older
+    # 30 Dec 22:44: the newer posts (3 to 6 hours) cannot be ours (1 day): passed without being read
+    assert seen == [5] and went   # the pinned clip (5 days) never counted as older
 
 
 def test_walk_by_age_is_settled_only_by_an_older_post():
     ages = ["5 วันก่อน", "3 ชม. ก่อน", "4 ชม. ก่อน", "1 วันก่อน", "4 วันก่อน", "5 วันก่อน"]
     ph = Aged(ages, pinned=1)
     went, opened = pa.tiktok_grid_walk(ph, 1080, 2340, tiles, 1, 2, lambda place: None, near=["x"], posted_at=posted(25))
-    assert went and opened == [1, 2, 3]
+    assert went and opened == [3]
     ph = Aged(["3 ชม. ก่อน"] * 50)
     old = pa.TT_AGE_REACH
     pa.TT_AGE_REACH = 6
@@ -203,10 +204,46 @@ def test_walk_by_age_is_settled_only_by_an_older_post():
         went, opened = pa.tiktok_grid_walk(ph, 1080, 2340, tiles, 1, 2, lambda place: None, posted_at=posted(25))
     finally:
         pa.TT_AGE_REACH = old
-    assert not went and len(opened) == 6   # the limit first: not settled, never "missing"
+    assert not went and opened == []   # the limit first: not settled, never "missing"
     ph = Aged(["3 ชม. ก่อน", "ไม่มีอายุ"] + ["5 วันก่อน"] * 8)
     went, _ = pa.tiktok_grid_walk(ph, 1080, 2340, tiles, 1, 2, lambda place: None, posted_at=posted(25))
     assert went
+
+
+def test_age_range_and_fit():
+    import datetime
+    node = lambda t: [{"text": t, "desc": "", "box": (40, 1700, 600, 1750)}]
+    now = datetime.datetime(2026, 12, 30, 22, 44)
+    two = pa.tiktok_age_range(node("2 วันที่แล้ว"), 1080, 2340, now)
+    assert two == (2 * 86400, 3 * 86400)
+    assert not pa.tt_age_fits(two, 25 * 3600)                     # 8079fd05: a 2-day-old post is never our 25-hour one
+    assert pa.tt_age_fits(pa.tiktok_age_range(node("1 วันที่แล้ว"), 1080, 2340, now), 25 * 3600)
+    assert pa.tt_age_fits(pa.tiktok_age_range(node("23 ชม. ก่อน"), 1080, 2340, now), 24.5 * 3600)   # the hour of slack
+    assert pa.tt_age_fits(None, 25 * 3600)                        # no age shown: the caption decides
+
+
+def test_madame_fin_two_matches_by_age():
+    # 8079fd05: ours (10 ml, 25 h) and another Madame Fin post (15 ml) two days old: only ours is read
+    ages = ["3 ชม. ก่อน", "1 วันที่แล้ว", "1 วันที่แล้ว", "2 วันที่แล้ว", "2 วันที่แล้ว", "5 วันที่แล้ว", "6 วันที่แล้ว"]
+    ph = Aged(ages)
+    read = []
+    went, opened = pa.tiktok_grid_walk(ph, 1080, 2340, tiles, 1, 3, lambda place: read.append(ph.at), posted_at=posted(25))
+    assert went and read == [1, 2] and opened == [2, 3]
+
+
+def test_a_size_the_post_shows_must_be_the_clips():
+    title = "Madame Fin น้ำหอมมาดามฟินรุ่นคลาสสิคขนาด 10 ml. 2 ขวด"
+    assert pa.tt_amounts_fit(title, "Madame Fin น้ำหอมกลิ่นหอม | Madame Fin น้ำหอม 10 ml")
+    assert pa.tt_amounts_fit(title, "Madame Fin น้ำหอมกลิ่นหอม | 1.2K")
+    assert not pa.tt_amounts_fit(title, "Madame Fin น้ำหอม | **NEW Package** Madame Fin 15 ml. 3 ขวด")
+
+
+def test_more_than_one_match_is_never_settled():
+    src = open(pa.__file__, encoding="utf8").read()
+    check = src[src.index("def cmd_tiktok_check("):src.index("def ig_home(")]
+    assert '"unsure" if len(hits) > 1' in check and '"stop"' not in check
+    delete = src[src.index("def cmd_tiktok_delete("):src.index("WALK_SETTLED = ")]
+    assert "len(hits) != 1" in delete and "unsettled" in delete and 'snap(d, f"tt-del-match-{tag}"' in delete
 
 
 if __name__ == "__main__":
