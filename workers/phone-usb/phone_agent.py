@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 214
+AGENT_REV = 215
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -1664,6 +1664,27 @@ def confirm_add_product_dialog(d) -> None:
         time.sleep(1.5)
 
 
+_CONFIRM_WORDS = ("ยืนยัน", "ตกลง", "Confirm", "OK")
+
+
+def showcase_confirm(d) -> bool:
+    """30 Dec 00:19 (picture: the promotion panel scrolled down to a grid of other sellers' products, each with a red
+    "เพิ่ม"): after the showcase add, only a confirmation box's own button is pressed: "ยืนยัน" / "ตกลง" (never "เพิ่ม",
+    which is on every tile of that grid), and only when exactly one such button is on screen."""
+    try:
+        nodes = _tap_nodes(d.dump_hierarchy())
+    except Exception:
+        return False
+    hits = [n for n in nodes if n["label"] in _CONFIRM_WORDS and not n["edit"]]
+    if len(hits) != 1:
+        if hits:
+            log(f"TikTok: {len(hits)} confirm buttons on screen: none pressed")
+        return False
+    l, t, r, b = hits[0]["box"]
+    d.click((l + r) / 2, (t + b) / 2)
+    return True
+
+
 class ShowcaseNoPanel(Exception):
     """30 Dec 01:30: the product page has no affiliate panel on this account (a buyer's page): nothing is added or tapped."""
 
@@ -1879,7 +1900,7 @@ def tiktok_add_to_showcase(d, pkg: str, product: dict) -> None:
                 human_pause(); d.click(w * 0.5, h * 0.893); time.sleep(random.uniform(3, 5))
                 if d(textContains="ส่งไปยัง").exists or d(descriptionContains="ส่งไปยัง").exists:
                     d.press("back"); time.sleep(1.5)
-                tap_exact(d, ["เพิ่ม", "ยืนยัน", "ตกลง", "Add", "Confirm", "OK"], timeout=3)
+                showcase_confirm(d)
                 time.sleep(2)
                 snap(d, "tt-sc-0d-tapped", picture=True)
                 log("TikTok: showcase basket tapped; " + ("now ticked" if _showcase_ticked(d) else "no tick seen"))
@@ -1927,7 +1948,7 @@ def tiktok_add_to_showcase(d, pkg: str, product: dict) -> None:
                 _tiktok_clear_screen(d)
                 raise TikTokUnavailable(refused_now)
             # a confirmation sheet may follow
-            tap_exact(d, ["เพิ่ม", "ยืนยัน", "ตกลง", "Add", "Confirm", "OK"], timeout=3)
+            showcase_confirm(d)
             time.sleep(2)
         snap(d, "tt-sc-1-after", picture=True)
     # 27 Dec (ECOgarden table: "สินค้าไม่พร้อมจำหน่าย: ไม่สามารถเพิ่มสินค้านี้ได้ …", "ไม่มีสิทธิ์ในการรับค่าคอมมิชชั่น"): TikTok

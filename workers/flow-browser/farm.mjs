@@ -233,7 +233,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 // with a touch of farm.mjs, e.g. EXTENSION_REV below).
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
-export const PHONE_AGENT_REV = 214; // 214: never a tap that buys, orders or pays (by place, by words, a checkout page; on a shop page nothing unreadable by place); no affiliate panel stops the showcase step; TikTok back to its feed after it; before 213: the name on a TikTok video drops leading sales words ("…
+export const PHONE_AGENT_REV = 215; // 215: after the showcase add only a single ยืนยัน/ตกลง is pressed, never "เพิ่ม" (other sellers' grid); before 214: never a tap that buys, orders or pays (by place, by wor…
 export const EXTENSION_REV = 55; // 29 Dec: extension 1.11.55 (pages open on the owner's PC while Vercel has paused the site)
 export function workerVersion(files) {
   const hash = createHash("sha256");

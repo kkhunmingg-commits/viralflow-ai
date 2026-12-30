@@ -108,6 +108,20 @@ def test_no_affiliate_panel_stops_the_showcase_step():
     assert "tiktok_home(d, pkg)" in src[k:k + 200]
 
 
+def test_the_confirm_step_never_presses_a_grid_add():
+    """30 Dec 00:19: the panel scrolled to other sellers' products, each with a red "เพิ่ม": nothing is pressed."""
+    pa.snap = lambda *a, **k: None
+    grid = "<hierarchy>" + node(box=(0, 0, W, H)) + "".join(node("เพิ่ม", box=(40 + 520 * (i % 2), 900 + 300 * (i // 2), 480 + 520 * (i % 2), 980 + 300 * (i // 2)), tap=True) for i in range(6)) + "</node></hierarchy>"
+    d = Phone(grid)
+    assert not pa.showcase_confirm(d) and not d.taps
+    box = "<hierarchy>" + node(box=(0, 0, W, H)) + node("ยกเลิก", box=(100, 1500, 500, 1600), tap=True) + node("ยืนยัน", box=(580, 1500, 980, 1600), tap=True) + "</node></hierarchy>"
+    d = Phone(box)
+    assert pa.showcase_confirm(d) and d.taps == [(780, 1550)]
+    two = "<hierarchy>" + node("ตกลง", box=(0, 100, 200, 200), tap=True) + node("ตกลง", box=(0, 300, 200, 400), tap=True) + "</hierarchy>"
+    assert not pa.showcase_confirm(Phone(two))
+    assert 'tap_exact(d, ["เพิ่ม", "ยืนยัน"' not in open(pa.__file__, encoding="utf8").read()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
