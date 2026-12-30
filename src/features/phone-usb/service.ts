@@ -509,6 +509,12 @@ function withTwins(product: PhoneJobProduct, twins: string[] | null, now: Date):
   return { twinsAt: now.toISOString(), twinsV: 3, ...(twins.length ? { twins, query: twinQuery(product.title ?? "", product.query ?? "", twins), minRev: Math.max(product.minRev ?? 0, TWIN_LISTING_REV) } : {}) };
 }
 
+/** What a TikTok job, real or practice, knows about showcase names that look like its product's. */
+export async function withLookalikes(admin: SupabaseClient, owner: string, product: PhoneJobProduct, made: { title: string; external_id: string | null }, now = new Date()): Promise<PhoneJobProduct> {
+  const [others, twins] = await Promise.all([otherStarts(admin, owner, made.title, made.external_id).catch(() => null), showcaseTwins(admin, owner, made.title, made.external_id).catch(() => null)]);
+  return { ...product, ...(others === null ? { sharedStart: true } : others.length ? { otherStarts: others } : {}), ...withTwins(product, twins, now) };
+}
+
 /** 28 Dec 17:40: TikTok posts queued before the twins were read get them when they are first handed out (once each). */
 async function addTwins(admin: SupabaseClient, owner: string, jobs: { id: string; platform: string; product: PhoneJobProduct | null }[], now: Date) {
   const todo = jobs.filter(j => j.platform === "tiktok" && j.product?.title && j.product.twinsV !== 3 && !j.product.deleteTikTok && !j.product.checkPost).slice(0, 3);
@@ -545,8 +551,7 @@ export async function queuePhoneJob(admin: SupabaseClient, owner: string, input:
     // 28 Dec 16:05 (ff93a834): the phone takes TikTok's name box (its first 30 letters) as proof when the clip's title
     // starts with it exactly, unless another showcase product's name starts with what the box shows.
     if (platform === "tiktok" && product) {
-      const [others, twins] = await Promise.all([otherStarts(admin, owner, made.title, made.external_id).catch(() => null), showcaseTwins(admin, owner, made.title, made.external_id).catch(() => null)]);
-      product = { ...product, ...(others === null ? { sharedStart: true } : others.length ? { otherStarts: others } : {}), ...withTwins(product, twins, new Date()) };
+      product = await withLookalikes(admin, owner, product, made);
     }
   }
   // 27 Dec: a Shopee post never carries TikTok's own tag.
