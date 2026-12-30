@@ -124,7 +124,31 @@ def test_our_caption_never_makes_a_shop_page():
     assert not pa.tiktok_shop_page(Screen(xml)) and pa.tiktok_post_screen(Screen(xml))
 
 
+class Box:
+    """A screen with a centred white box and no words (or the app's no-words mark)."""
+    def __init__(self, xml): self.xml, self.clicks = xml, []
+    def dump_hierarchy(self): return self.xml
+    def __call__(self, **_): return Sel(False)
+    def click(self, *a): self.clicks.append(a)
+    def window_size(self): return (1080, 2340)
+
+
+def test_unreadable_box_after_add_is_a_refusal_never_tapped():
+    clock["t"] = 0.0
+    pa.snap = lambda *a, **k: None
+    for xml, shown in (('<hierarchy vf-no-words="1"></hierarchy>', False), ('<hierarchy><node resource-id="vf:no-words" class="vf.NoWords" bounds="[0,0][1,1]" /></hierarchy>', False),
+                       ('<hierarchy></hierarchy>', True)):
+        pa._add_dialog_shown = lambda d, s=shown: s
+        box = Box(xml)
+        try:
+            pa.confirm_add_product_dialog(box); raised = False
+        except pa.TikTokUnavailable:
+            raised = True
+        assert raised and box.clicks == []
+
+
 if __name__ == "__main__":
+    test_unreadable_box_after_add_is_a_refusal_never_tapped()
     test_basket_chip_on_both_layouts(); test_real_post_screen_dump(); test_our_caption_never_makes_a_shop_page()
     test_box_read_after_the_tap(); test_box_read_before_any_other_tap()
     test_shop_page_is_never_the_post_screen(); test_basket_and_red_button_guards_in_order(); print("refused ok")

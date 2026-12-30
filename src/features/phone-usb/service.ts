@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { clipSignedUrl, closeClip, readStateFile, saveStateFile } from "@/features/flow-farm/service";
 import { stripFiller } from "@/features/product-links/shopee-match";
 import { foundByAccount, MISSING_DAYS, missingByAccount, productMissingNote, type TikTokPhoneJob } from "@/features/affiliate/showcase-fit";
-import { addFoundAccounts, leftFromEarlierDay, MAX_QUEUED_PHONE_JOBS, ONE_AT_A_TIME_REV, onUnpluggedPhone, TWIN_LISTING_REV, phoneAgentCan, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
+import { addFoundAccounts, leftFromEarlierDay, MAX_QUEUED_PHONE_JOBS, ONE_AT_A_TIME_REV, TIKTOK_SAFE_REV, onUnpluggedPhone, TWIN_LISTING_REV, phoneAgentCan, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
 
 function check<T>(result: { data: T; error: { message: string } | null }, code: string): T {
   if (result.error) throw new Error(code);
@@ -365,7 +365,7 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   // 28 Dec 16:55 (coordinator: TIME PHORIA waited behind two usmile jobs handed out 25 minutes earlier): a PC that asks
   // again right after a phone run gets one job at a time, so each next job follows the current order (postsFirst).
   await addTwins(admin, owner, queued, now).catch(() => {});
-  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder((await postsFirst(admin, owner, queued, now)).filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (agentRev >= (job.platform === "shopee" ? 159 : 161) || !["tiktok", "shopee"].includes(job.platform)) && (!(job.product?.deleteTikTok || job.product?.checkPost) || agentRev >= 166) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= (job.product?.checkVideo ? 162 : 156)) && (!job.product?.minRev || agentRev >= job.product.minRev) && walkOk(job)))).slice(0, agentRev >= ONE_AT_A_TIME_REV ? 1 : 3);
+  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder((await postsFirst(admin, owner, queued, now)).filter(job => !onUnpluggedPhone(job, devices) && phoneAgentCan(job.platform, agentRev) && (agentRev >= (job.platform === "shopee" ? 159 : 161) || !["tiktok", "shopee"].includes(job.platform)) && (job.platform !== "tiktok" || !job.live || agentRev >= TIKTOK_SAFE_REV) && (!(job.product?.deleteTikTok || job.product?.checkPost) || agentRev >= 166) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= (job.product?.checkVideo ? 162 : 156)) && (!job.product?.minRev || agentRev >= job.product.minRev) && walkOk(job)))).slice(0, agentRev >= ONE_AT_A_TIME_REV ? 1 : 3);
   await addLateShopee(admin, owner, jobs);
   await freshCaptions(admin, owner, jobs).catch(() => {});
   await freshCounts(admin, owner, jobs).catch(() => {});
@@ -643,7 +643,7 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
     if (updated[0].platform === "shopee") await rotation.makeShopeeMakeup(admin, owner, { jobId: input.jobId, clipId: updated[0].clip_id, account: updated[0].account }).catch(() => null);
   } else
   // 27 Dec (ECOgarden table: TikTok would not let the account sell it): no retry; another product takes the place.
-  if (input.status === "FAILED" && updated[0]?.platform === "tiktok" && (input.note?.includes("TikTok ไม่ให้ปักสินค้านี้") || TIKTOK_REFUSED_JOBS.some(p => input.jobId.startsWith(p)))) {
+  if (input.status === "FAILED" && updated[0]?.platform === "tiktok" && (tiktokRefusedNote(input.note) || TIKTOK_REFUSED_JOBS.some(p => input.jobId.startsWith(p)))) {
     const { replaceFailedClip } = await import("@/features/affiliate/rotation");
     const replaced = await replaceFailedClip(admin, owner, updated[0].clip_id).catch(() => null);
     if (replaced) await admin.from("phone_post_jobs").update({ note: `${replaced} · ${input.note}`.slice(0, 300) }).eq("owner_id", owner).eq("id", input.jobId);
@@ -674,6 +674,10 @@ const PROD_REFUSED = "สินค้าที่ได้จากโชว์�
 /** 29 Dec 20:41 (Lunio pillow: TikTok's "สินค้าไม่พร้อมจำหน่าย · มีข้อจำกัดโปรโมชั่นแบบชั่วคราว" box, read before rev 186): these
  * tries end as a refusal whatever their note says: no further try, another product takes the place. */
 export const TIKTOK_REFUSED_JOBS = ["bef71963", "eff7d5ac"];
+/** 30 Dec (Anchi bicycle, practice 0.24): TikTok refusing a product, in the phone's words. Older agents stopped on the
+ * shop page or on the refusal box itself without the "ไม่ให้ปัก" line; those are refusals too. */
+export const TIKTOK_REFUSED_NOTES = ["TikTok ไม่ให้ปักสินค้านี้", "สินค้าไม่พร้อมจำหน่าย", "กดเพิ่มสินค้าแล้วเปิดหน้าร้านค้าแทนหน้าโพสต์", "ไม่มีสิทธิ์ในการรับค่าคอมมิชชั่น"];
+export const tiktokRefusedNote = (note: string | null | undefined) => !!note && TIKTOK_REFUSED_NOTES.some(t => note.includes(t));
 export async function postAgainAfterGuard(admin: SupabaseClient, owner: string, jobId: string, listed = false) {
   const job = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,live,status,note,product").eq("owner_id", owner).eq("id", jobId).maybeSingle()).data as
     { id: string; clip_id: string; platform: string; account: string; caption: string; live: boolean; status: string; note: string | null; product: PhoneJobProduct | null } | null;

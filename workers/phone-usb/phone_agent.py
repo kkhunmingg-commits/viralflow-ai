@@ -1114,12 +1114,24 @@ def confirm_add_product_dialog(d) -> None:
     (follow the guidelines?) with "เพิ่ม" / "ยกเลิก"; nothing went on until it was answered, so the post button was never
     found. Answer "เพิ่ม" (the upper of the two buttons, ~55 % down the screen; "ยกเลิก" is at ~62 %)."""
     for _ in range(4):
+        # 30 Dec (app 0.26 on): a dump the app marks as wordless after a second read is a box we can't read: a refusal.
+        try:
+            raw = d.dump_hierarchy()
+        except Exception:
+            raw = ""
+        if 'vf-no-words="1"' in raw or 'resource-id="vf:no-words"' in raw or 'class="vf.NoWords"' in raw:
+            snap(d, "tt-prod-box-unread", picture=True)
+            raise TikTokUnavailable(refusal_shown(d, wait=0) or "กล่องข้อความหลังกดเพิ่มอ่านไม่ได้ (น่าจะเป็นสินค้าไม่พร้อมจำหน่าย)")
         if d(text="เพิ่มสินค้าหรือไม่").exists or d(textContains="Add product?").exists:
             if tap_exact(d, ["เพิ่ม", "Add"], timeout=3):
                 log("TikTok: confirmed 'add product?' dialog"); human_pause("long"); return
         if _add_dialog_shown(d):
-            w, h = d.window_size()
-            d.click(w * 0.5, h * 0.555); log("TikTok: confirmed 'add product?' dialog (by position)"); human_pause("long"); return
+            # 30 Dec 11:13 (Anchi bicycle, practice 0.24): TikTok's refusal box "สินค้าไม่พร้อมจำหน่าย" came with no words in
+            # the screen read either; the tap by position hit it and the shop page opened. A box that can't be read is
+            # never tapped: it is taken as TikTok refusing the product.
+            refused = refusal_shown(d, wait=3)
+            snap(d, "tt-prod-box-unread", picture=True)
+            raise TikTokUnavailable(refused or "กล่องข้อความหลังกดเพิ่มอ่านไม่ได้ (น่าจะเป็นสินค้าไม่พร้อมจำหน่าย)")
         time.sleep(1.5)
 
 
@@ -1318,8 +1330,9 @@ def tiktok_add_product(d, product: dict, fail) -> None:
             snap(d, "tt-prod-refused", picture=True)
             raise TikTokUnavailable(refused)
         if tiktok_shop_page(d):
+            # 30 Dec 11:13: the shop page opens when TikTok's refusal box was tapped: the same refusal.
             snap(d, "tt-prod-shop-page", picture=True)
-            fail("prod-shop-page", "กดเพิ่มสินค้าแล้วเปิดหน้าร้านค้าแทนหน้าโพสต์ ไม่โพสต์")
+            raise TikTokUnavailable("กดเพิ่มสินค้าแล้วเปิดหน้าร้านค้าแทนหน้าโพสต์")
         try:
             verified = verify_tiktok_product(d, title, other, shared, twins); done = True
             break
@@ -3077,6 +3090,11 @@ def cmd_tiktok_post(args: list[str]) -> None:
     def fail(name: str, msg: str):
         # 30 Dec: back out of the composer, discarding (never "save draft"), so no filled caption is left open.
         words = screen_words(d); dump(d, f"tiktok-{name}"); back_out(d); time.sleep(1); close_pip()
+        # 30 Dec 11:13: the composer stayed open after backing out; closing TikTok leaves nothing open (no draft is saved).
+        try:
+            d.app_stop(pkg)
+        except Exception:
+            pass
         sys.exit(f"{msg}{words}")
 
     # 1. "สร้าง" (+) in the bottom bar (calibrated on OPPO CPH1969, TikTok Thai UI, 2026-12-14)
@@ -3165,6 +3183,10 @@ def cmd_tiktok_post(args: list[str]) -> None:
         tiktok_add_product(d, job_product(), fail)
     except TikTokUnavailable as e:
         dump(d, "tiktok-prod-refused"); back_out(d); close_pip()
+        try:
+            d.app_stop(pkg)
+        except Exception:
+            pass
         sys.exit(f"TikTok ไม่ให้ปักสินค้านี้ ({e}) ไม่โพสต์ ให้ลงสินค้าอื่นแทน")
     # 27 Dec: TikTok's own AI-generated label, like Facebook's and Shopee's. Not found: posted anyway, and flagged.
     why = tiktok_ai_label(d)

@@ -36,6 +36,9 @@ export const POST_AGAIN = ["c3eaae39"];
 export const RAW_CUT_REV = 173;
 /** 28 Dec: from this rev the PC asks again 20 s after a phone run that took a job, so the web hands out one post at a time. */
 export const ONE_AT_A_TIME_REV = 174;
+/** 30 Dec: a live TikTok post goes only to an agent with the refusal and basket guards (rev 189: no tap on an unreadable
+ * box, a shop page is a refusal, the basket chip read on both layouts, no red-button press off the post screen). */
+export const TIKTOK_SAFE_REV = 189;
 /** 28 Dec 17:40: the phone tells a shop's other listing of the same name apart (product.twins). */
 export const TWIN_LISTING_REV = 178;
 export const PIN_NAME_REV = 168;
