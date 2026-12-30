@@ -782,8 +782,8 @@ def _delete_kind(job: dict) -> str:
     """"" for a normal job; "look" for a look-only or menu-only deletion practice (nothing deleted); "real" for a
     deletion that presses ลบ."""
     p = job.get("product") or {}
-    if "checkVideo" in p:
-        return "look"
+    if "checkVideo" in p or "checkPost" in p:
+        return "look"  # look-only profile checks (TikTok checkPost, Shopee checkVideo): nothing is deleted
     if "deleteTikTok" in p:
         d = p.get("deleteTikTok") or {}
         return "look" if (d.get("look") or d.get("menuOnly")) else "real"
