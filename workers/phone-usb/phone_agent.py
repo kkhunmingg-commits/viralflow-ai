@@ -3497,7 +3497,8 @@ def cmd_fb_post(args: list[str]) -> None:
         back_out(d)
         log("FB DRY RUN ok: reached the Post button with caption typed; draft discarded.")
         return
-    human_pause(); post.click(); time.sleep(random.uniform(10, 20))
+    human_pause(); job_end("final button pressed"); print("POST_TAPPED: facebook", flush=True)
+    post.click(); time.sleep(random.uniform(10, 20))
     record_post("facebook", account, video)
     log(f"POSTED to Facebook: {video.name}")
     after_post(d, "facebook")
@@ -3600,6 +3601,18 @@ def _blue_in(d, box: tuple) -> bool:
 def fb_ai_label(d) -> None:
     """20 Dec (Lucky, with screenshots): on the last Reels screen turn on "เพิ่มป้าย AI" (bottom of the list, a switch on
     the right) before "แชร์เลย". Already on: left alone. Not found: posted anyway, and the log says so."""
+    app_ai_label(d, "fb")
+
+
+def ig_ai_label(d) -> None:
+    """30 Dec (coordinator: on, as on TikTok, Facebook and Shopee): Instagram's Reel page has the switch "เพิ่มป้าย AI" in
+    newer versions. Turned on and read back; an older version without it goes on (AILABEL says which)."""
+    on = app_ai_label(d, "ig")
+    print("AILABEL: on" if on else f"AILABEL: missing {'ไม่มีสวิตช์ในแอปเวอร์ชันนี้' if on is None else 'เปิดสวิตช์ไม่ได้'}", flush=True)
+
+
+def app_ai_label(d, tag: str) -> bool | None:
+    """Turn on the "เพิ่มป้าย AI" switch of a Reels page: True on, False could not, None no switch on the page."""
     w, h = d.window_size()
     label = None
     for _ in range(6):
@@ -3610,9 +3623,9 @@ def fb_ai_label(d) -> None:
             break
         d.swipe(w * 0.5, h * 0.72, w * 0.5, h * 0.35, duration=0.3); time.sleep(1.2)
     if label is None:
-        snap(d, "fb-ai-missing", picture=True)
-        log("FB: AI label switch not found, posting without it")
-        return
+        snap(d, f"{tag}-ai-missing", picture=True)
+        log(f"{tag.upper()}: AI label switch not found, posting without it")
+        return None
     b = label.info["bounds"]
     if b["bottom"] > h * 0.85:  # keep the row clear of the share button
         d.swipe(w * 0.5, h * 0.7, w * 0.5, h * 0.45, duration=0.3); time.sleep(1.2)
@@ -3636,8 +3649,9 @@ def fb_ai_label(d) -> None:
             d.click(int(w * 0.9), int(top + (bottom - top) * 0.45))
         time.sleep(1.5)
         on = bool(switch.info.get("checked")) if switch is not None else _blue_in(d, box)
-    snap(d, "fb-ai-label", picture=True)
-    log(f"FB: AI label {'on' if on else 'NOT on (could not switch it)'}")
+    snap(d, f"{tag}-ai-label", picture=True)
+    log(f"{tag.upper()}: AI label {'on' if on else 'NOT on (could not switch it)'}")
+    return on
 
 
 def fb_add_link(d, fail) -> None:
@@ -5288,6 +5302,16 @@ def cmd_ig_post(args: list[str]) -> None:
     if len(args) < 2:
         sys.exit('ใช้: ig-post <ไฟล์วิดีโอ> "<แคปชัน>" [--live]')
     video, caption = Path(args[0]), args[1]
+    if job_product().get("storyOnly"):
+        # 30 Dec: the Reel is already out and only its link Story failed: a retry does the Story alone, never the Reel.
+        d = connect(); d.screen_on(); d.unlock()
+        push_to_gallery(video)
+        d.app_start("com.instagram.android", stop=True); time.sleep(random.uniform(8, 12))
+        tap_any(d, ["ไม่ใช่ตอนนี้", "Not now"], timeout=3, desc=False)
+        ensure_app_account(d, "instagram", account_for("instagram"))
+        if not ig_story_link(d, live):
+            sys.exit("ลงสตอรี่ลิงก์ Instagram ไม่สำเร็จ (Reel ลงไปแล้ว งานนี้ลองเฉพาะสตอรี่)")
+        return
     if not video.exists():
         sys.exit(f"ไม่พบไฟล์ {video}")
     d = connect()
@@ -5370,6 +5394,7 @@ def cmd_ig_post(args: list[str]) -> None:
         fail("share-btn", "หาปุ่มแชร์ไม่เจอ")
     check_post_account(d, "instagram", account, fail)
     if not live:
+        ig_ai_label(d)
         if (share.info.get("text") or share.info.get("contentDescription") or "") in ("ถัดไป", "Next"):  # not the publish button yet: look at the next screen too
             human_pause(); share.click(); time.sleep(random.uniform(5, 7)); snap(d, "ig-7-dry-next")
             if d(text="แชร์").exists or d(description="แชร์").exists or d(text="Share").exists:
@@ -5383,7 +5408,12 @@ def cmd_ig_post(args: list[str]) -> None:
         log("IG DRY RUN ok: reached Share with caption typed; discarded.")
         ig_story_link(d, live=False)
         return
-    human_pause(); share.click(); time.sleep(random.uniform(6, 9))
+    ig_ai_label(d)  # 30 Dec: before the final tap, read back; a version without the switch goes on
+    share = next((sel for sel in (d(resourceIdMatches=".*:id/share_button"), d(text="แชร์"), d(description="แชร์"), d(text="Share"), d(description="Share")) if sel.exists), share)
+    human_pause()
+    job_end("final button pressed")
+    print("POST_TAPPED: instagram", flush=True)  # from here on the job is never put back in the queue (cmd_web_run)
+    share.click(); time.sleep(random.uniform(6, 9))
     snap(d, "ig-7-after-share")
     # 16 Dec: the bottom button reads "ถัดไป"; a last screen may follow with the real Share / "not now" prompts
     # 16 Dec (first live post): only the "เกี่ยวกับ Reels" sheet's own Share button; a plain "แชร์" tap after posting
@@ -5403,21 +5433,38 @@ def cmd_ig_post(args: list[str]) -> None:
 
 
 def ig_story_leave(d) -> None:
-    """Back out of the story editor, throwing the draft away; stops at Instagram's home (never leaves the app)."""
-    for _ in range(5):
-        if d(resourceIdMatches=".*:id/feed_tab").exists or d.app_current().get("package") != "com.instagram.android":
-            return
-        d.press("back"); time.sleep(1.8)
-        tap_any(d, ["ทิ้ง", "ละทิ้ง", "Discard", "ทิ้งสตอรี่", "เริ่มต้นใหม่"], timeout=2, desc=False)
+    """Back out of the story editor, throwing the draft away (never a draft kept). 30 Dec (practice 0.33: left on the
+    Story camera): every way out ends at Instagram's home feed; when Back does not get there, the app is opened afresh."""
+    try:
+        for _ in range(6):
+            if d(resourceIdMatches=".*:id/feed_tab").exists or d.app_current().get("package") != "com.instagram.android":
+                return
+            d.press("back"); time.sleep(1.8)
+            tap_any(d, ["ทิ้ง", "ละทิ้ง", "Discard", "ทิ้งสตอรี่", "เริ่มต้นใหม่"], timeout=2, desc=False, _again=False)
+        log("IG Story: Back did not reach the feed, opening Instagram afresh")
+        d.app_start("com.instagram.android", stop=True); time.sleep(8)
+        ig_home(d)
+    except Exception as e:
+        log(f"IG Story leave: {str(e)[:80]}")
 
 
-def ig_story_link(d, live: bool) -> None:
+def story_tick(xml: str, w: int, h: int) -> tuple[int, int] | None:
+    """The blue tick of the link form: a Button at the top right, from one screen read (never a live list)."""
+    for n in _tt_nodes(xml):
+        l, t, r, b = n["box"]
+        if n["cls"].endswith("Button") and l > w * 0.8 and b < h * 0.3 and r > l and b > t:
+            return (l + r) // 2, (t + b) // 2
+    return None
+
+
+def ig_story_link(d, live: bool) -> bool:
     """17 Dec (Lucky: a link people can tap on Instagram, free): after the Reel, the same clip goes to the Story with a
     link sticker to the clip's Shopee commission link. Never fails the Reel; dry run backs out before sharing."""
     link = shopee_link_for_job(d)
     if not link:
         log("IG Story: no Shopee link for this clip, skipped")
-        return
+        print("IGSTORY: none", flush=True)
+        return True
     product = job_product()
     label = "🛒 ดูสินค้าใน Shopee"
     try:
@@ -5490,15 +5537,20 @@ def ig_story_link(d, live: bool) -> None:
             if len(boxes) > 1:
                 boxes[1].click(); d.send_keys(label, clear=True); human_pause()
         snap(d, "igs-5-filled", picture=True)
-        # 17 Dec (seen): the confirm is the blue tick at the top right of "เพิ่มลิงก์" (a Button with no label)
-        tick = [b for b in d(className="android.widget.Button") if b.info["bounds"]["left"] > w0 * 0.8 and b.info["bounds"]["bottom"] < h0 * 0.3]
-        if tick:
-            human_pause(); tick[0].click()
-        elif not tap_exact(d, ["เสร็จ", "Done", "เสร็จสิ้น"], timeout=5):
-            raise RuntimeError("no done after link")
-        time.sleep(3)
-        if d(resourceIdMatches=".*link_sticker_list_web_url_edit").exists:
-            raise RuntimeError("link form still open")
+        # 17 Dec (seen): the confirm is the blue tick at the top right of "เพิ่มลิงก์" (a Button with no label).
+        # 30 Dec (practice 0.33: "{'className': 'android.widget.Button'}"): a button went away while the list was read;
+        # the tick is found in one screen read and tapped by its place, and looked for again a few times.
+        for attempt in range(4):
+            tick = story_tick(d.dump_hierarchy(), w0, h0)
+            if tick:
+                human_pause(); d.click(*tick)
+            elif not tap_exact(d, ["เสร็จ", "Done", "เสร็จสิ้น"], timeout=3):
+                time.sleep(2); continue
+            time.sleep(3)
+            if not d(resourceIdMatches=".*link_sticker_list_web_url_edit").exists:
+                break
+        else:
+            raise RuntimeError("ติ๊กยืนยันลิงก์ไม่ได้ (ฟอร์มลิงก์ยังเปิดอยู่)")
         # 17 Dec (Lucky: the sticker covered the face): drag it from the middle down to the lower part of the story
         sx, sy = w0 // 2, int(h0 * 0.42)
         for sel in (d(textContains="SHOPEE"), d(textContains="Shopee"), d(descriptionContains="ดูสินค้า"), d(textContains="ดูสินค้า")):
@@ -5515,15 +5567,24 @@ def ig_story_link(d, live: bool) -> None:
             raise RuntimeError("no Your story button")
         if not live:
             log(f"IG Story DRY RUN ok: link sticker {link} ready; discarded")
+            print("IGSTORY: ready", flush=True)
             ig_story_leave(d)
-            return
+            return True
         human_pause(); share[0].click(); time.sleep(random.uniform(10, 14))
         snap(d, "igs-7-shared")
         log(f"IG Story posted with link {link}")
+        print("IGSTORY: posted", flush=True)
+        ig_story_leave(d)
+        return True
     except Exception as e:
         log(f"IG Story skipped: {e}")
-        snap(d, f"igs-err {str(e)[:50]}", picture=True)
+        print(f"IGSTORY: failed {str(e)[:80]}", flush=True)
+        try:
+            snap(d, f"igs-err {str(e)[:50]}", picture=True)
+        except Exception:
+            pass
         ig_story_leave(d)
+        return False
 
 
 def shorts_title(caption: str, most: int = 100) -> str:
@@ -5642,7 +5703,8 @@ def cmd_yt_post(args: list[str]) -> None:
         back_out(d, discard=("ทิ้ง", "ทิ้งฉบับร่าง", "Discard"))
         log("YOUTUBE DRY RUN ok: reached the Upload Shorts button with the title typed; discarded.")
         return
-    human_pause(); post.click(); time.sleep(random.uniform(15, 25))
+    human_pause(); job_end("final button pressed"); print("POST_TAPPED: youtube", flush=True)
+    post.click(); time.sleep(random.uniform(15, 25))
     record_post("youtube", account, video)
     log(f"POSTED to YouTube Shorts: {video.name}")
     # 17 Dec (Lucky): Shorts links cannot be tapped, so the Shopee link goes in a comment pinned at the top.
@@ -6177,6 +6239,17 @@ def dropped_before_any_tap(output: str) -> bool:
     return bool(lost) and "] tap" not in output
 
 
+IG_STORY_FAILED_NOTE = "สตอรี่ลิงก์ Instagram ไม่ได้ลง (Reel ลงแล้ว ลองใหม่ได้เฉพาะสตอรี่)"
+
+
+def story_note(out: str) -> str:
+    """The Instagram link Story's own result, kept apart from the Reel's."""
+    said = next((l.split(":", 1)[1].strip() for l in out.splitlines() if l.startswith("IGSTORY:")), "")
+    if said.startswith("failed"):
+        return f" · ⚠️ {IG_STORY_FAILED_NOTE}: {said[7:]}"
+    return {"posted": " · สตอรี่ลิงก์: ลงแล้ว", "ready": " · สตอรี่ลิงก์: ซ้อมถึงปุ่มแชร์แล้ว"}.get(said, "")
+
+
 def cmd_web_run(_: list[str]) -> None:
     """Queued phone jobs from the web, one at a time. A job posts for real only when the web marked it live (16 Dec, Lucky's switch)."""
     state = json.loads(WEB_STATE.read_text(encoding="utf-8")) if WEB_STATE.exists() else {}
@@ -6243,9 +6316,16 @@ def cmd_web_run(_: list[str]) -> None:
                             str(video), caption, *(["--live"] if live else [])],
                             env={**__import__("os").environ, "VF_PRODUCT": json.dumps(job.get("product") or {}, ensure_ascii=False), "VF_JOB_ID": str(job.get("id") or "")}, capture_output=True, text=True, encoding="utf-8", errors="replace",
                             timeout=(22 if deleting else 15) * 60)
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as e:
             adb("-s", serial, "shell", "input", "keyevent", "KEYCODE_HOME")
-            report("FAILED", "มือถือค้างเกิน 15 นาที (หน้าจอดับหรือแอปค้าง) ลองใหม่อีกครั้ง"); continue
+            out = e.stdout.decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+            if live and "JOB_END: posted" in out:  # 30 Dec: the post went out before the hang: never posted again
+                report("POSTED", "โพสต์จริงแล้ว · ⚠️ มือถือค้างหลังโพสต์ (ขั้นหลังโพสต์ไม่ครบ)" + story_note(out))
+            elif "POST_TAPPED" in out:
+                report("FAILED", f"{SHOPEE_UNCONFIRMED_NOTE} · มือถือค้างหลังกดโพสต์")
+            else:
+                report("FAILED", "มือถือค้างเกิน 15 นาที (หน้าจอดับหรือแอปค้าง) ลองใหม่อีกครั้ง")
+            continue
         lines = [l for l in (r.stdout + "\n" + r.stderr).splitlines() if l.strip()]
         # 26 Dec: what the phone really read on the screen goes into the job's note, for the web to check.
         said = {k: next((l.split(":", 1)[1].strip() for l in r.stdout.splitlines() if l.startswith(k + ":")), "") for k in ("PINNED", "BASKET", "ITEM", "TTCHECK", "AILABEL", "TTDELETE", "SURVEY")}
@@ -6267,10 +6347,15 @@ def cmd_web_run(_: list[str]) -> None:
                 report("DRY_RUN_OK", f"เปิดดูตะกร้าของคลิปแล้ว (แค่ดู) · ตะกร้า: {said['BASKET']} · สินค้า: {said['ITEM']}"[:300])
             else:
                 report("DRY_RUN_OK", "ลบคลิปที่ปักผิดสินค้าแล้ว เช็คซ้ำไม่เจอคลิปนั้นแล้ว (งานนี้ไม่ได้โพสต์อะไร)")
-        elif r.returncode == 0:
+        elif r.returncode == 0 or (live and "JOB_END: posted" in r.stdout):
+            # 30 Dec: a post that went out and then stopped (an Instagram link Story that failed) still counts as posted,
+            # so it is never posted again; what stopped goes into the note.
             pinned = f" · ปักจริง: {said['PINNED']}" if said["PINNED"] else ""
             if said["AILABEL"]:
                 pinned += " · ป้าย AI: เปิดแล้ว" if said["AILABEL"] == "on" else f" · ⚠️ ป้าย AI ไม่ได้เปิด ({said['AILABEL'][8:]})"
+            pinned += story_note(r.stdout)
+            if r.returncode != 0:
+                pinned += f" · ⚠️ หยุดหลังโพสต์: {lines[-1] if lines else r.returncode}"
             report("POSTED", f"โพสต์จริงแล้ว{pinned}"[:300]) if live else report("DRY_RUN_OK", f"ซ้อมถึงปุ่มโพสต์แล้วถอยออก (ยังไม่โพสต์จริง){pinned}"[:300])
         elif "POST_TAPPED" in r.stdout:
             # 29 Dec: Post was tapped and the post was not confirmed: never queued again (it may have gone out).

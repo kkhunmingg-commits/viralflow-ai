@@ -41,8 +41,9 @@ export const ONE_AT_A_TIME_REV = 174;
 export const TIKTOK_SAFE_REV = 192;
 /** 30 Dec: a live Instagram, Facebook, YouTube or Shopee post goes only to an agent that reads the signed-in account on the
  * app's profile screen first, switches to the job's account or stops, and checks it again on the post screen (rev 192:
- * Instagram on the OPPO was on another account than the job's). */
-export const ACCOUNT_SAFE_REV = 192;
+ * Instagram on the OPPO was on another account than the job's; rev 193: an Instagram Reel whose link Story fails still
+ * counts as posted, so it is never posted twice). */
+export const ACCOUNT_SAFE_REV = 193;
 /** 28 Dec 17:40: the phone tells a shop's other listing of the same name apart (product.twins). */
 export const TWIN_LISTING_REV = 178;
 export const PIN_NAME_REV = 168;
