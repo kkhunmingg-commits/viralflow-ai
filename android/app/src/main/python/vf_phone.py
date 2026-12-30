@@ -850,10 +850,11 @@ def clip_job(job: dict, say) -> None:
     if not answer.strip():
         print("Meta AI ไม่ตอบ: คลิปยังไม่ผ่านการตรวจ"); return
     r = _report({"jobId": jid, "status": "CHECKED", "answer": answer[:8000]})
+    why = f" ({str(r.get('why'))[:300]})" if r.get("why") else ""  # 31 Dec: the web's reason beside the word
     if r.get("trial"):
-        print(f"ผลตรวจสินค้า: {r.get('word')} · บันทึกไว้อย่างเดียว (วิธีตรวจแบบนี้ยังอยู่ในช่วงทดลอง ยังไม่ใช้ตัดสินคลิป)")
+        print(f"ผลตรวจสินค้า: {r.get('word')}{why} · บันทึกไว้อย่างเดียว (วิธีตรวจแบบนี้ยังอยู่ในช่วงทดลอง ยังไม่ใช้ตัดสินคลิป)")
     else:
-        print(f"ผลตรวจสินค้า: {r.get('word')} · {'ผ่าน' if r.get('pass') else 'ไม่ผ่าน'}")
+        print(f"ผลตรวจสินค้า: {r.get('word')}{why} · {'ผ่าน' if r.get('pass') else 'ไม่ผ่าน'}")
 
 
 def send_log(text: str) -> None:
