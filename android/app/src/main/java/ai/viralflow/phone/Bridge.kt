@@ -189,6 +189,10 @@ object Bridge {
         val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
         return if (d.isNotEmpty() && today < d) d else ""
     }
+    /** 30 Dec (keepClip): the frames sheet of a clip made elsewhere: [sheet path, seconds, width, height]. */
+    @JvmStatic fun clipSheet(path: String): Array<String> = MetaClipTest(ctx) {}.clipSheet(File(path))
+    /** 30 Dec (keepClip): the shop photo from its https link, as the check uses it. */
+    @JvmStatic fun shopPhoto(url: String): String = MetaClipTest(ctx) {}.photoFrom(url).path
     @JvmStatic fun productCheck(question: String, sheet: String, photo: String, say: Agent.Say): String =
         MetaClipTest(ctx) { say.say(it) }.productCheck(question, sheet, photo)
     @JvmStatic fun setPractice(on: Boolean) { Guard.practice = on }

@@ -185,7 +185,7 @@ class TokenRejected(RuntimeError):
     pass
 
 
-_OWN_JOB = {"phone-job", "phone-clip", "phone-hold"}  # 403 there means "not this phone's job": final
+_OWN_JOB = {"phone-job", "phone-clip", "phone-hold", "phone-file"}  # 403 there means "not this phone's job": final
 
 
 def _agent_rev() -> str:
@@ -249,7 +249,7 @@ def _where(what: str) -> None:
     print(f"{what} · ต่อเว็บทาง: {_ROUND.get('via', '-')} · ไฟ: {_power_word()}", flush=True)
 
 
-def _send(base: str, path: str, method: str, data: bytes | None, headers: dict) -> dict:
+def _send(base: str, path: str, method: str, data: bytes | None, headers: dict, to=None) -> dict:
     """30 Dec: one request on its own connection, always closed afterwards (urllib left the TLS socket of the home
     Wi-Fi path open: "ResourceWarning: unclosed SSLSocket" in the log). Same checks as before: certificates against
     certifi, the home IP only for PC Luck's name with that name in TLS and the Host header, plain http only locally."""
@@ -279,6 +279,14 @@ def _send(base: str, path: str, method: str, data: bytes | None, headers: dict) 
     try:
         conn.request(method, (u.path or "") + path, body=data, headers={**headers, "connection": "close"})
         r = conn.getresponse()
+        if to is not None and r.status < 400:
+            with open(to, "wb") as f:  # 30 Dec (keepClip): a file, streamed to disk
+                while True:
+                    chunk = r.read(1 << 16)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+            return {}
         raw = r.read()
         if r.status >= 400:
             raise urllib.error.HTTPError(base + path, r.status, r.reason, r.headers, None)
@@ -287,23 +295,23 @@ def _send(base: str, path: str, method: str, data: bytes | None, headers: dict) 
         conn.close()
 
 
-def _call(addresses: list[str], action: str, body: dict | None, token: str = "") -> dict:
+def _call(addresses: list[str], action: str, body: dict | None, token: str = "", to=None) -> dict:
     """One call, trying each address in order. 401, 402, 403, 429, 5xx and no answer mean try the next one."""
     last = None
     if conf().get("homeIp") and HOME_NAME not in addresses:
         addresses = [*addresses, HOME_NAME]  # the cable address refuses at once when unplugged; then home Wi-Fi
     for base in addresses:
-        headers = {"content-type": "application/json", "user-agent": "viralflow-phone-app", "x-phone-agent": _agent_rev(), "x-phone-kinds": "metaClip,metaCheck"}
+        headers = {"content-type": "application/json", "user-agent": "viralflow-phone-app", "x-phone-agent": _agent_rev(), "x-phone-kinds": "metaClip,metaCheck,keepClip"}
         if token:
             headers["authorization"] = f"Bearer {token}"
         try:
             res = _send(base, f"/api/flow-worker/{action}", "POST" if body is not None else "GET",
-                        json.dumps(body).encode() if body is not None else None, headers)
+                        json.dumps(body).encode() if body is not None else None, headers, to)
             _ROUND["via"] = _via(base)
             return res
         except urllib.error.HTTPError as e:
             last = e
-            if (e.code not in _TRY_NEXT and e.code < 500) or (e.code == 403 and action in _OWN_JOB):
+            if (e.code not in _TRY_NEXT and e.code < 500) or (e.code == 403 and action.split("?")[0] in _OWN_JOB):
                 raise
         except Exception as e:
             last = e
@@ -702,11 +710,14 @@ def jobs_once(say) -> int:
             n = sum(1 for j in jobs if j.get("kind") == "metaClip")
             print(f"Meta AI โควต้าสร้างวิดีโอหมดถึง {q}: ปล่อยงานทำคลิป {n} งานไว้ในคิว (ตรวจซ้ำและโพสต์ทำต่อ)")
             jobs = [j for j in jobs if j.get("kind") != "metaClip"]
-        clips = [j for j in jobs if j.get("kind") in ("metaClip", "metaCheck")]
-        jobs = [j for j in jobs if j.get("kind") not in ("metaClip", "metaCheck")]
+        kinds = ("keepClip", "metaClip", "metaCheck")
+        clips = sorted((j for j in jobs if j.get("kind") in kinds), key=lambda j: kinds.index(j.get("kind")))
+        jobs = [j for j in jobs if j.get("kind") not in kinds]
         for j in clips:
             _where(f"เริ่มงานคลิป {str(j.get('id'))[:8]}"); B.jobAwake(True)
             try:
+                if j.get("kind") == "keepClip":
+                    keep_job(j, say); continue
                 (check_job if j.get("kind") == "metaCheck" else clip_job)(j, say)
             finally:
                 if _ROUND.get("took"):
@@ -951,6 +962,69 @@ def _quota_hit(jid: str, until: str, words: str) -> None:
     if not r or r.get("ok") is False:
         # an older server without QUOTA: the clip job ends with the reason in its note, so it is not left RUNNING
         _report({"jobId": jid, "status": "FAILED", "note": ("QUOTA: " + note)[:300]})
+
+
+def keep_job(job: dict, say) -> None:
+    """30 Dec (keepClip): a clip made elsewhere (PC Luck or a laptop), fetched from our own server with this phone's token,
+    proved by bytes and sha256 and kept exactly like a phone clip (<id>.mp4, its frames sheet and the shop photo), so
+    metaCheck and phoneClip posts work on it as on a clip made here. A wrong or missing file is FAILED, nothing kept."""
+    import shutil
+    from urllib.parse import quote
+    jid = str(job["id"])
+    if not jid or "/" in jid or ".." in jid:
+        return
+    if not _starts_ok(jid):
+        _report({"jobId": jid, "status": "FAILED", "note": "มือถือไม่เริ่มงานนี้ซ้ำ (เริ่มไปแล้ว 2 ครั้ง)"}); return
+    if _web_call("phone-job", {"jobId": jid, "status": "RUNNING"}).get("ok") is False:
+        print(f"งานรับคลิป {jid[:8]} มีเครื่องอื่นรับไปแล้ว"); return
+    print(f"งานรับคลิปจากคอม {jid[:8]} ({str(job.get('title') or '')[:60]}): เริ่ม ไม่โพสต์")
+    keep = Path(str(B.filesDir())) / "clips"
+    keep.mkdir(parents=True, exist_ok=True)
+    part = keep / f"{jid}.part"
+    want_bytes, want_sha = int(job.get("bytes") or -1), str(job.get("sha256") or "")
+
+    def fail(why: str) -> None:
+        for f in (part, keep / f"{jid}.mp4", keep / f"{jid}-sheet.jpg", keep / f"{jid}-photo.jpg"):
+            try:
+                f.unlink()
+            except Exception:
+                pass
+        print(f"รับคลิปไม่สำเร็จ: {why}")
+        _report({"jobId": jid, "status": "FAILED", "note": why[:300]})
+    c = conf()
+    got = False
+    last = ""
+    for wait in (0, 20, 60):  # Wi-Fi dropped or the server was busy: the whole file again, at most 3 tries
+        time.sleep(wait)
+        try:
+            _call(c["addresses"], f"phone-file?jobId={quote(jid)}", None, c["token"], to=part)
+            if part.stat().st_size == want_bytes and _sha256(part) == want_sha:
+                got = True; break
+            last = f"ไฟล์ไม่ตรง (ได้ {part.stat().st_size} ไบต์ ต้องการ {want_bytes})"
+        except TokenRejected:
+            raise
+        except Exception as e:
+            last = str(e)[:150]
+            if getattr(e, "code", None) == 403 or "403" in last:
+                break
+        print(f"โหลดคลิปไม่สำเร็จ ({last}) ลองใหม่")
+    if not got:
+        return fail(f"รับคลิปจากเว็บไม่สำเร็จ: {last}")
+    try:
+        clip = keep / f"{jid}.mp4"
+        part.replace(clip)
+        sheet, secs, w, h = [str(x) for x in B.clipSheet(str(clip))]
+        shutil.move(sheet, keep / f"{jid}-sheet.jpg")
+        url = str(job.get("photoUrl") or "")
+        if not url.startswith("https://"):
+            return fail("ไม่มีลิงก์รูปสินค้าสำหรับตรวจ")
+        shutil.copy(str(B.shopPhoto(url)), keep / f"{jid}-photo.jpg")
+        _prune_kept(keep)
+    except Exception as e:
+        return fail(f"เก็บคลิปไม่สำเร็จ: {str(e).splitlines()[0][:200] if str(e) else type(e).__name__}")
+    _report({"jobId": jid, "status": "DONE", "kept": "phone", "seconds": int(secs), "width": int(w), "height": int(h),
+             "sha256": want_sha, "bytes": want_bytes})
+    print(f"✅ เก็บคลิปจากคอมไว้ในเครื่องแล้ว {int(secs)} วิ {w}x{h} (ไม่ได้โพสต์)")
 
 
 def check_job(job: dict, say) -> None:
