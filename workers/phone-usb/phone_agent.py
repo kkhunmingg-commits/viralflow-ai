@@ -1373,7 +1373,7 @@ def tiktok_add_product(d, product: dict, fail) -> None:
             time.sleep(2); restart_reader(d)
         if tiktok_shop_page(d):
             fail("prod-shop-page", "หน้าจอเป็นหน้าร้านค้า ไม่ใช่หน้าโพสต์ ไม่โพสต์")
-        if tiktok_post_screen(d) and tiktok_anchor_labels(d):
+        if tiktok_post_screen(d) and tiktok_anchor_labels(d, [title] + ([typed] if typed else [])):
             break
     else:
         fail("prod-unseen", "ไม่เห็นตะกร้าสินค้าบนหน้าโพสต์ ไม่โพสต์เพื่อกันโพสต์โดยไม่มีตะกร้า")
@@ -1395,7 +1395,12 @@ def _tt_nodes(xml: str) -> list[dict]:
 _TT_CHIP_CLOSE = ("ปิด", "Close", "ลบ", "Remove")
 
 
-def anchor_labels_from(xml: str) -> list[str]:
+# 30 Dec (14 Dec dumps of the older layout): rows under "เพิ่มลิงก์" that are never a basket.
+_TT_NOT_BASKET = ("ทุกคนสามารถดูโพสต์นี้ได้", "ตัวเลือกเพิ่มเติม", "การเผยแพร่เนื้อหาและโฆษณา", "แชร์", "เพิ่มเติม", "ตำแหน่งที่ตั้ง",
+                  "ความเป็นส่วนตัว", "ใครดูได้บ้าง", "อนุญาตให้แสดงความคิดเห็น", "ร่าง", "โพสต์", "ลิงก์", "เพิ่มลิงก์")
+
+
+def anchor_labels_from(xml: str, names: list[str] | None = None) -> list[str]:
     """The basket product's label on the post screen, never the caption.
     Older TikTok: the texts under the "เพิ่มลิงก์" row (or an id ending in /col).
     30 Dec (TikTok 48.4.2 on the OPPO, practice 0.24, Madame Fin): the row reads "ลิงก์" and the basket is a chip right
@@ -1404,37 +1409,44 @@ def anchor_labels_from(xml: str) -> list[str]:
     out = []
     try:
         nodes = _tt_nodes(xml)
+        closes = [n for n in nodes if n["desc"] in _TT_CHIP_CLOSE or n["text"] in _TT_CHIP_CLOSE]
+        def has_close(n):
+            l, t, r, b = n["box"]; mid = (t + b) / 2
+            return any(c["box"][0] >= r - 10 and c["box"][1] <= mid <= c["box"][3] and c["box"][0] - r <= 120 for c in closes)
         old = next((n for n in nodes if "เพิ่มลิงก์" in (n["text"], n["desc"])), None)
-        for n in nodes:
-            if not n["text"] or "EditText" in n["cls"]:
-                continue
-            top = n["box"][1]
-            if n["rid"].endswith("/col") or (old is not None and old["box"][3] <= top <= old["box"][3] + 320):
-                out.append(n["text"])
-        if out or old is not None:
+        if old is not None or any(n["rid"].endswith("/col") for n in nodes):
+            # 30 Dec (older layout): only a text that names the picked product or carries the close icon is a basket;
+            # known rows, keyboard keys and short scraps never count. Anything else reads as no basket (the post stops).
+            for n in nodes:
+                t = n["text"]
+                if not t or "EditText" in n["cls"] or t in _TT_NOT_BASKET or len(re.sub(r"[\W\d_]+", "", t)) < 4:
+                    continue
+                top = n["box"][1]
+                if not (n["rid"].endswith("/col") or (old is not None and old["box"][3] <= top <= old["box"][3] + 320)):
+                    continue
+                if has_close(n) or any(nm and titles_match(nm, t) for nm in (names or [])):
+                    out.append(t)
             return out
         row = next((n for n in nodes if "ลิงก์" in (n["text"], n["desc"])), None)
         if row is None:
             return []
-        closes = [n for n in nodes if n["desc"] in _TT_CHIP_CLOSE or n["text"] in _TT_CHIP_CLOSE]
         for n in nodes:
             if not n["text"] or "EditText" in n["cls"] or n is row or n["text"] in _TT_CHIP_CLOSE:
                 continue
             l, t, r, b = n["box"]
             if not (row["box"][3] <= t <= row["box"][3] + 120):
                 continue
-            mid = (t + b) / 2
-            if any(c["box"][0] >= r - 10 and c["box"][1] <= mid <= c["box"][3] and c["box"][0] - r <= 120 for c in closes):
+            if has_close(n):
                 out.append(n["text"])
     except Exception:
         pass
     return out
 
 
-def tiktok_anchor_labels(d) -> list[str]:
+def tiktok_anchor_labels(d, names: list[str] | None = None) -> list[str]:
     """The basket product's label on the post screen (see anchor_labels_from)."""
     try:
-        return anchor_labels_from(d.dump_hierarchy())
+        return anchor_labels_from(d.dump_hierarchy(), names)
     except Exception:
         return []
 
@@ -1445,7 +1457,7 @@ def tiktok_anchor_check(d, names: list[str], fail) -> None:
     for attempt in range(3):
         if attempt:
             time.sleep(2); restart_reader(d)
-        labels = tiktok_anchor_labels(d)
+        labels = tiktok_anchor_labels(d, names)
         if any(titles_match(n, l) and pin_confirmed(names[0], l) != "wrong" and (n != names[0] or pin_confirmed(n, l) == "right") for n in names if n for l in labels):
             log("TikTok: the basket on the post screen is the clip's product"); return
         if labels:

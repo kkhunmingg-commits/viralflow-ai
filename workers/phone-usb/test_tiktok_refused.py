@@ -73,7 +73,7 @@ def test_basket_and_red_button_guards_in_order():
     add = src[src.index("def tiktok_add_product("):src.index("def tiktok_anchor_labels(")]
     pick = add.index("confirm_add_product_dialog(d)")
     assert pick < add.index("refusal_shown(d, wait=3)") < add.index("verify_tiktok_product(d, title, other")
-    assert add.index("tiktok_post_screen(d) and tiktok_anchor_labels(d)") < add.index('log("TikTok: product added as basket")')
+    assert add.index("tiktok_post_screen(d) and tiktok_anchor_labels(d, [title]") < add.index('log("TikTok: product added as basket")')
     post = src[src.index('red = None\n    if not post_btn.exists'):src.index('log("tap \'โพสต์\'")')]
     assert post.index("tiktok_shop_page(d, words)") < post.index("find_color_button(d, (254, 44, 85)")
     assert post.index("tiktok_shop_page(d):") < post.index("d.click(*red)")
@@ -91,10 +91,22 @@ OLD_POST = ('<node text="เพิ่มลิงก์" resource-id="" class="a
             '<node text="Duchess เครื่องชงกาแฟ" resource-id="com.ss.android.ugc.trill:id/col" class="android.widget.TextView" bounds="[40,1480][600,1530]" />')
 
 
+OLD_NO_BASKET = ('<node text="เพิ่มลิงก์" resource-id="" class="android.widget.TextView" bounds="[40,1400][300,1460]" />'
+                 '<node text="ทุกคนสามารถดูโพสต์นี้ได้" resource-id="" class="android.widget.TextView" bounds="[40,1480][600,1530]" />'
+                 '<node text="ตัวเลือกเพิ่มเติม" resource-id="" class="android.widget.TextView" bounds="[40,1560][600,1610]" />'
+                 '<node text="3" resource-id="" class="android.widget.TextView" bounds="[40,1650][100,1700]" />')
+
+
 def test_basket_chip_on_both_layouts():
     assert pa.anchor_labels_from(NEW_POST.format(chip=CHIP)) == ["Madame Fin น้ำหอม"]
     assert pa.anchor_labels_from(NEW_POST.format(chip="")) == []  # no basket: the rows below never count
-    assert pa.anchor_labels_from(OLD_POST) == ["Duchess เครื่องชงกาแฟ"]
+    # 30 Dec: the older layout counts only the picked product's name or a text with the close icon
+    assert pa.anchor_labels_from(OLD_POST, ["Duchess เครื่องชงกาแฟ CM5810B"]) == ["Duchess เครื่องชงกาแฟ"]
+    assert pa.anchor_labels_from(OLD_POST) == []
+    assert pa.anchor_labels_from(OLD_NO_BASKET, ["Duchess เครื่องชงกาแฟ"]) == []
+    closed = OLD_NO_BASKET + ('<node text="Lunio หมอนหนุน" resource-id="" class="android.widget.TextView" bounds="[138,1720][433,1768]" />'
+                              '<node text="" resource-id="" content-desc="ปิด" class="android.widget.ImageView" bounds="[451,1719][502,1770]" />')
+    assert pa.anchor_labels_from(closed) == ["Lunio หมอนหนุน"]
 
 
 def test_real_post_screen_dump():
