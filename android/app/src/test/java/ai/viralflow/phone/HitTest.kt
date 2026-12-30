@@ -151,14 +151,18 @@ class HitTest {
 
     // 30 Dec (TikTok look ae0fc9f7): the profile's videos tab is a small ImageView labelled "โพสต์".
     private val tt = "com.zhiliaoapp.musically"
-    private fun profile(editBox: Boolean = false, siblings: Boolean = true) = N("", 0, 0, 1080, 2340, pkg = tt, kids = listOf(
-        N("", 0, 900, 1080, 1000, pkg = tt, cls = "android.widget.LinearLayout", kids = listOfNotNull(
-            N("โพสต์", 91, 918, 157, 984, clickable = true, pkg = tt, cls = "android.widget.ImageView"),
-            if (siblings) N("", 360, 918, 426, 984, clickable = true, pkg = tt, cls = "android.widget.ImageView") else null,
-            if (siblings) N("", 630, 918, 696, 984, clickable = true, pkg = tt, cls = "android.widget.ImageView") else null,
-            if (siblings) N("", 900, 918, 966, 984, clickable = true, pkg = tt, cls = "android.widget.ImageView") else null,
-        )),
-    ) + (if (editBox) listOf(N("", 0, 1200, 1080, 1400, pkg = tt, cls = "android.widget.EditText")) else emptyList()))
+    // The real chain from job 0f9b6253.
+    private fun profile(editBox: Boolean = false, siblings: Boolean = true, videosLabel: Boolean = true): N {
+        val icon = N("โพสต์", 91, 918, 157, 984, pkg = tt, cls = "android.widget.ImageView")
+        val tab = N("", 48, 891, 212, 1011, clickable = true, pkg = tt, cls = "android.widget.LinearLayout", kids = listOf(
+            N(if (videosLabel) "วิดีโอ" else "", 48, 891, 212, 1011, clickable = true, pkg = tt, cls = "android.widget.RelativeLayout", kids = listOf(
+                N("", 48, 891, 212, 1011, pkg = tt, cls = "android.widget.LinearLayout", kids = listOf(
+                    N("", 48, 891, 157, 1011, pkg = tt, cls = "android.widget.FrameLayout", kids = listOf(icon))))))))
+        val others = if (siblings) (1..5).map { i -> N("", 48 + 164 * i, 891, 212 + 164 * i, 1011, clickable = true, pkg = tt, cls = "android.widget.LinearLayout") } else emptyList()
+        return N("", 0, 0, 1080, 2340, pkg = tt, kids = listOf(
+            N("", 48, 891, 1032, 1011, pkg = tt, cls = "android.widget.LinearLayout", kids = listOf(tab) + others),
+        ) + (if (editBox) listOf(N("", 0, 1200, 1080, 1400, pkg = tt, cls = "android.widget.EditText")) else emptyList()))
+    }
 
     private fun tap(root: N, x: Int, y: Int) = Hit.judge(listOf(root), Hit.allAt(listOf(root), x, y), x, y, tt).refused
 
@@ -168,6 +172,7 @@ class HitTest {
         assertNull(tap(profile(), 124, 951))                          // look / menu job: the grid tab
         assertNotNull(tap(profile(editBox = true), 124, 951))         // an edit box on the page: refused
         assertNotNull(tap(profile(siblings = false), 124, 951))       // no tab row read: refused
+        assertNotNull(tap(profile(videosLabel = false), 124, 951))    // no "วิดีโอ" tab parent: refused
         Guard.deleting = ""
         assertNotNull(tap(profile(), 124, 951))                       // practice post job: refused as before
         Guard.practice = false; Guard.platform = ""

@@ -53,10 +53,15 @@ object Hit {
         if (w <= 0 || h <= 0 || w > rootW / 6 || h > 200) return false
         val cy = (n.t + n.b) / 2
         val at = path.indexOf(n).let { if (it < 0) path.size else it }
-        val row = (at - 1 downTo maxOf(0, at - 4)).map { path[it] }.firstOrNull { a ->
+        // 30 Dec (job 0f9b6253): the real chain is icon > FrameLayout > LinearLayout > RelativeLayout "วิดีโอ" >
+        // LinearLayout > the row (6 tabs, 164 px each): up to 6 parents up, and the tab's own "วิดีโอ" parent is needed
+        // on the way (the post button has none).
+        val ups = (at - 1 downTo maxOf(0, at - 6)).map { path[it] }
+        val rowAt = ups.indexOfFirst { a ->
             a.kids().count { k -> val kh = k.b - k.t; kotlin.math.abs((k.t + k.b) / 2 - cy) < 40 && kh in 1..260 && (k.r - k.l) < rootW / 2 } >= 3
-        } ?: return false
-        if (row.kids().isEmpty()) return false
+        }
+        if (rowAt < 0) return false
+        if (ups.subList(0, rowAt).none { it.label.trim() in setOf("วิดีโอ", "Videos") }) return false
         return !anyEditText(root)
     }
 

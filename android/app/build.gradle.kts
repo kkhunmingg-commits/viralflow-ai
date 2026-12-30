@@ -11,8 +11,8 @@ android {
         applicationId = "ai.viralflow.phone"
         minSdk = 24          // Android 7: works on old customer phones too
         targetSdk = 34
-        versionCode = 68
-        versionName = "0.68-test"
+        versionCode = 69
+        versionName = "0.69-test"
         // Python 3.12 has no 32-bit build; every phone sold since about 2017 is 64-bit
         ndk { abiFilters += listOf("arm64-v8a") }
     }
