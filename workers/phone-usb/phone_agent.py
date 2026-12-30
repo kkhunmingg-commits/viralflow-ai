@@ -5132,6 +5132,38 @@ def _acct_stop(d, msg: str, tag: str) -> None:
     sys.exit(msg)
 
 
+YT_TV_SHEET = ("แสดงบนทีวี", "รหัสแบบครั้งเดียว", "on your TV", "one-time code")
+
+
+def yt_bottom_bar(d, w: int, h: int) -> bool:
+    """The bottom bar (หน้าแรก / Shorts / สร้าง / คุณ) is showing; a small pull down brings it back when it hid."""
+    for k in range(4):
+        if d(resourceIdMatches=".*:id/pivot_bar").exists or d(description="สร้าง").exists or d(description="Create").exists:
+            return True
+        if k < 3:
+            log("YouTube: bottom bar hidden, pulling the feed down a little")
+            d.swipe(w * 0.5, h * 0.4, w * 0.5, h * 0.55, duration=0.3); time.sleep(1.5)
+    return False
+
+
+def yt_clear_tv_sheet(d) -> bool:
+    """30 Dec (YouTube practice): a TV-pairing sheet ("รหัสแบบครั้งเดียวนี้จะแสดงบนทีวี", four boxes and a keypad) came
+    over the app. Nothing is ever typed in it: closed by its X, else Back. True when one was closed."""
+    try:
+        xml = d.dump_hierarchy()
+    except Exception:
+        return False
+    if not any(t in xml for t in YT_TV_SHEET):
+        return False
+    log("YouTube: a TV pairing sheet is open, closing it (nothing typed)")
+    if not tap_exact(d, ["ปิด", "Close", "ยกเลิก", "Cancel"], timeout=3):
+        d.press("back")
+    time.sleep(2)
+    if any(t in (d.dump_hierarchy() or "") for t in YT_TV_SHEET):
+        d.press("back"); time.sleep(2)
+    return True
+
+
 def _acct_read(d, platform: str) -> list[str]:
     h = d.window_size()[1]
     for i in range(3):
@@ -5141,6 +5173,8 @@ def _acct_read(d, platform: str) -> list[str]:
             names = []
         if names:
             return names
+        if platform == "youtube" and yt_clear_tv_sheet(d):
+            _acct_profile(d, platform); continue
         if i == 1 and reader_blind(d):
             restart_reader(d)
         time.sleep(3)
@@ -5692,11 +5726,10 @@ def cmd_yt_post(args: list[str]) -> None:
     for t in ("ดำเนินการต่อในชื่อ", "Continue as"):  # the account is read on the You tab right after
         if d(textStartsWith=t).exists:
             d(textStartsWith=t).click(); time.sleep(3)
+    yt_clear_tv_sheet(d)
     ensure_app_account(d, "youtube", account)
-    tap_exact(d, ["หน้าแรก", "Home"], timeout=6); time.sleep(3)
-
-    for _ in range(random.randint(1, 2)):  # look at the feed a moment first
-        d.swipe(w * 0.5, h * 0.7, w * 0.5, h * 0.35, duration=random.uniform(0.25, 0.5)); time.sleep(random.uniform(3, 6))
+    tap_exact(d, ["หน้าแรก", "Home"], timeout=6); time.sleep(random.uniform(3, 6))  # a moment on the feed, never scrolled:
+    # 30 Dec (YouTube practice): this version hides its bottom bar, and "สร้าง" with it, when the feed is scrolled.
     # 17 Dec (seen): a "Premium free for 1 month" offer can cover the app; say not now
     # 20 Dec (seen twice): the Premium offer can appear a few seconds later, and YouTube can ask which account to
     # continue as ("ดำเนินการต่อในชื่อ ..."). Clear either one and look for Create again, three times.
@@ -5708,7 +5741,9 @@ def cmd_yt_post(args: list[str]) -> None:
             cont = d(textStartsWith="Continue as")
         if cont.exists:
             cont.click(); time.sleep(3)
-        if tap_any(d, ["สร้าง", "Create"], timeout=6):
+        yt_clear_tv_sheet(d)
+        yt_bottom_bar(d, w, h)
+        if tap_exact(d, ["สร้าง", "Create"], timeout=6):  # exact: a video title can hold the word
             created = True; break
         time.sleep(2)
     if not created:
@@ -5722,6 +5757,7 @@ def cmd_yt_post(args: list[str]) -> None:
     if d(textContains="สร้างช่อง").exists:
         fail("channel", "บัญชี YouTube นี้ยังไม่มีช่อง")
     human_pause("long")
+    dump(d, "yt-step-gallery")  # 30 Dec: every YouTube step leaves its screen read, to check the next run against
     tile = d(description=gallery_name(video))
     if not tile.wait(timeout=10):
         tile = d(descriptionContains=gallery_name(video)[:15])
@@ -5733,12 +5769,15 @@ def cmd_yt_post(args: list[str]) -> None:
     if not tile.exists:
         fail("gallery", f"ไม่เจอวิดีโอ {video.name} ในแกลเลอรี")
     tile.click(); human_pause()
+    dump(d, "yt-step-picked")
     if not tap_any(d, ["ถัดไป", "Next"], timeout=10):
         fail("pick", "เลือกวิดีโอไม่ได้")
     time.sleep(random.uniform(6, 9))
+    dump(d, "yt-step-editor")
     if not tap_any(d, ["ถัดไป", "Next"], timeout=20):
         fail("editor", "หน้าแก้ไขไม่ขึ้น")
     human_pause("long")
+    dump(d, "yt-step-details")
     box = d(className="android.widget.EditText")
     if not box.wait(timeout=15):
         fail("caption", "หาช่องคำบรรยายไม่เจอ")

@@ -192,6 +192,29 @@ def test_every_posting_command_puts_the_account_back():
         assert f"@restores_account\ndef {c}(" in src
 
 
+def test_youtube_bottom_bar_and_tv_sheet():
+    class D:
+        def __init__(self, xml): self.xml, self.swipes, self.backs = xml, 0, 0
+        def dump_hierarchy(self): return self.xml
+        def __call__(self, resourceIdMatches="", description="", **_):
+            return type("S", (), {"exists": ("pivot_bar" in resourceIdMatches and "pivot_bar" in self.xml)})()
+        def swipe(self, *a, **k):
+            self.swipes += 1
+            self.xml += '<node resource-id="com.google.android.youtube:id/pivot_bar" />'
+        def press(self, key):
+            self.backs += 1; self.xml = "<node />"
+    d = D("<node />")  # 30 Dec yt-create: the feed was scrolled and the bottom bar hid
+    assert pa.yt_bottom_bar(d, 1080, 2208) and d.swipes == 1
+    pa.tap_exact = lambda d, texts, timeout=8: False
+    tv = D('<node text="รหัสแบบครั้งเดียวนี้จะแสดงบนทีวี" />')
+    assert pa.yt_clear_tv_sheet(tv) and tv.backs == 1
+    assert not pa.yt_clear_tv_sheet(D("<node />"))
+    src = pathlib.Path(__file__).with_name("phone_agent.py").read_text(encoding="utf-8")
+    yt = src[src.index("def cmd_yt_post("):src.index("def tiktok_account_names(") if "def tiktok_account_names(" in src[src.index("def cmd_yt_post("):] else None]
+    assert "look at the feed a moment first" not in yt and 'tap_exact(d, ["สร้าง", "Create"]' in yt
+    pa.tap_exact = lambda d, texts, timeout=8: True
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):
