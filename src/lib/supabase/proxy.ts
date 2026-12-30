@@ -8,6 +8,15 @@ const publicPaths = new Set(["/", "/login", "/terms", "/privacy", "/review-guide
 const diagnosticPages = [
   "/analytics", "/auto/runs",
 ];
+/**
+ * 30 Dec (Lucky: the phone's "รายได้" tab opened the home page): every owner's own income page and the report upload it
+ * links to. Both read and write only the signed-in owner's rows (owner_id = the user); the rest of /analytics stays internal.
+ */
+const ownerAnalyticsPages = new Set(["/analytics/finance", "/analytics/import"]);
+export function isDiagnosticPage(pathname: string) {
+  if (ownerAnalyticsPages.has(pathname.replace(/\/+$/, ""))) return false;
+  return diagnosticPages.some((route) => pathname === route || pathname.startsWith(`${route}/`));
+}
 
 export async function updateSession(request: NextRequest) {
   // Skip cookie auth for these routes; the handler checks a server-only bearer secret.
@@ -58,7 +67,7 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(new URL("/auto", request.url));
   }
 
-  if (data?.claims && diagnosticPages.some((route) => pathname === route || pathname.startsWith(`${route}/`))) {
+  if (data?.claims && isDiagnosticPage(pathname)) {
     const metadata = (data.claims as { app_metadata?: { viralflow_role?: unknown } }).app_metadata;
     if (metadata?.viralflow_role !== "admin" && metadata?.viralflow_role !== "developer") {
       return NextResponse.redirect(new URL("/auto", request.url));

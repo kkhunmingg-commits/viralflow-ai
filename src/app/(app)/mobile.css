@@ -147,3 +147,25 @@
   .app-frame .aff .aff-buttons > :is(a, button, form) { flex: 1 1 100%; }
   .app-frame .aff .aff-btn { white-space: normal; text-align: center; padding: 8px 14px; line-height: 1.35; }
 }
+
+/* 30 Dec, third pass (signed-in OPPO pictures): cut hints, touching blocks, the step-5 count. */
+@media (max-width: 640px) {
+  /* "ทำคลิปด้วย": one choice per row, its note written out in full. */
+  .app-frame .studio-pills { grid-template-columns: 1fr; }
+  .app-frame .studio-pill { flex-direction: row; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; padding: 10px 12px; }
+  .app-frame .studio-pill small { white-space: normal; overflow: visible; }
+  /* Step cards on the clip pages: hints wrap instead of being cut. */
+  .app-frame .studio-step-hint { white-space: normal; overflow: visible; }
+  /* Affiliate step tabs: the count sits in the tab's corner, the same on every tab. */
+  .app-frame .aff-tab { position: relative; }
+  .app-frame .aff-tab-count { position: absolute; top: 6px; right: 6px; }
+  /* Product cards: status, then "ดูสินค้า ↗", each on one line. */
+  .app-frame .aff-product-foot { flex-direction: column; align-items: flex-start; gap: 8px; }
+  .app-frame .aff-product-foot .aff-chip { white-space: nowrap; }
+  .app-frame .aff-product-foot .aff-link { white-space: nowrap; }
+  /* Home: room between the heading and its cards, and around the main button. */
+  .app-frame .operator-section-heading { margin: 22px 0 12px !important; }
+  .app-frame .operator-live .operator-live-summary { margin-bottom: 14px; }
+  .app-frame .operator-live .operator-start-button { margin: 4px 0 12px; }
+  .app-frame .page-heading .primary-action { margin-bottom: 8px; }
+}
