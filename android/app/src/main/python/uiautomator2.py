@@ -201,7 +201,14 @@ class Device:
         if not B.startApp(package_name, bool(stop)):
             raise RuntimeError(f"cannot open {package_name}")
 
-    def app_stop(self, package_name: str) -> None: B.key("home")
+    def app_stop(self, package_name: str) -> None:
+        """30 Dec: an app can't force-stop another. Back until the app (e.g. TikTok's composer) is no longer in front,
+        then Home. phone_agent has already chosen ทิ้ง (discard) before this, so no draft is kept."""
+        for _ in range(5):
+            if str(B.currentPackage() or "") != package_name:
+                break
+            B.key("back"); time.sleep(0.9)
+        B.key("home")
 
     def app_current(self) -> dict: return {"package": str(B.currentPackage() or ""), "activity": ""}
 
