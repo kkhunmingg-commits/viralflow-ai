@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import type { PhoneAccounts } from "./contracts";
 import { oneAtATime } from "@/lib/pc-lock";
-import { changesOf, forgetPhone, phoneChanged, phoneKey, phoneMemory, tokenKeepMs } from "./phone-memory";
+import { changesOf, forgetPhone, phoneChanged, phoneKey, phoneMemory, tokenKeepMs, type OnePost } from "./phone-memory";
 import { claimStateFile, readStateFile, removeStateFile, saveStateFile } from "@/features/flow-farm/service";
 
 /**
@@ -22,7 +22,7 @@ const MAX_PHONES = 20;
 export const appSerial = z.string().regex(/^app-[A-Za-z0-9-]{8,56}$/);
 export const phonePairSchema = z.object({ code: z.string().max(20), serial: appSerial, model: z.string().max(60).optional() });
 /** live: may get real posts (phone-live.ts). Set only by the owner on /phones (setPhoneAppLive), never by pairing (and dropped when paired again), so an app phone is practice only by default. */
-export type PairedPhone = { hash: string; model: string | null; pairedAt: string; live?: boolean; /** Kept while real posts are off, put back when they are on again. */ accounts?: PhoneAccounts };
+export type PairedPhone = { hash: string; model: string | null; pairedAt: string; live?: boolean; /** Kept while real posts are off, put back when they are on again. */ accounts?: PhoneAccounts; once?: OnePost };
 
 const hashOf = (text: string) => createHash("sha256").update(text).digest("hex");
 const codePath = (code: string, used = false) => `phone-pair/${hashOf(code)}${used ? ".used" : ""}.json`;
@@ -43,7 +43,7 @@ export async function setPhoneAppLive(admin: SupabaseClient, owner: string, seri
   await changeList(admin, owner, list => {
     const phone = list[serial];
     if (!phone) throw new Error("PHONE_NOT_PAIRED");
-    const { live: _was, ...rest } = phone; void _was;
+    const { live: _was, once: _one, ...rest } = phone; void _was; void _one;
     return { ...list, [serial]: live ? { ...rest, live: true } : rest };
   });
   await phoneChanged(owner, serial);
@@ -59,6 +59,12 @@ export async function setPhoneAppLive(admin: SupabaseClient, owner: string, seri
     const before = (await pairedPhones(admin, owner))[serial]?.accounts;
     if (any(before)) await set(before!);
   }
+}
+
+/** The one real post of a phone that is otherwise practice only (phone-live.ts postOnce). */
+export async function setPhoneOnce(admin: SupabaseClient, owner: string, serial: string, once: OnePost) {
+  await changeList(admin, owner, list => { if (!list[serial]) throw new Error("PHONE_NOT_PAIRED"); return { ...list, [serial]: { ...list[serial], once } }; });
+  await phoneChanged(owner, serial);
 }
 
 export async function makePairCode(admin: SupabaseClient, owner: string, now = Date.now()) {
@@ -93,16 +99,16 @@ export async function authorizePhone(request: Request, admin: () => SupabaseClie
   if (!token) return undefined;
   if (!TOKEN.test(token)) return null;
   const hash = hashOf(token), known = cache.get(hash);
-  if (known && known.until > now) return { owner: known.owner, serial: known.serial, live: known.live };
+  if (known && known.until > now) return { owner: known.owner, serial: known.serial, live: known.live, ...(known.once ? { once: known.once } : {}) };
   cache.delete(hash);
   const client = admin(), entry = await readStateFile<{ owner: string; serial: string }>(client, tokenPath(hash));
   const changes = entry ? changesOf(phoneKey(entry.owner, entry.serial)) : 0;
   const paired = entry && OWNER.test(entry.owner) ? (await pairedPhones(client, entry.owner))[entry.serial] : undefined;
   if (!entry || paired?.hash !== hash) return null;
-  const live = paired.live === true;
+  const live = paired.live === true, more = paired.once && paired.once.until > now ? { once: paired.once } : {};
   if (cache.size > 2000) cache.clear();
-  if (changesOf(phoneKey(entry.owner, entry.serial)) === changes) cache.set(hash, { owner: entry.owner, serial: entry.serial, live, until: now + tokenKeepMs() });
-  return { owner: entry.owner, serial: entry.serial, live };
+  if (changesOf(phoneKey(entry.owner, entry.serial)) === changes) cache.set(hash, { owner: entry.owner, serial: entry.serial, live, ...more, until: now + tokenKeepMs() });
+  return { owner: entry.owner, serial: entry.serial, live, ...more };
 }
 
 /** Taken off on the web: this phone's token stops working (on another server than the PC within 2 minutes). */

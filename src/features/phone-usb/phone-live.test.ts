@@ -10,14 +10,15 @@ vi.mock("@/features/flow-farm/service", () => ({
 }));
 vi.mock("@/features/affiliate/rotation", () => ({ replaceFailedClip: async () => null, makeShopeeMakeup: async () => null }));
 import { fakeDb, type Row } from "@/test/fake-db";
-import { pairPhone, makePairCode, pairedPhones, setPhoneAppLive } from "./phone-auth";
+import { authorizePhone, pairPhone, makePairCode, pairedPhones, setPhoneAppLive } from "./phone-auth";
 import { phoneAppCall, phoneAppState } from "./phone-app";
-import { APP_BACK_NOTE, countedPass, isPost } from "./phone-live";
+import { APP_BACK_NOTE, countedPass, isPost, ONCE_MS, postOnce } from "./phone-live";
 import { phoneMemory } from "./phone-memory";
+import { TIKTOK_SAFE_REV } from "./contracts";
 import { queuePractice, queuePracticeLook } from "./phone-practice";
 import { updatePhoneJob, workerPhoneState } from "./service";
 
-const owner = "00000000-0000-4000-8000-000000000001", serial = "app-livephone1234", REV = 204;
+const owner = "00000000-0000-4000-8000-000000000001", serial = "app-livephone1234", REV = TIKTOK_SAFE_REV;
 const id = (n: number) => `00000000-0000-4000-8000-0000000000${n}`, file = id(71);
 const phone = (live: boolean) => ({ owner, serial, live });
 let rows: Row[], clips: Row[], devices: Row[], admin: ReturnType<typeof fakeDb>;
@@ -134,6 +135,51 @@ describe("30 Dec: real posts by the app, off until the owner switches a phone on
     await phoneAppCall(db, phone(false), "phone-job", { jobId: id(41), status: "DONE", kept: "phone", seconds: 10, width: 720, height: 1280, sha256: "a".repeat(64), bytes: 1234 });
     await queuePractice(db, phone(false), { clipJob: id(41), account: "shop", platform: "facebook" });
     expect(((await phoneAppState(db, phone(false), REV)).body as { jobs: unknown[] }).jobs).toMatchObject([{ live: false, clip_id: file, product: { phoneClip: { jobId: id(41), sha256: "a".repeat(64), bytes: 1234 } } }]);
+  });
+  it("the owner's one post: that job alone reaches the phone, once, with the switch off and both checks on trial", async () => {
+    const path = `owner/${owner}/phone-practice/${serial}.json`, at = new Date().toISOString(), made = id(41);
+    const setup = async () => {
+      rows.length = 0; rows.push(post(11), post(12, { platform: "tiktok", account: "rosie" }));
+      const db = fakeDb({ phone_devices: devices, phone_post_jobs: rows, tiktok_shop_products: [], flow_clips: [{ id: file, owner_id: owner, status: "POSTED", storage_path: null, caption: "Lamp ดีมาก" }],
+        product_link_clips: [{ id: "m", owner_id: owner, final_clip_id: file, platform: "TIKTOK", external_id: "p1", product_url: null, title: "Lamp", status: "APPROVED", script: {} }] });
+      files.set(path, JSON.stringify({ jobs: [{ id: made, kind: "metaClip", live: false, title: "Lamp", from: file, created_at: at, updated_at: at, status: "CHECKED", clip: { kept: "phone", seconds: 10, width: 720, height: 1280, sha256: "a".repeat(64), bytes: 9 } }] }));
+      const { token } = (await pairPhone(db, { code: await makePairCode(db, owner), serial }))!;
+      const me = async (now = Date.now()) => (await authorizePhone(new Request("https://x/", { headers: { authorization: `Bearer ${token}` } }), () => db, now))!;
+      const state = async (rev = REV) => (await phoneAppState(db, await me(), rev)).body as { phoneLive: boolean; jobs: { id: string; clip_id: string; product: unknown }[] };
+      const tell = async (jobId: string, body: object = {}, action = "phone-job") => phoneAppCall(db, await me(), action, { jobId, ...body });
+      return { db, me, state, tell };
+    };
+    let { db, me, state, tell } = await setup();
+    expect(await state()).toMatchObject({ phoneLive: false, jobs: [] });
+    const postId = await postOnce(db, { owner, serial }, { clipJob: made, account: "rosie" });
+    expect(rows).toHaveLength(3); expect(rows[2]).toMatchObject({ clip_id: made, live: true, account: "rosie", product: { tiktokId: "p1", phoneClip: { jobId: made } } });
+    expect((await pairedPhones(db, owner))[serial].live).toBeUndefined();
+    expect((await workerPhoneState(db, owner, REV))!.jobs.map(j => j.id)).not.toContain(postId); // never a computer's
+    await expect(postOnce(db, { owner, serial }, { clipJob: made, account: "rosie" })).rejects.toThrow("ALREADY_SENT");
+    expect(await state(REV - 1)).toMatchObject({ phoneLive: true, jobs: [] }); // too old a program
+    expect(await state()).toMatchObject({ phoneLive: true, jobs: [{ id: postId, product: { checkPassed: true, checkBy: "owner" } }] });
+    for (const other of [id(11), id(12)]) { expect((await tell(other, { status: "RUNNING" })).body).toEqual({ ok: false }); expect((await tell(other, {}, "phone-hold")).body).toMatchObject({ hold: true }); }
+    expect((await tell(postId, { status: "RUNNING" })).body).toEqual({ ok: true });
+    expect(await state()).toMatchObject({ phoneLive: true, jobs: [] });
+    expect((await tell(postId, {}, "phone-clip")).status).toBe(403); // only the kept file
+    expect((await tell(postId, {}, "phone-hold")).body).toEqual({ hold: false });
+    expect((await tell(postId, { status: "POSTED" })).body).toEqual({ ok: true });
+    expect(await state()).toMatchObject({ phoneLive: false, jobs: [] }); expect(rows).toHaveLength(3);
+    expect((await tell(postId, { status: "RUNNING" })).body).toEqual({ ok: false });
+    await expect(postOnce(db, { owner, serial }, { clipJob: made, account: "other" })).rejects.toThrow("ALREADY_SENT");
+    // A failure makes no other job; switched off, cancelled or out of time, the phone gets nothing and is held.
+    ({ db, me, state, tell } = await setup());
+    const second = await postOnce(db, { owner, serial }, { clipJob: made, account: "rosie" });
+    expect((await me(Date.now() + ONCE_MS + 1)).once).toBeUndefined();
+    phoneMemory.tokens.clear();
+    await tell(second, { status: "RUNNING" });
+    await setPhoneAppLive(db, owner, serial, false);
+    expect((await tell(second, {}, "phone-hold")).body).toMatchObject({ hold: true });
+    expect((await tell(second, { status: "FAILED", note: "ช่องที่จะพิมพ์ไม่ได้อยู่ในโฟกัส" })).body).toEqual({ ok: true });
+    expect(rows).toHaveLength(3); expect(await state()).toMatchObject({ phoneLive: false, jobs: [] });
+    // Five later practice results do not push the kept clip off the list.
+    for (let i = 0; i < 7; i++) await tell((await queuePractice(db, { owner, serial }, { clipJob: made, account: `a${i}` })).id, { status: "DRY_RUN_OK" });
+    expect((JSON.parse(files.get(path)!) as { jobs: { id: string }[] }).jobs.map(j => j.id)).toContain(made);
   });
   it("switching off takes the phone's accounts off the list, and on again brings them back", async () => {
     await setPhoneAppLive(admin, owner, serial, true); await setPhoneAppLive(admin, owner, serial, false);

@@ -6,7 +6,7 @@ import { PageHeading } from "@/components/page-heading";
 import { createClient } from "@/lib/supabase/server";
 import { PHONE_PLATFORMS, phoneJobStatusLabels, phonePlatformLabels } from "@/features/phone-usb/contracts";
 import { listPhoneJobs, listPhones, phoneTargets } from "@/features/phone-usb/service";
-import { cancelPhoneJobAction, practiceLookAction, practicePhoneAction, queuePhoneJobAction, removePhoneAction, removePracticeAction, savePhoneAction, setPhoneAppLiveAction } from "./actions";
+import { cancelPhoneJobAction, postOnceAction, practiceLookAction, practicePhoneAction, queuePhoneJobAction, removePhoneAction, removePracticeAction, savePhoneAction, setPhoneAppLiveAction } from "./actions";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { pairedPhones } from "@/features/phone-usb/phone-auth";
 import { MAX_PRACTICE_WAITING, practiceList } from "@/features/phone-usb/phone-practice";
@@ -98,6 +98,13 @@ export default async function PhonesPage({ searchParams }: { searchParams: Promi
             <p><strong>โพสต์จริงจากแอป: {paired[phone.serial].live ? "เปิดอยู่" : "ปิดอยู่"}</strong> แอปโพสต์เฉพาะคลิปที่ตรวจสินค้าผ่านแล้ว คลิปอื่นคอมโพสต์ให้เหมือนเดิม ใส่ชื่อบัญชีของเครื่องนี้ในช่องด้านบนด้วย</p>
             {!paired[phone.serial].live && <label><input type="checkbox" name="sure" value="1" required /> ให้แอปในเครื่องนี้โพสต์จริง</label>}
             <button className={paired[phone.serial].live ? "manual-primary" : "manual-secondary"} type="submit">{paired[phone.serial].live ? "ปิดโพสต์จริงเดี๋ยวนี้" : "เปิดโพสต์จริง"}</button>
+          </form>}
+          {(practice.get(phone.id) ?? []).some(job => job.kind === "metaClip" && job.kept) && <form action={postOnceAction} className="manual-fields phones-form">
+            <input type="hidden" name="id" value={phone.id} />
+            <label>โพสต์จริงลง TikTok 1 คลิป (คลิปที่มือถือทำเอง)<select name="clipJob" required>{practice.get(phone.id)!.map(job => job.kind === "metaClip" && job.kept && <option key={job.id} value={job.id}>{job.title} · {bangkok(job.created_at)}</option>)}</select></label>
+            <label>บัญชี TikTok ที่จะลง<input name="account" required maxLength={60} /></label>
+            <label><input type="checkbox" name="sure" value="1" required /> ดูคลิปแล้ว สินค้าตรง ให้โพสต์จริงได้</label>
+            <button className="manual-primary" type="submit">โพสต์จริง 1 คลิป</button>
           </form>}
           {(practice.get(phone.id)?.length ?? 0) > 0 && <div><h4>งานซ้อม (รอได้ {MAX_PRACTICE_WAITING} งาน ทำทีละงานตามลำดับ)</h4>
             <ul className="phones-jobs">{practice.get(phone.id)!.map(job => <li key={job.id}>

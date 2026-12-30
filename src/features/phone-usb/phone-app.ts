@@ -1,12 +1,12 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { phoneDevicesSchema, phoneDumpSchema, phoneJobRefSchema, phoneJobUpdateSchema, type PhoneAccounts, type PhoneJobProduct } from "./contracts";
-import { changesOf, phoneChanged, phoneKey, phoneMemory, quietKeepMs } from "./phone-memory";
-import { APP_BACK_NOTE, isPost, mayPostNow, onPhone } from "./phone-live";
+import { changesOf, phoneChanged, phoneKey, phoneMemory, quietKeepMs, type OnePost } from "./phone-memory";
+import { APP_BACK_NOTE, isPost, mayPostNow, onceJob, onPhone } from "./phone-live";
 import { phoneCheck, practiceCall, practiceState } from "./phone-practice";
 import { phoneJobClipUrl, phoneJobHeld, savePhoneDump, syncPhoneDevices, updatePhoneJob, workerPhoneState } from "./service";
 
-type Phone = { owner: string; serial: string; live: boolean };
+type Phone = { owner: string; serial: string; live: boolean; once?: OnePost };
 type Answer = { body: unknown; status?: number };
 const SEEN_MS = 10 * 60_000;
 /** /phones shows a phone as calling in for 30 minutes after this. */
@@ -60,6 +60,11 @@ export async function phoneAppState(admin: SupabaseClient, phone: Phone, agentRe
   const device = await accountsOf(admin, phone);
   if (!device) return { body: { phoneLive: phone.live, jobs: [], register: true } }; // phone-devices first
   if (!device.connected || now - Date.parse(device.last_seen_at) > SEEN_MS) await note(); else seen.set(key, Date.parse(device.last_seen_at));
+  // The owner's one real post comes first and alone; phoneLive is true only while it is open.
+  if (phone.once && phone.once.until > now) {
+    const jobs = await onceJob(admin, phone, phone.once.postId, agentRev, now);
+    if (jobs) return { body: { phoneLive: true, accounts: device.accounts, jobs } };
+  }
   // Practice only: its own practice job, and the real queue is not even read.
   if (!phone.live) {
     const jobs = await practiceState(admin, phone, now);
@@ -96,11 +101,13 @@ export async function phoneAppCall(admin: SupabaseClient, phone: Phone, action: 
   const holds = job?.taken_by === phone.serial, read = action === "phone-job" ? phoneJobUpdateSchema.safeParse(body) : null, input = read?.data ?? null;
   if (job && input?.status === "RUNNING") {
     // The start: only a switched-on phone, its own account, a checked clip, and nobody else's job. The answer is final.
-    if (!phone.live || !isPost(job) || job.status !== "QUEUED" || !onPhone((await accountsOf(admin, phone))?.accounts, job) || !await mayPostNow(admin, phone.owner, phone.serial, job).catch(() => null)) return { body: { ok: false } };
+    if (!isPost(job) || job.status !== "QUEUED" || (phone.once?.postId !== job.id && (!phone.live || !onPhone((await accountsOf(admin, phone))?.accounts, job))) || !await mayPostNow(admin, phone.owner, phone.serial, job).catch(() => null)) return { body: { ok: false } };
     return { body: await updatePhoneJob(admin, phone.owner, input, phone.serial) };
   }
   // Everything after the start is for the phone that holds the job, also when it was switched off in between.
   if (!job || !holds || read?.success === false) return { body: { error: "forbidden" }, status: 403 };
+  // A post of the clip the phone kept never falls back to another file.
+  if (!input && job.product?.phoneClip) return { body: { error: "forbidden" }, status: 403 };
   if (!input) return { body: await phoneJobClipUrl(admin, phone.owner, jobId) };
   const back = input.status === "FAILED" && input.note?.startsWith(`ระงับก่อนกดโพสต์: ${APP_BACK_NOTE}`);
   return { body: await updatePhoneJob(admin, phone.owner, back ? { ...input, status: "QUEUED" } : input, phone.serial) };

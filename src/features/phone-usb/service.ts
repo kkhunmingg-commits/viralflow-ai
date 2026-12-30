@@ -651,6 +651,8 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
     ...(input.status === "RUNNING" ? { taken_by: by } : input.status === "QUEUED" ? { taken_by: null } : {}) }).eq("owner_id", owner).eq("id", input.jobId).in("status", from);
   const updated = check(await (input.status === "RUNNING" ? change : by ? change.eq("taken_by", by) : change.is("taken_by", null)).select("id,clip_id,platform,account,caption,product,live"), "phone_job_not_saved") as
     { id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null; live: boolean }[];
+  // 30 Dec: a phone's own clip (phone-live.ts postOnce) is one post by itself: no retry, no replacement, no other job after it.
+  if (updated[0]?.product?.phoneClip) return { ok: true };
   // 27 Dec: a job put back because another app was in front: after 3 times it stops and is flagged, never looping.
   if (input.status === "QUEUED" && updated[0] && /มีคนใช้มือถืออยู่/.test(input.note ?? "")) {
     const times = (updated[0].product?.inUse ?? 0) + 1;

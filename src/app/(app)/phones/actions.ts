@@ -173,3 +173,18 @@ export async function practiceLookAction(formData: FormData) {
   } catch (error) { done((error as Error).message === "PRACTICE_FULL" ? "มีงานซ้อมรออยู่ครบ 3 งานแล้ว รอให้เสร็จหรือเอาออกก่อน" : "ส่งงานซ้อมไม่สำเร็จ ลองเลือกโพสต์อื่น", formData); }
   done("ส่งงานซ้อมแล้ว มือถือจะแค่ดู ไม่ลบอะไร", formData);
 }
+
+/** 30 Dec: one real TikTok post of one clip this phone made and kept. The owner's own press, after watching the clip. */
+export async function postOnceAction(formData: FormData) {
+  const ownerId = await owner(), admin = createAdminClient(), clipJob = z.uuid().safeParse(formData.get("clipJob")), account = parseAccountField(formData.get("account"))[0];
+  if (!clipJob.success || !account || formData.get("sure") !== "1") done("เลือกคลิป ใส่ชื่อบัญชี และติ๊กยืนยันก่อน", formData);
+  try {
+    const phone = (await admin.from("phone_devices").select("serial").eq("owner_id", ownerId).eq("id", id(formData)).maybeSingle()).data as { serial: string } | null;
+    if (!phone?.serial.startsWith("app-")) throw new Error("PHONE_NOT_PAIRED");
+    await (await import("@/features/phone-usb/phone-live")).postOnce(admin, { owner: ownerId, serial: phone.serial }, { clipJob: clipJob.data, account });
+  } catch (error) {
+    const code = (error as Error).message;
+    done(code === "ALREADY_SENT" ? "คลิปนี้ส่งโพสต์จริงไปแล้ว หรือยังมีโพสต์จริงของแอปค้างอยู่" : code === "CLIP_NOT_KEPT" ? "มือถือไม่มีไฟล์คลิปนี้แล้ว" : code === "PRODUCT_NOT_SURE" ? "ข้อมูลสินค้าของคลิปนี้ไม่ครบ จึงไม่ส่ง" : "ส่งไม่สำเร็จ ยังไม่มีอะไรถูกโพสต์", formData);
+  }
+  done("ส่งโพสต์จริง 1 คลิปให้แอปแล้ว ยกเลิกได้ในรายการงานจนกว่ามือถือจะเริ่ม", formData);
+}

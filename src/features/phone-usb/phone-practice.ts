@@ -49,7 +49,7 @@ export async function practiceJobs(admin: SupabaseClient, phone: Phone): Promise
   return !file ? [] : "jobs" in file ? file.jobs : [file];
 }
 /** A finished clip job whose file the phone kept and can prove (sha256, bytes): it can practise a post with it. */
-const keptClip = (job: Job) => isClip(job) && ["DONE", "CHECKED"].includes(job.status) && job.from && job.clip?.sha256 && job.clip.bytes ? { from: job.from, phoneClip: { jobId: job.id, sha256: job.clip.sha256, bytes: job.clip.bytes } } : null;
+export const keptClip = (job: Job) => isClip(job) && ["DONE", "CHECKED"].includes(job.status) && job.from && job.clip?.sha256 && job.clip.bytes ? { from: job.from, phoneClip: { jobId: job.id, sha256: job.clip.sha256, bytes: job.clip.bytes } } : null;
 /** What /phones lists: waiting, running, and the last results. */
 export async function practiceList(admin: SupabaseClient, phone: Phone, now = Date.now()) {
   return (await practiceJobs(admin, phone)).filter(job => job.status !== "QUEUED" || waits(job, now)).map(job => ({ id: job.id, status: job.status, note: job.note ?? null, created_at: job.created_at,
@@ -61,7 +61,9 @@ async function changeJobs<T>(admin: SupabaseClient, phone: Phone, change: (jobs:
     const { jobs, answer } = await change(await practiceJobs(admin, phone));
     if (jobs) {
       // Small: what waits or runs, and the newest five results without the texts they no longer need.
-      const done = new Set(jobs.filter(ended).sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, KEEP_DONE).map(job => job.id));
+      // Clip jobs apart: each names a file the phone kept, and posts must not push it off the list.
+      const newest = (list: Job[]) => list.sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, KEEP_DONE).map(job => job.id);
+      const done = new Set([...newest(jobs.filter(job => ended(job) && !isClip(job))), ...newest(jobs.filter(job => ended(job) && isClip(job)))]);
       const kept = jobs.filter(job => ended(job) ? done.has(job.id) : job.status === "QUEUED" ? waits(job, now.getTime()) : now.getTime() - Date.parse(job.updated_at) <= KEEP_MS)
         .map(job => !ended(job) ? job : isClip(job) ? { ...job, prompt: "", question: "", ...(job.check ? { check: { ...job.check, answer: job.check.answer.slice(-300) } } : {}) } : { ...job, caption: job.caption.slice(0, 100), product: job.product?.deleteTikTok ? { deleteTikTok: { ...job.product.deleteTikTok, has: [], basket: [], near: [] } } : job.product?.checkVideo ? { checkVideo: { ...job.product.checkVideo, has: [], hasNot: [] } } : null });
       await saveStateFile(admin, path(phone), { jobs: kept }, "practice_not_saved");
@@ -111,8 +113,15 @@ export async function queuePracticeClip(admin: SupabaseClient, phone: Phone, inp
 export async function queuePractice(admin: SupabaseClient, phone: Phone, input: { clipId?: string; clipJob?: string; account: string; platform?: PhonePlatform }, now = new Date()) {
   const own = input.clipJob ? (await practiceJobs(admin, phone)).filter(job => job.id === input.clipJob).map(keptClip)[0] : null, clipId = own?.from ?? input.clipId;
   if (!clipId || (input.clipJob && !own)) throw new Error("CLIP_NOT_IN_LIBRARY");
-  const platform = input.platform ?? "tiktok", tiktok = platform === "tiktok";
-  const clip = (await admin.from("flow_clips").select("id,caption,hashtags").eq("owner_id", phone.owner).eq("id", clipId).in("status", ["READY", "SCHEDULED"]).not("storage_path", "is", null).maybeSingle()).data as { id: string; caption: string | null; hashtags: string[] | null } | null;
+  const platform = input.platform ?? "tiktok", at = now.toISOString(), parts = await postParts(admin, phone, clipId, platform, !!own, now);
+  const job: PracticeJob = { id: crypto.randomUUID(), clip_id: clipId, platform, account: input.account, caption: parts.caption, live: false, product: own ? { ...parts.product, phoneClip: own.phoneClip } : parts.product, created_at: at, status: "QUEUED", updated_at: at };
+  await put(admin, phone, job, now);
+  return job;
+}
+/** The caption and product a post of this library clip carries. textOnly: the file is not needed (the phone has its own). */
+export async function postParts(admin: SupabaseClient, phone: Phone, clipId: string, platform: PhonePlatform, textOnly: boolean, now: Date) {
+  const tiktok = platform === "tiktok", ask = admin.from("flow_clips").select("id,caption,hashtags").eq("owner_id", phone.owner).eq("id", clipId);
+  const clip = (await (textOnly ? ask : ask.in("status", ["READY", "SCHEDULED"]).not("storage_path", "is", null)).maybeSingle()).data as { id: string; caption: string | null; hashtags: string[] | null } | null;
   if (!clip) throw new Error("CLIP_NOT_IN_LIBRARY");
   const made = (await admin.from("product_link_clips").select("platform,external_id,product_url,title,shopee:script->shopee,words:script->>caption").eq("owner_id", phone.owner).eq("final_clip_id", clip.id)
     .order("created_at", { ascending: false }).limit(1).maybeSingle()).data as { platform: string; external_id: string | null; product_url: string | null; title: string; words?: string | null; shopee?: { itemId: string; title: string; link: string; price?: number; rate?: number } | null } | null;
@@ -123,10 +132,7 @@ export async function queuePractice(admin: SupabaseClient, phone: Phone, input: 
   const base = clip.caption ?? "", tags = (clip.hashtags ?? []).filter(tag => !base.includes(tag)).join(" ");
   const whole = [base, tags].filter(Boolean).join("\n").slice(0, 2200);
   const caption = tiktok ? whole : platform === "shopee" ? shopeeCaption(whole) : carried?.shopee ? await socialCaption(made?.words ?? whole, carried.shopee.link) : whole;
-  const at = now.toISOString();
-  const job: PracticeJob = { id: crypto.randomUUID(), clip_id: clip.id, platform, account: input.account, caption, live: false, product: own ? { ...product, phoneClip: own.phoneClip } : product, created_at: at, status: "QUEUED", updated_at: at };
-  await put(admin, phone, job, now);
-  return job;
+  return { caption, product };
 }
 
 /**

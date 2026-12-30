@@ -6,7 +6,9 @@ import "server-only";
  * taken off, and the posting copy (3999), which the phones ask. A change on the website drops the phone's memory in both.
  * Kept on globalThis: pages and routes may load their own copy of a module.
  */
-export type KnownPhone = { owner: string; serial: string; live: boolean; until: number };
+/** One real post the owner sent to one phone (phone-live.ts postOnce): that job alone, for a few hours, whatever the switch says. */
+export type OnePost = { postId: string; until: number };
+export type KnownPhone = { owner: string; serial: string; live: boolean; once?: OnePost; until: number };
 type Memory = { tokens: Map<string, KnownPhone>; quiet: Map<string, number>; seen: Map<string, number>; changes: Map<string, number> };
 const store = globalThis as typeof globalThis & { __vfPhones?: Memory };
 export const phoneMemory: Memory = store.__vfPhones ??= { tokens: new Map(), quiet: new Map(), seen: new Map(), changes: new Map() };

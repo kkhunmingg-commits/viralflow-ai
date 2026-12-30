@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ClipCheck } from "@/features/affiliate/rotation-plan";
 import type { PhoneAccounts, PhoneJobProduct } from "./contracts";
-import { joinedChecks, type JoinedCheck } from "./phone-practice";
+import { joinedChecks, keptClip, postParts, practiceJobs, type JoinedCheck } from "./phone-practice";
 
 /**
  * 30 Dec 2026: real posts by the ViralFlow app on a phone. Three things must all be so, or the post stays the computer's:
@@ -22,7 +22,7 @@ export const onPhone = (accounts: PhoneAccounts | undefined, job: { platform: st
 /** A real post: looks, deletions and lists stay with the computer. */
 export const isPost = ({ live, product: p }: Pick<Job, "live" | "product">) => live && !p?.checkOf && !p?.checkPost && !p?.checkVideo && !p?.deleteVideo && !p?.deleteTikTok && !p?.surveyVideos && !p?.shopeeOffers;
 
-export type CountedPass = { by: "pc" | "phone"; at: string };
+export type CountedPass = { by: "pc" | "phone" | "owner"; at: string };
 /**
  * The product check that lets the app post this clip file: the central check in the owner's Chrome (rotation.checked, written
  * only once that check counts) or this phone's own (its -checks file, `counted` true only once the phone's form is out of its
@@ -57,7 +57,7 @@ export async function countedPasses(admin: SupabaseClient, owner: string, serial
 export async function jobsFor<T extends Job>(admin: SupabaseClient, owner: string, devices: Device[], jobs: T[], serial: string | null, now: Date): Promise<T[]> {
   // An account that only app phones have: no computer can open it, so its jobs wait instead of failing there.
   const appOnly = (job: T) => { const on = devices.filter(d => onPhone(d.accounts, job)); return on.length > 0 && on.every(d => d.serial.startsWith("app-")); };
-  const mine: T[] = [], taken = new Set<T>(serial ? [] : jobs.filter(appOnly));
+  const mine: T[] = [], taken = new Set<T>(serial ? [] : jobs.filter(job => appOnly(job) || !!job.product?.phoneClip));
   try {
     const phones = devices.filter(d => d.serial.startsWith("app-") && (serial ? d.serial === serial : d.connected && now.getTime() - Date.parse(d.last_seen_at ?? "") < AWAY_MS)
       && jobs.some(job => isPost(job) && onPhone(d.accounts, job)));
@@ -80,6 +80,52 @@ export async function jobsFor<T extends Job>(admin: SupabaseClient, owner: strin
 export async function mayPostNow(admin: SupabaseClient, owner: string, serial: string, job: Job): Promise<CountedPass | null> {
   if (!isPost(job)) return null;
   const paired = await (await import("./phone-auth")).pairedPhones(admin, owner);
+  // The owner's one post: this job and no other, and a phone's own clip goes out no other way.
+  const once = paired[serial]?.once;
+  if (job.product?.phoneClip) return once?.postId === job.id && once.until > Date.now() ? { by: "owner", at: new Date().toISOString() } : null;
   if (paired[serial]?.live !== true) return null;
   return (await countedPasses(admin, owner, serial, [job.clip_id])).get(job.clip_id) ?? null;
+}
+
+/** How long the phone may take to start and finish the owner's one post. */
+export const ONCE_MS = 3 * 3600_000;
+/**
+ * 30 Dec: one real TikTok post of one clip the phone made and still has, sent by the owner's own press on /phones after
+ * looking at the clip. Nothing else changes: the phone's switch stays off, both product checks stay on trial, and no other
+ * waiting post is shown to the phone. The post carries the clip job's id as its clip, so it touches no library clip; it is
+ * never made again or replaced by itself (service.ts updatePhoneJob), and the same clip is never sent twice.
+ */
+export async function postOnce(admin: SupabaseClient, phone: { owner: string; serial: string }, input: { clipJob: string; account: string }, now = new Date()) {
+  const own = (await practiceJobs(admin, phone)).filter(job => job.id === input.clipJob).map(keptClip)[0];
+  if (!own) throw new Error("CLIP_NOT_KEPT");
+  const before = await admin.from("phone_post_jobs").select("clip_id,status,note").eq("owner_id", phone.owner).eq("live", true).not("product->phoneClip", "is", null).limit(200);
+  if (before.error) throw new Error("phone_jobs_unavailable");
+  const { mayBeOut } = await import("./service");
+  for (const row of (before.data ?? []) as { clip_id: string; status: string; note: string | null }[])
+    if (["QUEUED", "RUNNING"].includes(row.status) || (row.clip_id === input.clipJob && (row.status === "POSTED" || mayBeOut(row.note)))) throw new Error("ALREADY_SENT");
+  const { caption, product } = await postParts(admin, phone, own.from, "tiktok", true, now), postId = crypto.randomUUID();
+  if (!product?.tiktokId || (await import("./caption-check")).captionKindClash(product.title ?? "", caption)) throw new Error("PRODUCT_NOT_SURE");
+  const saved = await admin.from("phone_post_jobs").insert({ id: postId, owner_id: phone.owner, clip_id: input.clipJob, platform: "tiktok", account: input.account, caption, live: true, status: "QUEUED", product: { ...product, phoneClip: own.phoneClip } });
+  if ((saved as { error?: unknown } | undefined)?.error) throw new Error("phone_job_not_saved");
+  try { await (await import("./phone-auth")).setPhoneOnce(admin, phone.owner, phone.serial, { postId, until: now.getTime() + ONCE_MS }); }
+  catch (error) { await admin.from("phone_post_jobs").update({ status: "CANCELLED" }).eq("owner_id", phone.owner).eq("id", postId).eq("status", "QUEUED"); throw error; }
+  return postId;
+}
+
+/** The owner's one post for this phone: null once it is over; no jobs while it runs or the phone program is too old for it. */
+export async function onceJob(admin: SupabaseClient, phone: { owner: string; serial: string }, postId: string, agentRev: number, now: number) {
+  const row = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,live,product,created_at,status,updated_at").eq("owner_id", phone.owner).eq("id", postId).maybeSingle()).data as
+    Job & { caption: string; created_at: string; status: string; updated_at: string } | null;
+  if (!row || !["QUEUED", "RUNNING"].includes(row.status)) return null;
+  if (row.status === "RUNNING") {
+    if (now - Date.parse(row.updated_at) < 40 * 60_000) return [];
+    // Like a computer's: never reported, so it may be out, and is not posted again.
+    await admin.from("phone_post_jobs").update({ status: "FAILED", note: "เกิดข้อผิดพลาดหลังกดโพสต์หรือมือถือหยุดกลางทาง เช็กในแอปว่าโพสต์ไปแล้วหรือยัง", finished_at: new Date(now).toISOString(), updated_at: new Date(now).toISOString() })
+      .eq("owner_id", phone.owner).eq("id", postId).eq("status", "RUNNING");
+    return null;
+  }
+  const { TIKTOK_SAFE_REV } = await import("./contracts"), pass = agentRev >= TIKTOK_SAFE_REV ? await mayPostNow(admin, phone.owner, phone.serial, row) : null;
+  if (!pass) return [];
+  const { status: _s, updated_at: _u, ...job } = row; void _s; void _u;
+  return [{ ...job, product: { ...job.product, checkPassed: true, checkBy: pass.by }, localPath: null }];
 }
