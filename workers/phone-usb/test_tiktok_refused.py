@@ -163,6 +163,16 @@ def test_wordless_boxes_told_apart_by_their_dividers():
     except pa.TikTokUnavailable:
         raised = True
     assert raised and two.clicks == []             # any other count: a refusal, never tapped
+    # 30 Dec: no app mark, the clock and bar read as words, the picture check says no: the box's shape still decides
+    clock_node = '<node text="12:01" resource-id="com.android.systemui:id/clock" class="android.widget.TextView" content-desc="" bounds="[40,10][160,80]"></node></hierarchy>'
+    q3 = Box(_fixture("tt-box-question-120100.xml").replace(' vf-no-words="1"', '').replace("</hierarchy>", clock_node))
+    pa.confirm_add_product_dialog(q3); assert q3.clicks == [(540, 1231)]
+    r3 = Box(_fixture("tt-box-refusal-115028.xml").replace(' vf-no-words="1"', '').replace("</hierarchy>", clock_node))
+    try:
+        pa.confirm_add_product_dialog(r3); raised = False
+    except pa.TikTokUnavailable:
+        raised = True
+    assert raised and r3.clicks == []
 
 
 if __name__ == "__main__":
