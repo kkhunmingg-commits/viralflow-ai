@@ -602,54 +602,11 @@ def _guarded_web_call(action: str, body: dict | None = None) -> dict:
     return res
 
 
-_SCHEDULED = re.compile(r"\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}(/\d{2,4})?|\b\d{1,2}:\d{2}\b|ตั้งเวลา|กำหนดเวลา|กำหนดการ|scheduled|schedule", re.I)
-_PLAYS = re.compile(r"^\s*\d[\d.,]*\s*(k|m|b|พัน|หมื่น|แสน|ล้าน)?\s*$", re.I)
-
-
-def tiles_from_first_played(nodes: list[dict], boxes: list[tuple]) -> tuple[list[tuple], bool]:
-    """30 Dec (Lucky's scheduled clips, e.g. "2027-01-04", fill the first screens of lunarissie and rosierachel._):
-    a tile with a date, a time or a schedule word is a post TikTok hasn't published yet and is never opened. The walk
-    starts at the first tile that shows a play count; tiles before it are left out too. Returns (tiles from there,
-    whether any scheduled tile was seen)."""
-    def words(b):
-        return [((n.get("text") or "") + " " + (n.get("desc") or "")).strip() for n in nodes
-                if b[0] <= (n["box"][0] + n["box"][2]) // 2 <= b[2] and b[1] <= (n["box"][1] + n["box"][3]) // 2 <= b[3]]
-    def plays(b):
-        return any(_PLAYS.match(n.get("text") or "") or _PLAYS.match(n.get("desc") or "") for n in nodes
-                   if b[0] <= (n["box"][0] + n["box"][2]) // 2 <= b[2] and b[1] <= (n["box"][1] + n["box"][3]) // 2 <= b[3] and n["box"] != b)
-    sched = [b for b in boxes if any(_SCHEDULED.search(x) for x in words(b))]
-    out, started = [], False
-    for b in boxes:
-        if b in sched:
-            continue
-        if not started and not plays(b):
-            continue  # before the first played post: unknown, never opened
-        started = True
-        out.append(b)
-    return out, bool(sched)
-
-
 def _for_jobs(pa) -> None:
     pa.web_call = _guarded_web_call
-    real_walk = getattr(pa, "_vf_real_walk", pa.tiktok_grid_walk)
-    pa._vf_real_walk = real_walk
-
-    def walk(d, w, h, tiles_fn, first, last, visit, near=None):
-        """The grid walk starts only at a published post (see tiles_from_first_played); the grid is scrolled past
-        scheduled tiles, up to 10 screens. When no played tile is found for certain, nothing is opened."""
-        for n in range(11):
-            boxes = tiles_fn()
-            got, sched = tiles_from_first_played(pa._nodes(d.dump_hierarchy()), boxes)
-            if got:
-                if n or sched:
-                    print(f"TikTok: ข้ามคลิปที่ตั้งเวลาไว้ เริ่มจากโพสต์แรกที่มียอดดู (เลื่อน {n} หน้า)", flush=True)
-                return real_walk(d, w, h, lambda: got, first, last, visit, near=near)
-            if not boxes or n == 10:
-                break
-            d.swipe(w * 0.5, h * 0.8, w * 0.5, h * 0.35, duration=0.4); time.sleep(2.5)
-        print("TikTok: หาโพสต์ที่เผยแพร่แล้ว (มียอดดู) ไม่เจอแน่ชัด ไม่เปิดคลิปไหนเลย (ไม่แตะคลิปที่ตั้งเวลาไว้)", flush=True)
-        return False, []
-    pa.tiktok_grid_walk = walk
+    # 30 Dec: the scheduled-tile walk is in phone_agent itself from revision 204 (the app's own wrapper is dropped).
+    if hasattr(pa, "_vf_real_walk"):
+        pa.tiktok_grid_walk = pa._vf_real_walk
     real_dump = getattr(pa, "_vf_real_dump", pa.dump)
     pa._vf_real_dump = real_dump
 
