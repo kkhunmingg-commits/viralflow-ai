@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 212
+AGENT_REV = 213
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -2139,15 +2139,54 @@ def tiktok_anchor_name(title: str, limit: int = 25) -> str:
     return out or (words[0][:limit] if words else "")
 
 
+# Latin words in a Thai title that name what it is or does, not its line ("Organic", "Bluetooth").
+_LINE_NOT = set("organic bluetooth power bank hair dryer speed high body scale cleaner vacuum dynamic microphone front open laptop webcam auto focus projector "
+                "full massage foot smart eye massager electric toothbrush spray parfum perfume twisting board aroma reed diffuser wifi type".split())
 _VARIANT = {"pro", "max", "plus", "ultra", "mini", "lite", "se", "air", "neo", "prime", "s", "x"}
+
+
+# 30 Dec (Madame Fin practice: the video said "NEW Package Madame"): sales words before the name, never part of it.
+_LEAD_PROMO = re.compile(r"^(?:\s*(?:\*[^*]{0,12}\*|new\s+package|new|hot|package|ของแท้\S*|พร้อมส่ง\S*|ส่งด่วน\S*|ส่งฟรี|ส่ง\s*\d+(?:\s*มค\.?\s*\d+)?"
+                         r"|สินค้าใหม่\S*|ใหม่|สีใหม่|รุ่นใหม่ล่าสุด|อัปเกรด|โปร\S*|ซื้อ\s*\d+\s*แถม\s*\d+|\d+\s*แถม\s*\d+|\d+(?:[.,]\d+)?\s*(?:g|ml|kg)|[\d.]+(?=\s))(?![A-Za-z0-9])[\s!.,:|-]*)+", re.I)
+# Words that are no product name: amounts with units, materials ("PP100%"), standards ("GB/T20808"), camera specs.
+_NOT_VIDEO_NAME = re.compile(r"(?<![A-Za-z0-9])(?:\w+%|gb\s*/\s*t\s*\d+|hd\d+mp|\d+(?:[.,]\d+)?\s*(?:ml|l|g|kg|mah|w|oz)(?:\s*/\s*\d+(?:[.,]\d+)?\s*(?:ml|l|g|kg)?)?)(?![A-Za-z0-9])", re.I)
+
+
+def video_name_source(title: str) -> str:
+    """The listing's name with formatting marks ("**"), shop tags in 《》 and leading sales words taken away, and a
+    word's apostrophe kept inside it ("MAPLE'S" → "MAPLES")."""
+    t = re.sub(r"《[^》]*》", " ", title or "")
+    t = re.sub(r"[*_`~#]+", " ", t) if t.count("*") >= 2 or "**" in t else t
+    t = re.sub(r"(?<=[A-Za-z])['’](?=[A-Za-z])", "", t)
+    t = re.sub(r"[【\[(（][^】\])）]*[】\])）]", " ", t)
+    t = re.sub(r"(?<=[\u0E00-\u0E7F])(?=[A-Za-z])|(?<=[A-Za-z])(?=[\u0E00-\u0E7F])", " ", t)
+    t = re.sub(r"โปรโมชั่น\S*", " ", t)
+    return _LEAD_PROMO.sub("", t.strip()).strip()
+
+
+def _brand_run(clean: str) -> list[str]:
+    """The Latin words the name starts with ("Madame Fin", "PUMA Caven Mix"), whole, at most 30 letters."""
+    run: list[str] = []
+    for w in clean.split():
+        number = len(run) >= 2 and re.fullmatch(r"\d{1,2}", w)  # "MX Master 4", "Soundcore Space 2"
+        if not (re.fullmatch(r"[A-Za-z][A-Za-z0-9&.+-]*", w) or number) or len(" ".join(run + [w])) > 30:
+            break
+        run.append(w)
+        if number:
+            break
+    return run
 
 
 def tiktok_video_name(title: str, limit: int = 20) -> str:
     """30 Dec (Cheerlux practice: the video showed "[12.12 ดีลสุดพิเศษ]Cheerlux C1", 30 of 30 letters, an ended deal and
     a cut model): the product name shown on the video is the brand and model ("Cheerlux C10NE Pro"), never a promo tag
     in brackets and never cut inside a word. Without a brand and model: the cleaned title, cut at a whole word (TikTok
-    suggests about 20 letters, it takes 30)."""
-    clean = tiktok_anchor_name(title, 200)
+    suggests about 20 letters, it takes 30).
+    30 Dec (Madame Fin: "NEW Package Madame"): sales words before the name go, and a brand of more than one word is never
+    cut ("Madame Fin"); with no model, a line name in Latin letters soon after it is added ("Madame Fin Glam",
+    "KULTHIRA Clover")."""
+    source = video_name_source(title)
+    clean = tiktok_anchor_name(_NOT_VIDEO_NAME.sub(" ", source), 200)
     brand, models = _brand_whole(clean), _models_of(clean)
     if brand and models:
         words, model = clean.split(), models[0]
@@ -2162,6 +2201,25 @@ def tiktok_video_name(title: str, limit: int = 20) -> str:
             name = brand
         if len(name) <= 30:
             return name
+    run = _brand_run(clean)
+    if run and not models:
+        words = clean.split()
+        rest = words[len(run):]
+        if len(run) <= 2 and rest and re.search(r"[\u0E00-\u0E7F]", rest[0]):
+            head, n = [], 0
+            for w in rest:
+                n += len(w) + 1
+                if n > 41:
+                    break
+                head.append(w)
+            line = next((w for w in head if (re.fullmatch(r"[A-Z][a-z]{2,}", w) or re.fullmatch(r"[A-Z]{4,}", w))
+                         and w.lower() not in _COMMON_WORDS and w.lower() not in _LINE_NOT), None)
+            if line and len(f"{' '.join(run)} {line}") <= 30:
+                run = run + [line]
+        # More than the brand alone ("HAN RIVER" alone says less than the old name with what it is).
+        if len(run) >= 2 and " ".join(run) != _brand_whole(clean):
+            return " ".join(run)
+    clean = tiktok_anchor_name(source, 200)  # what it is, with its size, as before
     out = tiktok_anchor_name(clean, limit)
     return out if len(out) >= 12 else tiktok_anchor_name(clean, 30)
 
@@ -5510,7 +5568,10 @@ def cmd_tiktok_delete(_: list[str]) -> None:
         fail("scheduled", "โพสต์ที่เปิดอยู่เป็นคลิปที่ตั้งเวลาไว้ (ยังไม่เผยแพร่) จึงไม่เปิดเมนูและไม่ลบ")
     if not again["ok"]:
         fail("again2", "เปิดโพสต์เดิมซ้ำแล้วไม่ตรงทุกข้อ จึงไม่ลบ")
-    held_before_post(d)  # a hold set meanwhile stops the deletion too
+    # A hold set meanwhile stops the deletion too. 30 Dec (85de535e stopped before the menu): a menu-only practice presses
+    # nothing, and a practice job is always "held", so it skips this look; real deletions keep it.
+    if not want.get("menuOnly"):
+        held_before_post(d)
     # The own video's menu: "…" / share on the right rail, then "ลบ" in the sheet, then confirm.
     menu = None
     for t in ("ตัวเลือกเพิ่มเติม", "More options", "เพิ่มเติม", "แชร์", "Share"):

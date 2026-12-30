@@ -49,7 +49,9 @@ const MAX_TRIES = 2;
 export type CheckForm = "two" | "joined";
 export const JOINED_ENFORCE = false;
 export function checkQuestion(listingName: string, form: CheckForm = "two") {
-  const name = listingName.replace(/["\n\r]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
+  // 30 Dec (Madame Fin "**NEW Package**"): formatting marks go, or Meta AI shows them as bold and the app cannot tell
+  // the question from the answer.
+  const name = listingName.replace(/[*_`~#]+/g, " ").replace(/["\n\r]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
   const pictures = form === "joined"
     ? "The picture has two parts. Top, labelled CLIP: frames of a short advertising video. Bottom, labelled SHOP PHOTO: the real photo from the shop listing. Listing name: "
     : "Picture 1: frames of a short advertising video. Picture 2: the real photo from the shop listing. Listing name: ";

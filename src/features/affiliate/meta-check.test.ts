@@ -103,6 +103,11 @@ describe("30 Dec: checks handed out and answered, nothing read from Supabase Sto
     expect(await claimMetaCheck(admin, OWNER, now, ["1eb1cb43"])).toBeNull();
     expect((await claimMetaCheck(admin, OWNER, now, ["1eb1cb43", "f1234567"]))?.jobId).toBe("b0000000-0000-4000-8000-000000000014");
   });
+  it("30 Dec (Madame Fin): formatting marks in the listing's name never reach the question", () => {
+    const q = checkQuestion("**NEW Package** Madame Fin โปรโมชั่นน้ำหอมGlam ขนาด 15 ml.", "joined");
+    expect(q).toContain('"NEW Package Madame Fin โปรโมชั่นน้ำหอมGlam ขนาด 15 ml."');
+    expect(q).not.toContain("**");
+  });
   it("30 Dec: with the switch on, only DIFFERENT writes a failed check; UNSURE writes none", async () => {
     const src = (await import("node:fs")).readFileSync(new URL("./meta-check.ts", import.meta.url), "utf8");
     expect(src).toMatch(/META_CHECK_ENFORCE && \(!joined \|\| JOINED_ENFORCE\) && verdict\.word !== "UNSURE"/);
