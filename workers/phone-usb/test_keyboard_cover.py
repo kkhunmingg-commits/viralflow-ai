@@ -11,7 +11,9 @@ pa.log = lambda *a, **k: None
 pa.adb = lambda *a, **k: ""
 SRC = pathlib.Path(__file__).with_name("phone_agent.py").read_text(encoding="utf-8")
 
-KB = ('<node resource-id="keyboard_holder" package="com.google.android.inputmethod.latin" bounds="[0,1443][1080,2208]" visible-to-user="true" />'
+KB = ('<node resource-id="" package="com.google.android.inputmethod.latin" bounds="[0,96][1080,2340]" visible-to-user="true" />'
+      '<node resource-id="android:id/inputArea" package="com.google.android.inputmethod.latin" bounds="[0,96][1080,2208]" visible-to-user="true" />'
+      '<node resource-id="keyboard_holder" package="com.google.android.inputmethod.latin" bounds="[0,1443][1080,2208]" visible-to-user="true" />'
       '<node resource-id="key_pos_space" package="com.google.android.inputmethod.latin" content-desc="Space" bounds="[378,2053][806,2208]" visible-to-user="true" />')
 BTN_HIDDEN = '<node content-desc=" disabled,edit_anchor_add_button" package="com.ss.android.ugc.trill" bounds="[48,2016][1032,2160]" visible-to-user="false" />'
 BTN_SHOWN = '<node content-desc="edit_anchor_add_button" package="com.ss.android.ugc.trill" bounds="[48,2016][1032,2160]" visible-to-user="true" />'
@@ -44,7 +46,10 @@ class Phone:
 
 
 def test_keyboard_found_in_the_read():
+    # the keyboard window's outer containers start at 96 (tt-confirm.xml); its keys at 1443
     assert pa.keyboard_top(KB + BTN_HIDDEN) == 1443 and pa.keyboard_top(BTN_SHOWN) is None
+    name_box = {"left": 48, "top": 1035, "right": 1005, "bottom": 1089}
+    assert not (pa.keyboard_top(KB) < name_box["bottom"])
     assert pa.keyboard_up(Phone(True, False)) and not pa.keyboard_up(Phone(False, False))
     assert pa.keyboard_up(Phone(True, False, says=True))   # the keyboard's own state (laptop: no visible-to-user)
 

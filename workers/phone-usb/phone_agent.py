@@ -683,13 +683,14 @@ def pick_clickable(d, test, cls: str = ""):
 
 
 def keyboard_top(xml: str) -> int | None:
-    """The top of the on-screen keyboard in a screen read (its own window: an input-method package or its key ids)."""
+    """The top of the on-screen keyboard in a screen read: its keys and key holder (key_pos_*, keyboard_holder).
+    30 Dec (tt-confirm.xml): the keyboard window's outer containers cover the whole screen from y=96, so the package
+    alone would put the keyboard over everything; its keys start at 1443."""
     tops = []
     for m in re.finditer(r"<node ([^>]*)>", xml or ""):
         a = m.group(1)
-        pkg = (re.search(r'package="([^"]*)"', a) or [None, ""])[1]
         rid = (re.search(r'resource-id="([^"]*)"', a) or [None, ""])[1]
-        if "inputmethod" in pkg or "keyboard" in pkg.lower() or re.search(r"(^|/)key_pos_", rid):
+        if re.search(r"(^|/)(key_pos_|keyboard_holder$)", rid):
             b = re.search(r'bounds="\[\d+,(\d+)\]\[\d+,(\d+)\]"', a)
             if b and int(b.group(2)) - int(b.group(1)) > 20:
                 tops.append(int(b.group(1)))
