@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 210
+AGENT_REV = 211
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -7253,11 +7253,11 @@ def rescan_phone(serial: str) -> dict:
     return found
 
 
-def cmd_devices(_: list[str]) -> None:
-    """One-time setup per phone, remembered in out/devices.json. Safe to run again any time."""
+def cmd_devices(only: list[str]) -> None:
+    """One-time setup per phone, remembered in out/devices.json. Safe to run again any time. With serials: only those."""
     global SERIAL
     known = registry()
-    serials = list_serials()
+    serials = [s for s in list_serials() if not only or s in only]
     if not serials:
         sys.exit("ไม่พบมือถือ")
     for s in serials:
@@ -7513,6 +7513,26 @@ def runs_own_app(serial: str) -> bool:
         return True
 
 
+def look_by_adb(serial: str) -> dict:
+    """30 Dec: name and apps of a phone that has our own app, by adb alone: nothing is opened and the app keeps working.
+    Its accounts are typed on the web. {} when adb gives no answer (looked at again next time)."""
+    def ask(*args: str) -> str:
+        r = subprocess.run([adb_path(), "-s", serial, "shell", *args], capture_output=True, text=True, timeout=20)
+        if r.returncode != 0:
+            raise RuntimeError("adb")
+        return r.stdout.strip()
+    try:
+        have = {line.removeprefix("package:").strip() for line in ask("pm", "list", "packages").splitlines()}
+        if len(have) < 5:
+            return {}
+        groups = {"tiktok": TIKTOK_PACKAGES, "facebook": ["com.facebook.katana"], "instagram": ["com.instagram.android"],
+                  "youtube": ["com.google.android.youtube"], "shopee": ["com.shopee.th"], "meta_ai": META_AI_PACKAGES}
+        return {"apps": {name: next((p for p in pk if p in have), None) for name, pk in groups.items()},
+                "brand": ask("getprop", "ro.product.brand"), "model": ask("getprop", "ro.product.model")}
+    except Exception:
+        return {}
+
+
 def cmd_web_sync(_: list[str]) -> None:
     """Tell the web which phones are plugged in: only when the list changed, or every 6 hours."""
     serials = list_serials()
@@ -7521,14 +7541,16 @@ def cmd_web_sync(_: list[str]) -> None:
     # 25 Dec: a phone known only from the web's account list has no name or apps yet, so it is looked at once too. A failed
     # look must not keep the web from hearing that the phone is plugged in.
     new = [s for s in serials if not registry().get(s, {}).get("apps")]
-    if new and any(runs_own_app(s) for s in serials):
+    own = [s for s in new if runs_own_app(s)]
+    if own:
         reg = registry()
-        for s in new:
-            reg.setdefault(s, {})  # told to the web as plugged in, not opened
+        for s in own:  # told to the web as plugged in with its name and apps, not opened
+            reg[s] = {**look_by_adb(s), **reg.get(s, {})}
         save_registry(reg)
-    elif new:
+        new = [s for s in new if s not in own]
+    if new:
         try:
-            cmd_devices([])  # one-time inventory (installs the uiautomator helper)
+            cmd_devices(new)  # one-time inventory (installs the uiautomator helper)
         except (Exception, SystemExit) as e:
             log(f"phone inventory failed: {e}")
             reg = registry()
@@ -7695,8 +7717,9 @@ def cmd_web_run(_: list[str]) -> None:
             return
         # 27 Dec: someone is using the phone (another app in front, not the home screen): the job waits, nothing is opened.
         front, idle = phone_front(serial), phone_idle_seconds(serial)
-        # Another app in front means use; one of the posting apps left in front by an earlier job only when touched lately.
-        if front and not is_home_screen(front) and front not in _SYSTEM_FRONT and (front not in APP_PACKAGES or (idle is not None and idle < 90)):
+        # Another app in front means use; one of the posting apps left in front by an earlier job, or
+        # our own app left open (30 Dec), only when touched lately. While our app works, the web refuses the start below.
+        if front and not is_home_screen(front) and front not in _SYSTEM_FRONT and (front not in (*APP_PACKAGES, OWN_APP) or (idle is not None and idle < 90)):
             log(f"web: {front} is in front on {serial}: someone is using the phone, {len(jobs) - i} job(s) wait")
             return
         # 25 Dec (Lucky): jobs cancelled on the web while this list was being worked through were still posted.

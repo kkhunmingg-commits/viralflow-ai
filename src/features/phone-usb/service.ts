@@ -224,8 +224,8 @@ async function postsFirst<T extends { id: string; clip_id: string; platform: str
 
 /** app: the serial of a phone whose own app asks (phone-live.ts); without it a computer asks. */
 export async function workerPhoneState(admin: SupabaseClient, owner: string, agentRev = 0, app: string | null = null) {
-  const devices = check(await admin.from("phone_devices").select("serial,accounts,connected,updated_at,last_seen_at").eq("owner_id", owner), "phones_unavailable") as
-    { serial: string; accounts: PhoneAccounts; connected: boolean; updated_at: string; last_seen_at: string }[];
+  const devices = check(await admin.from("phone_devices").select("serial,model,accounts,connected,updated_at,last_seen_at").eq("owner_id", owner), "phones_unavailable") as
+    { serial: string; model: string | null; accounts: PhoneAccounts; connected: boolean; updated_at: string; last_seen_at: string }[];
   if (!devices.length) return null;
   await sweepFollowUps(admin, owner).catch(() => {});
   await phoneFollowUpPass(admin, owner).catch(e => console.error("[phone] follow-up pass", e));
@@ -312,7 +312,9 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   // 29 Dec 18:10 (Lefant 5a5ecadc: the list jumped from video 31 to 48): a paused listed deletion waits, never cancelled.
   const paused = (j: { product: PhoneJobProduct | null }) => !!j.product?.checkOf && (!!j.product.deleteVideo || !!j.product.deleteTikTok)
     && LISTED_DELETIONS.some(e => e.paused && j.product!.checkOf!.startsWith(e.job));
-  const queuedAll = await (await import("./phone-live")).jobsFor(admin, owner, devices, waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job) && !paused(job)), app, now);
+  const mine = await (await import("./phone-live")).jobsFor(admin, owner, devices, waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job) && !paused(job)), app, now);
+  // 30 Dec: nothing starts over the cable on a phone where our app is in the middle of a practice job.
+  const queuedAll = app ? mine : await (await import("./phone-shared")).besidePractice(admin, owner, devices, mine, now.getTime());
   // 29 Dec 18:25: the look-only Shopee survey waits while any other job waits or runs.
   let surveyOk = false;
   const { quietLook } = await import("./contracts");

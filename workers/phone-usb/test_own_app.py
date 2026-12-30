@@ -16,7 +16,9 @@ pa.keep_awake_on_usb = lambda s: None
 pa.registry = lambda: reg
 pa.save_registry = lambda r: None
 pa.apply_web_accounts = lambda d: None
-pa.cmd_devices = lambda a: opened.append("inventory")
+pa.cmd_devices = lambda a: opened.append("inventory " + ",".join(a))
+real_look = pa.look_by_adb
+pa.look_by_adb = lambda s: {"model": "CPH1969", "apps": {"tiktok": "x"}}
 pa.rescan_phone = lambda s: opened.append(f"rescan {s}") or {}
 pa.web_call = lambda action, body=None: sent.append(body["devices"]) or {}
 real_run = pa.subprocess.run
@@ -30,8 +32,11 @@ def sync(plugged, known=None):
 
 
 try:
-    sync(["new"]); assert opened == ["inventory"]
+    sync(["new"]); assert opened == ["inventory new"]
     sync(["app"]); assert opened == [] and sent[0][0]["serial"] == "app" and sent[0][0]["connected"]
+    # a phone with our app beside a new one: the new one is still set up, the other named by adb alone
+    sync(["app", "new"]); assert opened == ["inventory new"]
+    assert [d["model"] for d in sent[0] if d["serial"] == "app"] == ["CPH1969"]
     first_day = {"apps": {"tiktok": "x"}, "first_seen": pa.datetime.now().isoformat()}
     sync(["new"], {"new": dict(first_day)}); assert opened == ["rescan new"]
     sync(["app"], {"app": dict(first_day)}); assert opened == []

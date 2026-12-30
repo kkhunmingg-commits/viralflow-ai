@@ -41,7 +41,7 @@ export default async function PhonesPage({ searchParams }: { searchParams: Promi
     client.from("flow_clips").select("id,title,caption,hashtags,ready_at").eq("owner_id", owner).in("status", ["READY", "SCHEDULED"])
       .order("ready_at", { ascending: false }).limit(40).then(result => (result.data ?? []) as { id: string; title: string; caption: string | null; hashtags: string[] | null; ready_at: string | null }[]),
   ]);
-  const anyPlugged = phones.some(phone => phone.connected), shown = [...phones].sort((a, b) => Number(b.connected) - Number(a.connected));
+  const anyPlugged = phones.some(phone => phone.connected && !phone.serial.startsWith("app-")), shown = [...phones].sort((a, b) => Number(b.connected) - Number(a.connected));
   const targets = phoneTargets(phones);
   const clipTitle = new Map(clips.map(clip => [clip.id, clip.title]));
 

@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { phoneDevicesSchema, phoneDumpSchema, phoneJobRefSchema, phoneJobUpdateSchema, type PhoneAccounts, type PhoneJobProduct } from "./contracts";
 import { changesOf, phoneChanged, phoneKey, phoneMemory, quietKeepMs, type OnePost } from "./phone-memory";
 import { APP_BACK_NOTE, isPost, mayPostNow, onceJob, onPhone } from "./phone-live";
+import { computerHasPhone } from "./phone-shared";
 import { phoneCheck, practiceCall, practiceState } from "./phone-practice";
 import { phoneJobClipUrl, phoneJobHeld, savePhoneDump, syncPhoneDevices, updatePhoneJob, workerPhoneState } from "./service";
 
@@ -63,15 +64,19 @@ export async function phoneAppState(admin: SupabaseClient, phone: Phone, agentRe
   // The owner's one real post comes first and alone; phoneLive is true only while it is open.
   if (phone.once && phone.once.until > now) {
     const jobs = await onceJob(admin, phone, phone.once.postId, agentRev, now);
+    if (jobs?.length && await computerHasPhone(admin, phone, now)) return { body: { phoneLive: true, accounts: device.accounts, jobs: [] } };
     if (jobs) return { body: { phoneLive: true, accounts: device.accounts, jobs } };
   }
   // Practice only: its own practice job, and the real queue is not even read.
   if (!phone.live) {
     const jobs = await practiceState(admin, phone, now);
+    // A computer works on this phone over the cable: the practice job waits, asked again next time (nothing remembered).
+    if (jobs.length && await computerHasPhone(admin, phone, now)) return { body: { practiceOnly: true, phoneLive: false, accounts: device.accounts, jobs: [] } };
     settle(jobs);
     return { body: { practiceOnly: true, phoneLive: false, accounts: device.accounts, jobs } };
   }
   const real = await realJobs(admin, phone, device.accounts, agentRev, now), jobs = real.length ? real : await practiceState(admin, phone, now);
+  if (jobs.length && await computerHasPhone(admin, phone, now)) return { body: { phoneLive: true, accounts: device.accounts, jobs: [] } };
   settle(jobs);
   return { body: { phoneLive: true, accounts: device.accounts, jobs } };
 }

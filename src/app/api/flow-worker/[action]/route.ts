@@ -249,7 +249,10 @@ export async function POST(request: Request, context: { params: Promise<{ action
       }
       case "phone-job": {
         const [{ phoneJobUpdateSchema }, { updatePhoneJob }] = await Promise.all([import("@/features/phone-usb/contracts"), import("@/features/phone-usb/service")]);
-        return reply(await updatePhoneJob(admin, owner, phoneJobUpdateSchema.parse(body)));
+        const update = phoneJobUpdateSchema.parse(body);
+        // 30 Dec: the phone's own app started something there since this computer got its list: the job stays in line.
+        if (update.status === "RUNNING" && await (await import("@/features/phone-usb/phone-shared")).appHasPhone(admin, owner, update.jobId).catch(() => false)) return reply({ ok: false });
+        return reply(await updatePhoneJob(admin, owner, update));
       }
       // 30 Dec: the website copy on the PC queued a phone app's job or took the phone off (phone-memory.ts). Its own token only.
       case "phone-changed": {

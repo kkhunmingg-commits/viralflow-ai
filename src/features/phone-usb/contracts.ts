@@ -151,7 +151,8 @@ export function addFoundAccounts(saved: PhoneAccounts, found: PhoneAccounts): Ph
 
 /** Posts whose account is only on phones that are not plugged in, while another phone is: they wait without holding the rest. */
 export function onUnpluggedPhone(job: { platform: string; account: string }, devices: { accounts: PhoneAccounts; connected: boolean }[]) {
-  if (!devices.some(device => device.connected)) return false;
+  // 30 Dec: a phone app that is practice only has no account here, so it is no "other phone" that could post.
+  if (!devices.some(device => device.connected && Object.values(device.accounts ?? {}).some(list => list?.length))) return false;
   const holders = devices.filter(device => device.accounts?.[job.platform as PhonePlatform]?.includes(job.account));
   return holders.length > 0 && holders.every(device => !device.connected);
 }
