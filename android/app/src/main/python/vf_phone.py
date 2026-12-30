@@ -65,6 +65,28 @@ def agent():
         except Exception:
             pass
         import phone_agent as pa
+        # 30 Dec: phone_agent keeps its files (post-ledger.json with the daily limits, devices.json with the account
+        # names it read, logs) in out/ beside itself. Inside the app that folder is replaced on every update, so it is
+        # moved to the app's own files, which survive restarts and updates. Files from an older build are copied once.
+        import shutil as _sh
+        keep = Path(str(B.filesDir())) / "agent-out"
+        old = Path(pa.OUT)
+        if old.resolve() != keep.resolve():
+            keep.mkdir(parents=True, exist_ok=True)
+            for name in ("post-ledger.json", "devices.json", "web-state.json", "web-sync-sent.json"):
+                if (old / name).is_file() and not (keep / name).exists():
+                    try:
+                        _sh.copy2(old / name, keep / name)
+                    except Exception:
+                        pass
+            pa.OUT = keep
+            for var, sub in (("CLIPS", "clips"), ("DUMPS", "dumps"), ("LOGS", "logs"), ("LEDGER", "post-ledger.json"),
+                             ("DEVICES_FILE", "devices.json"), ("WEB_STATE", "web-state.json"),
+                             ("WEB_SENT", "web-sync-sent.json"), ("WEB_CLIPS", "web-clips")):
+                if hasattr(pa, var):
+                    setattr(pa, var, keep / sub)
+            for d in (pa.CLIPS, pa.DUMPS, pa.LOGS):
+                d.mkdir(parents=True, exist_ok=True)
         pa.adb = adb
         pa.SERIAL = "phone"
         pa.list_serials = lambda: ["phone"]

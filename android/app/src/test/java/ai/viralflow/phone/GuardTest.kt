@@ -17,6 +17,13 @@ class GuardTest {
 
     @Test fun neverPressed() = both { never.forEach { assertTrue("$it practice=${Guard.practice}", Guard.forbidden(it)) } }
 
+    // 30 Dec (rev 192): switching accounts taps these; never a final button, so finalPresses stays 0.
+    @Test fun accountSwitchTaps() = both {
+        listOf("เปิดตัวสลับโปรไฟล์", "บัญชี", "สลับบัญชี", "เปลี่ยนบัญชี", "my_shop_th", "ViralFlow Shop").forEach {
+            assertFalse(it, Guard.forbidden(it)); assertFalse(it, Guard.isFinal(it))
+        }
+    }
+
     @Test fun practiceSteps() {
         Guard.practice = false; practiceOnly.forEach { assertTrue(it, Guard.forbidden(it)) }
         Guard.practice = true; practiceOnly.forEach { assertFalse(it, Guard.forbidden(it)) }
