@@ -43,8 +43,9 @@ export const ONE_AT_A_TIME_REV = 174;
 export const TIKTOK_SAFE_REV = 206;
 /** 30 Dec: TikTok looks, profile checks and deletions go only to an agent whose grid walk never opens Lucky's scheduled
  * clips (they fill the first tiles of lunarissie and rosierachel._ and shifted the count of places), and Shopee looks to
- * one that goes on down until the videos are older than the post (clips not in our records sit on top). */
-export const LOOK_WALK_REV = 204;
+ * one that goes on down until the videos are older than the post (clips not in our records sit on top); rev 208: TikTok
+ * walks by the age each post shows too. */
+export const LOOK_WALK_REV = 208;
 /** 30 Dec: a live Instagram, Facebook, YouTube or Shopee post goes only to an agent that reads the signed-in account on the
  * app's profile screen first, switches to the job's account or stops, and checks it again on the post screen (rev 192:
  * Instagram on the OPPO was on another account than the job's; rev 193: an Instagram Reel whose link Story fails still
@@ -119,9 +120,9 @@ export interface PhoneJobProduct { /** 30 Dec: only in the answer to an app phon
   shopeeOffers?: { screens: number };
   checkOf?: string; checkVideo?: { has: string[]; hasNot: string[]; basket: string; reach?: number; at?: number; /** 30 Dec: the post's time, so the look goes on until older videos. */ postedAt?: string }; deleteVideo?: { has: string[]; hasNot: string[]; onVideo: string[]; postedAt?: string; allowDays?: boolean; noBasket?: boolean; at?: number; reach?: number };
   /** 27 Dec: delete one wrong TikTok post (phone agent rev 146): its caption phrases and basket words; look = only find it. */
-  deleteTikTok?: { has: string[]; basket: string[]; newer?: number; near?: string[]; look?: boolean; menuOnly?: boolean; menuRun?: number; rowTap?: boolean; checkFirst?: boolean }; deleted?: boolean;
+  deleteTikTok?: { has: string[]; basket: string[]; newer?: number; near?: string[]; look?: boolean; menuOnly?: boolean; menuRun?: number; rowTap?: boolean; checkFirst?: boolean; /** 30 Dec: the post's time, to walk by age. */ postedAt?: string }; deleted?: boolean;
   /** 26 Dec: a TikTok post seen on its profile ("up"), not yet ("pending") or still missing after two looks; checkPost is the look-only job. */
-  postCheck?: "up" | "pending" | "missing" | "unknown"; postLooks?: number; postFar?: number; postCheckedAt?: string; checkPost?: { of: string; has: string[]; newer?: number; near?: string[] } }
+  postCheck?: "up" | "pending" | "missing" | "unknown"; postLooks?: number; postFar?: number; postCheckedAt?: string; checkPost?: { of: string; has: string[]; newer?: number; near?: string[]; postedAt?: string } }
 
 export const queuePhoneJobSchema = z.object({
   clipId: z.uuid(),

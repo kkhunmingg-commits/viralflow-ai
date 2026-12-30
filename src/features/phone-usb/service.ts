@@ -136,13 +136,14 @@ export async function freshCounts(admin: SupabaseClient, owner: string, jobs: Ar
         if (phrase) near.push(phrase);
       }
     }
-    if (p.checkPost) job.product = { ...p, checkPost: { ...p.checkPost, newer: n, near } };
+    // 30 Dec (ad59cfea): the post's time too, so the phone walks by the age each post shows (clips posted outside ViralFlow).
+    if (p.checkPost) job.product = { ...p, checkPost: { ...p.checkPost, newer: n, near, postedAt: original.finished_at } };
     // 29 Dec 17:57 (Kera 435c6729: 3rd newest, the walk began at the 5th because of a floor of 6): a listed deletion
     // walks from its real count, raised only by its own entry's newer (the suitcase's 6), never by an older stored floor.
     else if (p.deleteTikTok) {
       const entry = LISTED_DELETIONS.find(e => checkOf.startsWith(e.job));
       // The entry's basket words too, for a job queued before they changed.
-      job.product = { ...p, deleteTikTok: { ...p.deleteTikTok, newer: entry ? Math.max(n, entry.newer ?? 0) : Math.max(n, p.deleteTikTok.newer ?? 0), near,
+      job.product = { ...p, deleteTikTok: { ...p.deleteTikTok, newer: entry ? Math.max(n, entry.newer ?? 0) : Math.max(n, p.deleteTikTok.newer ?? 0), near, postedAt: original.finished_at,
         ...(entry?.onVideo?.length ? { basket: entry.onVideo } : {}) } };
     }
     else if (p.deleteVideo) {

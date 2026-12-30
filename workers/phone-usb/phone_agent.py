@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 207
+AGENT_REV = 208
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -5427,7 +5427,7 @@ def cmd_tiktok_delete(_: list[str]) -> None:
     def look_at(place):
         if this_one(f"look{place}"):
             hits.append(place)
-    passed, opened = tiktok_grid_walk(d, w, h, tiles, first, last, look_at, near=want.get("near") or [])
+    passed, opened = tiktok_grid_walk(d, w, h, tiles, first, last, look_at, near=want.get("near") or [], posted_at=want.get("postedAt"))
     if look:
         d.press("home")
         print(f"TTDELETE: look {len(hits)} {','.join(str(i) for i in hits)}", flush=True)
@@ -5595,7 +5595,7 @@ def cmd_tiktok_delete(_: list[str]) -> None:
         if this_one(f"after{place}"):
             still.append(place)
         return "stop" if still else None
-    went_past, _ = tiktok_grid_walk(d, w, h, tiles, first, last, after, near=want.get("near") or [])
+    went_past, _ = tiktok_grid_walk(d, w, h, tiles, first, last, after, near=want.get("near") or [], posted_at=want.get("postedAt"))
     gone = not still and went_past  # not seen, and the walk went past its place
     d.press("home")
     print(f"TTDELETE: {'done' if gone else 'still' if still else 'unsure'}", flush=True)
@@ -5663,7 +5663,55 @@ def scheduled_page(nodes: list[dict]) -> bool:
     return any(_SCHEDULED_WORDS.search((n.get("text") or "") + " " + (n.get("desc") or "")) for n in nodes)
 
 
-def tiktok_grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit, near=None) -> tuple:
+TT_AGE_REACH = 40
+
+
+def tiktok_age_seconds(nodes: list[dict], w: int, h: int, now=None) -> float | None:
+    """30 Dec 22:00 (ad59cfea): the age TikTok shows beside the poster's name in the player ("3 ชม. ก่อน", "1 วันก่อน",
+    "เมื่อวาน", "12-28", "2025-12-01", "3h ago"), as the least it can mean in seconds; None when none can be read."""
+    from datetime import datetime as _dt, timedelta
+    now = now or _dt.now()
+    units = {"วินาที": 1, "นาที": 60, "ชม": 3600, "ชั่วโมง": 3600, "วัน": 86400, "สัปดาห์": 604800, "สป": 604800, "เดือน": 2592000,
+             "s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
+    for n in nodes:
+        x, y = (n["box"][0] + n["box"][2]) // 2, (n["box"][1] + n["box"][3]) // 2
+        if not (x < w * 0.85 and y > h * 0.4):
+            continue
+        for t in (n["text"], n["desc"]):
+            t = (t or "").strip()
+            for part in re.split(r"\s*[·•|]\s*", t):
+                m = re.search(r"(\d+)\s*(วินาที|นาที|ชม|ชั่วโมง|วัน|สัปดาห์|สป|เดือน)\.?\s*(?:ก่อน|ที่แล้ว)", part) or \
+                    re.fullmatch(r"(\d+)\s*(s|m|h|d|w)\s+ago", part.strip(), re.I)
+                if m:
+                    return int(m.group(1)) * units[m.group(2).lower() if m.group(2).isascii() else m.group(2)]
+                if re.fullmatch(r"เมื่อวาน|yesterday", part.strip(), re.I):
+                    return 86400
+                m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", part.strip()) or re.fullmatch(r"(\d{1,2})-(\d{1,2})", part.strip())
+                if m:
+                    g = [int(v) for v in m.groups()]
+                    try:
+                        day = _dt(*g) if len(g) == 3 else _dt(now.year, g[0], g[1])
+                        if day > now:
+                            day = day.replace(year=day.year - 1)
+                    except ValueError:
+                        continue
+                    return max(0.0, (now - (day + timedelta(days=1))).total_seconds())   # the end of that day: the least
+    return None
+
+
+def tt_past_post(age, posted_at: str) -> bool:
+    """A post clearly older than ours: its least age is more than a day beyond our post's age."""
+    from datetime import timezone
+    if age is None or not posted_at:
+        return False
+    try:
+        want = (datetime.now(timezone.utc) - datetime.fromisoformat(posted_at.replace("Z", "+00:00"))).total_seconds()
+    except ValueError:
+        return False
+    return age > want + 86400
+
+
+def tiktok_grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit, near=None, posted_at: str | None = None) -> tuple:
     """30 Dec: the grid walk starts only at a published post (tiles_from_first_played); the grid is scrolled past
     scheduled tiles, up to 10 screens. When no played tile is found for certain, nothing is opened and the walk did not
     reach anything (never "missing" or "gone")."""
@@ -5676,7 +5724,7 @@ def tiktok_grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit, 
         if got:
             if n or sched:
                 log(f"TikTok: ข้ามคลิปที่ตั้งเวลาไว้ เริ่มจากโพสต์แรกที่มียอดดู (เลื่อน {n} หน้า)")
-            return _grid_walk(d, w, h, lambda: got, first, last, visit, near=near)
+            return _grid_walk(d, w, h, lambda: got, first, last, visit, near=near, posted_at=posted_at)
         if not boxes or n == 10:
             break
         d.swipe(w * 0.5, h * 0.8, w * 0.5, h * 0.35, duration=0.4); time.sleep(2.5)
@@ -5685,7 +5733,7 @@ def tiktok_grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit, 
     return False, []
 
 
-def _grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit, near=None) -> tuple:
+def _grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit, near=None, posted_at: str | None = None) -> tuple:
     """28 Dec (d04e9ba7: six tiles on the first screen, the suitcase 7th): go through the account's posts in order, at
     places first..last (1 = newest, pinned posts not counted). The first tile is opened and the player is swiped up from
     post to post (TikTok's player goes on to the next older post). Pinned posts (always first, labelled on the grid) are
@@ -5704,8 +5752,22 @@ def _grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit, near=N
     b0 = boxes[0]
     d.click((b0[0] + b0[2]) // 2, (b0[1] + b0[3]) // 2); time.sleep(random.uniform(5, 7))
     at, opened = 0, []
+    # 30 Dec 22:00 (ad59cfea: clips Lucky posts outside ViralFlow sat above ours, so the place counted from our records
+    # was short): with the post's time known, the walk goes by the age each post shows: from the newest, newer posts are
+    # passed, a caption counts only on a post of about our post's age, and the walk is settled once a post is clearly
+    # older (at most TT_AGE_REACH posts; pinned ones are passed and never count). Short of that: not settled.
+    by_age = bool(posted_at)
+    if by_age:
+        from datetime import timezone as _tz
+        try:
+            want_age = (datetime.now(_tz.utc) - datetime.fromisoformat(posted_at.replace("Z", "+00:00"))).total_seconds()
+        except ValueError:
+            want_age, by_age = None, False
+    if by_age:
+        first, last, near = 1, TT_AGE_REACH, None
     need_near = near is not None
     near = [_norm_title(x)[:8] for x in (near or []) if len(_norm_title(x)) >= 4]
+    older = {"yes": False}
     near_seen, repeat, skipped = {"yes": False}, {"yes": False}, {"n": 0}
     def look():
         ns = _nodes(d.dump_hierarchy())
@@ -5761,15 +5823,24 @@ def _grid_walk(d, w: int, h: int, tiles_fn, first: int, last: int, visit, near=N
                 return False, opened
             visited.append(now)
             at += 1
+        if by_age:
+            age = tiktok_age_seconds(_nodes(d.dump_hierarchy()), w, h)
+            if tt_past_post(age, posted_at):
+                older["yes"] = True
+                log(f"TikTok walk: post {place} is clearly older than ours ({age / 3600:.0f} h); settled")
+                break
+            if age is not None and want_age is not None and age < want_age - 2 * 86400:
+                continue   # clearly newer than ours: passed, its caption never counts (not "read")
         opened.append(place)
         if visit(place) == "stop":
             look()
-            return done(place >= last), opened
+            return done(place >= last or by_age), opened
         look()
     d.press("back"); time.sleep(random.uniform(2.5, 3.5))
-    went = done(True)
+    went = done(older["yes"] if by_age else True)
     if not went:
-        log("TikTok walk: went past the place, but no post that should be next to it was seen; not settled")
+        log("TikTok walk: " + (f"no post clearly older than ours within {TT_AGE_REACH} posts; not settled" if by_age
+                               else "went past the place, but no post that should be next to it was seen; not settled"))
     return went, opened
 
 
@@ -5843,7 +5914,7 @@ def cmd_tiktok_check(_: list[str]) -> None:
         if all(_norm_title(x)[:8] in page for x in has):
             found["yes"] = True
         return "stop" if found["yes"] else None
-    passed, _ = tiktok_grid_walk(d, w, h, tiles, max(1, target - 2), target + 2, visit, near=want.get("near") or [])
+    passed, _ = tiktok_grid_walk(d, w, h, tiles, max(1, target - 2), target + 2, visit, near=want.get("near") or [], posted_at=want.get("postedAt"))
     found = found["yes"]
     if found:
         d.press("back"); time.sleep(2)

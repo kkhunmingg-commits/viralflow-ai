@@ -150,6 +150,65 @@ def test_shopee_look_goes_by_the_post_age():
     assert not pa.past_post_age(3600, posted) and not pa.past_post_age(None, posted) and pa.past_post_age(3 * 86400, posted)
 
 
+class Aged(Phone):
+    """Posts with their shown age: `ages[k]` for player post k (pinned first)."""
+    def __init__(self, ages, **k):
+        super().__init__(len(ages), **k); self.ages = ages
+    def dump_hierarchy(self):
+        x = super().dump_hierarchy()
+        if self.at is not None:
+            x += f'<node text="lunarissie · {self.ages[self.at]}" content-desc="" clickable="false" bounds="[40,1700][600,1750]">'
+        return x
+
+
+def posted(hours):
+    import datetime
+    return (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours)).isoformat()
+
+
+def test_age_is_read_as_tiktok_shows_it():
+    import datetime
+    node = lambda t: [{"text": t, "desc": "", "box": (40, 1700, 600, 1750)}]
+    now = datetime.datetime(2026, 12, 30, 22, 0)
+    assert pa.tiktok_age_seconds(node("ร้านดี · 3 ชม. ก่อน"), 1080, 2340, now) == 3 * 3600
+    assert pa.tiktok_age_seconds(node("1 วันก่อน"), 1080, 2340, now) == 86400
+    assert pa.tiktok_age_seconds(node("เมื่อวาน"), 1080, 2340, now) == 86400
+    assert pa.tiktok_age_seconds(node("12-25"), 1080, 2340, now) == 4 * 86400 + 22 * 3600
+    assert pa.tiktok_age_seconds(node("2025-12-01"), 1080, 2340, now) > 300 * 86400
+    assert pa.tiktok_age_seconds(node("3h ago"), 1080, 2340, now) == 3 * 3600
+    assert pa.tiktok_age_seconds(node("caption 12:30 sale"), 1080, 2340, now) is None
+
+
+def test_walk_by_age_passes_posts_made_outside_viralflow():
+    # ad59cfea: a pinned clip, four newer posts (3 to 6 hours) not in our records, then ours (1 day), then older ones
+    ages = ["5 วันก่อน", "3 ชม. ก่อน", "4 ชม. ก่อน", "5 ชม. ก่อน", "6 ชม. ก่อน", "1 วันก่อน", "1 วันก่อน", "4 วันก่อน", "5 วันก่อน"]
+    ph = Aged(ages, pinned=1)
+    seen = []
+    def visit(place):
+        seen.append(ph.at)
+        return "stop" if ph.at == 5 else None
+    went, opened = pa.tiktok_grid_walk(ph, 1080, 2340, tiles, 1, 3, visit, near=["x"], posted_at=posted(25))
+    assert seen == [1, 2, 3, 4, 5] and went   # the pinned clip (5 days) never counted as older
+
+
+def test_walk_by_age_is_settled_only_by_an_older_post():
+    ages = ["5 วันก่อน", "3 ชม. ก่อน", "4 ชม. ก่อน", "1 วันก่อน", "4 วันก่อน", "5 วันก่อน"]
+    ph = Aged(ages, pinned=1)
+    went, opened = pa.tiktok_grid_walk(ph, 1080, 2340, tiles, 1, 2, lambda place: None, near=["x"], posted_at=posted(25))
+    assert went and opened == [1, 2, 3]
+    ph = Aged(["3 ชม. ก่อน"] * 50)
+    old = pa.TT_AGE_REACH
+    pa.TT_AGE_REACH = 6
+    try:
+        went, opened = pa.tiktok_grid_walk(ph, 1080, 2340, tiles, 1, 2, lambda place: None, posted_at=posted(25))
+    finally:
+        pa.TT_AGE_REACH = old
+    assert not went and len(opened) == 6   # the limit first: not settled, never "missing"
+    ph = Aged(["3 ชม. ก่อน", "ไม่มีอายุ"] + ["5 วันก่อน"] * 8)
+    went, _ = pa.tiktok_grid_walk(ph, 1080, 2340, tiles, 1, 2, lambda place: None, posted_at=posted(25))
+    assert went
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
