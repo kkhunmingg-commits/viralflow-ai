@@ -38,9 +38,9 @@ export const RAW_CUT_REV = 173;
 export const ONE_AT_A_TIME_REV = 174;
 /** 30 Dec: a live TikTok post goes only to an agent with the refusal and basket guards (rev 189: no tap on an unreadable
  * box, a shop page is a refusal, the basket chip read on both layouts, no red-button press off the post screen; rev 201: the showcase add only for a search result that is the clip's
- * product, never a wrong product added or its tick trusted; rev 202: no tap on a button under the keyboard; rev 203: an unreadable screen is never another product). */
+ * product, never a wrong product added or its tick trusted; rev 202: no tap on a button under the keyboard; rev 203: an unreadable screen is never another product; rev 205: the gallery pick is not lost under a floating banner). */
 // 30 Dec 20:20: every live post needs 204 too, so no computer posts with a program whose looks can report its post missing.
-export const TIKTOK_SAFE_REV = 204;
+export const TIKTOK_SAFE_REV = 205;
 /** 30 Dec: TikTok looks, profile checks and deletions go only to an agent whose grid walk never opens Lucky's scheduled
  * clips (they fill the first tiles of lunarissie and rosierachel._ and shifted the count of places), and Shopee looks to
  * one that goes on down until the videos are older than the post (clips not in our records sit on top). */

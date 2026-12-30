@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 204
+AGENT_REV = 205
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -671,6 +671,119 @@ def record_post(platform: str, account: str, video: Path) -> None:
                            "serial": SERIAL, "owner": registry().get(SERIAL, {}).get("owner", ""),
                            "video": video.name, "live": True}]
     LEDGER.write_text(json.dumps(entries, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+_GALLERY_BANNER = ("ฟีเจอร์พิเศษ", "อัปโหลดวิดีโอความยาว", "Special feature", "Upload videos up to")
+_CLOSE_LABELS = ("ปิด", "Close", "X", "x", "×", "✕", "ยกเลิก", "Dismiss")
+
+
+def _all_nodes(xml: str) -> list[dict]:
+    """Every element with text, description, id, class, box and whether it can be tapped."""
+    out = []
+    for m in re.finditer(r"<node ([^>]*)>", xml or ""):
+        a = dict(re.findall(r'([\w-]+)="([^"]*)"', m.group(1)))
+        b = re.match(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", a.get("bounds", ""))
+        if b:
+            out.append({"text": html.unescape(a.get("text", "")).strip(), "desc": html.unescape(a.get("content-desc", "")).strip(),
+                        "rid": a.get("resource-id", ""), "cls": a.get("class", ""), "tap": a.get("clickable") == "true",
+                        "box": tuple(int(x) for x in b.groups())})
+    return out
+
+
+def gallery_banner(nodes: list[dict], w: int):
+    """30 Dec 20:33: TikTok's floating banner over the gallery's first row: (its whole box, the box of its words), or None."""
+    words = [n for n in nodes if re.search(r"(^|/)(tv_title|tv_content)$", n["rid"]) or any(t in (n["text"] or n["desc"]) for t in _GALLERY_BANNER)]
+    if not words:
+        return None
+    l, t = min(n["box"][0] for n in words), min(n["box"][1] for n in words)
+    r, b = max(n["box"][2] for n in words), max(n["box"][3] for n in words)
+    holders = [n["box"] for n in nodes if n["box"][0] <= l and n["box"][1] <= t and n["box"][2] >= r and n["box"][3] >= b
+               and n["box"][3] - n["box"][1] < 400 and n["box"][2] - n["box"][0] <= w]
+    whole = min(holders, key=lambda x: (x[2] - x[0]) * (x[3] - x[1])) if holders else (0, t - 20, w, b + 20)
+    return whole, (l, t, r, b)
+
+
+def banner_close_point(nodes: list[dict], banner):
+    """The banner's X: a small element right of its words, on its rows, labelled as a close or tappable without words.
+    Never one of its words (its offer)."""
+    whole, (l, t, r, b) = banner
+    cands = []
+    for n in nodes:
+        x1, y1, x2, y2 = n["box"]
+        cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+        label = n["text"] or n["desc"]
+        if x1 < r - 5 or not (whole[1] - 10 <= cy <= whole[3] + 10) or x2 - x1 > 220 or y2 - y1 > 220:
+            continue
+        if label in _CLOSE_LABELS or (n["tap"] and not n["text"]):
+            cands.append((label in _CLOSE_LABELS, cx, cy))
+    if not cands:
+        return None
+    _, cx, cy = max(cands)
+    return cx, cy
+
+
+def first_tile_box(nodes: list[dict], tabs_bottom: int, w: int):
+    """The gallery's first tile (top-most, left-most clickable FrameLayout under the tabs, a quarter of the width or more)."""
+    tiles = [n["box"] for n in nodes if n["tap"] and n["cls"].endswith("FrameLayout") and n["box"][1] >= tabs_bottom - 5
+             and n["box"][0] < w * 0.05 and n["box"][2] - n["box"][0] > w * 0.25]
+    return min(tiles, key=lambda b: (b[1], b[0])) if tiles else None
+
+
+def tile_point(tile, banner_box):
+    """A point on the tile that the banner does not cover (its middle when nothing covers it); None when all is covered."""
+    l, t, r, b = tile
+    cx = (l + r) // 2
+    if not banner_box or banner_box[3] <= t or banner_box[1] >= b or banner_box[2] <= l or banner_box[0] >= r:
+        return cx, (t + b) // 2
+    below = max(t, banner_box[3] + 15)
+    if b - below >= 60:
+        return cx, (below + b) // 2
+    above = min(b, banner_box[1] - 15)
+    if above - t >= 60:
+        return cx, (t + above) // 2
+    return None
+
+
+def pick_first_clip(d, w: int, h: int, tabs_bottom: int, fail) -> None:
+    """Pick the gallery's first tile (the clip just pushed), never another: close a floating banner by its X, tap a part of
+    the tile nothing covers, and check that ถัดไป came; once more if not. Still not: stop before anything is posted."""
+    for attempt in range(2):
+        if attempt and d(text="ถัดไป").exists:
+            return
+        try:
+            nodes = _all_nodes(d.dump_hierarchy())
+        except Exception:
+            nodes = []
+        banner = gallery_banner(nodes, w)
+        if banner:
+            x = banner_close_point(nodes, banner)
+            if x:
+                human_pause(); d.click(*x); log(f"TikTok: closed the gallery's floating banner by its X at {x}"); time.sleep(1.5)
+                try:
+                    nodes = _all_nodes(d.dump_hierarchy())
+                except Exception:
+                    pass
+                banner = gallery_banner(nodes, w)
+            else:
+                log("TikTok: the gallery's floating banner has no X that can be told apart; it is not tapped")
+        tile = first_tile_box(nodes, tabs_bottom, w)
+        covered_by = banner[0] if banner else None
+        at = tile_point(tile, covered_by) if tile else tile_point((0, int(h * 0.29) - 40, int(w * 0.33), int(h * 0.29) + 40), covered_by)
+        if at is None:
+            snap(d, "tt-pick-covered", picture=True)
+            fail("pick-covered", "ช่องคลิปแรกในแกลเลอรีถูกป้ายของ TikTok บังทั้งช่อง ไม่ได้เลือกคลิป (ยังไม่ได้โพสต์ ลองใหม่ได้)")
+        human_pause(); d.click(*at); human_pause()
+        if d(text="ถัดไป").wait(timeout=10):
+            if attempt:
+                log("TikTok: the first clip picked on the second try")
+            return
+        if reader_blind(d):
+            restart_reader(d)
+            if d(text="ถัดไป").wait(timeout=5):
+                return
+        snap(d, f"tt-pick-try{attempt + 1}", picture=True)
+        log(f"TikTok: no ถัดไป after tapping the first clip at {at}{' (a banner was over the row)' if banner else ''}")
+    fail("pick", "เลือกวิดีโอแล้วไม่เจอปุ่มถัดไป (ยังไม่ได้โพสต์ ลองใหม่ได้)")
 
 
 def pick_clickable(d, test, cls: str = ""):
@@ -3624,11 +3737,11 @@ def cmd_tiktok_post(args: list[str]) -> None:
     # 4. Videos tab, then the newest video (the one just pushed) = first tile
     tap_any(d, ["วิดีโอ", "Videos"], timeout=8, desc=False); human_pause()
     tabs_bottom = d(text="วิดีโอ").info["bounds"]["bottom"] if d(text="วิดีโอ").exists else int(h * 0.155)
-    tile = pick_clickable(d, lambda b: b[1] >= tabs_bottom - 5 and b[0] < w * 0.05 and (b[2] - b[0]) > w * 0.25, "FrameLayout")
-    d.click(*(tile or (int(w * 0.165), int(h * 0.29)))); human_pause()
+    # 30 Dec 20:33 (c444077e): a floating banner ("ฟีเจอร์พิเศษ / อัปโหลดวิดีโอความยาวสูงสุด 3 นาที", X on its right) lay
+    # over the first row; the tap at the first tile's middle hit its lower edge and no clip was picked. The banner is
+    # closed by its X (never its offer), the tile tapped where nothing covers it, and the pick checked by ถัดไป.
+    pick_first_clip(d, w, h, tabs_bottom, fail)
     # 5. Next (gallery) -> Next (editor). Never tap "สตอรี่ของคุณ" (that posts a story).
-    if not d(text="ถัดไป").wait(timeout=10):
-        fail("pick", "เลือกวิดีโอแล้วไม่เจอปุ่มถัดไป")
     # 22 Dec 00:00 (three posts in a row): a plain click on "ถัดไป" left the gallery open (the clip ticked, its own
     # "ถัดไป" button at the bottom), so the editor and the caption never came. Tap the visible button by its centre,
     # check the gallery closed, and tap again if not.
