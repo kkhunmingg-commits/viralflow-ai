@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 211
+AGENT_REV = 212
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -7677,12 +7677,79 @@ def story_note(out: str) -> str:
     return {"posted": " · สตอรี่ลิงก์: ลงแล้ว", "ready": " · สตอรี่ลิงก์: ซ้อมถึงปุ่มแชร์แล้ว"}.get(said, "")
 
 
-def cmd_web_run(_: list[str]) -> None:
+# 30 Dec (app 0.77): the computer and the ViralFlow app on the same phone never run a job at once. While the computer
+# runs one, the app is told to start nothing (PC_JOB, renewed while the job runs, 0 when it ends); a job the app is
+# running (its wake lock "vf:job") is waited for, and then left queued rather than started on top of it.
+PHONE_APP = "ai.viralflow.phone"
+APP_HOLD_SECONDS, APP_RENEW_SECONDS, APP_WAIT_SECONDS = 1200, 600, 300
+_app_hold: dict = {"serial": None, "stop": None}
+
+
+def app_on_phone(serial: str) -> bool:
+    try:
+        return f"package:{PHONE_APP}" in adb("-s", serial, "shell", "pm", "list", "packages", PHONE_APP).split()
+    except Exception:
+        return False
+
+
+def tell_app(serial: str, seconds: int) -> None:
+    """The app's own receiver; an app without it (missing or older) ignores the broadcast, and nothing else changes."""
+    try:
+        adb("-s", serial, "shell", "am", "broadcast", "-n", f"{PHONE_APP}/.ControlReceiver", "-a", f"{PHONE_APP}.PC_JOB", "--el", "seconds", str(seconds))
+    except Exception as e:
+        log(f"web: could not tell the app on {serial} ({seconds} s): {e}")
+
+
+def app_running_job(serial: str) -> bool:
+    try:
+        return any("vf:job" in line for line in adb("-s", serial, "shell", "dumpsys", "power").splitlines())
+    except Exception:
+        return False
+
+
+def app_hold(serial: str) -> bool:
+    """Ask the app to wait, then make sure it is not running a job. False (hold taken back): the app is still busy."""
+    import threading
+    if not app_on_phone(serial):
+        return True
+    tell_app(serial, APP_HOLD_SECONDS)
+    end = time.time() + APP_WAIT_SECONDS
+    while app_running_job(serial) and time.time() < end:
+        time.sleep(10)
+    if app_running_job(serial):
+        tell_app(serial, 0)
+        return False
+    stop = threading.Event()
+
+    def renew():
+        while not stop.wait(APP_RENEW_SECONDS):
+            tell_app(serial, APP_HOLD_SECONDS)
+    threading.Thread(target=renew, daemon=True).start()
+    _app_hold.update(serial=serial, stop=stop)
+    return True
+
+
+def app_release() -> None:
+    serial, stop = _app_hold["serial"], _app_hold["stop"]
+    if serial:
+        stop.set(); tell_app(serial, 0)
+        _app_hold.update(serial=None, stop=None)
+
+
+def cmd_web_run(args: list[str]) -> None:
     """Queued phone jobs from the web, one at a time. A job posts for real only when the web marked it live (16 Dec, Lucky's switch)."""
+    try:
+        _web_run(args)
+    finally:
+        app_release()
+
+
+def _web_run(_: list[str]) -> None:
     state = json.loads(WEB_STATE.read_text(encoding="utf-8")) if WEB_STATE.exists() else {}
     apply_web_accounts(state.get("devices", []))
     jobs = state.get("jobs", [])
     for i, job in enumerate(jobs):
+        app_release()   # the last job's hold ends before anything else
         extra = {"note": ""}
 
         def report(status: str, note: str = "") -> bool:
@@ -7721,6 +7788,10 @@ def cmd_web_run(_: list[str]) -> None:
         # our own app left open (30 Dec), only when touched lately. While our app works, the web refuses the start below.
         if front and not is_home_screen(front) and front not in _SYSTEM_FRONT and (front not in (*APP_PACKAGES, OWN_APP) or (idle is not None and idle < 90)):
             log(f"web: {front} is in front on {serial}: someone is using the phone, {len(jobs) - i} job(s) wait")
+            return
+        # 30 Dec: the app on this phone is told to wait; a job it is running is waited for, then this one stays queued.
+        if not app_hold(serial):
+            log(f"web: the ViralFlow app is running a job on {serial}; {len(jobs) - i} job(s) stay queued")
             return
         # 25 Dec (Lucky): jobs cancelled on the web while this list was being worked through were still posted.
         if not report("RUNNING"):
@@ -7812,6 +7883,7 @@ def cmd_web_run(_: list[str]) -> None:
         else:
             report("FAILED", lines[-1] if lines else f"exit {r.returncode}")
         clear_gallery_now(serial)
+        app_release()
         if i < len(jobs) - 1:
             time.sleep(random.uniform(60, 180))
 
