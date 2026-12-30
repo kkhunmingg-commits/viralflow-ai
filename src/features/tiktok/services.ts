@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { logOps } from "../../lib/ops/logger";
 import { serverEnv, tiktokOfficialSetupMissing } from "@/lib/server-env";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { MockTikTokProvider, OfficialTikTokProvider, type TikTokAuthorizationFlow, type TikTokProvider } from "./provider";
+import { MockTikTokProvider, OfficialTikTokProvider, TikTokProviderApiError, type TikTokAuthorizationFlow, type TikTokProvider } from "./provider";
 import { calculateTikTokReadiness, isCreatorInfoFresh } from "./readiness";
 import { officialTikTokRequestedScopes } from "./oauth-scopes";
 import { TikTokTokenCipher, type EncryptedToken } from "./token-crypto";
@@ -36,6 +36,11 @@ function safeErrorCode(error: unknown) {
   if (!(error instanceof Error)) return "tiktok_unknown_error";
   const code = error.message.toLowerCase().replace(/[^a-z0-9_]+/g, "_").slice(0, 80);
   return code || "tiktok_unknown_error";
+}
+
+/** TikTok answered the refresh itself and said the refresh token is no good (not our keys, not the network). */
+export function tiktokRefusedRefresh(error: unknown) {
+  return error instanceof TikTokProviderApiError && error.stage === "token_refresh" && error.message === "invalid_grant";
 }
 
 function approval(value: boolean) {
@@ -369,6 +374,16 @@ export class TikTokTokenService {
         account_id: accountId, to_state: "AUTHORIZED" });
       return refreshed.accessToken;
     } catch (error) {
+      // 30 Dec: only TikTok's own refusal of the refresh token asks the owner to connect again. Missing or wrong app
+      // keys, a key that can't read the stored token, a network or server error are ours to fix: the account stays
+      // connected and only the error is noted.
+      if (!tiktokRefusedRefresh(error)) {
+        await this.admin.from("tiktok_accounts").update({ last_auth_error: safeErrorCode(error) })
+          .eq("owner_id", ownerId).eq("id", accountId);
+        logOps({ severity: "ERROR", component: "tiktok_oauth", operation: "refresh", owner_id: ownerId,
+          account_id: accountId, error_category: "PROVIDER", error_code: "TOKEN_REFRESH_UNAVAILABLE" });
+        throw new TikTokServiceError("token_refresh_unavailable");
+      }
       await this.markReauthorization(ownerId, accountId, safeErrorCode(error));
       logOps({ severity: "ERROR", component: "tiktok_oauth", operation: "refresh", owner_id: ownerId,
         account_id: accountId, to_state: "REAUTH_REQUIRED", error_category: "AUTH", error_code: "TOKEN_REFRESH_FAILED" });

@@ -172,4 +172,47 @@ describe("TikTok multi-account OAuth persistence", () => {
     ]);
     expect(await tokens.getAccessToken(ownerId, b.accountId)).toBe("access-B-1");
   });
+
+  it("30 Dec: only TikTok refusing the refresh token asks to connect again", async () => {
+    const { TikTokOAuthService, TikTokTokenService } = await import("./services");
+    const { TikTokProviderApiError } = await import("./provider");
+    const admin = new MemoryAdmin();
+    const client = admin as unknown as SupabaseClient;
+    let failure: unknown = null;
+    const provider = {
+      async exchangeAuthorizationCode(code: string) {
+        return {
+          openId: code, accessToken: `access-${code}`, refreshToken: `refresh-${code}`, tokenType: "Bearer" as const,
+          scopes: ["user.info.basic" as const],
+          accessTokenExpiresAt: new Date(Date.now() - 60_000).toISOString(),
+          refreshTokenExpiresAt: new Date(Date.now() + 31_536_000_000).toISOString(),
+        };
+      },
+      async refreshAccessToken() { throw failure; },
+      async getBasicUserInfo(accessToken: string) {
+        return { openId: accessToken.split("-")[1], unionId: null, displayName: "x", avatarUrl: null };
+      },
+    } as unknown as TikTokProvider;
+    const ownerId = "owner-r";
+    const { accountId } = await new TikTokOAuthService(client, provider).completeCallback({ ownerId, code: "R", state: "s" });
+    const row = () => admin.records("tiktok_accounts").find((r) => r.id === accountId)!;
+    const tokens = new TikTokTokenService(client, provider, new TikTokTokenCipher("isolated-multi-account-test-encryption-key"));
+    const before = { authorization_status: row().authorization_status, connection_status: row().connection_status };
+
+    for (const ours of [
+      new TikTokProviderApiError("invalid_client", "token_refresh", "", null), // our app keys
+      new TypeError("fetch failed"), // network
+      new SyntaxError("Unexpected token < in JSON"), // a server error page
+      new TikTokProviderApiError("tiktok_api_error", "token_refresh", "", null),
+    ]) {
+      failure = ours;
+      await expect(tokens.getAccessToken(ownerId, accountId)).rejects.toThrow("token_refresh_unavailable");
+      expect({ authorization_status: row().authorization_status, connection_status: row().connection_status }).toEqual(before);
+    }
+    expect(row().last_auth_error).toBe("tiktok_api_error");
+
+    failure = new TikTokProviderApiError("invalid_grant", "token_refresh", "", null);
+    await expect(tokens.getAccessToken(ownerId, accountId)).rejects.toThrow("token_refresh_failed");
+    expect(row()).toMatchObject({ authorization_status: "expired", connection_status: "REAUTH_REQUIRED", last_auth_error: "invalid_grant" });
+  });
 });
