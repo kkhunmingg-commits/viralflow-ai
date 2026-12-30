@@ -539,12 +539,8 @@ export async function queuePhoneJob(admin: SupabaseClient, owner: string, input:
     .order("created_at", { ascending: false }).limit(1).maybeSingle()).data as { platform: string; external_id: string | null; product_url: string | null; title: string; script: { caption?: string; shortName?: string; shopee?: { itemId: string; title: string; link: string; price?: number; rate?: number } } } | null;
   let product: PhoneJobProduct | null = null;
   if (made) {
-    const { shopeeQuery, shopeeSocialText, matchRefused } = await import("@/features/product-links/shopee-match");
-    // 26 Dec: a saved Shopee match of another model is dropped; the phone then searches by the clip's own name.
-    const shopee = made.script.shopee && !matchRefused(made.title, made.script.shopee) ? made.script.shopee : undefined;
-    product = { ...(made.platform === "TIKTOK" && made.external_id ? { tiktokId: made.external_id } : {}),
-      ...(made.platform === "TIKTOK" && made.product_url?.startsWith("https://") ? { tiktokUrl: made.product_url.slice(0, 600) } : {}), title: made.title.slice(0, 200), query: shopeeQuery(made.title),
-      ...(shopee ? { shopeeItemId: shopee.itemId, shopeeTitle: shopee.title.slice(0, 200), shopeeLink: shopee.link, ...(Number(shopee.price) > 0 ? { shopeePrice: Number(shopee.price) } : {}), ...(Number(shopee.rate) > 0 ? { shopeeRate: Number(shopee.rate) } : {}) } : {}) };
+    const { shopeeSocialText } = await import("@/features/product-links/shopee-match"), { clipJobProduct } = await import("./phone-product"), carried = await clipJobProduct(made), shopee = carried.shopee;
+    product = carried.product;
     if (shopee && ["facebook", "instagram", "youtube"].includes(platform)) caption = shopeeSocialText(made.script.caption ?? caption, shopee).caption.slice(0, 2200);
     // 28 Dec 16:05 (ff93a834): the phone takes TikTok's name box (its first 30 letters) as proof when the clip's title
     // starts with it exactly, unless another showcase product's name starts with what the box shows.
@@ -554,7 +550,7 @@ export async function queuePhoneJob(admin: SupabaseClient, owner: string, input:
     }
   }
   // 27 Dec: a Shopee post never carries TikTok's own tag.
-  if (platform === "shopee") caption = caption.replace(/[ \t]*#tiktokshop\b/gi, "").replace(/[ \t]+$/gm, "").trim();
+  if (platform === "shopee") caption = (await import("./phone-product")).shopeeCaption(caption);
   // 28 Dec: a TikTok look or deletion waiting for a person's eye check takes no place in the queue.
   const [waiting, held] = await Promise.all([
     admin.from("phone_post_jobs").select("id", { count: "exact", head: true }).eq("owner_id", owner).in("status", ["QUEUED", "RUNNING"]),

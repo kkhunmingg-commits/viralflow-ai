@@ -124,14 +124,17 @@ export async function pairPhoneAction(): Promise<{ code?: string; qr?: string; l
 export async function practicePhoneAction(formData: FormData) {
   const ownerId = await owner(), admin = createAdminClient();
   const clipId = z.uuid().safeParse(formData.get("clipId")), account = parseAccountField(formData.get("account"))[0];
-  const making = formData.get("kind") === "metaClip";
-  if (!clipId.success || (!account && !making)) done("เลือกคลิปและใส่ชื่อบัญชี TikTok ก่อน", formData);
+  const making = formData.get("kind") === "metaClip", platform = formData.get("platform") === "shopee" ? "shopee" as const : "tiktok" as const;
+  if (!clipId.success || (!account && !making)) done("เลือกคลิปและใส่ชื่อบัญชีก่อน", formData);
   try {
     const phone = (await admin.from("phone_devices").select("serial").eq("owner_id", ownerId).eq("id", id(formData)).maybeSingle()).data as { serial: string } | null;
     if (!phone) throw new Error("PHONE_NOT_PAIRED");
     const practice = await import("@/features/phone-usb/phone-practice"), to = { owner: ownerId, serial: phone.serial };
     if (making) await practice.queuePracticeClip(admin, to, { clipId: clipId.data });
-    else await practice.queuePractice(admin, to, { clipId: clipId.data, account });
-  } catch { done("ส่งงานซ้อมไม่สำเร็จ ลองเลือกคลิปอื่น", formData); }
+    else await practice.queuePractice(admin, to, { clipId: clipId.data, account, platform });
+  } catch (error) {
+    if ((error as Error).message === "SHOPEE_NOT_CONFIRMED") done("คลิปนี้ยังไม่มีสินค้าที่ยืนยันแล้วใน Shopee เลือกคลิปอื่น", formData);
+    done("ส่งงานซ้อมไม่สำเร็จ ลองเลือกคลิปอื่น", formData);
+  }
   done(making ? "ส่งงานซ้อมทำคลิปแล้ว มือถือจะทำ 1 คลิปและไม่โพสต์" : "ส่งงานซ้อมแล้ว มือถือจะไม่กดโพสต์", formData);
 }

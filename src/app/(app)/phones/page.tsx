@@ -64,7 +64,8 @@ export default async function PhonesPage({ searchParams }: { searchParams: Promi
           {app === "1" && phone.serial.startsWith("app-") && clips.length > 0 && <form action={practicePhoneAction} className="manual-fields phones-form">
             <input type="hidden" name="id" value={phone.id} />
             <label>คลิปสำหรับซ้อม<select name="clipId" required>{clips.map(clip => <option key={clip.id} value={clip.id}>{clip.title}</option>)}</select></label>
-            <label>บัญชี TikTok ที่ล็อกอินในเครื่องนี้<input name="account" required maxLength={60} /></label>
+            <label>แอปที่ซ้อมโพสต์<select name="platform" defaultValue="tiktok"><option value="tiktok">TikTok</option><option value="shopee">Shopee (คลิปที่ยืนยันสินค้าแล้ว)</option></select></label>
+            <label>บัญชีของแอปนั้นที่ล็อกอินในเครื่องนี้<input name="account" required maxLength={60} /></label>
             <button className="manual-secondary" type="submit">ส่งงานซ้อม 1 งาน (ไม่โพสต์จริง)</button>
           </form>}
           {app === "1" && phone.serial.startsWith("app-") && clips.length > 0 && <form action={practicePhoneAction} className="manual-fields phones-form">
