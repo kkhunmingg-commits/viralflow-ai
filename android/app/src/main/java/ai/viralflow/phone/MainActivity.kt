@@ -130,6 +130,21 @@ class MainActivity : Activity() {
             catch (e: Exception) { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
         }
         val missing = apps.filter { !installed(it.second) }
+        // 30 Dec: brands that close background apps by themselves. Shown as a hint (Android can't tell if it was done).
+        val brand = Build.MANUFACTURER.lowercase()
+        val autoStart = when {
+            brand in listOf("oppo", "realme", "oneplus") -> "ตั้งค่า > แบตเตอรี่ > ViralFlow Phone > เปิด \"อนุญาตให้ทำงานเบื้องหลัง\" และ \"เริ่มอัตโนมัติ\" แล้วล็อกแอปในหน้าแอปล่าสุด (กดค้างที่แอป > ล็อก)"
+            brand == "xiaomi" || brand == "redmi" || brand == "poco" -> "ตั้งค่า > แอป > ViralFlow Phone > เริ่มอัตโนมัติ: เปิด · ประหยัดแบตเตอรี่: ไม่จำกัด"
+            brand == "vivo" -> "ตั้งค่า > แบตเตอรี่ > การใช้พลังงานพื้นหลังสูง > เปิด ViralFlow Phone"
+            brand == "huawei" || brand == "honor" -> "ตั้งค่า > แบตเตอรี่ > เปิดแอป > ViralFlow Phone > จัดการด้วยตนเอง (เปิดทั้ง 3 ข้อ)"
+            brand == "samsung" -> "ตั้งค่า > แบตเตอรี่ > ขีดจำกัดการใช้งานเบื้องหลัง > แอปที่ไม่ต้องสลีปเลย > เพิ่ม ViralFlow Phone"
+            else -> null
+        }
+        if (autoStart != null) add(TextView(this).apply {
+            text = "📌 สำหรับให้แอปเช็คงานเองตอนไม่ได้เปิดแอป (ทำครั้งเดียว): $autoStart\nและตั้งล็อกหน้าจอเป็น \"ปัด\" หรือ \"ไม่มี\" (แอปปลดรหัสเองไม่ได้)"
+            textSize = 14f; setTextColor(Color.rgb(60, 60, 140))
+        })
+        if (autoStart != null) add(big("เปิดหน้าตั้งค่าของแอปนี้") { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) })
         step(4, "แอปที่ต้องมีในเครื่อง", apps.joinToString("  ") { (n, p) -> (if (installed(p)) "✅" else "❌") + n } + "\nแอปที่มีแล้วต้องล็อกอินบัญชีของคุณไว้ด้วย", missing.isEmpty(),
             if (missing.isEmpty()) "" else "ติดตั้ง ${missing.first().first}") {
             val p = missing.first().second.first()
