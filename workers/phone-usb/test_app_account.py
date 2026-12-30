@@ -155,6 +155,43 @@ def test_oppo_screens():
     assert keys.count(pa.acct_key("KairiszaAi")) == 1  # one row only: no other channel reads the same
 
 
+def test_put_back_says_where_it_was_left():
+    note = pa.account_left_note("x\nACCOUNT_LEFT: Instagram|runarisie|khunmingisone|someone is using the phone\n")
+    assert note == " · ⚠️ Instagram ยังค้างอยู่บัญชี runarisie (คืนกลับบัญชีเดิม khunmingisone ไม่สำเร็จ)"
+    assert pa.account_left_note("JOB_END: posted") == ""
+    said = []
+    pa.log = said.append
+    pa._ACCT.update(platform="instagram", was="khunmingisone", want="runarisie", switched=True, in_use=True)
+    pa.restore_app_account(object())
+    assert any("NOT put back" in l and "left on runarisie" in l for l in said)
+    pa._ACCT.update(platform="instagram", was="", want="runarisie", switched=False, in_use=False)
+    pa.restore_app_account(object())
+    assert any("not needed" in l for l in said)
+    pa.log = lambda *a, **k: None
+
+
+def test_app_start_brings_the_app_to_the_front():
+    class D:
+        def __init__(self): self.starts, self.front = 0, "com.oppo.launcher"
+        def app_start(self, pkg, *a, **k):
+            self.starts += 1
+            if self.starts == 2:
+                self.front = pkg
+        def app_current(self): return {"package": self.front}
+        def click(self, x, y): pass
+        def __getattr__(self, name): return lambda *a, **k: None
+    d = D()
+    pa.guard_taps(d)
+    d.app_start("com.instagram.android", stop=True)
+    assert d.front == "com.instagram.android"
+
+
+def test_every_posting_command_puts_the_account_back():
+    src = pathlib.Path(__file__).with_name("phone_agent.py").read_text(encoding="utf-8")
+    for c in ("cmd_ig_post", "cmd_fb_post", "cmd_yt_post", "cmd_shopee_post"):
+        assert f"@restores_account\ndef {c}(" in src
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

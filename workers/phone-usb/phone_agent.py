@@ -258,8 +258,23 @@ def guard_taps(d) -> None:
     start, click, used = d.app_start, d.click, {"pkg": ""}
 
     def app_start(package_name, *args, **kw):
+        """30 Dec (Instagram restarted for the Story stayed on the home screen: "no create button"): the app must be in
+        front afterwards; it is started again up to 3 times (our own restart's home screen is never someone's use)."""
         used["pkg"] = package_name
-        return start(package_name, *args, **kw)
+        out = start(package_name, *args, **kw)
+        for k in range(4):
+            for _ in range(5):
+                try:
+                    if d.app_current().get("package", "") == package_name:
+                        return out
+                except Exception:
+                    return out
+                time.sleep(2)
+            if k < 3:
+                log(f"{package_name} is not in front after its start: starting it again ({k + 1})")
+                start(package_name)
+        log(f"{package_name} still not in front after 4 starts")
+        return out
 
     w_h = {}
 
@@ -551,6 +566,17 @@ def account_for(platform: str) -> str:
 # the finished job back in the queue): once a job reaches its end point (the final button is next or pressed, or it is
 # backing out), no in-use check can stop it or put it back. cmd_web_run sees "JOB_END" and never queues it again.
 _JOB = {"end": False}
+
+
+def restores_account(cmd):
+    """30 Dec: a posting command puts the app back on its earlier account however it ends (put_account_back)."""
+    def run(args):
+        try:
+            return cmd(args)
+        finally:
+            put_account_back()
+    run.__name__ = cmd.__name__
+    return run
 
 
 def job_end(why: str) -> None:
@@ -3415,6 +3441,7 @@ def back_out(d, discard=("ทิ้งโพสต์", "ละทิ้งโ�
     d.press("home")
 
 
+@restores_account
 def cmd_fb_post(args: list[str]) -> None:
     """Facebook video post (short vertical videos show as Reels). Calibrated 2026-12-14, Thai UI."""
     require_phone_mode()
@@ -3894,6 +3921,7 @@ def shopee_open_gallery(d, w, h, clock=None) -> bool:
     return False
 
 
+@restores_account
 def cmd_shopee_post(args: list[str]) -> None:
     """Shopee Video upload (Live & Video tab). Calibrated 2026-12-14, Thai UI."""
     require_phone_mode()
@@ -5240,25 +5268,51 @@ def check_post_account(d, platform: str, want: str, fail, strict: bool = False) 
         fail("acct-post", f"หน้าโพสต์ {_ACCT_NAME[platform]} แสดงบัญชีอื่น ไม่ใช่ {want} จึงไม่โพสต์")
 
 
+def put_account_back() -> None:
+    """Once per job, however it ended (also when a command is run on its own, not through this file's main)."""
+    if not _ACCT["platform"]:
+        return
+    try:
+        restore_app_account(connect())
+    except BaseException as e:
+        log(f"account put-back could not start: {str(e)[:80]}")
+        if _ACCT["switched"]:
+            print(f"ACCOUNT_LEFT: {_ACCT_NAME.get(_ACCT['platform'], '')}|{_ACCT['want']}|{_ACCT['was']}|error", flush=True)
+    _ACCT["platform"] = ""
+
+
 def restore_app_account(d) -> None:
     """When the job is over: the app goes back to the account it was on before the job switched it (best effort)."""
     platform, was, want = _ACCT["platform"], _ACCT["was"], _ACCT["want"]
-    if not platform or not was or not _ACCT["switched"] or acct_key(was) == acct_key(want) or _ACCT["in_use"]:
+    if not platform:
+        return  # no app account was looked at in this job
+    app = _ACCT_NAME.get(platform, platform)
+    if not _ACCT["switched"] or not was or acct_key(was) == acct_key(want):
+        log(f"{app}: account put-back not needed (not switched in this job)")
         return
     _ACCT["was"], _ACCT["switched"] = "", False
+
+    def left(why: str, on: str) -> None:
+        log(f"{app}: account NOT put back on {was} ({why}), left on {on}")
+        print(f"ACCOUNT_LEFT: {app}|{on}|{was}|{why}", flush=True)
+    if _ACCT["in_use"]:
+        left("someone is using the phone", want); return
     pkg = {"instagram": "com.instagram.android", "facebook": "com.facebook.katana", "youtube": "com.google.android.youtube"}.get(platform)
     if not pkg:
-        return
+        left("this app cannot switch", want); return
     try:
         d.app_start(pkg, stop=True); time.sleep(random.uniform(8, 12))
         _acct_profile(d, platform)
         ok = _acct_switch_to(d, platform, _ACCT["was_all"] or [was])
         _acct_profile(d, platform)
-        back = account_matches(_acct_read(d, platform), was)
-        log(f"{_ACCT_NAME[platform]}: put back on {was}" if ok and back else f"{_ACCT_NAME[platform]}: could not put back on {was}")
+        now = _acct_read(d, platform)
+        if ok and account_matches(now, was):
+            log(f"{app}: put back on {was}")
+        else:
+            left("the switch list did not take it" if not ok else "the profile shows another name", now[0] if now else "อ่านไม่ได้")
         d.press("home")
-    except Exception as e:
-        log(f"account put-back failed: {str(e)[:80]}")
+    except BaseException as e:  # SystemExit too: the job's own result stays as it was
+        left(f"error {str(e)[:60]}", want)
 
 
 # 30 Dec (Instagram practice): the discard button reads "เริ่มต้นใหม่"; back_out knew only "เริ่มใหม่" and the editor stayed open.
@@ -5294,6 +5348,7 @@ def ig_caption_box(d):
     return None
 
 
+@restores_account
 def cmd_ig_post(args: list[str]) -> None:
     """16 Dec: Instagram Reel upload (first version, screens sent to the web for calibration)."""
     require_phone_mode()
@@ -5601,6 +5656,7 @@ def shorts_title(caption: str, most: int = 100) -> str:
     return title
 
 
+@restores_account
 def cmd_yt_post(args: list[str]) -> None:
     """YouTube Shorts upload. Calibrated 2026-12-15 on channel Kairisza Ai, Thai UI."""
     require_phone_mode()
@@ -6239,6 +6295,15 @@ def dropped_before_any_tap(output: str) -> bool:
     return bool(lost) and "] tap" not in output
 
 
+def account_left_note(out: str) -> str:
+    """30 Dec: when an app could not be put back on its earlier account, the job's note says which account it is on."""
+    for l in out.splitlines():
+        if l.startswith("ACCOUNT_LEFT:"):
+            app, on, was, _why = (l.split(":", 1)[1].strip().split("|") + ["", "", "", ""])[:4]
+            return f" · ⚠️ {app} ยังค้างอยู่บัญชี {on} (คืนกลับบัญชีเดิม {was} ไม่สำเร็จ)"
+    return ""
+
+
 IG_STORY_FAILED_NOTE = "สตอรี่ลิงก์ Instagram ไม่ได้ลง (Reel ลงแล้ว ลองใหม่ได้เฉพาะสตอรี่)"
 
 
@@ -6256,6 +6321,8 @@ def cmd_web_run(_: list[str]) -> None:
     apply_web_accounts(state.get("devices", []))
     jobs = state.get("jobs", [])
     for i, job in enumerate(jobs):
+        extra = {"note": ""}
+
         def report(status: str, note: str = "") -> bool:
             """False when the web says the job is no longer waiting (cancelled or already done), or could not be told that it starts."""
             # 28 Dec: a job whose start could not be recorded is not posted (it stays queued and comes again), and a result
@@ -6263,6 +6330,8 @@ def cmd_web_run(_: list[str]) -> None:
             for wait in ((0, 5) if status == "RUNNING" else (0, 15, 60, 120)):
                 time.sleep(wait)
                 try:
+                    if extra["note"] and status != "RUNNING":
+                        note = note[:300 - len(extra["note"])] + extra["note"]
                     return web_call("phone-job", {"jobId": job["id"], "status": status, **({"note": note[:300]} if note else {})}).get("ok") is not False
                 except Exception as e:
                     log(f"web: report {status} failed: {e}")
@@ -6327,6 +6396,7 @@ def cmd_web_run(_: list[str]) -> None:
                 report("FAILED", "มือถือค้างเกิน 15 นาที (หน้าจอดับหรือแอปค้าง) ลองใหม่อีกครั้ง")
             continue
         lines = [l for l in (r.stdout + "\n" + r.stderr).splitlines() if l.strip()]
+        extra["note"] = account_left_note(r.stdout)
         # 26 Dec: what the phone really read on the screen goes into the job's note, for the web to check.
         said = {k: next((l.split(":", 1)[1].strip() for l in r.stdout.splitlines() if l.startswith(k + ":")), "") for k in ("PINNED", "BASKET", "ITEM", "TTCHECK", "AILABEL", "TTDELETE", "SURVEY")}
         if r.returncode == 0 and surveying:
@@ -6396,5 +6466,4 @@ if __name__ == "__main__":
     try:
         COMMANDS[sys.argv[1]](sys.argv[2:])
     finally:
-        if _ACCT["was"] and _ACCT["switched"]:
-            restore_app_account(connect())
+        put_account_back()
