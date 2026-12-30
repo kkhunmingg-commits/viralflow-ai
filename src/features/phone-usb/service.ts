@@ -1417,6 +1417,7 @@ export async function phoneJobClipUrl(admin: SupabaseClient, owner: string, jobI
 }
 
 /** 16 Dec: one screen the phone saw (labels + a trimmed layout); only the newest 60 are kept. */
+const dumpsSaved = new Map<string, number>();
 export async function savePhoneDump(admin: SupabaseClient, owner: string, dump: { name: string; words: string; xml: string }) {
   check(await admin.from("phone_dumps").insert({ owner_id: owner, ...dump }), "phone_dump_not_saved");
   // 29 Dec 19:45: the best-seller read made on the laptop is kept where PC Luck's server reads it (not pushed out with old screens).
@@ -1427,7 +1428,12 @@ export async function savePhoneDump(admin: SupabaseClient, owner: string, dump: 
   // 28 Dec 17:02 (coordinator: a drop could not be traced): usb-log rows are kept apart from the screens, the newest 20
   // (each holds that computer's last 40 lines), so a run of screens never pushes them out.
   // 30 Dec: the phone app's own log ("app-log MM-DD HH:MM", up to 110 KB a round) the same way, the newest 20.
-  const kept = admin.from("phone_dumps").select("id").eq("owner_id", owner), usb = dump.name === "usb-log", app = dump.name.startsWith("app-log ");
+  const usb = dump.name === "usb-log", app = dump.name.startsWith("app-log ");
+  // 30 Dec (Supabase free log allowance): the old ones are looked for on every 10th save, not on each.
+  const pile = `${owner}|${usb ? "usb" : app ? "app" : ""}`, saved = (dumpsSaved.get(pile) ?? 0) + 1;
+  dumpsSaved.set(pile, saved % 10);
+  if (saved % 10 !== 1) return;
+  const kept = admin.from("phone_dumps").select("id").eq("owner_id", owner);
   const mine = usb ? kept.eq("name", "usb-log") : app ? kept.like("name", "app-log %") : kept.neq("name", "usb-log").not("name", "like", "app-log %");
   const old = (await mine.order("created_at", { ascending: false }).range(usb || app ? 20 : 60, 200)).data as { id: number }[] | null;
   if (old?.length) await admin.from("phone_dumps").delete().in("id", old.map(row => row.id));

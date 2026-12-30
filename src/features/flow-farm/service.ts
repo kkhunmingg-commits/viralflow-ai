@@ -1,4 +1,5 @@
 import "server-only";
+import { changingState, rememberedState, rememberState, stateStamp } from "./state-memory";
 import { countedDownload } from "@/lib/storage-egress";
 import { spendVideoEgress } from "./egress-budget";
 import { ANGLE_REFERENCE } from "@/features/drama/showrunner";
@@ -49,14 +50,18 @@ const loginsPath = (owner: string) => {
 export async function readStateFile<T>(admin: SupabaseClient, path: string): Promise<T | null> {
   // 29 Dec (Supabase free egress): a big one (the Shopee search-ahead list, 32 KB, read 666 times a day) is downloaded again
   // only when its version changed; asking for the version is about 0.5 KB.
+  // 30 Dec: on the owner's PC a file that did not change is not asked for at all (state-memory.ts).
+  const stamp = stateStamp(path), known = rememberedState(path, stamp);
+  if (known !== null) return JSON.parse(known) as T;
   const kept = bigStateFiles.get(path);
   // Read before the file: a change in between only costs one more download next time.
   const version = kept ? await stateVersion(admin, path) : null;
-  if (kept && version && kept.version === version) return JSON.parse(kept.text) as T;
+  if (kept && version && kept.version === version) { rememberState(path, stamp, kept.text); return JSON.parse(kept.text) as T; }
   const file = await admin.storage.from(STATE_BUCKET).download(path);
   if (file.error || !file.data) return null;
   try {
     const text = await file.data.text(), value = JSON.parse(text) as T;
+    rememberState(path, stamp, text);
     if (text.length > BIG_STATE) bigStateFiles.set(path, { version, text }); else bigStateFiles.delete(path);
     return value;
   } catch { return null; }
@@ -71,6 +76,9 @@ async function stateVersion(admin: SupabaseClient, path: string) {
 }
 /** Writes one small JSON file to the private state bucket, creating the bucket the first time. */
 export async function saveStateFile(admin: SupabaseClient, path: string, value: unknown, failure: string) {
+  return changingState(path, () => putStateFile(admin, path, value, failure));
+}
+async function putStateFile(admin: SupabaseClient, path: string, value: unknown, failure: string) {
   const body = JSON.stringify(value), options = { contentType: "application/json", upsert: true };
   let saved = await admin.storage.from(STATE_BUCKET).upload(path, body, options);
   if (saved.error && /not.?found/i.test(saved.error.message)) {
@@ -81,11 +89,11 @@ export async function saveStateFile(admin: SupabaseClient, path: string, value: 
 }
 /** 20 Dec: creates the file only if it is not there yet (a one-time claim): true when this call created it. */
 export async function claimStateFile(admin: SupabaseClient, path: string, value: unknown) {
-  const saved = await admin.storage.from(STATE_BUCKET).upload(path, JSON.stringify(value), { contentType: "application/json", upsert: false });
+  const saved = await changingState(path, () => admin.storage.from(STATE_BUCKET).upload(path, JSON.stringify(value), { contentType: "application/json", upsert: false }));
   return !saved.error;
 }
 export async function removeStateFile(admin: SupabaseClient, path: string) {
-  await admin.storage.from(STATE_BUCKET).remove([path]);
+  await changingState(path, () => admin.storage.from(STATE_BUCKET).remove([path]));
 }
 export async function flowLogins(admin: SupabaseClient, owner: string): Promise<FlowLogins> {
   return await readStateFile<FlowLogins>(admin, loginsPath(owner)) ?? {};

@@ -11,7 +11,9 @@ export function AutoRefresh() {
     const refresh = () => {
       if (document.visibilityState === "visible") router.refresh();
     };
-    const timer = window.setInterval(refresh, 60_000); // 4 Dec: slower polling keeps Vercel Hobby inside its free quota.
+    // 30 Dec (Supabase free log allowance; every refresh reads the whole page's data again): every 3 minutes, and only
+    // while this window is the one in use. Coming back to the tab still refreshes at once.
+    const timer = window.setInterval(() => { if (document.hasFocus()) refresh(); }, 180_000);
     document.addEventListener("visibilitychange", refresh);
     return () => {
       window.clearInterval(timer);

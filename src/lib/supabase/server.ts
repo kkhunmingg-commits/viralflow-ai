@@ -1,7 +1,11 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { env } from "@/lib/env";
-import { countingOptions } from "./call-count";
+import { countedFetch } from "./call-count";
+import { userFetch } from "./user-fetch";
+
+/** Only on the owner's PC, which serves the website now. */
+const pcFetch = process.env.VF_POSTING_ONLY === undefined ? null : userFetch(countedFetch);
 
 export async function createClient() {
   const cookieStore = await cookies();
@@ -10,7 +14,7 @@ export async function createClient() {
     env.NEXT_PUBLIC_SUPABASE_URL,
     env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
     {
-      ...countingOptions(),
+      ...(pcFetch ? { global: { fetch: pcFetch } } : {}),
       cookies: {
         getAll: () => cookieStore.getAll(),
         setAll(cookiesToSet) {

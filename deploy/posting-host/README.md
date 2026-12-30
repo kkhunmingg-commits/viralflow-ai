@@ -98,3 +98,12 @@ over 3998/3999 like the Funnel. Nothing else changes: same address, same sign-in
   `home-way-off.cmd` takes it out again: needed when that computer is used away from home.
 - It does not help phones on Wi-Fi (no hosts file) or people elsewhere. A phone on this PC's cable uses `localhost:3000`.
 - Never open this port on the router.
+
+## Fewer Supabase calls from the PC (30 Dec 2026)
+
+Supabase's free log allowance is 1 GB a month and every call writes log lines. On the PC both server copies therefore keep the
+small state files in memory (`src/features/flow-farm/state-memory.ts`) with one stamp per file in `D:\vf-host\state-stamps`;
+deleting that folder is safe. A change made from another server (Vercel) is seen within 3 minutes. Each copy writes a
+`[supabase-calls]` line about every 10 minutes in its own log: how many calls, by table or file kind.
+The every-minute database job `tick_post_account_automation` (no schedules, no code uses it) is paused; to turn it on again:
+`select cron.alter_job(1, active := true);`
