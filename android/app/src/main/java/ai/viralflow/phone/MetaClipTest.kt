@@ -103,22 +103,50 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
         val send = waitFor(6000) { find(listOf("ส่ง", "Send")) } ?: fail("check-send", "หาปุ่มส่งไม่เจอ")
         svc.tapNode(send)
         say("ส่งคำถามแล้ว รอคำตอบ (สูงสุด 3 นาที)")
-        var answer = ""; var same = 0
-        val end = System.currentTimeMillis() + 180_000
-        while (System.currentTimeMillis() < end) {
-            Thread.sleep(3000)
-            // Only the answer block: the new text that holds RESULT-, else the longest new text (never the chat title,
-            // แชทใหม่, ดี, แย่, แชร์ and other screen labels).
-            val fresh = svc.nodes().map { Guard.label(it) }.filter { it.length > 20 && it !in before && it != question }.distinct()
-            val now = fresh.firstOrNull { it.contains("RESULT-") } ?: fresh.maxByOrNull { it.length } ?: ""
-            if (now.isNotEmpty() && now == answer) same++ else same = 0
-            answer = now
-            if (answer.contains("RESULT-") && same >= 2) break
-            if (answer.isNotEmpty() && same >= 5) break
+        // 30 Dec: only Meta AI's answer, never our question (it holds RESULT- itself, is long, can scroll off or be
+        // folded): see CheckAnswer. Done when the RESULT- answer has stayed the same for 3 reads (9 s). No answer in 3
+        // minutes: asked once more; still none: "" (the job reports no answer, never UNSURE).
+        fun waitAnswer(ms: Long): String {
+            var answer = ""; var same = 0; var seen = ""
+            val end = System.currentTimeMillis() + ms
+            while (System.currentTimeMillis() < end) {
+                Thread.sleep(3000)
+                val fresh = svc.nodes().map { Guard.label(it) }.filter { it.length > 8 && it !in before }.distinct()
+                val now = CheckAnswer.pick(fresh, question)
+                if (now.isEmpty()) { CheckAnswer.partial(fresh, question).let { if (it.isNotEmpty() && it != seen) { seen = it } }; same = 0; answer = ""; continue }
+                if (now == answer) same++ else same = 0
+                answer = now
+                if (same >= 2) return answer
+            }
+            return answer
+        }
+        var answer = waitAnswer(180_000)
+        if (answer.isEmpty()) {
+            say("ยังไม่เห็นคำตอบของ Meta AI (มีแต่คำถามของเรา) ถามอีกครั้ง")
+            val box2 = svc.nodes().firstOrNull { it.className?.contains("EditText") == true }
+            val again = "Please answer the question above now: the RESULT- line and the one short reason line. Do not make a picture or a video."
+            if (box2 != null) {
+                svc.tapNode(box2); pause()
+                if (svc.type(box2, again)) {
+                    pause()
+                    val before2 = svc.nodes().map { Guard.label(it) }
+                    find(listOf("ส่ง", "Send"))?.let { svc.tapNode(it) }
+                    val q2 = question + "\n" + again
+                    val end2 = System.currentTimeMillis() + 120_000; var same = 0; var last = ""
+                    while (System.currentTimeMillis() < end2) {
+                        Thread.sleep(3000)
+                        val fresh = svc.nodes().map { Guard.label(it) }.filter { it.length > 8 && it !in before && it !in before2 }.distinct()
+                        val now = CheckAnswer.pick(fresh, q2)
+                        if (now.isNotEmpty() && now == last) same++ else same = 0
+                        last = now
+                        if (now.isNotEmpty() && same >= 2) { answer = now; break }
+                    }
+                }
+            }
         }
         saveDump("meta-check")
         svc.back(); pause(); svc.back()
-        say(if (answer.isEmpty()) "Meta AI ไม่ตอบ" else "ได้คำตอบแล้ว (${answer.length} ตัวอักษร)")
+        say(if (answer.isEmpty()) "Meta AI ไม่ตอบ (ถามซ้ำแล้ว 1 ครั้ง)" else "ได้คำตอบแล้ว (${answer.length} ตัวอักษร)")
         return answer.take(8000)
     }
 
