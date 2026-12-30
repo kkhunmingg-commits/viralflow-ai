@@ -42,6 +42,8 @@ object Bridge {
 
     @JvmStatic fun coverAt(x: Int, y: Int): String = svc.coverAt(x, y)
     @JvmStatic fun actions(): Int = svc.actions
+    /** 30 Dec: a person touched the phone (tap, typing or a new page, not the app's own) after this time. Unknown: true. */
+    @JvmStatic fun touchedSince(ms: Long): Boolean = VfAccessibility.me?.let { it.lastPerson > ms } ?: true
 
     @JvmStatic fun key(name: String): Boolean = run { svc.actions++ }.let { when (name) {
         "back" -> svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)

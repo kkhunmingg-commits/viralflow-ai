@@ -494,7 +494,29 @@ def _front(serial: str = "") -> str:
     if _ROUND["screen_was_off"]:
         return ""
     pkg = str(B.currentPackage() or "")
-    return "" if pkg == "ai.viralflow.phone" else pkg
+    if pkg == "ai.viralflow.phone":
+        return ""
+    # 30 Dec: an app the app itself left in front after its last clip or check job (home failed), with nobody touching the
+    # phone since (no tap, typing or new page seen) and within 15 minutes, is not a person using it.
+    own = conf().get("ownFront") or {}
+    if pkg and own.get("pkg") == pkg and time.time() * 1000 - float(own.get("at") or 0) < 15 * 60_000 and not B.touchedSince(int(own.get("at") or 0)):
+        print(f"{pkg} อยู่หน้าจอจากงานก่อนของแอปเอง ไม่มีคนแตะต่อ: ไม่นับว่ามีคนใช้")
+        return ""
+    return pkg
+
+
+def _go_home(what: str) -> None:
+    """30 Dec: after every clip and check job, passed or failed: back to the home screen, and what was left in front is
+    remembered as the app's own (see _front)."""
+    try:
+        pkg = str(B.currentPackage() or "")
+        if pkg and pkg != "ai.viralflow.phone":
+            c = conf(); c["ownFront"] = {"pkg": pkg, "at": int(time.time() * 1000)}; _save(c)
+        B.key("home"); time.sleep(1.5)
+        left = str(B.currentPackage() or "")
+        print(f"จบ{what}: กดกลับหน้าโฮมแล้ว (หน้าจอตอนนี้: {left or '-'})")
+    except Exception as e:
+        print(f"กลับหน้าโฮมไม่สำเร็จ: {str(e)[:120]}")
 
 
 _END_DUMPS = ("before-post", "before-share")
@@ -676,6 +698,9 @@ def jobs_once(say) -> int:
             try:
                 (check_job if j.get("kind") == "metaCheck" else clip_job)(j, say)
             finally:
+                if _ROUND.get("took"):
+                    _go_home("งานตรวจซ้ำ" if j.get("kind") == "metaCheck" else "งานคลิป")
+                _ROUND["took"] = False
                 B.jobAwake(False); _where(f"จบงานคลิป {str(j.get('id'))[:8]}")
         if unplug_round and clips:
             B.setUnplugOnly(False); print("สวิตช์ทดสอบ (เริ่มเมื่อถอดสาย) ปิดเองแล้ว: รอบนี้รับงานตอนใช้แบตแล้ว")
@@ -837,6 +862,7 @@ def clip_job(job: dict, say) -> None:
         _report({"jobId": jid, "status": "FAILED", "note": "มือถือไม่เริ่มงานนี้ซ้ำ (เริ่มไปแล้ว 2 ครั้ง)"}); return
     if _web_call("phone-job", {"jobId": jid, "status": "RUNNING"}).get("ok") is False:
         print(f"งานคลิป {jid[:8]} มีเครื่องอื่นรับไปแล้ว"); return
+    _ROUND["took"] = True
     print(f"งานทำคลิป {jid[:8]}: เริ่ม")
     try:
         clip, sheet, secs, w, h, photo = [str(x) for x in B.metaClip(job.get("prompt") or "", job.get("photoUrl") or "", say)]
@@ -888,6 +914,7 @@ def check_job(job: dict, say) -> None:
         _report({"jobId": jid, "status": "FAILED", "note": "มือถือไม่เริ่มงานนี้ซ้ำ (เริ่มไปแล้ว 2 ครั้ง)"}); return
     if _web_call("phone-job", {"jobId": jid, "status": "RUNNING"}).get("ok") is False:
         print(f"งานตรวจซ้ำ {jid[:8]} มีเครื่องอื่นรับไปแล้ว"); return
+    _ROUND["took"] = True
     print(f"งานตรวจสินค้าซ้ำ {jid[:8]} (คลิป {cj[:8]}): เริ่ม ไม่ทำคลิปใหม่ ไม่โพสต์")
 
     def fail(why: str) -> None:

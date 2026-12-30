@@ -43,7 +43,14 @@ class VfAccessibility : AccessibilityService() {
      *  window tree, so they are kept here for a few seconds and added to the screen dump. Other apps' notifications are
      *  ignored (they are not toasts). */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event?.eventType != AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) return
+        val t = event?.eventType ?: return
+        if (t == AccessibilityEvent.TYPE_VIEW_CLICKED || t == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED || t == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
+            || t == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val now = System.currentTimeMillis()
+            if (now - lastOwn > 3000 && event.packageName?.toString() != packageName) lastPerson = now
+            return
+        }
+        if (t != AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) return
         if (event.className?.toString()?.contains("Toast") != true) return
         val pkg = event.packageName?.toString() ?: return
         val text = event.text.joinToString(" ").trim()
@@ -86,6 +93,11 @@ class VfAccessibility : AccessibilityService() {
 
     /** 30 Dec: every tap, swipe, click or key sent, so a job can tell for certain that nothing was pressed after a point. */
     @Volatile var actions = 0
+        set(v) { field = v; lastOwn = System.currentTimeMillis() }
+    /** 30 Dec: when the app itself last pressed, typed or swiped. */
+    @Volatile var lastOwn = 0L
+    /** 30 Dec: when a person last tapped, typed or opened a page (an event more than 3 s after the app's own press). */
+    @Volatile var lastPerson = 0L
 
     /** "" when nothing covers (x, y); else a plain reason. Another app's window or the notification shade lying over the
      *  app in front at that point (a dropped-down message). The status and navigation bars are not counted. The
