@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 213
+AGENT_REV = 214
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -255,6 +255,66 @@ def chat_box(box: dict | None) -> bool:
     return bool(box) and len(text.strip()) <= 25 and any(c in text for c in CHAT_HINTS)
 
 
+# 30 Dec 01:30 (lunarissie, Madame Fin 15 ml: the product opened as a buyer's page, no affiliate panel, and the showcase
+# step's fixed tap at the bottom landed on the red "ซื้อเลย ฿1,770"; only the app's own guard stopped it): the agent
+# never taps a button that buys, orders or pays, by place or by text, in any app.
+_BUY = re.compile(r"ซื้อเลย|ซื้อตอนนี้|ซื้อทันที|ซื้อด้วย|สั่งซื้อ|ชำระเงิน|ชำระ|จ่ายเงิน|จ่ายเลย|ใส่รถเข็น|ลงรถเข็น|ไปยังรถเข็น|เข้ารถเข็น|"
+                  r"buy\s*now|buy\s*with|\bbuy\b|add\s*to\s*cart|check\s*out|place\s*order|pay\s*now|order\s*now|\bpay\b", re.I)
+# A checkout or payment page: nothing on it is tapped (its "ยืนยัน" would place the order).
+_CHECKOUT = re.compile(r"ที่อยู่ในการจัดส่ง|ที่อยู่จัดส่ง|วิธีการชำระเงิน|วิธีชำระเงิน|ยอดชำระ|ยืนยันการสั่งซื้อ|ยืนยันคำสั่งซื้อ|สรุปคำสั่งซื้อ|"
+                       r"payment method|shipping address|place order|order summary|checkout", re.I)
+
+
+class BuyTapRefused(Exception):
+    """A tap that would buy, order or pay (or one on a shop page that cannot be read) was left out."""
+
+
+def _tap_nodes(xml: str) -> list[dict]:
+    out = []
+    for m in re.finditer(r"<node ([^>]*)>", xml or ""):
+        a = dict(re.findall(r'([\w-]+)="([^"]*)"', m.group(1)))
+        b = re.match(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", a.get("bounds", ""))
+        if not b:
+            continue
+        pkg = a.get("package", "")
+        if "inputmethod" in pkg or "keyboard" in pkg:
+            continue
+        out.append({"label": f"{html.unescape(a.get('text', ''))} {html.unescape(a.get('content-desc', ''))}".strip(),
+                    "tap": a.get("clickable") == "true", "edit": "EditText" in a.get("class", ""), "box": tuple(int(v) for v in b.groups())})
+    return out
+
+
+def buy_at(xml: str, x: float, y: float) -> str:
+    """The buy, order or pay words of what a tap at (x, y) would press: the smallest tappable element there (else the
+    smallest element) with everything inside it. Typed text boxes are not read (our caption may say "สั่งซื้อ")."""
+    nodes = [n for n in _tap_nodes(xml) if n["box"][0] <= x <= n["box"][2] and n["box"][1] <= y <= n["box"][3]]
+    if not nodes:
+        return ""
+    area = lambda n: max(1, (n["box"][2] - n["box"][0]) * (n["box"][3] - n["box"][1]))
+    taps = [n for n in nodes if n["tap"]]
+    hit = min(taps or nodes, key=area)
+    l, t, r, b = hit["box"]
+    inside = [n for n in _tap_nodes(xml) if l <= n["box"][0] and t <= n["box"][1] and n["box"][2] <= r and n["box"][3] <= b]
+    words = " ".join(n["label"] for n in [hit] + inside + nodes if n["label"] and not n["edit"] and (n is hit or n in inside or area(n) <= area(hit)))
+    m = _BUY.search(words)
+    return words[max(0, m.start() - 10): m.end() + 20].strip() if m else ""
+
+
+def checkout_shown(xml: str) -> str:
+    """The words of a checkout or payment page on screen ("" for none)."""
+    m = _CHECKOUT.search(" ".join(n["label"] for n in _tap_nodes(xml) if not n["edit"]))
+    return m.group(0) if m else ""
+
+
+def readable_at(xml: str, x: float, y: float) -> bool:
+    """Something with words is at (x, y): a tap there can be judged."""
+    return any(n["label"] and n["box"][0] <= x <= n["box"][2] and n["box"][1] <= y <= n["box"][3] for n in _tap_nodes(xml))
+
+
+# While the showcase step is on a TikTok Shop product page: a tap there must be readable, never a guess by place.
+_SHOP_PAGE = {"on": False}
+
+
 def guard_taps(d) -> None:
     """25 Dec (TECNO, first run): TikTok had left the screen, a tap meant for its Profile tab landed on the home screen
     and opened the camera. Before every tap, on any phone: if the app being used is no longer in front, bring it back
@@ -353,7 +413,27 @@ def guard_taps(d) -> None:
             raise SystemExit("ช่องที่จะพิมพ์ไม่ได้อยู่ในโฟกัส (ไม่เจอช่องพิมพ์ของแอป) ไม่ได้พิมพ์หรือกด Enter")
         typed_ok["at"] = time.time()
 
-    def guarded(x, y):
+    def buy_guard(x, y, what="tap"):
+        """30 Dec 01:30: never a tap that buys, orders or pays; on a checkout page nothing; on a shop page that cannot be
+        read at that place, no tap by position."""
+        try:
+            xml = d.dump_hierarchy()
+        except Exception:
+            xml = ""
+        bad = buy_at(xml, x, y) if xml else ""
+        page = checkout_shown(xml) if xml else ""
+        blind = _SHOP_PAGE["on"] and (not xml or not readable_at(xml, x, y))
+        if bad or page or blind:
+            why = (f"ปุ่มซื้อ/สั่งซื้อ/ชำระเงิน ({bad[:40]})" if bad else f"หน้าชำระเงิน ({page})" if page else "หน้าสินค้าที่อ่านไม่ได้ตรงจุดที่จะแตะ")
+            log(f"{what} at ({int(x)}, {int(y)}) left out: {why}")
+            try:
+                snap(d, "buy-guard", picture=True)
+            except Exception:
+                pass
+            raise BuyTapRefused(f"ไม่แตะ{why} ระบบไม่กดซื้อ สั่งซื้อ หรือชำระเงินเด็ดขาด")
+
+    def guarded(x, y, **kw):
+        buy_guard(x, y)
         typed_ok["at"] = 0.0  # any tap can change the page: the next typing is checked afresh
         last_tap["at"] = (int(x), int(y))
         h = w_h.get("h") or w_h.setdefault("h", d.window_size()[1])
@@ -374,7 +454,7 @@ def guard_taps(d) -> None:
                 if box and box[0] <= x <= box[2] and box[1] <= y <= box[3]:
                     return None  # this tap was for the button just answered
         front_ok()
-        return click(x, y)
+        return click(x, y, **kw)
     d.app_start, d.click = app_start, guarded
 
     # 27 Dec (18:00: Instagram was in front, Lucky was using the phone, and the Shopee search text went into a private
@@ -410,6 +490,11 @@ def guard_taps(d) -> None:
             return
         def inner(*a, **kw):
             front_ok()
+            # A long or double tap is a tap; a swipe or drag that starts on a buy button could be read as one.
+            if name in ("long_click", "double_click") and len(a) >= 2:
+                buy_guard(a[0], a[1], name)
+            elif name in ("swipe", "drag") and _SHOP_PAGE["on"] and len(a) >= 2 and isinstance(a[0], (int, float)):
+                buy_guard(a[0], a[1], name)  # on a shop page only: the feed's browsing swipes pass over ads
             if name == "send_keys":
                 type_ok(True)
             elif name == "press" and a and a[0] in ("enter", 66, 279):
@@ -420,12 +505,22 @@ def guard_taps(d) -> None:
         wrap(name)
     try:  # a selector's own set_text / click / long_click go past d.click
         from uiautomator2 import UiObject
-        for name in ("set_text", "clear_text", "send_keys", "long_click"):
+        for name in ("set_text", "clear_text", "send_keys", "long_click", "click"):
             real = getattr(UiObject, name, None)
             if real and not getattr(real, "_front", False):
                 def make(real, name=name):
                     def inner(self, *a, **kw):
                         front_ok()
+                        if name in ("click", "long_click"):
+                            # 30 Dec 01:30: an element found by its words is never one that buys, orders or pays.
+                            try:
+                                info = self.info
+                                own = f"{info.get('text') or ''} {info.get('contentDescription') or ''}"
+                            except Exception:
+                                own = ""
+                            if _BUY.search(own) and "EditText" not in str(info.get("className", "") if own else ""):
+                                log(f"selector {name} left out: it reads '{own.strip()[:40]}'")
+                                raise BuyTapRefused(f"ไม่แตะปุ่มซื้อ/สั่งซื้อ/ชำระเงิน ({own.strip()[:40]}) ระบบไม่กดซื้อ สั่งซื้อ หรือชำระเงินเด็ดขาด")
                         if name in ("set_text", "send_keys"):
                             type_ok(False)
                             try:
@@ -1569,6 +1664,25 @@ def confirm_add_product_dialog(d) -> None:
         time.sleep(1.5)
 
 
+class ShowcaseNoPanel(Exception):
+    """30 Dec 01:30: the product page has no affiliate panel on this account (a buyer's page): nothing is added or tapped."""
+
+
+# The affiliate panel's own words on a TikTok Shop product page (an account that may sell it).
+_PANEL = ("เพิ่มในโชว์เคส", "เพิ่มลงในโชว์เคส", "เพิ่มลงโชว์เคส", "ข้อมูลโปรโมชั่น", "ข้อมูลโปรโมชัน", "สร้างตอนนี้เลย", "ค่าคอมมิชชัน",
+          "คอมมิชชั่น", "ค่าคอม", "ต่อชิ้น", "อยู่ในโชว์เคส", "Add to showcase", "Commission", "Earn")
+
+
+def affiliate_panel(d) -> bool:
+    """The product page shows the affiliate panel (folded or not): its words are on screen."""
+    try:
+        xml = d.dump_hierarchy()
+    except Exception:
+        return False
+    words = " ".join(n["label"] for n in _tap_nodes(xml))
+    return any(p in words for p in _PANEL)
+
+
 class ShowcaseNoMatch(Exception):
     """30 Dec: the product's TikTok Shop search showed only other products; nothing is added to the showcase."""
 
@@ -1746,6 +1860,12 @@ def tiktok_add_to_showcase(d, pkg: str, product: dict) -> None:
             # 23 Dec 19:45 (seen live, picture): the product page opens, unreadable to the screen reader; the
             # affiliate panel ("ขายดีที่สุด #… รับ ฿… ต่อชิ้น") sits folded at the bottom with a ^ handle. Unfold it.
             # 23 Dec 21:41 (picture): the ^ handle sits at 46 % across, 77 % down; drag the panel up from it too.
+            # 30 Dec 01:30 (lunarissie, Madame Fin): on an account TikTok shows the buyer's page to (no affiliate panel, the
+            # red "ซื้อเลย" at the bottom) nothing is unfolded or tapped by place: the step stops with the reason.
+            if not affiliate_panel(d):
+                snap(d, "tt-sc-no-panel", picture=True)
+                raise ShowcaseNoPanel(f"บัญชีนี้เปิด '{title[:50]}' เป็นหน้าผู้ซื้อ ไม่มีแผงนายหน้า (เพิ่มในโชว์เคส) "
+                                      "ไม่ได้เพิ่มเข้าโชว์เคส ไม่ได้แตะอะไรบนหน้านั้น")
             d.click(w * 0.465, h * 0.768); time.sleep(random.uniform(2, 3))
             d.swipe(w * 0.3, h * 0.80, w * 0.3, h * 0.35, duration=0.4); time.sleep(random.uniform(2, 3))
             snap(d, "tt-sc-0c-panel", picture=True)
@@ -3834,15 +3954,24 @@ def cmd_tiktok_post(args: list[str]) -> None:
         # 23 Dec (Lucky: "ให้ระบบปักตะกร้าโชว์เคสใหม่เองเลย ไม่มีก็ให้ระบบทำเพิ่มมาเลย"): put the clip's product in this
         # account's showcase first, so the basket can always be pinned on every account.
         try:
+            _SHOP_PAGE["on"] = True
             tiktok_add_to_showcase(d, pkg, job_product())
         except TikTokUnavailable as e:
             snap(d, "tt-sc-refused", picture=True)
             sys.exit(f"TikTok ไม่ให้ปักสินค้านี้ ({e}) ไม่โพสต์ ให้ลงสินค้าอื่นแทน")
         except ShowcaseNoMatch as e:
-            snap(d, "tt-sc-no-match", picture=True); tiktok_home(d, pkg)
+            snap(d, "tt-sc-no-match", picture=True); _SHOP_PAGE["on"] = False; tiktok_home(d, pkg)
             sys.exit(str(e))
+        except (ShowcaseNoPanel, BuyTapRefused) as e:
+            # 30 Dec 01:30: the step stops with its reason; TikTok goes back to its feed before "+" is looked for.
+            print(f"SHOWCASE_STOPPED: {e}", flush=True); log(f"TikTok showcase step stopped: {e}")
+            _SHOP_PAGE["on"] = False; tiktok_home(d, pkg)
         except Exception as e:
+            # 30 Dec 01:30 (the job then failed on "หาปุ่มสร้าง (+) ไม่เจอ", still on the product page): back to the feed.
             log(f"TikTok showcase add skipped: {e}")
+            _SHOP_PAGE["on"] = False; tiktok_home(d, pkg)
+        finally:
+            _SHOP_PAGE["on"] = False
     # browse a little first, like a person
     for _ in range(random.randint(1, 3)):
         d.swipe(w * 0.5, h * 0.75, w * 0.5, h * 0.25, duration=random.uniform(0.2, 0.45))

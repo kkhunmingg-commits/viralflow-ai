@@ -37,7 +37,9 @@ class Sel:
 
 class Phone:
     def __init__(self, sheet, pdp):
-        self.screen, self.sheet, self.pdp, self.clicks = "none", sheet, pdp, []
+        # 30 Dec 01:30: an account that may sell it has the affiliate panel on the product page (rev 214 stops without it).
+        panel = '<node text="ข้อมูลโปรโมชั่น" class="android.widget.TextView" package="com.ss.android.ugc.trill" content-desc="" bounds="[40,1500][600,1560]" />'
+        self.screen, self.sheet, self.pdp, self.clicks = "none", sheet, pdp + panel, []
     def window_size(self): return (1080, 2340)
     def xml(self): return {"sheet": SEARCH + self.sheet, "pdp": self.pdp}.get(self.screen, "")
     def dump_hierarchy(self): return self.xml()
@@ -190,7 +192,7 @@ H12 = "HAN RIVER หม้อทอดไร้น้ำมัน 12L หม้�
 
 def pdp_page(name, price):
     row = '<node text="{}" resource-id="" class="android.widget.TextView" package="com.ss.android.ugc.trill" content-desc="" bounds="[{},{}][{},{}]" />'
-    return row.format(price, 40, 1300, 400, 1360) + row.format(name, 40, 1400, 1040, 1460)
+    return row.format(price, 40, 1300, 400, 1360) + row.format(name, 40, 1400, 1040, 1460) + row.format("ข้อมูลโปรโมชั่น", 40, 1500, 600, 1560)
 
 
 class Pages(Phone):
@@ -247,6 +249,19 @@ def test_a_page_without_a_priced_title_is_not_another_product():
     words = '<node text="ขายดีที่สุด อันดับ 1 ในหมวดเครื่องใช้ไฟฟ้า" resource-id="" class="android.widget.TextView" package="com.ss.android.ugc.trill" content-desc="" bounds="[40,1400][1040,1460]" />'
     phone, _ = run_pages(words, words)
     assert not ticks and not any("another product" in m for m in logs) and any("cannot be read" in m for m in logs)
+
+
+def test_buyer_page_without_affiliate_panel_taps_nothing():
+    """30 Dec 01:30 (lunarissie, Madame Fin): the buyer's page, "ซื้อเลย ฿1,770" under the fixed add tap: the step stops."""
+    pa._showcase_ticked = lambda d: False
+    row = '<node text="{}" resource-id="" class="android.widget.TextView" package="com.ss.android.ugc.trill" content-desc="" clickable="{}" bounds="[{},{}][{},{}]" />'
+    buyer = row.format("฿590", "false", 40, 1300, 400, 1360) + row.format(BODY, "false", 40, 1400, 1040, 1460) + row.format("ซื้อเลย ฿590", "true", 300, 2000, 1060, 2160)
+    try:
+        run_pages(buyer, buyer, BODY)
+    except pa.ShowcaseNoPanel as e:
+        assert "หน้าผู้ซื้อ" in str(e) and "ไม่มีแผงนายหน้า" in str(e)
+    else:
+        raise AssertionError("no stop")
 
 
 def test_name_page_labels_are_no_product():
