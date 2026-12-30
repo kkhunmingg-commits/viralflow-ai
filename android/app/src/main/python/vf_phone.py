@@ -331,9 +331,16 @@ class _Sub:
                 os.environ[x] = env[x]
         out = sys.stdout
 
+        jid_now = (env or {}).get("VF_JOB_ID") or os.environ.get("VF_JOB_ID") or ""
+
         class _Tee(io.StringIO):  # 30 Dec: each step reaches the log as it happens, not when the job ends
             def write(self, s):
                 out.write(s)
+                if jid_now and "--live" in argv:  # saved the moment it is printed, before the final share
+                    if "POST_TAPPED" in s:
+                        _mark_final(jid_now)
+                    if "JOB_END: posted" in s:
+                        _mark_final(jid_now, posted=True)
                 return super().write(s)
 
         buf = _Tee()
@@ -408,21 +415,54 @@ def _starts_ok(jid: str) -> bool:
     return True
 
 
-def _mark_final(jid: str) -> None:
+def _mark_final(jid: str, posted: bool = False) -> None:
+    """Saved at once (30 Dec): if the app is killed or loses the network after the final button, the job still never
+    starts again, and its end is sent the next time the app asks for jobs."""
     c = conf()
-    c["finalJobs"] = [*(c.get("finalJobs") or [])[-200:], jid]
+    if jid not in (c.get("finalJobs") or []):
+        c["finalJobs"] = [*(c.get("finalJobs") or [])[-200:], jid]
+    ends = c.get("unreported") or {}
+    if posted or jid not in ends:
+        ends[jid] = "posted" if posted else "tapped"
+    c["unreported"] = ends
     _save(c)
+
+
+def _end_note(jid: str, state: str) -> dict:
+    if state == "posted":
+        return {"jobId": jid, "status": "POSTED", "note": "โพสต์จริงแล้ว · ⚠️ แอปถูกปิดหรือเน็ตหลุดหลังโพสต์ (ขั้นหลังโพสต์ไม่ครบ)"}
+    note = getattr(agent(), "SHOPEE_UNCONFIRMED_NOTE", "กดโพสต์แล้ว ยืนยันไม่ได้ว่าโพสต์ออกไป (ไม่กดซ้ำ ไม่ลงแทนเอง)")
+    return {"jobId": jid, "status": "FAILED", "note": f"{note} · แอปถูกปิดหรือเน็ตหลุดหลังกดโพสต์"}
+
+
+def _send_unreported() -> None:
+    """Ends of jobs whose final button was pressed but whose result never reached the web (app killed, no network)."""
+    for jid, state in list((conf().get("unreported") or {}).items()):
+        try:
+            _web_call("phone-job", _end_note(jid, state))
+            c = conf(); (c.get("unreported") or {}).pop(jid, None); _save(c)
+            print(f"ส่งผลงาน {jid[:8]} ที่ค้างไว้ขึ้นเว็บแล้ว")
+        except Exception as e:
+            print(f"ส่งผลงาน {jid[:8]} ที่ค้างไว้ไม่ได้ ({e}) จะลองใหม่รอบหน้า")
 
 
 def _guarded_web_call(action: str, body: dict | None = None) -> dict:
     """phone_agent's own web calls. Claiming a job (RUNNING) goes through the start limit first."""
-    if action == "phone-job" and body and body.get("status") == "RUNNING" and not _starts_ok(str(body.get("jobId"))):
+    jid = str((body or {}).get("jobId") or "")
+    if action == "phone-job" and body and body.get("status") == "RUNNING" and not _starts_ok(jid):
+        state = (conf().get("unreported") or {}).get(jid) or ("tapped" if jid in (conf().get("finalJobs") or []) else "")
         try:
-            _web_call("phone-job", {"jobId": body["jobId"], "status": "FAILED", "note": "มือถือไม่เริ่มงานนี้ซ้ำ (เริ่มไปแล้ว 2 ครั้ง หรือกดโพสต์ไปแล้ว)"})
+            _web_call("phone-job", _end_note(jid, state) if state else
+                      {"jobId": jid, "status": "FAILED", "note": "มือถือไม่เริ่มงานนี้ซ้ำ (เริ่มไปแล้ว 2 ครั้ง)"})
         except Exception:
             pass
         return {"ok": False}
-    return _web_call(action, body)
+    res = _web_call(action, body)
+    if action == "phone-job" and body and body.get("status") not in ("RUNNING", None):
+        c = conf()
+        if jid in (c.get("unreported") or {}):
+            c["unreported"].pop(jid, None); _save(c)
+    return res
 
 
 def _for_jobs(pa) -> None:
@@ -456,6 +496,7 @@ def jobs_once(say) -> int:
     sys.stdout = sys.stderr = _Say(say)
     try:
         pa = agent(); _for_jobs(pa)
+        _send_unreported()
         state = _web_call("phone-state")
         if state.get("register"):
             c = conf(); info = B.deviceInfo()
