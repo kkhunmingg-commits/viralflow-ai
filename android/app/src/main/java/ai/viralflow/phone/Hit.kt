@@ -80,7 +80,9 @@ object Hit {
             fun walk(n: HitNode, depth: Int): Boolean {
                 if (depth > 120 || !n.visible || !n.has(x, y)) return false
                 path.add(n)
-                if (n === target) return true
+                // The same node by place, words and kind (accessibility wrappers are new objects on each read).
+                if (n === target || (n.l == target.l && n.t == target.t && n.r == target.r && n.b == target.b &&
+                        n.label == target.label && n.cls == target.cls && n.pkg == target.pkg)) return true
                 for (k in n.kids()) if (walk(k, depth + 1)) return true
                 path.removeAt(path.size - 1); return false
             }
