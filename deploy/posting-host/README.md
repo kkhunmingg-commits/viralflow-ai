@@ -102,8 +102,13 @@ over 3998/3999 like the Funnel. Nothing else changes: same address, same sign-in
 ## Fewer Supabase calls from the PC (30 Dec 2026)
 
 Supabase's free log allowance is 1 GB a month and every call writes log lines. On the PC both server copies therefore keep the
-small state files in memory (`src/features/flow-farm/state-memory.ts`) with one stamp per file in `D:\vf-host\state-stamps`;
+state files that decide no post in memory (a fixed list; the plans, their stop, `clip-engine.json` and claims are always read fresh) (`src/features/flow-farm/state-memory.ts`) with one stamp per file in `D:\vf-host\state-stamps`;
 deleting that folder is safe. A change made from another server (Vercel) is seen within 3 minutes. Each copy writes a
 `[supabase-calls]` line about every 10 minutes in its own log: how many calls, by table or file kind.
 The every-minute database job `tick_post_account_automation` (no schedules, no code uses it) is paused; to turn it on again:
 `select cron.alter_job(1, active := true);`
+
+## Pages left open while a new version goes live
+
+A press on a page from the version before is not known to the new one, and nothing runs. The page opens itself anew once and
+asks for the press again (`src/components/pwa/pwa-boot.tsx`); a press is never repeated by itself.

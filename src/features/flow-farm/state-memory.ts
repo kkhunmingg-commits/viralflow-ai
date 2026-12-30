@@ -7,7 +7,13 @@ import { createHash, randomUUID } from "node:crypto";
  * it again only after a change. What makes that safe is a stamp per file on the PC's own disk: every save, claim or removal
  * writes a new stamp before and after, whichever copy does it, and a remembered text counts only while its stamp is the same.
  * Three minutes at most, for a change made from anywhere else. Elsewhere, or when the disk does not answer: no memory at all.
+ *
+ * Only the files listed here. Everything that decides a post or a stop is read fresh every time: the plans
+ * (affiliate-rotation.json, affiliate-socials.json), clip-engine.json, the claims in rotation-locks and phone tokens.
  */
+const REMEMBERED = [/^tokens\/[^/]+\.json$/, /^owner\/[^/]+\/(worker-token|flow-logins|channel-girl|clip-stats|custom-presenters|product-presenters|photo-picks|shopee-precheck)\.json$/,
+  /^owner\/[^/]+\/shopee-offers\/[^/]+\.json$/];
+export const mayRemember = (path: string) => REMEMBERED.some(p => p.test(path));
 const MAX_AGE_MS = 3 * 60_000, MAX_FILES = 300;
 type Kept = { text: string; stamp: string; at: number };
 const store = globalThis as typeof globalThis & { __vfState?: Map<string, Kept> };
@@ -33,6 +39,7 @@ const nameOf = (path: string) => createHash("sha256").update(path).digest("hex")
 
 /** The file's stamp now, or null when this server keeps nothing. Taken before the file is read. */
 export function stateStamp(path: string) {
+  if (!mayRemember(path)) return null;
   try { return theDisk()?.read(nameOf(path)) || null; } catch { return null; }
 }
 export function rememberedState(path: string, stamp: string | null, now = Date.now()) {
@@ -47,6 +54,7 @@ export function rememberState(path: string, stamp: string | null, text: string, 
 }
 /** Around every change of a state file, also one that failed (it may have reached the store). */
 export async function changingState<T>(path: string, change: () => Promise<T>): Promise<T> {
+  if (!mayRemember(path)) return change();
   const mark = () => {
     kept.delete(path);
     try { theDisk()?.write(nameOf(path), randomUUID()); } catch (error) { console.error("[state] stamp not written", (error as { code?: string }).code ?? ""); }

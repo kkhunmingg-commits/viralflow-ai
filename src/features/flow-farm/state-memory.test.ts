@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { claimStateFile, readStateFile, removeStateFile, saveStateFile } from "./service";
-import { useStampDisk as setStampDisk } from "./state-memory";
+import { mayRemember, useStampDisk as setStampDisk } from "./state-memory";
 
 const files = new Map<string, string>(), stamps = new Map<string, string>();
 let downloads = 0, during: (() => void) | null = null;
@@ -13,7 +13,7 @@ const admin = { storage: { from: () => ({
   info: async () => ({ data: null }),
 }) } } as unknown as SupabaseClient;
 const disk = { read: (n: string) => stamps.get(n) ?? "none", write: (n: string, v: string) => { stamps.set(n, v); } };
-const path = "owner/x/affiliate-rotation.json";
+const path = "owner/x/channel-girl.json";
 beforeEach(() => { files.clear(); stamps.clear(); downloads = 0; during = null; setStampDisk(disk); });
 afterEach(() => { setStampDisk(undefined); vi.useRealTimers(); });
 
@@ -45,6 +45,15 @@ describe("30 Dec: state files remembered on the PC", () => {
     during = () => { during = null; files.set(path, JSON.stringify({ round: 2 })); stamps.set(asked, "changed"); };
     expect(await readStateFile(admin, path)).toEqual({ round: 1 });
     expect(await readStateFile(admin, path)).toEqual({ round: 2 });
+  });
+  it("always reads fresh what decides a post or a stop", async () => {
+    for (const fresh of ["affiliate-rotation.json", "affiliate-socials.json", "clip-engine.json", "rotation-locks/p-1.json", "phone-tokens.json", "something-new.json"].map(n => `owner/x/${n}`)) {
+      expect(mayRemember(fresh)).toBe(false);
+      await saveStateFile(admin, fresh, { stoppedAt: null }, "x"); await readStateFile(admin, fresh);
+      // Pressed from anywhere, also another server that knows nothing of this PC's stamps.
+      files.set(fresh, JSON.stringify({ stoppedAt: "now" }));
+      expect(await readStateFile(admin, fresh)).toEqual({ stoppedAt: "now" });
+    }
   });
   it("asks again after three minutes, and always without the PC's disk or when it fails", async () => {
     vi.useFakeTimers({ now: Date.now() });
