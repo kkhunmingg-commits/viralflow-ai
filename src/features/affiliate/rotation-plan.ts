@@ -48,13 +48,17 @@ export interface RotationPlan {
 
 /** Default minutes a ready clip waits before hand-out (see RotationPlan.handOutWaitMin). */
 export const HAND_OUT_WAIT_MIN = 15;
+/** 30 Dec, this day only (until midnight Bangkok): 45 minutes, so every clip can be looked at before its first post. Here and
+ * not written into the running plan's file, which the ticks save too: one of the two changes could be lost. */
+const LOOK_DAY_ENDS = Date.parse("2026-12-30T17:00:00Z"), LOOK_DAY_WAIT_MIN = 45;
+export const defaultHandOutWait = (now: Date) => now.getTime() < LOOK_DAY_ENDS ? LOOK_DAY_WAIT_MIN : HAND_OUT_WAIT_MIN;
 
 /** Whether a ready clip is still inside its look-first wait (or held by hand). */
 export function handOutWaiting(plan: Pick<RotationPlan, "handOutWaitMin">, mark: Pick<RotationMark, "readyAt" | "hold" | "holdWhy">, now: Date) {
   if (mark.hold && !mark.holdWhy) return true;
   // 28 Dec (three clips held before they were ready never got a replacement): a hold with its reason is dealt with at once.
   if (mark.hold && mark.holdWhy) return false;
-  const wait = Math.max(0, plan.handOutWaitMin ?? HAND_OUT_WAIT_MIN) * 60_000;
+  const wait = Math.max(0, plan.handOutWaitMin ?? defaultHandOutWait(now)) * 60_000;
   return wait > 0 && (!mark.readyAt || now.getTime() - Date.parse(mark.readyAt) < wait);
 }
 

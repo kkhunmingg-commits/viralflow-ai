@@ -26,4 +26,10 @@ describe("28 Dec: one product twice in a run", async () => {
     // one already handed out stays, whatever its kind
     expect(twinKeepRank({ ...shopee, handed: at }) < twinKeepRank(tiktok)).toBe(true);
   });
+  it("30 Dec only: 45 minutes to look at a clip; a hold with a reason is still dealt with at once; 15 again after midnight Bangkok", () => {
+    const readyAt = "2026-12-30T08:00:00Z", at = (m: number, from = readyAt) => new Date(Date.parse(from) + m * 60_000);
+    expect([handOutWaiting({}, { readyAt }, at(44)), handOutWaiting({}, { readyAt }, at(45)), handOutWaiting({}, { readyAt, hold: true, holdWhy: "ผิดรุ่น" }, at(1))]).toEqual([true, false, false]);
+    const late = "2026-12-30T17:00:00Z";
+    expect([handOutWaiting({}, { readyAt: late }, at(14, late)), handOutWaiting({}, { readyAt: late }, at(15, late))]).toEqual([true, false]);
+  });
 });
