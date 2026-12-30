@@ -248,6 +248,44 @@ def _where(what: str) -> None:
     print(f"{what} · ต่อเว็บทาง: {_ROUND.get('via', '-')} · ไฟ: {_power_word()}", flush=True)
 
 
+def _send(base: str, path: str, method: str, data: bytes | None, headers: dict) -> dict:
+    """30 Dec: one request on its own connection, always closed afterwards (urllib left the TLS socket of the home
+    Wi-Fi path open: "ResourceWarning: unclosed SSLSocket" in the log). Same checks as before: certificates against
+    certifi, the home IP only for PC Luck's name with that name in TLS and the Host header, plain http only locally."""
+    import http.client
+    import socket
+    from urllib.parse import urlparse
+    u = urlparse(base.rstrip("/"))
+    host, port = u.hostname or "", u.port
+    ip = conf().get("homeIp") or ""
+    if u.scheme == "http":
+        if host not in ("localhost", "127.0.0.1"):
+            raise RuntimeError("plain http is only for the cable")
+        conn = http.client.HTTPConnection(host, port or 80, timeout=60)
+    elif ip and base.rstrip("/") == HOME_NAME:
+        ctx = _tls()
+
+        class Conn(http.client.HTTPSConnection):
+            def connect(self):
+                raw = socket.create_connection((ip, 443), timeout=self.timeout)
+                try:
+                    self.sock = ctx.wrap_socket(raw, server_hostname=host)
+                except Exception:
+                    raw.close(); raise
+        conn = Conn(host, 443, timeout=60)
+    else:
+        conn = http.client.HTTPSConnection(host, port or 443, timeout=60, context=_tls())
+    try:
+        conn.request(method, (u.path or "") + path, body=data, headers={**headers, "connection": "close"})
+        r = conn.getresponse()
+        raw = r.read()
+        if r.status >= 400:
+            raise urllib.error.HTTPError(base + path, r.status, r.reason, r.headers, None)
+        return json.loads(raw.decode() or "{}")
+    finally:
+        conn.close()
+
+
 def _call(addresses: list[str], action: str, body: dict | None, token: str = "") -> dict:
     """One call, trying each address in order. 401, 402, 403, 429, 5xx and no answer mean try the next one."""
     last = None
@@ -257,13 +295,11 @@ def _call(addresses: list[str], action: str, body: dict | None, token: str = "")
         headers = {"content-type": "application/json", "user-agent": "viralflow-phone-app", "x-phone-agent": _agent_rev()}
         if token:
             headers["authorization"] = f"Bearer {token}"
-        req = urllib.request.Request(f"{base.rstrip('/')}/api/flow-worker/{action}", method="POST" if body is not None else "GET",
-                                     data=json.dumps(body).encode() if body is not None else None, headers=headers)
         try:
-            with _opener(base).open(req, timeout=60) as r:
-                res = json.loads(r.read().decode() or "{}")
-                _ROUND["via"] = _via(base)
-                return res
+            res = _send(base, f"/api/flow-worker/{action}", "POST" if body is not None else "GET",
+                        json.dumps(body).encode() if body is not None else None, headers)
+            _ROUND["via"] = _via(base)
+            return res
         except urllib.error.HTTPError as e:
             last = e
             if (e.code not in _TRY_NEXT and e.code < 500) or (e.code == 403 and action in _OWN_JOB):
