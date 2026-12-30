@@ -21,7 +21,7 @@ import { makePairCode, pairPhone, setPhoneAppLive } from "./phone-auth";
 import { saveClipFile, useClipFolder } from "./phone-files";
 import { postOnce } from "./phone-live";
 import { phoneMemory } from "./phone-memory";
-import { keepClipFile, practiceList, queueKeepTest, queuePractice, queuePracticeCheck } from "./phone-practice";
+import { phoneQuota, setPhoneQuota, keepClipFile, practiceList, queueKeepTest, queuePractice, queuePracticeCheck } from "./phone-practice";
 
 const owner = "00000000-0000-4000-8000-000000000001", serial = "app-planphone1234", who = { owner, serial }, REV = TIKTOK_SAFE_REV + 6;
 const data = new Uint8Array(20_000).fill(7), sha256 = createHash("sha256").update(data).digest("hex"), clip = { clipId: "11111111-1111-4111-8111-111111111111", sha256, bytes: data.byteLength };
@@ -129,6 +129,10 @@ describe("31 Dec: Meta AI's clip limit in the phone", () => {
   it("no date, or the older word for it: tried again after a day", async () => {
     expect(await quota({ status: "FAILED", note: "QUOTA: หมดแล้ว" })).toEqual({ ok: true }); await go();
     expect((await plan()).quota).toMatchObject({ said: false }); expect((await plan()).items[0].makeFails).toBe(0);
+  });
+  it("the day in the older word for it, or written down from the phone", async () => {
+    await quota({ status: "FAILED", note: "QUOTA: 2027-01-02 โควต้าหมด" }); expect((await phoneQuota(admin, who))?.until).toBe("2027-01-01T17:00:00.000Z");
+    files.delete(`owner/${owner}/phone-practice/${serial}.json`); await setPhoneQuota(admin, who, "2027-01-02"); expect(await phoneQuota(admin, who)).toMatchObject({ until: "2027-01-01T17:00:00.000Z", said: true });
   });
   it("does not touch a plan whose clips the computer makes", async () => {
     await quota({ status: "QUOTA", until: "2027-01-02" }); await stopAppPlan(admin, owner, serial, new Date(clock));

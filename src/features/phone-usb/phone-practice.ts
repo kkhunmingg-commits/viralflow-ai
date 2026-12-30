@@ -149,6 +149,8 @@ export async function queuePracticeClip(admin: SupabaseClient, phone: Phone, inp
   return job;
 }
 
+/** The limit a phone's app already knows but could not report (31 Dec 01:37: the site did not know the word yet). */
+export const setPhoneQuota = (admin: SupabaseClient, phone: Phone, until: string, now = new Date()) => changeJobs(admin, phone, async jobs => { const quota = quotaFrom(until, undefined, now); return { jobs, answer: quota, quota }; }, now);
 /** 31 Dec: one finished clip whose file already lies on this PC, handed to the phone to keep, as a plan would. Practice only: it
  * names no library clip of the phone's owner, so no post, practice or real, can be made of it. */
 export async function queueKeepTest(admin: SupabaseClient, phone: Phone, clipId: string, now = new Date()) {
@@ -296,7 +298,7 @@ async function clipReport(admin: SupabaseClient, phone: Phone, job: PracticeClip
   if (input.status === "QUOTA" || (input.status === "FAILED" && input.note?.startsWith("QUOTA:"))) {
     if (job.quota) return { answer: { ok: true } };
     if (!["QUEUED", "RUNNING"].includes(job.status)) return { answer: { ok: false } };
-    const quota = input.status === "QUOTA" ? quotaFrom(input.until, input.made, now) : quotaFrom(undefined, undefined, now);
+    const quota = input.status === "QUOTA" ? quotaFrom(input.until, input.made, now) : quotaFrom(/\d{4}-\d{2}-\d{2}/.exec(input.note ?? "")?.[0], undefined, now);
     return { next: { ...job, status: "FAILED", quota: true, note: input.note || "Meta AI ในมือถือหมดโควตาทำคลิป" }, answer: { ok: true }, quota };
   }
   const { checkVerdict, JOINED_ENFORCE: enforced } = await import("@/features/affiliate/meta-check"), JOINED_ENFORCE = enforced || !!job.plan; // a plan's own clips: only SAME is posted

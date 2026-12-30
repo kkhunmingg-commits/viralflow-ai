@@ -284,8 +284,9 @@ export async function POST(request: Request, context: { params: Promise<{ action
       // the PC's own token only.
       case "phone-keep-test": {
         if (request.headers.get("authorization")?.slice(7).trimStart().startsWith("vfw_")) return reply({ error: "forbidden" }, 403);
-        const input = z.object({ owner: z.uuid(), serial: z.string().max(80), clipId: z.uuid().optional(), check: z.uuid().optional() }).parse(body), phone = { owner: input.owner, serial: input.serial };
+        const input = z.object({ owner: z.uuid(), serial: z.string().max(80), clipId: z.uuid().optional(), check: z.uuid().optional(), quota: z.iso.date().optional() }).parse(body), phone = { owner: input.owner, serial: input.serial };
         const practice = await import("@/features/phone-usb/phone-practice");
+        if (input.quota) return reply({ quota: await practice.setPhoneQuota(admin, phone, input.quota) });
         if (input.check) return reply({ jobId: (await practice.queuePracticeCheck(admin, phone, input.check)).id });
         return input.clipId ? reply({ jobId: await practice.queueKeepTest(admin, phone, input.clipId) }) : reply({ error: "invalid_request" }, 400);
       }
