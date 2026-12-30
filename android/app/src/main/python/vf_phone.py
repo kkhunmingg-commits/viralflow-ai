@@ -672,6 +672,12 @@ def jobs_once(say) -> int:
             if jobs:
                 print(f"คอมกำลังทำงานกับมือถือเครื่องนี้: ปล่อยงาน {len(jobs)} งานไว้ในคิว รอคอมเสร็จก่อน")
             return 0
+        # 30 Dec (a whole day without anyone): on battery under 20% nothing starts (a job cut off by an empty battery
+        # could leave a post half done); the jobs wait in the queue until the phone is charging or above 20% again.
+        lvl = int(B.battery())
+        if jobs and str(B.power()) == "battery" and 0 <= lvl < 20:
+            print(f"แบตเหลือ {lvl}% และไม่ได้ชาร์จ: ปล่อยงาน {len(jobs)} งานไว้ในคิว รอชาร์จหรือแบตเกิน 20%")
+            return 0
         # 30 Dec (night test switch): 00:00-06:00 only practice and clip jobs; a live job waits for the morning.
         if B.night():
             nl = [j for j in jobs if j.get("live")]
@@ -868,6 +874,7 @@ def clip_job(job: dict, say) -> None:
         clip, sheet, secs, w, h, photo = [str(x) for x in B.metaClip(job.get("prompt") or "", job.get("photoUrl") or "", say)]
         keep = Path(str(B.filesDir())) / "clips"
         keep.mkdir(parents=True, exist_ok=True)
+        _prune_kept(keep)
         clip = shutil.move(clip, keep / f"{jid}.mp4"); sheet = shutil.move(sheet, keep / f"{jid}-sheet.jpg")
         photo = shutil.copy(photo, keep / f"{jid}-photo.jpg")
     except Exception as e:
@@ -897,6 +904,20 @@ def _said(r: dict) -> None:
         print(f"ผลตรวจสินค้า: {r.get('word')}{why} · บันทึกไว้อย่างเดียว (วิธีตรวจแบบนี้ยังอยู่ในช่วงทดลอง ยังไม่ใช้ตัดสินคลิป)")
     else:
         print(f"ผลตรวจสินค้า: {r.get('word')}{why} · {'ผ่าน' if r.get('pass') else 'ไม่ผ่าน'}")
+
+
+def _prune_kept(keep: Path, days: int = 7) -> None:
+    """30 Dec: kept clips (with their sheet and photo) older than 7 days leave the phone, so a plan running every day
+    does not fill it."""
+    gone = 0
+    for f in keep.glob("*"):
+        try:
+            if f.is_file() and time.time() - f.stat().st_mtime > days * 86400:
+                f.unlink(); gone += 1
+        except Exception:
+            pass
+    if gone:
+        print(f"ลบคลิปที่เก็บไว้เกิน {days} วันออกจากเครื่อง {gone} ไฟล์")
 
 
 def check_job(job: dict, say) -> None:

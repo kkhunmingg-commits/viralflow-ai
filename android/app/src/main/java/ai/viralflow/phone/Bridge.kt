@@ -115,6 +115,12 @@ object Bridge {
         awake = pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "vf:wake").apply { acquire(25 * 60_000L) }
     }
 
+    /** 30 Dec: the battery level in percent, or -1 when unknown. */
+    @JvmStatic fun battery(): Int {
+        val i = ctx.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED)) ?: return -1
+        val l = i.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1); val sc = i.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1)
+        return if (l < 0 || sc <= 0) -1 else l * 100 / sc
+    }
     /** "battery", "usb", "ac" or "wireless": what the phone is on now. */
     @JvmStatic fun power(): String {
         val i = ctx.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED)) ?: return "?"
