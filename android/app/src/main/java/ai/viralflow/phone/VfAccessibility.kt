@@ -79,28 +79,27 @@ class VfAccessibility : AccessibilityService() {
     /** "" when nothing covers (x, y); else a plain reason. Another app's window or the notification shade lying over the
      *  app in front at that point (a dropped-down message). The status and navigation bars are not counted. The
      *  covering window's own words are never returned: a notification is private. */
-    fun coverAt(x: Int, y: Int): String {
-        val ws = try { windows } catch (e: Exception) { return "" }
-        val front = rootInActiveWindow?.packageName?.toString() ?: return ""
-        val screenH = resources.displayMetrics.heightPixels
+    fun cover(x: Int, y: Int): Cover.Result {
+        val ws = try { windows } catch (e: Exception) { return Cover.Result(Cover.Kind.NONE, "", null) }
+        val front = rootInActiveWindow?.packageName?.toString() ?: return Cover.Result(Cover.Kind.NONE, "", null)
         val r = Rect()
-        val target = ws.filter { it.root?.packageName?.toString() == front }.filter { it.getBoundsInScreen(r); r.contains(x, y) }
-            .maxByOrNull { it.layer } ?: return ""
-        for (w in ws) {
-            if (w.layer <= target.layer || w.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY || w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue
+        val list = ws.map { w ->
             w.getBoundsInScreen(r)
-            if (!r.contains(x, y)) continue
-            val pkg = w.root?.packageName?.toString() ?: ""
-            if (pkg == front || pkg == packageName || pkg == "android") continue
-            if (w.type == AccessibilityWindowInfo.TYPE_SYSTEM && r.height() < screenH * 0.08) continue  // status / nav bar
-            return if (pkg == "com.android.systemui") "มีการแจ้งเตือนเลื่อนลงมาบังปุ่ม" else "มีหน้าต่างของแอปอื่นบังปุ่ม"
+            val title = if (android.os.Build.VERSION.SDK_INT >= 24) (w.title?.toString() ?: "") else ""
+            Cover.Win(w.root?.packageName?.toString() ?: "", w.type, w.layer, title, r.left, r.top, r.right, r.bottom)
         }
-        return ""
+        return Cover.judge(list, front, packageName, x, y, resources.displayMetrics.heightPixels)
     }
 
+    /** "" when nothing covers (x, y); else "COVER|reason|window" or "UNSURE|reason|window" (window: package, type,
+     *  layer and bounds only, never its words). */
+    fun coverAt(x: Int, y: Int): String = cover(x, y).let { if (it.kind == Cover.Kind.NONE) "" else "${it.kind}|${it.reason}|${it.window?.describe() ?: ""}" }
+
     private fun refuseIfCovered(x: Float, y: Float) {
-        val c = coverAt(x.toInt(), y.toInt())
-        if (c.isNotEmpty()) throw Guard.Refused("COVERED: $c ไม่แตะ (รอแล้วยังไม่หาย)")
+        val c = cover(x.toInt(), y.toInt())
+        if (c.kind == Cover.Kind.COVER) throw Guard.Refused("COVERED: ${c.reason} ไม่แตะ (รอแล้วยังไม่หาย)")
+        // Unsure: ordinary buttons go on (Python has waited once); a final post button never.
+        if (c.kind == Cover.Kind.UNSURE && judgeAt(x.toInt(), y.toInt()).final) throw Guard.Refused("COVERED: ${c.reason} ไม่กดปุ่มโพสต์")
     }
 
     fun tapNode(n: AccessibilityNodeInfo): Boolean {

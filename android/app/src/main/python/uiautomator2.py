@@ -61,20 +61,35 @@ class _Exists:
 
 
 COVERED_AT: int | None = None
+_UNSURE_SEEN = 0.0
 
 
 def _wait_uncovered(x: int, y: int, wait: float = 8.0) -> bool:
     """30 Dec: a dropped-down notification or another app's window over the point: wait for it to go away (never tap,
     open or swipe it). True when it was covered and has gone, so the caller reads the screen again. Raises a plain
     Thai reason when it stays; its words are never written anywhere."""
-    why = str(B.coverAt(int(x), int(y)) or "")
-    if not why:
+    got = str(B.coverAt(int(x), int(y)) or "")
+    if not got:
         return False
-    print(f"รอ: {why} (ไม่แตะ ไม่ปัด)", flush=True)
+    kind, why, win = (got.split("|", 2) + ["", ""])[:3]
+    print(f"รอ: {why} (ไม่แตะ ไม่ปัด) · {win}", flush=True)
+    if kind == "UNSURE":
+        global _UNSURE_SEEN
+        if _UNSURE_SEEN and time.time() - _UNSURE_SEEN < 30:
+            return False  # already waited once for this unknown window: go on
+        _UNSURE_SEEN = time.time()
+        # 30 Dec: a window whose owner can't be read: wait once, then ordinary buttons go on (a final post button
+        # is still refused by the app's guard).
+        end = time.time() + 4
+        while time.time() < end and str(B.coverAt(int(x), int(y)) or ""):
+            time.sleep(0.5)
+        print("ไม่แน่ใจว่าบังจริง รอแล้ว 1 ครั้ง กดต่อ (ปุ่มโพสต์ไม่กด)", flush=True)
+        return True
     end = time.time() + wait
     while time.time() < end:
         time.sleep(0.5)
-        if not str(B.coverAt(int(x), int(y)) or ""):
+        got = str(B.coverAt(int(x), int(y)) or "")
+        if not got.startswith("COVER|"):
             time.sleep(0.4)
             return True
     global COVERED_AT
