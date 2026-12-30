@@ -96,8 +96,10 @@ export const ONCE_MS = 3 * 3600_000;
  * never made again or replaced by itself (service.ts updatePhoneJob), and the same clip is never sent twice.
  */
 export async function postOnce(admin: SupabaseClient, phone: { owner: string; serial: string }, input: { clipJob: string; account: string }, now = new Date()) {
-  const own = (await practiceJobs(admin, phone)).filter(job => job.id === input.clipJob).map(keptClip)[0];
+  const made = (await practiceJobs(admin, phone)).find(job => job.id === input.clipJob), own = made && keptClip(made);
   if (!own) throw new Error("CLIP_NOT_KEPT");
+  // The phone's own check said it is another product (Cheerlux ff96c771: wrong size): not even the owner's press sends it.
+  if ("check" in made && made.check?.word === "DIFFERENT") throw new Error("CLIP_DIFFERENT");
   const before = await admin.from("phone_post_jobs").select("clip_id,status,note").eq("owner_id", phone.owner).eq("live", true).not("product->phoneClip", "is", null).limit(200);
   if (before.error) throw new Error("phone_jobs_unavailable");
   const { mayBeOut } = await import("./service");

@@ -151,6 +151,9 @@ describe("30 Dec: real posts by the app, off until the owner switches a phone on
     };
     let { db, me, state, tell } = await setup();
     expect(await state()).toMatchObject({ phoneLive: false, jobs: [] });
+    const listed = files.get(path)!, wrong = JSON.parse(listed); wrong.jobs[0].check = { word: "DIFFERENT" }; files.set(path, JSON.stringify(wrong));
+    await expect(postOnce(db, { owner, serial }, { clipJob: made, account: "rosie" })).rejects.toThrow("CLIP_DIFFERENT");
+    files.set(path, listed); expect(rows).toHaveLength(2);
     const postId = await postOnce(db, { owner, serial }, { clipJob: made, account: "rosie" });
     expect(rows).toHaveLength(3); expect(rows[2]).toMatchObject({ clip_id: made, live: true, account: "rosie", product: { tiktokId: "p1", phoneClip: { jobId: made } } });
     expect((await pairedPhones(db, owner))[serial].live).toBeUndefined();

@@ -184,7 +184,7 @@ export async function postOnceAction(formData: FormData) {
     await (await import("@/features/phone-usb/phone-live")).postOnce(admin, { owner: ownerId, serial: phone.serial }, { clipJob: clipJob.data, account });
   } catch (error) {
     const code = (error as Error).message;
-    done(code === "ALREADY_SENT" ? "คลิปนี้ส่งโพสต์จริงไปแล้ว หรือยังมีโพสต์จริงของแอปค้างอยู่" : code === "CLIP_NOT_KEPT" ? "มือถือไม่มีไฟล์คลิปนี้แล้ว" : code === "PRODUCT_NOT_SURE" ? "ข้อมูลสินค้าของคลิปนี้ไม่ครบ จึงไม่ส่ง" : "ส่งไม่สำเร็จ ยังไม่มีอะไรถูกโพสต์", formData);
+    done(code === "ALREADY_SENT" ? "คลิปนี้ส่งโพสต์จริงไปแล้ว หรือยังมีโพสต์จริงของแอปค้างอยู่" : code === "CLIP_DIFFERENT" ? "ผลตรวจบอกว่าสินค้าในคลิปไม่ตรง จึงไม่ส่ง เลือกคลิปอื่น" : code === "CLIP_NOT_KEPT" ? "มือถือไม่มีไฟล์คลิปนี้แล้ว" : code === "PRODUCT_NOT_SURE" ? "ข้อมูลสินค้าของคลิปนี้ไม่ครบ จึงไม่ส่ง" : "ส่งไม่สำเร็จ ยังไม่มีอะไรถูกโพสต์", formData);
   }
   done("ส่งโพสต์จริง 1 คลิปให้แอปแล้ว ยกเลิกได้ในรายการงานจนกว่ามือถือจะเริ่ม", formData);
 }

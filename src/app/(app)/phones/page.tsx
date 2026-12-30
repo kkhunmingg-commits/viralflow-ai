@@ -18,6 +18,9 @@ export const metadata: Metadata = { title: "มือถือ (USB)" };
 const bangkok = (iso: string) => new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
 const APP_LABELS: Record<string, string> = { tiktok: "TikTok", facebook: "Facebook", shopee: "Shopee", youtube: "YouTube", instagram: "Instagram", meta_ai: "Meta AI" };
 
+/** A clip the phone's own check called another product is never offered for a real post. */
+const mayPostOnce = (job: Awaited<ReturnType<typeof practiceList>>[number]) => job.kind === "metaClip" && job.kept && job.word !== "DIFFERENT";
+const CHECK_WORD: Record<string, string> = { SAME: "ตรวจแล้วสินค้าตรง", UNSURE: "ตรวจแล้วไม่แน่ใจ", DIFFERENT: "ตรวจแล้วสินค้าไม่ตรง" };
 type PracticeLists = Map<string, Awaited<ReturnType<typeof practiceList>>>;
 const PRACTICE_STATUS: Record<string, string> = { QUEUED: "รอทำ", RUNNING: "กำลังทำ", DONE: "ทำคลิปแล้ว รอตรวจ", CHECKED: "ตรวจแล้ว", DRY_RUN_OK: "ซ้อมผ่าน", POSTED: "จบแล้ว", FAILED: "ไม่สำเร็จ", CANCELLED: "ยกเลิก" };
 
@@ -100,11 +103,11 @@ export default async function PhonesPage({ searchParams }: { searchParams: Promi
             {!paired[phone.serial].live && <label><input type="checkbox" name="sure" value="1" required /> ให้แอปในเครื่องนี้โพสต์จริง</label>}
             <button className={paired[phone.serial].live ? "manual-primary" : "manual-secondary"} type="submit">{paired[phone.serial].live ? "ปิดโพสต์จริงเดี๋ยวนี้" : "เปิดโพสต์จริง"}</button>
           </form>}
-          {(practice.get(phone.id) ?? []).some(job => job.kind === "metaClip" && job.kept) && <form action={postOnceAction} className="manual-fields phones-form"><input type="hidden" name="app" value="1" />
+          {(practice.get(phone.id) ?? []).some(mayPostOnce) && <form action={postOnceAction} className="manual-fields phones-form"><input type="hidden" name="app" value="1" />
             <input type="hidden" name="id" value={phone.id} />
             <h4>โพสต์จริงลง TikTok 1 คลิป</h4>
-            <p className="manual-muted">ใช้เมื่อพร้อมลงจริงเท่านั้น กดแล้วมือถือจะโพสต์คลิปที่เลือกแค่คลิปเดียว ไม่แตะงานอื่น เปิดดูคลิปในมือถือก่อน เปิดแอป ViralFlow ค้างไว้ และอย่าใช้มือถือระหว่างทำ ผลจะขึ้นในรายการงานด้านล่างของหน้านี้ เปลี่ยนใจให้กดยกเลิกตรงนั้นก่อนมือถือเริ่ม</p>
-            <label>1. เลือกคลิปที่มือถือทำไว้<select name="clipJob" required>{practice.get(phone.id)!.map(job => job.kind === "metaClip" && job.kept && <option key={job.id} value={job.id}>{job.title} · {bangkok(job.created_at)}</option>)}</select></label>
+            <p className="manual-muted">ใช้เมื่อพร้อมลงจริงเท่านั้น กดแล้วมือถือจะโพสต์คลิปที่เลือกแค่คลิปเดียว ไม่แตะงานอื่น เปิดดูคลิปในมือถือก่อน เปิดแอป ViralFlow ค้างไว้ และอย่าใช้มือถือระหว่างทำ ผลจะขึ้นในรายการงานด้านล่างของหน้านี้ เปลี่ยนใจให้กดยกเลิกตรงนั้นก่อนมือถือเริ่ม คลิปที่ตรวจแล้วสินค้าไม่ตรงจะไม่มีให้เลือก</p>
+            <label>1. เลือกคลิปที่มือถือทำไว้<select name="clipJob" required>{practice.get(phone.id)!.filter(mayPostOnce).map(job => job.kind === "metaClip" && <option key={job.id} value={job.id}>{CHECK_WORD[job.word ?? ""] ?? "ยังไม่ได้ตรวจ"} · {bangkok(job.created_at)} · {job.title}</option>)}</select></label>
             <label>2. บัญชี TikTok ที่จะลง (ล็อกอินไว้ในมือถือแล้ว)<input name="account" required maxLength={60} list={`tiktok-${phone.id}`} autoComplete="off" placeholder="ชื่อบัญชี ไม่ต้องใส่ @" /></label>
             <datalist id={`tiktok-${phone.id}`}>{[...new Set(jobs.filter(job => job.platform === "tiktok").map(job => job.account))].map(account => <option key={account} value={account} />)}</datalist>
             <label><input type="checkbox" name="sure" value="1" required /> 3. ดูคลิปแล้ว สินค้าตรง ให้โพสต์จริงได้</label>
@@ -113,7 +116,7 @@ export default async function PhonesPage({ searchParams }: { searchParams: Promi
           {(practice.get(phone.id)?.length ?? 0) > 0 && <div><h4>งานซ้อม (รอได้ {MAX_PRACTICE_WAITING} งาน ทำทีละงานตามลำดับ)</h4>
             <ul className="phones-jobs">{practice.get(phone.id)!.map(job => <li key={job.id}>
               <div><strong>{job.kind === "metaClip" ? "ทำคลิป Meta AI" : `${job.look === "menu" ? "ซ้อมเปิดเมนู · " : job.look ? "ซ้อมหาโพสต์ · " : ""}${phonePlatformLabels[job.platform]} · ${job.account}`}</strong> · {job.kind === "metaClip" ? job.title : clipTitle.get(job.clip_id) ?? "คลิป"}
-                <small>{bangkok(job.created_at)}{job.kind === "metaClip" && job.word ? ` · ผลตรวจ ${job.word}` : ""}{job.note ? ` · ${job.note}` : ""}</small></div>
+                <small>{bangkok(job.created_at)}{job.kind === "metaClip" && job.word ? ` · ผลตรวจ: ${CHECK_WORD[job.word] ?? job.word}` : ""}{job.note ? ` · ${job.note}` : ""}</small></div>
               <span className="phones-status">{PRACTICE_STATUS[job.status] ?? job.status}</span>
               {job.status === "QUEUED" && <form action={removePracticeAction}><input type="hidden" name="app" value="1" /><input type="hidden" name="id" value={phone.id} /><input type="hidden" name="jobId" value={job.id} /><button className="library-link" type="submit">เอาออก</button></form>}
             </li>)}</ul></div>}
