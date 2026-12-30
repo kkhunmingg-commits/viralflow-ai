@@ -682,9 +682,80 @@ def pick_clickable(d, test, cls: str = ""):
     return ((best[0] + best[2]) // 2, (best[1] + best[3]) // 2) if best else None
 
 
+def keyboard_top(xml: str) -> int | None:
+    """The top of the on-screen keyboard in a screen read (its own window: an input-method package or its key ids)."""
+    tops = []
+    for m in re.finditer(r"<node ([^>]*)>", xml or ""):
+        a = m.group(1)
+        pkg = (re.search(r'package="([^"]*)"', a) or [None, ""])[1]
+        rid = (re.search(r'resource-id="([^"]*)"', a) or [None, ""])[1]
+        if "inputmethod" in pkg or "keyboard" in pkg.lower() or re.search(r"(^|/)key_pos_", rid):
+            b = re.search(r'bounds="\[\d+,(\d+)\]\[\d+,(\d+)\]"', a)
+            if b and int(b.group(2)) - int(b.group(1)) > 20:
+                tops.append(int(b.group(1)))
+    return min(tops) if tops else None
+
+
+def keyboard_up(d, xml: str | None = None) -> bool:
+    """30 Dec 16:0x (916f69fe): the keyboard's own state (dumpsys), else its window in the screen read."""
+    for ask in (lambda: d.shell("dumpsys input_method").output, lambda: adb("shell", "dumpsys", "input_method")):
+        try:
+            out = ask() or ""
+        except Exception:
+            continue
+        if "mInputShown=true" in out or "mIsInputViewShown=true" in out:
+            return True
+        if "mInputShown=false" in out:
+            break
+    if xml is None:
+        try:
+            xml = d.dump_hierarchy()
+        except Exception:
+            return False
+    return keyboard_top(xml) is not None
+
+
+def keyboard_down(d, tries: int = 2) -> bool:
+    """Hide the keyboard: Back only while it is really up (a Back without it leaves the page). True once it is down."""
+    for _ in range(tries):
+        if not keyboard_up(d):
+            return True
+        d.press("back"); time.sleep(1.5)
+    return not keyboard_up(d)
+
+
 def hide_keyboard(d) -> None:
-    if "mInputShown=true" in adb("shell", "dumpsys input_method"):
-        d.press("back"); time.sleep(1)
+    keyboard_down(d, 1)
+
+
+def covered(d, sel) -> bool:
+    """30 Dec 16:0x (916f69fe, TikTok's name page): the found button lay under the keyboard, visible-to-user="false",
+    and a tap at its centre went to the keyboard. True when its node reads so or the keyboard lies over it."""
+    try:
+        b = sel.info["bounds"]
+        xml = d.dump_hierarchy()
+    except Exception:
+        return False
+    key = f'bounds="[{b["left"]},{b["top"]}][{b["right"]},{b["bottom"]}]"'
+    if any(key in m.group(1) and 'visible-to-user="false"' in m.group(1) for m in re.finditer(r"<node ([^>]*)>", xml)):
+        return True
+    top = keyboard_top(xml)
+    return top is not None and b["bottom"] > top
+
+
+def clear_to_tap(d, sel, tries: int = 3) -> bool:
+    """Before a bottom button is tapped after typing: hide the keyboard when it is up, read the button again, and only
+    when it is visible to the user and not under the keyboard is it tapped (True)."""
+    for i in range(tries):
+        keyboard_down(d)
+        try:
+            there = sel.exists
+        except Exception:
+            there = False
+        if there and not covered(d, sel):
+            return True
+        time.sleep(1.5)
+    return False
 
 
 def first_installed(d, packages: list[str]) -> str | None:
@@ -1674,9 +1745,17 @@ def tiktok_add_product(d, product: dict, fail) -> None:
             if sel.exists:
                 return sel
         return None
+    def name_now() -> str:
+        box = name_box()
+        try:
+            return (box.get_text() or "").strip() if box is not None else ""
+        except Exception:
+            return ""
+    named = name_now()   # the name read and checked above (verify_tiktok_product)
     addb = d(descriptionContains="edit_anchor_add_button")
-    if not addb.exists and name_box() is not None:
-        d.press("back"); time.sleep(1.5)  # hides the keyboard only
+    # 30 Dec 16:0x (916f69fe): the button existed under the keyboard (visible-to-user="false") and the tap hit the space
+    # bar. The keyboard is hidden whenever it is up (Back only then), and the button read again.
+    keyboard_down(d)
     # 22 Dec 21:56 / 22:53 (seen live: "SOARFLY คูปอง 350฿ ลู่วิ่ง ลูว", its "เพิ่ม" greyed out "disabled"): TikTok refuses
     # some prefilled names (symbols such as ฿, words such as คูปอง, too long). Type a plain short name, then add.
     if addb.wait(timeout=5) and "disabled" in (addb.info.get("contentDescription") or ""):
@@ -1685,15 +1764,29 @@ def tiktok_add_product(d, product: dict, fail) -> None:
         if typed and box is not None:
             box.click(); human_pause(); d.send_keys(typed, clear=True); human_pause()
             log(f"TikTok: product name shortened to '{typed}'"); snap(d, "tt-prod-4b-name")
-            d.press("back"); time.sleep(1.5)
+            keyboard_down(d)
+    still_open = lambda: d(descriptionContains="button_add_product").exists or d(descriptionContains="edit_anchor_name_input").exists \
+        or d(resourceIdMatches=".*edit_anchor_name_input").exists or d(descriptionContains="edit_anchor_add_button").exists
     if addb.wait(timeout=5):
-        human_pause(); addb.click(); log("TikTok: product name confirmed")
+        if not clear_to_tap(d, addb):
+            snap(d, "tt-prod-5-covered", picture=True)
+            fail("prod-confirm", "ปุ่มเพิ่มบนหน้าเปลี่ยนชื่อสินค้าถูกคีย์บอร์ดบังหรือมองไม่เห็น ไม่ได้กด ไม่โพสต์")
+        # the name must still be the one checked (or the one typed): a stray tap or key may have changed it
+        want, now = typed or named, name_now()
+        if want and now and _norm_title(now) != _norm_title(want):
+            snap(d, "tt-prod-5-name-changed", picture=True)
+            fail("prod-name-changed", f"ชื่อสินค้าในช่องเปลี่ยนไปเป็น '{now[:40]}' (ควรเป็น '{want[:40]}') ไม่กดยืนยัน ไม่โพสต์")
+        human_pause(); addb.click()
     else:
+        keyboard_down(d)
         tap_exact(d, ["เพิ่ม", "Add", "เสร็จ", "Done", "ยืนยัน", "Confirm", "บันทึก", "Save"], timeout=6)
-    time.sleep(random.uniform(4, 6))
+    end = time.time() + random.uniform(6, 8)
+    while still_open() and time.time() < end:
+        time.sleep(1.5)
     snap(d, "tt-prod-5-after")
-    if d(descriptionContains="button_add_product").exists or (d(descriptionContains="edit_anchor_name_input").exists or d(resourceIdMatches=".*edit_anchor_name_input").exists):
+    if still_open():
         fail("prod-confirm", "ยืนยันสินค้าไม่สำเร็จ ยังค้างหน้าเลือกสินค้า")
+    log("TikTok: product name confirmed (the name page closed)")
     snap(d, "tt-prod-6-post")
     refused = refusal_shown(d, wait=0)
     if refused:
@@ -3510,7 +3603,7 @@ def cmd_tiktok_post(args: list[str]) -> None:
     if not caption_matches(d, caption):
         dump(d, "tiktok-caption-mismatch"); back_out(d)
         sys.exit("คำบรรยายในช่องไม่ตรงกับที่ส่งไป (แอปแก้ข้อความระหว่างพิมพ์) ไม่ไปต่อ")
-    human_pause(); d.press("back"); human_pause()
+    human_pause(); keyboard_down(d); human_pause()   # 30 Dec: Back only while the keyboard is up
     try:
         tiktok_add_product(d, job_product(), fail)
     except TikTokUnavailable as e:
@@ -3569,12 +3662,15 @@ def cmd_tiktok_post(args: list[str]) -> None:
         if d(text="กล้อง").exists:
             d.click(int(w * 0.093), int(h * 0.094))  # X on the camera screen
         d.press("home")
+        tiktok_home(d, pkg)
         log("DRY RUN ok: reached the Post button with caption typed; nothing published.")
         return
     held_before_post(d)
     human_pause()
     if tiktok_shop_page(d):
         fail("post-shop-page", "หน้าจอเป็นหน้าร้านค้า ไม่ใช่หน้าโพสต์ ไม่กดโพสต์")
+    if not red and not clear_to_tap(d, post_btn):
+        fail("post-covered", "ปุ่มโพสต์ถูกคีย์บอร์ดบังหรือมองไม่เห็น ไม่ได้กด")
     post_tapped("tiktok")
     if red:
         d.click(*red)
@@ -3744,10 +3840,15 @@ def tiktok_home(d, pkg: str | None = None) -> bool:
             log("TikTok: back on its feed"); d.press("home"); return True
         hit = next((t for t in discard if d(text=t).exists), None)
         close = next((t for t in TT_CLOSE if d(description=t).exists), None)
+        camera = d(text="กล้อง").exists or d(text="Camera").exists
         if hit:
             leave_tap(d, lambda: d(text=hit).click())
         elif close:
             leave_tap(d, lambda: d(description=close).click()); log("TikTok: closed a page with its X")
+        elif camera:
+            # the camera page's X (top left) carries no label: tapped by its place, as the practice way out does
+            w, h = d.window_size()
+            leave_tap(d, lambda: d.click(int(w * 0.093), int(h * 0.094))); log("TikTok: closed the camera page with its X")
         else:
             d.press("back")
         time.sleep(2)
@@ -3841,6 +3942,8 @@ def cmd_fb_post(args: list[str]) -> None:
             sys.exit("ซ้อมถึงปุ่มโพสต์ Facebook แล้ว แต่ปิดหน้าแก้ไขไม่ได้ (ยังค้างในแอป ไม่ได้โพสต์)")
         log("FB DRY RUN ok: reached the Post button with caption typed; draft discarded.")
         return
+    if not clear_to_tap(d, post):
+        fail("post-covered", "ปุ่มแชร์ถูกคีย์บอร์ดบังหรือมองไม่เห็น ไม่ได้กด")
     human_pause(); post_tapped("facebook")
     post.click(); time.sleep(random.uniform(10, 20))
     record_post("facebook", account, video)
@@ -4304,7 +4407,7 @@ def cmd_shopee_post(args: list[str]) -> None:
     if d(text="ตกลง").exists:  # full-screen caption editor: confirm it
         d(text="ตกลง").click()
     else:
-        d.press("back")
+        keyboard_down(d)   # 30 Dec: Back only while the keyboard is up
     human_pause()
 
     def reopen() -> bool:
@@ -4327,7 +4430,7 @@ def cmd_shopee_post(args: list[str]) -> None:
             if d(text="ตกลง").exists:
                 d(text="ตกลง").click()
             else:
-                d.press("back")
+                keyboard_down(d)
             human_pause()
         return True
     shopee_add_product(d, job_product(), fail, reopen)
@@ -4358,6 +4461,8 @@ def cmd_shopee_post(args: list[str]) -> None:
         return
     held_before_post(d)
     human_pause()
+    if not clear_to_tap(d, post):
+        fail("post-covered", "ปุ่มโพสต์ถูกคีย์บอร์ดบังหรือมองไม่เห็น ไม่ได้กด")
     post_tapped("shopee")  # from here on the job is never put back in the queue (cmd_web_run)
     post.click()
     # 29 Dec (coordinator: nine of 28 Dec's posts were still on the caption page 17-27 s after the tap and never showed
@@ -6041,7 +6146,7 @@ def cmd_ig_post(args: list[str]) -> None:
     if not caption_matches(d, caption) and (not got or got.startswith(IG_CAPTION_HINT)):
         fail("caption-empty", "พิมพ์แคปชันแล้วช่องยังว่าง ไม่โพสต์โดยไม่มีแคปชัน")
     if not tap_exact(d, ["เสร็จ", "Done", "ตกลง", "OK"], timeout=4):  # 16 Dec: "เสร็จ" closes the caption editor
-        d.press("back")
+        keyboard_down(d)   # 30 Dec: Back only while the keyboard is up
     human_pause("long")
     snap(d, "ig-6-before-share")
     share = None
@@ -6070,6 +6175,8 @@ def cmd_ig_post(args: list[str]) -> None:
     ig_ai_label(d)  # 30 Dec: before the final tap, read back; a version without the switch goes on
     share = next((sel for sel in (d(resourceIdMatches="(.*:id/)?share_button"), d(text="แชร์"), d(description="แชร์"), d(text="Share"), d(description="Share")) if sel.exists), share)
     human_pause()
+    if not clear_to_tap(d, share):
+        fail("share-covered", "ปุ่มแชร์ถูกคีย์บอร์ดบังหรือมองไม่เห็น ไม่ได้กด")
     post_tapped("instagram")  # from here on the job is never put back in the queue (cmd_web_run)
     share.click(); time.sleep(random.uniform(6, 9))
     snap(d, "ig-7-after-share")
@@ -6370,6 +6477,8 @@ def cmd_yt_post(args: list[str]) -> None:
             sys.exit("ซ้อมถึงปุ่มอัปโหลด Shorts แล้ว แต่ปิดหน้าแก้ไขไม่ได้ (คลิปยังค้างในแอป ไม่ได้อัปโหลด)")
         log("YOUTUBE DRY RUN ok: reached the Upload Shorts button with the title typed; discarded.")
         return
+    if not clear_to_tap(d, post):
+        fail("post-covered", "ปุ่มอัปโหลด Shorts ถูกคีย์บอร์ดบังหรือมองไม่เห็น ไม่ได้กด")
     human_pause(); post_tapped("youtube")
     post.click(); time.sleep(random.uniform(15, 25))
     seen = yt_upload_result(d, caption)
