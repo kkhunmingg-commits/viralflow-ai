@@ -1,6 +1,7 @@
 """29 Dec 20:41 (Lunio): TikTok's refusal box after "เพิ่มในโชว์เคส". Run: python workers/phone-usb/test_tiktok_refused.py"""
 import importlib.util
 import pathlib
+import re
 
 spec = importlib.util.spec_from_file_location("pa", pathlib.Path(__file__).with_name("phone_agent.py"))
 pa = importlib.util.module_from_spec(spec)
@@ -79,6 +80,39 @@ def test_basket_and_red_button_guards_in_order():
     assert "except TikTokUnavailable as e:" in src[src.index("tiktok_add_product(d, job_product(), fail)") - 40:][:400]
 
 
+NEW_POST = ('<node text="" resource-id="com.ss.android.ugc.trill:id/x" class="android.widget.EditText" bounds="[0,200][800,500]" />'
+            '<node text="ลิงก์" resource-id="" class="android.widget.TextView" bounds="[40,1460][300,1527]" />'
+            '{chip}'
+            '<node text="การเผยแพร่เนื้อหาและโฆษณา" resource-id="" class="android.widget.TextView" bounds="[40,1640][700,1700]" />'
+            '<node text="แชร์" resource-id="" class="android.widget.TextView" bounds="[40,1760][300,1820]" />')
+CHIP = ('<node text="Madame Fin น้ำหอม" resource-id="com.ss.android.ugc.trill:id/dje" class="android.widget.TextView" bounds="[138,1550][433,1598]" />'
+        '<node text="" resource-id="" content-desc="ปิด" class="android.widget.ImageView" bounds="[451,1549][502,1600]" />')
+OLD_POST = ('<node text="เพิ่มลิงก์" resource-id="" class="android.widget.TextView" bounds="[40,1400][300,1460]" />'
+            '<node text="Duchess เครื่องชงกาแฟ" resource-id="com.ss.android.ugc.trill:id/col" class="android.widget.TextView" bounds="[40,1480][600,1530]" />')
+
+
+def test_basket_chip_on_both_layouts():
+    assert pa.anchor_labels_from(NEW_POST.format(chip=CHIP)) == ["Madame Fin น้ำหอม"]
+    assert pa.anchor_labels_from(NEW_POST.format(chip="")) == []  # no basket: the rows below never count
+    assert pa.anchor_labels_from(OLD_POST) == ["Duchess เครื่องชงกาแฟ"]
+
+
+def test_real_post_screen_dump():
+    """30 Dec 11:04 (practice 0.24, Madame Fin on lunarissie, TikTok 48.4.2): the nodes of that dump that matter, verbatim."""
+    xml = pathlib.Path(__file__).with_name("fixtures").joinpath("tt-post-48-4-2.xml").read_text(encoding="utf-8")
+    assert pa.anchor_labels_from(xml) == ["**NEW Package** Madame Fin โปร"]
+    bare = re.sub(r"<!--CHIP-->.*?<!--/CHIP-->", "", xml, flags=re.S)
+    assert pa.anchor_labels_from(bare) == []
+    assert pa.tiktok_post_screen(Screen(xml)) and not pa.tiktok_shop_page(Screen(xml))
+    assert not pa.tiktok_shop_page(Screen(xml.replace("กลิ่นหอม #น้ำหอมพกพา", "ซื้อเลย #น้ำหอมพกพา")))
+
+
+def test_our_caption_never_makes_a_shop_page():
+    xml = POST.replace('text="คลิปดี #fyp"', 'text="ซื้อเลย ลดราคา #fyp"')
+    assert not pa.tiktok_shop_page(Screen(xml)) and pa.tiktok_post_screen(Screen(xml))
+
+
 if __name__ == "__main__":
+    test_basket_chip_on_both_layouts(); test_real_post_screen_dump(); test_our_caption_never_makes_a_shop_page()
     test_box_read_after_the_tap(); test_box_read_before_any_other_tap()
     test_shop_page_is_never_the_post_screen(); test_basket_and_red_button_guards_in_order(); print("refused ok")

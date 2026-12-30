@@ -1244,8 +1244,9 @@ _TT_SHOP_PAGE = ("ซื้อเลย", "Buy now", "เพิ่มลงร�
 
 
 def _screen_words(d) -> str:
+    """The screen's own words, without what is typed in a text box (our caption may say "ซื้อเลย")."""
     try:
-        return " ".join(n["text"] + " " + n["desc"] for n in _nodes(d.dump_hierarchy()))
+        return " ".join(n["text"] + " " + n["desc"] for n in _tt_nodes(d.dump_hierarchy()) if "EditText" not in n["cls"])
     except Exception:
         return ""
 
@@ -1379,22 +1380,63 @@ def tiktok_add_product(d, product: dict, fail) -> None:
     log("TikTok: product added as basket")
 
 
-def tiktok_anchor_labels(d) -> list[str]:
-    """The basket product's label on the post screen (under "เพิ่มลิงก์"), never the caption."""
+def _tt_nodes(xml: str) -> list[dict]:
+    """Every element with its text, description, class, id and box (left, top, right, bottom)."""
+    out = []
+    for m in re.finditer(r"<node ([^>]*)>", xml):
+        a = dict(re.findall(r'([\w-]+)="([^"]*)"', m.group(1)))
+        b = re.match(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", a.get("bounds", ""))
+        if b:
+            out.append({"text": html.unescape(a.get("text", "")).strip(), "desc": html.unescape(a.get("content-desc", "")).strip(),
+                        "cls": a.get("class", ""), "rid": a.get("resource-id", ""), "box": tuple(int(x) for x in b.groups())})
+    return out
+
+
+_TT_CHIP_CLOSE = ("ปิด", "Close", "ลบ", "Remove")
+
+
+def anchor_labels_from(xml: str) -> list[str]:
+    """The basket product's label on the post screen, never the caption.
+    Older TikTok: the texts under the "เพิ่มลิงก์" row (or an id ending in /col).
+    30 Dec (TikTok 48.4.2 on the OPPO, practice 0.24, Madame Fin): the row reads "ลิงก์" and the basket is a chip right
+    under it with its own close (x) icon on the same line. Only such a chip counts: the rows further down ("การเผยแพร่
+    เนื้อหาและโฆษณา", "แชร์") have no close icon, so a post screen without a basket gives nothing."""
     out = []
     try:
-        xml = d.dump_hierarchy()
-        link = re.search(r'(?:text|content-desc)="เพิ่มลิงก์"[^>]*?bounds="\[\d+,\d+\]\[\d+,(\d+)\]', xml)
-        below = int(link.group(1)) if link else None
-        for m in re.finditer(r'<node [^>]*?text="([^"]*)"[^>]*?resource-id="([^"]*)"[^>]*?class="([^"]*)"[^>]*?bounds="\[\d+,(\d+)\]', xml):
-            text, rid, cls, top = html.unescape(m.group(1)).strip(), m.group(2), m.group(3), int(m.group(4))
-            if not text or "EditText" in cls:
+        nodes = _tt_nodes(xml)
+        old = next((n for n in nodes if "เพิ่มลิงก์" in (n["text"], n["desc"])), None)
+        for n in nodes:
+            if not n["text"] or "EditText" in n["cls"]:
                 continue
-            if rid.endswith("/col") or (below is not None and below <= top <= below + 320):
-                out.append(text)
+            top = n["box"][1]
+            if n["rid"].endswith("/col") or (old is not None and old["box"][3] <= top <= old["box"][3] + 320):
+                out.append(n["text"])
+        if out or old is not None:
+            return out
+        row = next((n for n in nodes if "ลิงก์" in (n["text"], n["desc"])), None)
+        if row is None:
+            return []
+        closes = [n for n in nodes if n["desc"] in _TT_CHIP_CLOSE or n["text"] in _TT_CHIP_CLOSE]
+        for n in nodes:
+            if not n["text"] or "EditText" in n["cls"] or n is row or n["text"] in _TT_CHIP_CLOSE:
+                continue
+            l, t, r, b = n["box"]
+            if not (row["box"][3] <= t <= row["box"][3] + 120):
+                continue
+            mid = (t + b) / 2
+            if any(c["box"][0] >= r - 10 and c["box"][1] <= mid <= c["box"][3] and c["box"][0] - r <= 120 for c in closes):
+                out.append(n["text"])
     except Exception:
         pass
     return out
+
+
+def tiktok_anchor_labels(d) -> list[str]:
+    """The basket product's label on the post screen (see anchor_labels_from)."""
+    try:
+        return anchor_labels_from(d.dump_hierarchy())
+    except Exception:
+        return []
 
 
 def tiktok_anchor_check(d, names: list[str], fail) -> None:
