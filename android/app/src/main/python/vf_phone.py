@@ -54,6 +54,11 @@ def agent():
     """phone_agent, loaded once and pointed at the phone itself."""
     global _pa
     if _pa is None:
+        try:  # every https call in phone_agent (e.g. a clip's signed link) checks certificates against certifi's list
+            import os as _os, certifi as _c
+            _os.environ.setdefault("SSL_CERT_FILE", _c.where())
+        except Exception:
+            pass
         import phone_agent as pa
         pa.adb = adb
         pa.SERIAL = "phone"
