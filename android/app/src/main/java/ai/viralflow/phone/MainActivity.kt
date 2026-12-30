@@ -190,6 +190,13 @@ class MainActivity : Activity() {
             add(big("▶ ขึ้นแจ้งเตือนทดสอบก่อนแตะด้านบนครั้งถัดไป (เฉพาะงานซ้อม 1 ครั้ง)") {
                 Bridge.armNotice(applicationContext); say("ตั้งไว้แล้ว: งานซ้อมงานถัดไป จะขึ้นแจ้งเตือนก่อนแตะในส่วนบน 300 พิกเซลครั้งแรก 1 ครั้ง")
             })
+            val nightOn = Switches.nightTest(applicationContext)
+            add(big(if (nightOn) "🌙 เปิดอยู่: ทดสอบกลางคืน (งานซ้อม/คลิป 00:00-06:00 ปิดเอง 06:00) · กดเพื่อปิด" else "ทดสอบกลางคืน: ให้งานซ้อมและงานคลิปทำได้ 00:00-06:00 (ปิดเอง 06:00) · กดเพื่อเปิด") {
+                Switches.setNightTest(applicationContext, !nightOn); JobService.ensure(applicationContext, "สวิตช์ทดสอบกลางคืน")
+                say(if (!nightOn) "เปิดแล้ว: คืนนี้งานซ้อมและงานคลิปทำได้ ปิดเองตอน 06:00 ไม่ใช้กับโพสต์จริง" else "ปิดแล้ว"); draw()
+            })
+            if (Switches.pcBusy(applicationContext))
+                add(TextView(this@MainActivity).apply { text = "💻 คอมกำลังทำงานกับมือถือเครื่องนี้ แอปรอให้คอมเสร็จก่อน" })
             val unplug = getSharedPreferences("vf", MODE_PRIVATE).getBoolean("unplugOnly", false)
             add(big(if (unplug) "🔌 เปิดอยู่: เริ่มงานเมื่อถอดสายแล้วเท่านั้น (ทดสอบ) · กดเพื่อปิด" else "เริ่มงานเมื่อถอดสายแล้วเท่านั้น (ทดสอบ) · กดเพื่อเปิด") {
                 getSharedPreferences("vf", MODE_PRIVATE).edit().putBoolean("unplugOnly", !unplug).apply()

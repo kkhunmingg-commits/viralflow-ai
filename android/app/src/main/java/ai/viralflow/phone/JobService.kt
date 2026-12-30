@@ -57,7 +57,7 @@ class JobService : Service() {
         }
         /** For the page: overdue when switched on and the next check is more than 3 minutes late (not 00:00-06:00). */
         fun overdue(ctx: Context): Boolean {
-            if (!enabled(ctx) || Calendar.getInstance().get(Calendar.HOUR_OF_DAY) < 6) return false
+            if (!enabled(ctx) || Switches.resting(ctx)) return false
             val next = nextCheck(ctx)
             return next == 0L || System.currentTimeMillis() > next + 180_000 && !alive || !alive && System.currentTimeMillis() - beat > 180_000
         }
@@ -117,7 +117,8 @@ class JobService : Service() {
             var wait = IDLE_S
             val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
             when {
-                hour < 6 -> status("พัก 00:00-06:00 ไม่เช็คงาน")
+                hour < 6 && !Switches.nightTest(this) -> status("พัก 00:00-06:00 ไม่เช็คงาน")
+                Switches.pcBusy(this) -> status("คอมกำลังทำงานกับมือถือเครื่องนี้ รอให้คอมเสร็จก่อน")
                 asksToday() >= DAY_CAP -> status("วันนี้เช็คงานครบ $DAY_CAP ครั้งแล้ว พรุ่งนี้เช็คต่อ")
                 VfAccessibility.me == null -> status("⚠️ ผู้ช่วยกดหน้าจอปิดอยู่ เปิดแอปเพื่อดูวิธีแก้")
                 else -> {

@@ -645,6 +645,17 @@ def jobs_once(say) -> int:
             return 0
         jobs = state.get("jobs") or []
         _where("เช็คงาน")
+        # 30 Dec: the computer is driving this phone over the cable (its PC_JOB signal): nothing is started, all jobs wait.
+        if B.pcBusy():
+            if jobs:
+                print(f"คอมกำลังทำงานกับมือถือเครื่องนี้: ปล่อยงาน {len(jobs)} งานไว้ในคิว รอคอมเสร็จก่อน")
+            return 0
+        # 30 Dec (night test switch): 00:00-06:00 only practice and clip jobs; a live job waits for the morning.
+        if B.night():
+            nl = [j for j in jobs if j.get("live")]
+            if nl:
+                print(f"ช่วง 00:00-06:00 ไม่โพสต์จริง: ปล่อยงานโพสต์จริง {len(nl)} งานไว้ในคิว")
+            jobs = [j for j in jobs if not j.get("live")]
         # 30 Dec (test switch): while on, clip and practice jobs wait in the queue until the phone runs on battery.
         # Live jobs are never held or touched by it.
         if B.unplugOnly() and str(B.power()) != "battery":

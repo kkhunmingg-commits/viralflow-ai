@@ -123,6 +123,9 @@ object Bridge {
     }
 
     /** Test switch: take clip and practice jobs only once the phone runs on battery (survives restarts). */
+    @JvmStatic fun nightTest(): Boolean = Switches.nightTest(ctx)
+    @JvmStatic fun night(): Boolean = Switches.night()
+    @JvmStatic fun pcBusy(): Boolean = Switches.pcBusy(ctx)
     @JvmStatic fun unplugOnly(): Boolean = ctx.getSharedPreferences("vf", Context.MODE_PRIVATE).getBoolean("unplugOnly", false)
     @JvmStatic fun setUnplugOnly(on: Boolean) { ctx.getSharedPreferences("vf", Context.MODE_PRIVATE).edit().putBoolean("unplugOnly", on).apply() }
 
