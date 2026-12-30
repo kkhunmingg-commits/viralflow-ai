@@ -588,11 +588,12 @@ def leave_post(d, platform: str) -> bool:
         return back_out(d, discard=IG_DISCARD)
     if platform == "tiktok":
         dismiss_tiktok_box(d)
-        ok = back_out(d)
         try:
-            d.app_stop(d.app_current().get("package", "") or TIKTOK_PACKAGES[0])
+            front = d.app_current().get("package", "")
         except Exception:
-            pass
+            front = ""
+        ok = back_out(d)
+        tiktok_home(d, front if front in TIKTOK_PACKAGES else None)
         return ok
     return back_out(d)
 
@@ -940,10 +941,16 @@ def screen_words(d, limit: int = 150) -> str:
     except Exception:
         return ""
     words: list[str] = []
-    for m in re.finditer(r'(?:text|content-desc)="([^"]{1,40})"', xml):
-        w = m.group(1).strip()
-        if w and w not in words:
-            words.append(w)
+    # 30 Dec 15:45 (c801815d): the keyboard's keys filled the note ("Open features menu, Settings, … q, 1, w"): only the
+    # app's own words count.
+    for node in re.finditer(r"<node ([^>]*)>", xml):
+        pkg = (re.search(r'package="([^"]*)"', node.group(1)) or [None, ""])[1]
+        if "inputmethod" in pkg or "keyboard" in pkg or pkg == "com.android.systemui":
+            continue
+        for m in re.finditer(r'(?:text|content-desc)="([^"]{1,40})"', node.group(1)):
+            w = m.group(1).strip()
+            if w and w not in words:
+                words.append(w)
     out = ", ".join(words)
     return f" · บนจอเห็น: {out[:limit]}" if out else ""
 
@@ -1312,12 +1319,74 @@ def confirm_add_product_dialog(d) -> None:
         time.sleep(1.5)
 
 
+class ShowcaseNoMatch(Exception):
+    """30 Dec: the product's TikTok Shop search showed only other products; nothing is added to the showcase."""
+
+
+def showcase_name_ok(product: dict, name: str) -> bool:
+    """30 Dec 15:38 (lunarissie, Arboleaf body-fat scale: the first search result was the brand's food scale, its green
+    tick was trusted): a product opened from the showcase search is the clip's product only by the same rules as the
+    basket check (name_box_passes, then the twin check)."""
+    title = product.get("title") or product.get("query") or ""
+    shared = True if product.get("sharedStart") else (product.get("otherStarts") or [])
+    return bool(title) and name_box_passes(title, name, shared) and twin_verdict(title, name, product.get("twins") or []) in ("", "own-ok")
+
+
+def result_rows(xml: str) -> list[tuple[str, str]]:
+    """The showcase search's result rows (one per "button_add_product", top to bottom): the longest name-like text and
+    the price ("" when not readable) lying in each row's band. 24 Dec: the names were often unreadable here."""
+    nodes = _tt_nodes(xml)
+    adds = sorted((n for n in nodes if n["desc"] == "button_add_product"), key=lambda n: n["box"][1])
+    mids = [(n["box"][1] + n["box"][3]) / 2 for n in adds]
+    out = []
+    for k, mid in enumerate(mids):
+        lo = (mids[k - 1] + mid) / 2 if k else mid - 400
+        hi = (mids[k + 1] + mid) / 2 if k + 1 < len(mids) else mid + 400
+        band = [n for n in nodes if lo <= (n["box"][1] + n["box"][3]) / 2 < hi and "EditText" not in n["cls"] and n["desc"] != "button_add_product"]
+        names = [n["text"] or n["desc"] for n in band if (n["text"] or n["desc"]) and "฿" not in (n["text"] or n["desc"]) and len(_norm_title(n["text"] or n["desc"])) >= 6]
+        prices = [n["text"] or n["desc"] for n in band if "฿" in (n["text"] or n["desc"])]
+        out.append((max(names, key=len) if names else "", prices[0] if prices else ""))
+    return out
+
+
+def showcase_cards(xml: str, w: int, h: int) -> list[dict]:
+    """The readable result cards of TikTok Shop's search sheet: each product name, the price shown under it ("" when
+    none can be read) and a point on the name to open it, top to bottom, left to right. Typed text never counts."""
+    nodes = _tt_nodes(xml)
+    out = []
+    for n in nodes:
+        t = n["text"] or n["desc"]
+        l, top, r, b = n["box"]
+        if not t or "EditText" in n["cls"] or "฿" in t or len(_norm_title(t)) < 8 or not (h * 0.12 < top and b < h * 0.94):
+            continue
+        prices = [m for m in nodes if "฿" in (m["text"] or m["desc"]) and m["box"][0] < r and m["box"][2] > l
+                  and top - 20 <= m["box"][1] <= b + 400]
+        price = min(prices, key=lambda m: m["box"][1])["text"] if prices else ""
+        out.append({"name": t, "price": (price or "").strip(), "at": ((l + r) // 2, (top + b) // 2)})
+    out.sort(key=lambda c: (c["at"][1] // 200, c["at"][0]))
+    return out
+
+
+def _seen(name: str, price: str) -> str:
+    return f"'{name[:60]}' {price or '(ราคาอ่านไม่ได้)'}"
+
+
+def pdp_names(texts: list[str]) -> list[str]:
+    """Product-like names read on an opened product page (long labels without a price)."""
+    return [t for t in texts if "฿" not in t and len(_norm_title(t)) >= 12]
+
+
 def tiktok_add_to_showcase(d, pkg: str, product: dict) -> None:
     """Open the product's TikTok Shop page in TikTok (signed in as the posting account) and press its "add to showcase"
-    button when the product is not in this account's showcase yet. Never fatal: the basket check still guards the post."""
+    button when the product is not in this account's showcase yet. The basket check still guards the post.
+    30 Dec 15:38 (lunarissie): the first search result was another product (the brand's food scale) and its green tick
+    was taken as the clip's. Now the opened product must be the clip's product by the basket check's rules before a tick
+    is trusted or anything is added; other results are tried; when only other products show, the post stops (Thai note
+    names the product); when the product cannot be read, nothing is added (never a wrong product in the showcase)."""
     pid, url = product.get("tiktokId"), product.get("tiktokUrl")
     if not (pid or url):
         return
+    title = product.get("title") or product.get("query") or ""
     # 23 Dec 17:57 (seen live): the showcase's "shop.tiktok.com/th/pdp/<id>" link opened TikTok Shop's search, not the
     # product. The product links TikTok itself shares ("/view/product/<id>") open the product page in the app.
     pdp = ["อยู่ในโชว์เคส", "โชว์เคส", "Showcase", "showcase", "ซื้อเลย", "Buy now", "เพิ่มลงรถเข็น", "Add to cart"]
@@ -1325,15 +1394,64 @@ def tiktok_add_to_showcase(d, pkg: str, product: dict) -> None:
     # 23 Dec 19:12 (seen live): every product link opens TikTok Shop's search sheet with the product's name typed in;
     # the product is the first result card (top left). Open it from there.
     w, h = d.window_size()
+    confirmed, others = None, []   # None: the opened product could not be read
+    def opened_verdict() -> bool | None:
+        names = pdp_names(_screen_texts(d))
+        if not names:
+            return None
+        if any(showcase_name_ok(product, t) for t in names):
+            return True
+        try:
+            price = next((n["text"] or n["desc"] for n in _tt_nodes(d.dump_hierarchy()) if "฿" in (n["text"] or n["desc"])), "")
+        except Exception:
+            price = ""
+        others.append(_seen(names[0], price))
+        return False
     for i, link in enumerate(links[:1] + links[-1:] if len(links) > 1 else links):
         adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", link, "-p", pkg)
         time.sleep(random.uniform(8, 11))
         _dismiss_tiktok_prompts(d, pages=False)
         snap(d, f"tt-sc-0-page{i}", picture=True)
         if d(description="แผ่นล่าง").exists or d(text="ค้นหา").exists or d(description="ค้นหา").exists:
-            human_pause(); d.click(w * 0.24, h * 0.56); log("TikTok: opened the first search result")
-            time.sleep(random.uniform(6, 9))
-            snap(d, f"tt-sc-0b-pdp{i}", picture=True)
+            dump(d, "tiktok-sc-search")   # kept on the phone, to read the result cards later
+            try:
+                cards = showcase_cards(d.dump_hierarchy(), w, h)
+            except Exception:
+                cards = []
+            if cards:
+                good = [c for c in cards if showcase_name_ok(product, c["name"])]
+                for c in cards[:6]:
+                    if c not in good:
+                        others.append(_seen(c["name"], c["price"])); log(f"TikTok: search result is another product: {_seen(c['name'], c['price'])}")
+                if not good:
+                    d.app_start(pkg, stop=True); time.sleep(random.uniform(6, 9)); _tiktok_clear_screen(d)
+                    raise ShowcaseNoMatch(f"ค้นสินค้าใน TikTok Shop แล้วไม่เจอ '{title[:60]}' เจอแต่สินค้าอื่น ({'; '.join(others[:3])}) "
+                                          "ไม่เพิ่มเข้าโชว์เคสและไม่โพสต์")
+                points = [c["at"] for c in good[:2]]
+            else:
+                # the cards cannot be read: the first two (top row) are opened in turn and read on their own page
+                points = [(w * 0.24, h * 0.56), (w * 0.74, h * 0.56)]
+            for k, at in enumerate(points):
+                if k:
+                    d.press("back"); time.sleep(random.uniform(2, 3))
+                human_pause(); d.click(*at); log(f"TikTok: opened search result {k + 1}")
+                time.sleep(random.uniform(6, 9))
+                snap(d, f"tt-sc-0b-pdp{i}{k}", picture=True)
+                verdict = opened_verdict()
+                if verdict is None and cards:
+                    verdict = True   # opened from a card whose name is the clip's product
+                if verdict is not False:
+                    confirmed = verdict; break
+                log(f"TikTok: opened result {k + 1} is another product: {others[-1]}")
+                confirmed = False
+            if confirmed is False:
+                d.app_start(pkg, stop=True); time.sleep(random.uniform(6, 9)); _tiktok_clear_screen(d)
+                raise ShowcaseNoMatch(f"ค้นสินค้าใน TikTok Shop แล้วไม่เจอ '{title[:60]}' เจอแต่สินค้าอื่น ({'; '.join(others[:3])}) "
+                                      "ไม่เพิ่มเข้าโชว์เคสและไม่โพสต์")
+            if confirmed is None:
+                log("TikTok: the opened product cannot be read, so its tick is not trusted and nothing is added "
+                    "(the basket check still decides)")
+                break
             # 23 Dec 19:45 (seen live, picture): the product page opens, unreadable to the screen reader; the
             # affiliate panel ("ขายดีที่สุด #… รับ ฿… ต่อชิ้น") sits folded at the bottom with a ^ handle. Unfold it.
             # 23 Dec 21:41 (picture): the ^ handle sits at 46 % across, 77 % down; drag the panel up from it too.
@@ -1343,7 +1461,7 @@ def tiktok_add_to_showcase(d, pkg: str, product: dict) -> None:
             # 23 Dec 22:42 (picture): the unfolded "ข้อมูลโปรโมชั่น" panel has a basket icon at its top right
             # (≈85 % across, 17.5 % down). A green tick on it means the product is in this account's showcase.
             if _showcase_ticked(d):
-                log("TikTok: the product is already in this account's showcase (green tick)")
+                log("TikTok: the clip's product is already in this account's showcase (green tick)")
             else:
                 # 23:55 (picture): the add button is the wide red "เพิ่มในโชว์เคส" bar at the bottom of the panel
                 # (it reads "สร้างตอนนี้เลย" once added). The basket icon at the top right opens the share sheet.
@@ -1356,13 +1474,22 @@ def tiktok_add_to_showcase(d, pkg: str, product: dict) -> None:
                 log("TikTok: showcase basket tapped; " + ("now ticked" if _showcase_ticked(d) else "no tick seen"))
             break
         if any(d(textContains=t).exists or d(descriptionContains=t).exists for t in pdp):
+            # the page of the product's own id; when its name can be read it must be the clip's product too
+            confirmed = opened_verdict()
+            confirmed = True if confirmed is None else confirmed
             log(f"TikTok: product page open ({link.split('/')[2]})"); break
         if any(d(textContains=t).exists or d(descriptionContains=t).exists for t in ["ซื้อเลย", "Buy now", "เพิ่มลงรถเข็น", "หยิบใส่รถเข็น"]):
+            confirmed = True
             break
         d.press("back"); time.sleep(1.5)
+    if confirmed is False:
+        d.app_start(pkg, stop=True); time.sleep(random.uniform(6, 9)); _tiktok_clear_screen(d)
+        raise ShowcaseNoMatch(f"หน้าสินค้าที่เปิดไม่ใช่ '{title[:60]}' (เจอ {'; '.join(others[:3])}) ไม่เพิ่มเข้าโชว์เคสและไม่โพสต์")
     added = ["อยู่ในโชว์เคสแล้ว", "ในโชว์เคสแล้ว", "เพิ่มในโชว์เคสแล้ว", "เพิ่มลงโชว์เคสแล้ว", "Added to showcase", "In showcase"]
-    if any(d(textContains=t).exists or d(descriptionContains=t).exists for t in added):
-        log("TikTok: the product is already in this account's showcase")
+    if not confirmed:
+        pass
+    elif any(d(textContains=t).exists or d(descriptionContains=t).exists for t in added):
+        log("TikTok: the clip's product is already in this account's showcase")
     else:
         buttons = ["เพิ่มลงในโชว์เคส", "เพิ่มลงโชว์เคส", "เพิ่มไปยังโชว์เคส", "เพิ่มในโชว์เคส", "เพิ่มเข้าโชว์เคส", "Add to showcase", "Add to Showcase"]
         hit = None
@@ -1479,11 +1606,17 @@ def tiktok_add_product(d, product: dict, fail) -> None:
     def other(name, msg):
         raise _Other(name, msg)
     shared, twins = (True if product.get("sharedStart") else (product.get("otherStarts") or [])), product.get("twins") or []
+    seen_rows: dict[int, tuple[str, str]] = {}   # result number -> (name, price) read on the results list
     def choose(pick):
         for _ in range(3):
             if d(description="button_add_product").exists:
                 break
             d.press("back"); time.sleep(2)
+        try:
+            for j, row in enumerate(result_rows(d.dump_hierarchy())):
+                seen_rows.setdefault(j, row)
+        except Exception:
+            pass
         adds = d(description="button_add_product")
         rows = sorted((adds[i] for i in range(adds.count)), key=lambda e: e.info["bounds"]["top"])
         if len(rows) <= pick:
@@ -1493,6 +1626,7 @@ def tiktok_add_product(d, product: dict, fail) -> None:
     # 28 Dec 17:40: the shop's other listing of the very same product (same size, count and model) is taken only when
     # the clip's own listing is not among the first three results.
     verified, last, twin_pick, done = False, "", None, False
+    refused_seen: list[tuple[int, str]] = []   # (result number, name read on its name page)
     for pick in range(3):
         if pick == 0:
             search_and_pick(d, product.get("query") or title, ["button_add_product", " เพิ่ม", "เพิ่ม", "Add"], "tt-prod-3", fail)
@@ -1514,7 +1648,12 @@ def tiktok_add_product(d, product: dict, fail) -> None:
             verified = verify_tiktok_product(d, title, other, shared, twins); done = True
             break
         except _Other as e:
-            last = str(e); log(f"TikTok: result {pick + 1} is another product")
+            # 30 Dec (c801815d): each refused result's name and price are logged, not only the last one's.
+            seen = next(iter(_screen_texts(d)), "")
+            refused_seen.append((pick, seen))
+            row = seen_rows.get(pick, ("", ""))
+            last = str(e); log(f"TikTok: result {pick + 1} is another product: {_seen(seen or row[0], row[1])}")
+            snap(d, f"tt-prod-wrong{pick}", picture=True)
             if e.name == "prod-twin-ok" and twin_pick is None:
                 twin_pick = pick
     if not done and twin_pick is not None and choose(twin_pick):
@@ -1522,6 +1661,10 @@ def tiktok_add_product(d, product: dict, fail) -> None:
         time.sleep(random.uniform(3, 5)); snap(d, "tt-prod-4-twin")
         verified, done = verify_tiktok_product(d, title, fail, shared, twins, accept_twin=True), True
     if not done:
+        if refused_seen:
+            told = "; ".join(f"{k + 1} {_seen(nm or seen_rows.get(k, ('', ''))[0], seen_rows.get(k, ('', ''))[1])}" for k, nm in refused_seen)
+            log(f"TikTok: refused results: {told}")
+            last = f"{last} · ผลที่ดูแล้ว: {told}"
         fail("prod-wrong", last)
     typed = ""
     # 16 Dec (seen on the phone): a name screen opens with the keyboard up; its "เพิ่ม" button
@@ -1849,7 +1992,9 @@ def verify_tiktok_product(d, title: str, fail, shared=False, twins=None, accept_
     for attempt in range(4):
         if attempt:
             time.sleep(3)
-            if attempt >= 2:
+            # 30 Dec 15:42 (c801815d): the name page was read each time ("เครื่องชั่งอาหาร Arboleaf – เค"), only it was another
+            # product, and the reader was restarted twice per result for nothing (about 18 s). Restart only a blank read.
+            if attempt >= 2 and not texts:
                 restart_reader(d)
         texts = _screen_texts(d)
         # 27 Dec (another shop's table was accepted by its words): the same proof as Shopee's pin check, never words alone.
@@ -3267,6 +3412,9 @@ def cmd_tiktok_post(args: list[str]) -> None:
         except TikTokUnavailable as e:
             snap(d, "tt-sc-refused", picture=True)
             sys.exit(f"TikTok ไม่ให้ปักสินค้านี้ ({e}) ไม่โพสต์ ให้ลงสินค้าอื่นแทน")
+        except ShowcaseNoMatch as e:
+            snap(d, "tt-sc-no-match", picture=True); tiktok_home(d, pkg)
+            sys.exit(str(e))
         except Exception as e:
             log(f"TikTok showcase add skipped: {e}")
     # browse a little first, like a person
@@ -3277,10 +3425,8 @@ def cmd_tiktok_post(args: list[str]) -> None:
         # 30 Dec: back out of the composer, discarding (never "save draft"), so no filled caption is left open.
         words = screen_words(d); dump(d, f"tiktok-{name}"); dismiss_tiktok_box(d); back_out(d); time.sleep(1); close_pip()
         # 30 Dec 11:13: the composer stayed open after backing out; closing TikTok leaves nothing open (no draft is saved).
-        try:
-            d.app_stop(pkg)
-        except Exception:
-            pass
+        # 15:45 (c801815d): TikTok then reopened on its camera page: it is reopened here and brought to its feed.
+        tiktok_home(d, pkg)
         sys.exit(f"{msg}{words}")
 
     # 1. "สร้าง" (+) in the bottom bar (calibrated on OPPO CPH1969, TikTok Thai UI, 2026-12-14)
@@ -3551,14 +3697,63 @@ def back_out(d, discard=("ทิ้งโพสต์", "ละทิ้งโ�
             nodes = [n for n in _tt_nodes(d.dump_hierarchy()) if "EditText" not in n["cls"]]
         except Exception:
             nodes = []
-        words = " ".join(n["text"] + " " + n["desc"] for n in nodes)
-        feed = any(w in words for w in _HOME_FEED) or any(re.search(rf"(^|:id/){i}$", n["rid"]) for n in nodes for i in _FEED_IDS)
-        if feed and not any(t in words for t in discard):
+        if feed_shown(nodes, discard):
             closed = True; break
     if not closed:
         log("back out: the editor did not close after 7 Backs")
     d.press("home")
     return closed
+
+
+def feed_shown(nodes: list[dict], discard=()) -> bool:
+    """An app's home feed (its words or bottom-bar ids), with no discard question on screen."""
+    words = " ".join(n["text"] + " " + n["desc"] for n in nodes)
+    feed = any(w in words for w in _HOME_FEED) or any(re.search(rf"(^|:id/){i}$", n["rid"]) for n in nodes for i in _FEED_IDS)
+    return feed and not any(t in words for t in discard)
+
+
+TT_CLOSE = ("ปิด", "Close")
+
+
+def tiktok_home(d, pkg: str | None = None) -> bool:
+    """30 Dec 15:45 (c801815d): the way out ended with "the editor did not close after 7 Backs" and TikTok later reopened
+    on its camera page. TikTok is started afresh and any camera or editor page is closed (a discard word, else its X,
+    else Back; never a draft) until its feed shows, then Home. Nothing is pressed while someone uses the phone."""
+    pkg = pkg or TIKTOK_PACKAGES[0]
+    discard = ("ทิ้งโพสต์", "ละทิ้งโพสต์", "ทิ้ง", "ละทิ้ง", "Discard", "ไม่บันทึก")
+    if _ACCT["in_use"]:
+        return False
+    try:
+        d.app_stop(pkg)
+        d.app_start(pkg); time.sleep(random.uniform(6, 9))
+    except Exception as e:
+        log(f"TikTok: could not reopen it ({str(e)[:60]})"); return False
+    for _ in range(6):
+        try:
+            front = d.app_current().get("package", "")
+        except Exception:
+            front = pkg
+        if front != pkg:
+            log(f"TikTok: {front or '?'} came to the front while closing TikTok's pages, nothing more pressed"); return False
+        dismiss_tiktok_box(d)
+        try:
+            nodes = [n for n in _tt_nodes(d.dump_hierarchy()) if "EditText" not in n["cls"]]
+        except Exception:
+            nodes = []
+        if feed_shown(nodes, discard):
+            log("TikTok: back on its feed"); d.press("home"); return True
+        hit = next((t for t in discard if d(text=t).exists), None)
+        close = next((t for t in TT_CLOSE if d(description=t).exists), None)
+        if hit:
+            leave_tap(d, lambda: d(text=hit).click())
+        elif close:
+            leave_tap(d, lambda: d(description=close).click()); log("TikTok: closed a page with its X")
+        else:
+            d.press("back")
+        time.sleep(2)
+    log("TikTok: its feed did not show after reopening it")
+    d.press("home")
+    return False
 
 
 @post_command("facebook")

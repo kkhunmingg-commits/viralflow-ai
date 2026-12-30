@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import { fakeDb } from "@/test/fake-db";
+import { TIKTOK_SAFE_REV } from "@/features/phone-usb/contracts";
 import { postOrder, SHOPEE_MAX_WAIT_MS } from "./rotation-plan";
 
 // 28 Dec 16:20 (Lucky: one TikTok account posted in an hour; the vinegar's retries waited behind RAD and KATHY on Shopee).
@@ -42,6 +43,6 @@ describe("28 Dec 16:20: the phone's waiting list", () => {
     // 30 Dec: a live post on any platform needs the agent that checks the signed-in account (192); an older one gets none.
     expect(state?.jobs.map(j => j.id)).toEqual([]);
     // 28 Dec 16:55: a PC on rev 174 on asks again right after each run, so it gets one job, the first in the current order.
-    expect((await workerPhoneState(db, owner, 199))?.jobs.map(j => j.id)).toEqual(["retry"]);
+    expect((await workerPhoneState(db, owner, TIKTOK_SAFE_REV))?.jobs.map(j => j.id)).toEqual(["retry"]);
   });
 });

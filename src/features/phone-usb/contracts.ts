@@ -37,8 +37,9 @@ export const RAW_CUT_REV = 173;
 /** 28 Dec: from this rev the PC asks again 20 s after a phone run that took a job, so the web hands out one post at a time. */
 export const ONE_AT_A_TIME_REV = 174;
 /** 30 Dec: a live TikTok post goes only to an agent with the refusal and basket guards (rev 189: no tap on an unreadable
- * box, a shop page is a refusal, the basket chip read on both layouts, no red-button press off the post screen). */
-export const TIKTOK_SAFE_REV = 199;
+ * box, a shop page is a refusal, the basket chip read on both layouts, no red-button press off the post screen; rev 201: the showcase add only for a search result that is the clip's
+ * product, never a wrong product added or its tick trusted). */
+export const TIKTOK_SAFE_REV = 201;
 /** 30 Dec: a live Instagram, Facebook, YouTube or Shopee post goes only to an agent that reads the signed-in account on the
  * app's profile screen first, switches to the job's account or stops, and checks it again on the post screen (rev 192:
  * Instagram on the OPPO was on another account than the job's; rev 193: an Instagram Reel whose link Story fails still
