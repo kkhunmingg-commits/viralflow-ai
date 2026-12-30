@@ -189,9 +189,15 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
         val send = waitFor(6000) { find(listOf("ส่ง", "Send")) } ?: fail("send", "หาปุ่มส่งไม่เจอ")
         svc.tapNode(send)
         say("ส่งคำสั่งแล้ว รอวิดีโอ (สูงสุด 5 นาที)")
-        val label = waitFor(5 * 60_000, 5000) { svc.nodes().firstOrNull { Regex("^\\d:\\d\\d$").matches(Guard.label(it)) } }
+        // 30 Dec: Meta AI reopens the keyboard over the finished video (as phone_agent's hide_keyboard notes); close it
+        // with Back, only while it shows, and look again.
+        val label = waitFor(5 * 60_000, 5000) {
+            if (try { Bridge.keyboardShown() } catch (e: Exception) { false }) { svc.back(); Thread.sleep(800) }
+            svc.nodes().firstOrNull { Regex("^\\d:\\d\\d$").matches(Guard.label(it)) }
+        }
             ?: fail("timeout", "รอนานแล้วยังไม่ได้วิดีโอ (Meta AI อาจตอบเป็นรูปหรือข้อความ)")
         say("ได้วิดีโอแล้ว เปิดดู"); pause(2000, 3500)
+        if (try { Bridge.keyboardShown() } catch (e: Exception) { false }) { svc.back(); pause() }
         val r = android.graphics.Rect().also { label.getBoundsInScreen(it) }
         svc.tapAt(maxOf(w * 0.2f, r.left - w * 0.25f), maxOf(h * 0.3f, r.top - h * 0.35f)); pause(2500, 4000)
         var save = find(listOf("บันทึก", "Save", "ดาวน์โหลด", "Download"))

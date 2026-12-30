@@ -97,6 +97,7 @@ object Bridge {
         val raw = t.copyNewestVideo(t.lastStarted)
         say.say("ตัด 0.75 วินาทีแรก (ภาพโปสเตอร์ร้าน) ออก")
         val clip = ClipTrim.trim(ctx, raw, File(ctx.cacheDir, "meta-clip-trimmed.mp4")).also { raw.delete() }
+        ClipTrim.storedSize(clip).let { (w, h, r) -> say.say("ขนาดที่เก็บจริง: ${w}x$h หมุน $r") }
         return arrayOf(clip.path, *t.clipSheet(clip), File(ctx.cacheDir, "share/vf-product.jpg").path)
     }
 
