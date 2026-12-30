@@ -346,6 +346,9 @@ class _Sub:
                         _mark_final(jid_now, posted=True)
                 return super().write(s)
 
+        # 30 Dec: an earlier post still open (a job that crashed and couldn't be left) is left before a new job starts.
+        if conf().get("openPost") and str(B.currentPackage() or "") == conf().get("openPost"):
+            _leave_post(pa, "งานก่อนหน้าค้างไว้")
         buf = _Tee()
         import uiautomator2 as _u2
         _u2.COVERED_AT = None
@@ -363,6 +366,10 @@ class _Sub:
                 print(str(e.code))
         except Exception:
             print(traceback.format_exc()[-800:]); code = 1
+            try:
+                _leave_post(pa, "งานหยุดเพราะเกิดข้อผิดพลาด")
+            except Exception as e:
+                print(f"ออกจากหน้าโพสต์ไม่สำเร็จ: {str(e)[:120]}")
         finally:
             if B.finalPresses() > 0 and os.environ.get("VF_JOB_ID"):
                 _mark_final(os.environ["VF_JOB_ID"])
@@ -418,6 +425,27 @@ def _front(serial: str = "") -> str:
 
 
 _END_DUMPS = ("before-post", "before-share")
+_POSTING_APPS = ("com.zhiliaoapp.musically", "com.ss.android.ugc.trill", "com.shopee.th", "com.facebook.katana",
+                 "com.instagram.android", "com.google.android.youtube")
+
+
+def _leave_post(pa, why: str) -> None:
+    """30 Dec, last safety net: a job ended by an error with a posting app still in front (a filled-in post one tap from
+    โพสต์). It is left the same way as a normal stop (Back and discard, never a draft), never by the post button: the
+    guard refuses that in every mode. If it can't be left, it is noted, and the next job leaves it first."""
+    pkg = str(B.currentPackage() or "")
+    if pkg not in _POSTING_APPS:
+        return
+    print(f"ออกจากหน้าโพสต์ที่ค้างอยู่ ({why}) ไม่กดโพสต์", flush=True)
+    try:
+        import uiautomator2 as _u2
+        pa.back_out(_u2.connect())
+    except Exception as e:
+        print(f"ออกจากหน้าโพสต์ไม่สำเร็จ: {str(e)[:120]}", flush=True)
+    c = conf()
+    left = str(B.currentPackage() or "")
+    c["openPost"] = left if left in _POSTING_APPS else ""
+    _save(c)
 
 
 def _starts_ok(jid: str) -> bool:

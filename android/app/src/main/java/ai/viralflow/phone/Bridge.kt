@@ -152,9 +152,16 @@ object Bridge {
     /** 30 Dec: the screen picture at the display's real size. Android allows one about every second: a picture asked
      *  for too soon is taken again after the wait (up to 4 tries), never left blank. */
     @JvmStatic fun screenshot(path: String): Boolean {
-        if (Build.VERSION.SDK_INT < 30) return false
+        if (Build.VERSION.SDK_INT < 30) { shotErrors = "android<11"; return false }
+        val codes = ArrayList<Int>()
         repeat(4) {
-            when (val code = screenshotOnce(path)) {
+            // spaced at least 1.1 s from the last picture, so Android doesn't refuse it as too soon
+            val wait = lastShot + 1100 - System.currentTimeMillis()
+            if (wait > 0) Thread.sleep(wait)
+            val code = screenshotOnce(path); lastShot = System.currentTimeMillis()
+            if (code != 0) codes.add(code)
+            shotErrors = codes.joinToString(",")
+            when (code) {
                 0 -> return true
                 AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT, -1 -> Thread.sleep(1100)
                 else -> { if (code == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR) Thread.sleep(600) else return false }
@@ -162,6 +169,11 @@ object Bridge {
         }
         return false
     }
+
+    @Volatile private var lastShot = 0L
+    /** Android's failure codes of the last picture's tries (1 internal, 2 no access, 3 too soon, 4 bad display, -1 no answer). */
+    @Volatile var shotErrors = ""
+    @JvmStatic fun shotErrors(): String = shotErrors
 
     /** 0 = saved; else Android's failure code (-1 = no answer within 5 s or no picture). */
     private fun screenshotOnce(path: String): Int {

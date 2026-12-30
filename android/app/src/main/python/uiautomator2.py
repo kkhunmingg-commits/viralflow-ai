@@ -277,7 +277,9 @@ class Device:
     def screenshot(self, filename: str | None = None, format: str = "pillow"):
         path = filename or str(B.tempPath("shot.png"))
         if not B.screenshot(path):
-            raise RuntimeError("the screen picture failed")
+            raise RuntimeError(f"the screen picture failed (Android codes {B.shotErrors() or '-'}, 4 tries)")
+        if B.shotErrors():
+            print(f"screen picture: taken after Android refused it first (codes {B.shotErrors()})", flush=True)
         if filename:
             return filename
         from PIL import Image
