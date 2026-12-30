@@ -212,7 +212,7 @@ class HitTest {
         Guard.practice = true; Guard.platform = "tiktok"
         Guard.deleting = "look"
         val v = Hit.judge(listOf(profileWithHolder()), Hit.allAt(listOf(profileWithHolder()), 130, 951), 130, 951, tt)
-        assertNull(v.refused); assertEquals(false, v.certain)
+        assertNull("refused: ${v.refused}", v.refused); assertEquals(false, v.certain)
         val bad = tap(profileWithHolder(videosLabel = false), 130, 951)
         assertNotNull(bad); assertTrue(bad!!, bad.contains("verdict=old") && bad.contains("tab: no วิดีโอ parent"))
         assertNotNull(tap(profileWithHolder(editBox = true), 130, 951))
