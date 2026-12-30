@@ -25,6 +25,7 @@ describe("a product TikTok refused", () => {
     expect(taken.has("333")).toBe(false);   // more than three days ago
     expect(taken.has("444")).toBe(true);
     expect(taken.has("555")).toBe(false);   // not a refusal
+    expect(taken.has("1733915263174870110")).toBe(true);   // Anchi, rested by id until 2 Jan
     const { tiktokRefusedNote } = await import("@/features/phone-usb/service");
     expect(tiktokRefusedNote("กดเพิ่มสินค้าแล้วเปิดหน้าร้านค้าแทนหน้าโพสต์ ไม่โพสต์")).toBe(true);
     expect(tiktokRefusedNote("TikTok ไม่ให้ปักสินค้านี้ (กล่องข้อความหลังกดเพิ่มอ่านไม่ได้) ไม่โพสต์ ให้ลงสินค้าอื่นแทน")).toBe(true);

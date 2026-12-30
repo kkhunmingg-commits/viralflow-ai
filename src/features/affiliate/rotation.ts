@@ -347,8 +347,14 @@ async function tiktokRefused(admin: SupabaseClient, owner: string, now: Date) {
   const base = () => admin.from("phone_post_jobs").select("tiktokId:product->>tiktokId").eq("owner_id", owner).eq("platform", "tiktok").eq("status", "FAILED").gte("updated_at", since);
   const reads = await Promise.all([...TIKTOK_REFUSED_NOTES.map(t => base().like("note", `%${t}%`).limit(50)),
     ...TIKTOK_REFUSED_JOBS.map(p => base().gte("id", `${p}-0000-0000-0000-000000000000`).lte("id", `${p}-ffff-ffff-ffff-ffffffffffff`).limit(1))]);
-  return reads.flatMap(r => (r.data ?? []) as { tiktokId: string | null }[]).map(r => r.tiktokId).filter((v): v is string => !!v);
+  const rested = REFUSED_PRODUCTS.filter(p => now.getTime() < Date.parse(p.until)).map(p => p.tiktokId);
+  return [...rested, ...reads.flatMap(r => (r.data ?? []) as { tiktokId: string | null }[]).map(r => r.tiktokId).filter((v): v is string => !!v)];
 }
+/** 30 Dec (coordinator): refused on practice runs whose jobs may not carry the id: the Anchi bicycle and the Lunio pillow. */
+export const REFUSED_PRODUCTS = [
+  { tiktokId: "1733915263174870110", name: "Anchi จักรยานแม่บ้าน", until: "2027-01-02T00:00:00Z" },
+  { tiktokId: "1731348093608036315", name: "Lunio หมอนสุขภาพทรงผีเสื้อ", until: "2027-01-02T00:00:00Z" },
+];
 
 /** 28 Dec (coordinator: DELTON, MAIGA, the CAMEL blender, LUKA held for shape): a product whose clip in this run was held
  * (any reason but our own duplicate pick) is not picked again in the same run. */
