@@ -96,7 +96,10 @@ export function checkVerdict(reply: string): { word: CheckWord; ok: boolean; why
 /** Meta AI's answer, kept on the clip (rotation.metaCheck). */
 export interface MetaCheckMark { clipId: string; at: string; tries: number; claimedAt?: string; notHereAt?: string; form?: CheckForm; word?: CheckWord; ok?: boolean; why?: string; reply?: string; skip?: string }
 
-interface Row { id: string; final_clip_id: string | null; external_id: string | null; ready_at: string | null; handed: string | null; plan: string | null;
+const COLUMNS = "id,final_clip_id,external_id,ready_at,plan:script->rotation->>plan,handed:script->rotation->>handedAt," +
+  "mcClip:script->rotation->metaCheck->>clipId,mcTries:script->rotation->metaCheck->>tries,mcClaimed:script->rotation->metaCheck->>claimedAt," +
+  "mcWord:script->rotation->metaCheck->>word,mcSkip:script->rotation->metaCheck->>skip,mcAway:script->rotation->metaCheck->>notHereAt";
+interface Row { asked?: boolean; id: string; final_clip_id: string | null; external_id: string | null; ready_at: string | null; handed: string | null; plan: string | null;
   mcClip: string | null; mcTries: string | null; mcClaimed: string | null; mcWord: string | null; mcSkip: string | null; mcAway: string | null }
 
 /**
@@ -111,12 +114,15 @@ export async function claimMetaCheck(admin: SupabaseClient, owner: string, now =
   if (!(await spendShared(admin, count.period, 0, count.cap - 1))) return null;
   const since = new Date(Math.max(now.getTime() - CHECK_SINCE_MS, Date.parse(TRIAL_FROM))).toISOString();
   // Small columns only (no script, no title): about 300 bytes a row.
-  const rows = ((await admin.from("product_link_clips").select("id,final_clip_id,external_id,ready_at,plan:script->rotation->>plan,handed:script->rotation->>handedAt," +
-    "mcClip:script->rotation->metaCheck->>clipId,mcTries:script->rotation->metaCheck->>tries,mcClaimed:script->rotation->metaCheck->>claimedAt," +
-    "mcWord:script->rotation->metaCheck->>word,mcSkip:script->rotation->metaCheck->>skip,mcAway:script->rotation->metaCheck->>notHereAt")
+  const rows = ((await admin.from("product_link_clips").select(COLUMNS)
     .eq("owner_id", owner).not("script->rotation->>plan", "is", null).not("final_clip_id", "is", null).gte("ready_at", since)
     .in("status", ["REVIEW", "APPROVED", "PUBLISHING", "PUBLISHED"]).is("script->rotation->>error", null)
     .order("ready_at", { ascending: false }).limit(40)).data ?? []) as unknown as Row[];
+  // 30 Dec (coordinator: numbers sooner): clips the owner marked rotation.metaCheckAsk (older ones, ones known to be
+  // wrong) are checked first, whatever their plan or age; their sheet still comes only from the computer's own copy.
+  const asked = ((await admin.from("product_link_clips").select(COLUMNS).eq("owner_id", owner).eq("script->rotation->>metaCheckAsk", "true")
+    .not("final_clip_id", "is", null).limit(40)).data ?? []) as unknown as Row[];
+  rows.unshift(...asked.filter(a => !rows.some(r => r.id === a.id)).map(a => ({ ...a, asked: true })));
   const mine = (r: Row) => !!r.mcClip && r.mcClip === r.final_clip_id;
   const open = (r: Row) => {
     if (!mine(r)) return true;
@@ -124,7 +130,8 @@ export async function claimMetaCheck(admin: SupabaseClient, owner: string, now =
     if (r.mcAway && now.getTime() - Date.parse(r.mcAway) < AWAY_MS) return false;
     return !r.mcClaimed || now.getTime() - Date.parse(r.mcClaimed) > CLAIM_MS;
   };
-  const list = rows.filter(r => r.final_clip_id && !String(r.plan ?? "").startsWith(TUNED_PLAN) && open(r)).sort((a, b) => Number(!!a.handed) - Number(!!b.handed));
+  const list = rows.filter(r => r.final_clip_id && (r.asked || !String(r.plan ?? "").startsWith(TUNED_PLAN)) && open(r))
+    .sort((a, b) => Number(!a.asked) - Number(!b.asked) || Number(!!a.handed) - Number(!!b.handed));
   if (!list.length) { idleUntil.set(owner, now.getTime() + IDLE_MS); return null; }
   for (const row of list.slice(0, 3)) {
     const tries = mine(row) ? Number(row.mcTries ?? 0) : 0;
@@ -199,7 +206,9 @@ export async function reportMetaCheck(admin: SupabaseClient, owner: string, inpu
   const verdict = checkVerdict(input.reply);
   const joined = input.form === "joined";
   const mark: MetaCheckMark = { clipId: mc.clipId, at: now.toISOString(), tries: mc.tries, word: verdict.word, ok: verdict.ok, why: verdict.why, reply: input.reply.slice(-600), ...(joined ? { form: "joined" as const } : {}) };
-  const checked: ClipCheck | undefined = META_CHECK_ENFORCE && (!joined || JOINED_ENFORCE) ? { clipId: mc.clipId, ok: verdict.ok, at: now.toISOString(), by: "meta-ai", ...(verdict.ok ? {} : { why: verdict.why }) } : undefined;
+  // 30 Dec (coordinator, switch prepared, still off): only DIFFERENT holds (and the clip's place gets another product);
+  // UNSURE never blocks: it writes no check, so the clip goes as unchecked.
+  const checked: ClipCheck | undefined = META_CHECK_ENFORCE && (!joined || JOINED_ENFORCE) && verdict.word !== "UNSURE" ? { clipId: mc.clipId, ok: verdict.ok, at: now.toISOString(), by: "meta-ai", ...(verdict.ok ? {} : { why: verdict.why }) } : undefined;
   const saved = await saveMark(admin, owner, input.jobId, mark, mc.claimedAt, checked);
   return { ok: !!saved, word: verdict.word };
 }

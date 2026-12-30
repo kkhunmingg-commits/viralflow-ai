@@ -97,6 +97,17 @@ describe("30 Dec: checks handed out and answered, nothing read from Supabase Sto
     expect(later?.jobId).toBe(first!.jobId);
     expect((rows[0].script as { rotation: { metaCheck: { tries: number } } }).rotation.metaCheck.tries).toBe(1);
   });
+  it("30 Dec: with the switch on, only DIFFERENT writes a failed check; UNSURE writes none", async () => {
+    const src = (await import("node:fs")).readFileSync(new URL("./meta-check.ts", import.meta.url), "utf8");
+    expect(src).toMatch(/META_CHECK_ENFORCE && \(!joined \|\| JOINED_ENFORCE\) && verdict\.word !== "UNSURE"/);
+  });
+  it("30 Dec: a clip the owner marked metaCheckAsk is checked first, whatever its plan or age", async () => {
+    const rows = [job("b0000000-0000-4000-8000-000000000012", "f0000000-0000-4000-8000-000000000012"),
+      job("e0000000-0000-4000-8000-000000000013", "f0000000-0000-4000-8000-000000000013", { ready_at: "2026-12-20T15:00:00Z", status: "PUBLISHED" }, { plan: "32192a39-aaaa", metaCheckAsk: true })];
+    const admin = db(rows);
+    expect((await claimMetaCheck(admin, OWNER, now))?.jobId).toBe("e0000000-0000-4000-8000-000000000013");
+    expect((await claimMetaCheck(admin, OWNER, now))?.jobId).toBe("b0000000-0000-4000-8000-000000000012");
+  });
   it("no shop photo: never checked, and no Supabase copy instead; the 43 tuning clips never come", async () => {
     const rows = [job("d0000000-0000-4000-8000-000000000004", "f0000000-0000-4000-8000-00000000000d"),
       job("e0000000-0000-4000-8000-000000000006", "f0000000-0000-4000-8000-00000000000f", {}, { plan: "32192a39-aaaa" }),
@@ -134,7 +145,7 @@ describe("30 Dec (Lucky: no risk to Supabase): one limit for every user together
     const from = vi.spyOn(admin, "from");
     expect(await claimMetaCheck(admin, OWNER, now)).toBeNull();
     expect(await claimMetaCheck(admin, OWNER, new Date(now.getTime() + 25 * 60_000))).toBeNull();
-    expect(from).toHaveBeenCalledTimes(1);
+    expect(from).toHaveBeenCalledTimes(2); // the day's list and the clips the owner asked for
   });
 });
 
