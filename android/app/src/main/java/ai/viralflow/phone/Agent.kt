@@ -29,6 +29,8 @@ object Agent {
     fun pair(ctx: Context, code: String, address: String, say: (String) -> Unit): Boolean =
         py(ctx).callAttr("pair", code, address, Say(say)).toBoolean()
 
+    fun setHomeIp(ctx: Context, ip: String) { py(ctx).callAttr("set_home_ip", ip) }
+
     fun unpair(ctx: Context) { py(ctx).callAttr("unpair") }
 
     /** The app's log for the web (phone-dump), so a cable-free run can be read without adb. */

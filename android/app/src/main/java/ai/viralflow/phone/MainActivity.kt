@@ -204,6 +204,7 @@ class MainActivity : Activity() {
     }
 
     private val photoPrompt by lazy { EditText(this).apply { setText("The product stays exactly at the photo's angle and does not turn. Slow camera push-in, soft natural light, nothing else moves."); minLines = 2 } }
+    private val homeIp by lazy { EditText(this).apply { isSingleLine = true; hint = "192.168.1.33" } }
     private val chosenClip by lazy { EditText(this).apply { hint = "ชื่อคลิปใน DCIM/ViralFlow (ว่าง = คลิปล่าสุดของ Meta AI)"; isSingleLine = true } }
     private val checkQuestion by lazy { EditText(this).apply { hint = "คำถามตรวจสินค้า (วางคำถามแบบรูปรวมจากระบบคลิป)"; minLines = 2 } }
     private val photoUrl by lazy { EditText(this).apply { hint = "ลิงก์รูปสินค้า https://… (ว่างไว้ = รูปแก้วทดสอบ)"; isSingleLine = true } }
@@ -227,6 +228,11 @@ class MainActivity : Activity() {
             })
             add(big(if (auto) "ปิดเช็คงานอัตโนมัติ" else "▶ เปิดเช็คงานอัตโนมัติ") { JobService.setEnabled(this, !auto); draw() })
             add(big("▶ รับงานจากเว็บ 1 รอบ") { runTest { synchronized(Agent.lock) { Agent.jobsOnce(this, ::say) } } })
+            val ip = try { org.json.JSONObject(java.io.File(filesDir, "server.json").readText()).optString("homeIp") } catch (e: Exception) { "" }
+            homeIp.setText(ip.ifEmpty { "192.168.1.33" })
+            add(TextView(this).apply { text = "ไม่เสียบสาย: ต่อ Wi-Fi บ้านเดียวกับคอม แล้วใส่เลขเครื่องคอมในบ้าน" + (if (ip.isEmpty()) " (ยังไม่ได้ตั้ง)" else " (ตั้งไว้ $ip)"); textSize = 14f })
+            add(homeIp)
+            add(big("บันทึกเลขเครื่องคอมในบ้าน") { try { Agent.setHomeIp(this, homeIp.text.toString()); say("บันทึกแล้ว") } catch (e: Exception) { say("❌ ${e.message}") }; draw() })
             add(big("ส่ง log ของแอปขึ้นเว็บ") { runTest { Agent.sendLog(this); say("ส่ง log แล้ว") } })
             add(big("เลิกจับคู่") { Agent.unpair(this); draw() })
         }

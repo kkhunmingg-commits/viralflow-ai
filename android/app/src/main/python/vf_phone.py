@@ -152,9 +152,47 @@ def _agent_rev() -> str:
         return "0"
 
 
+HOME_NAME = "https://luck.tail831301.ts.net"
+
+
+def _tls():
+    import ssl
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+def _opener(base: str):
+    """30 Dec (cable-free on home Wi-Fi): PC Luck's name is reached at its home IP (a setting), with the same name in TLS
+    and in the Host header, so the certificate is checked as usual. Never plain http, never checks turned off."""
+    import http.client
+    import socket
+    from urllib.parse import urlparse
+    ip = conf().get("homeIp") or ""
+    host = urlparse(base).hostname
+    if not ip or base.rstrip("/") != HOME_NAME:
+        return urllib.request.build_opener(urllib.request.HTTPSHandler(context=_tls()))
+    ctx = _tls()
+
+    class Conn(http.client.HTTPSConnection):
+        def connect(self):
+            sock = socket.create_connection((ip, 443), timeout=self.timeout)
+            self.sock = ctx.wrap_socket(sock, server_hostname=host)
+
+    class Handler(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(lambda h, **kw: Conn(h, timeout=kw.get("timeout", 60)), req)
+
+    return urllib.request.build_opener(Handler())
+
+
 def _call(addresses: list[str], action: str, body: dict | None, token: str = "") -> dict:
     """One call, trying each address in order. 401, 402, 403, 429, 5xx and no answer mean try the next one."""
     last = None
+    if conf().get("homeIp") and HOME_NAME not in addresses:
+        addresses = [*addresses, HOME_NAME]  # the cable address refuses at once when unplugged; then home Wi-Fi
     for base in addresses:
         headers = {"content-type": "application/json", "user-agent": "viralflow-phone-app", "x-phone-agent": _agent_rev()}
         if token:
@@ -162,7 +200,7 @@ def _call(addresses: list[str], action: str, body: dict | None, token: str = "")
         req = urllib.request.Request(f"{base.rstrip('/')}/api/flow-worker/{action}", method="POST" if body is not None else "GET",
                                      data=json.dumps(body).encode() if body is not None else None, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=60) as r:
+            with _opener(base).open(req, timeout=60) as r:
                 return json.loads(r.read().decode() or "{}")
         except urllib.error.HTTPError as e:
             last = e
@@ -370,3 +408,15 @@ def send_log(text: str) -> None:
     """30 Dec: the app's own log, sent as a screen record (phone-dump) so a run without a cable can be read on the web."""
     words = text[-3900:]
     _web_call("phone-dump", {"name": "app-log " + time.strftime("%m-%d %H:%M"), "words": words, "xml": text[-110000:]})
+
+
+def set_home_ip(ip: str) -> None:
+    import ipaddress
+    c = conf()
+    ip = ip.strip()
+    if ip:
+        a = ipaddress.ip_address(ip)
+        if not a.is_private:
+            raise ValueError("ต้องเป็นเลขในบ้าน เช่น 192.168.1.33")
+    c["homeIp"] = ip
+    _save(c)
