@@ -190,6 +190,11 @@ class MainActivity : Activity() {
             add(big("▶ ขึ้นแจ้งเตือนทดสอบก่อนแตะด้านบนครั้งถัดไป (เฉพาะงานซ้อม 1 ครั้ง)") {
                 Bridge.armNotice(applicationContext); say("ตั้งไว้แล้ว: งานซ้อมงานถัดไป จะขึ้นแจ้งเตือนก่อนแตะในส่วนบน 300 พิกเซลครั้งแรก 1 ครั้ง")
             })
+            val unplug = getSharedPreferences("vf", MODE_PRIVATE).getBoolean("unplugOnly", false)
+            add(big(if (unplug) "🔌 เปิดอยู่: เริ่มงานเมื่อถอดสายแล้วเท่านั้น (ทดสอบ) · กดเพื่อปิด" else "เริ่มงานเมื่อถอดสายแล้วเท่านั้น (ทดสอบ) · กดเพื่อเปิด") {
+                getSharedPreferences("vf", MODE_PRIVATE).edit().putBoolean("unplugOnly", !unplug).apply()
+                say(if (!unplug) "เปิดแล้ว: งานคลิปและงานซ้อมจะรอจนมือถือใช้แบต (ถอดสาย) แล้วปิดเองหลังรอบนั้น" else "ปิดแล้ว"); draw()
+            })
             add(big("▶ เช็คมือถือ (check)") { runTest { Agent.run(this, arrayOf("check"), ::say) } })
             add(big("▶ อ่านหน้าจอแอปอื่นด้วยระบบคอม (สลับไปภายใน 10 วินาที)") { runTest { Thread.sleep(10_000); Agent.run(this, arrayOf("dump", "probe"), ::say) } })
             add(big("บันทึกหน้าจอแอปอื่น (สลับไปภายใน 10 วินาที)") {

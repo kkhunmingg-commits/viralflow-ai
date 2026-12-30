@@ -102,6 +102,30 @@ object Bridge {
 
     @JvmStatic fun stayAwake(on: Boolean) { if (!on) { awake?.let { if (it.isHeld) it.release() }; awake = null } }
 
+    @Volatile private var jobLock: PowerManager.WakeLock? = null
+    /** 30 Dec: a fresh 25 minutes for each job (screen and processor), not one for the whole round. */
+    @JvmStatic fun jobAwake(on: Boolean) {
+        jobLock?.let { if (it.isHeld) it.release() }; jobLock = null
+        if (!on) return
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+        jobLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vf:job").apply { acquire(25 * 60_000L) }
+        awake?.let { if (it.isHeld) it.release() }
+        awake = pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "vf:wake").apply { acquire(25 * 60_000L) }
+    }
+
+    /** "battery", "usb", "ac" or "wireless": what the phone is on now. */
+    @JvmStatic fun power(): String {
+        val i = ctx.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED)) ?: return "?"
+        return when (i.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0)) {
+            android.os.BatteryManager.BATTERY_PLUGGED_USB -> "usb"; android.os.BatteryManager.BATTERY_PLUGGED_AC -> "ac"
+            android.os.BatteryManager.BATTERY_PLUGGED_WIRELESS -> "wireless"; 0 -> "battery"; else -> "power"
+        }
+    }
+
+    /** Test switch: take clip and practice jobs only once the phone runs on battery (survives restarts). */
+    @JvmStatic fun unplugOnly(): Boolean = ctx.getSharedPreferences("vf", Context.MODE_PRIVATE).getBoolean("unplugOnly", false)
+    @JvmStatic fun setUnplugOnly(on: Boolean) { ctx.getSharedPreferences("vf", Context.MODE_PRIVATE).edit().putBoolean("unplugOnly", on).apply() }
+
     @JvmStatic fun keyboardShown(): Boolean = svc.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
 
     /** 30 Dec: the keyboard's box [l,t,r,b] and package, or an empty array when it isn't up. */

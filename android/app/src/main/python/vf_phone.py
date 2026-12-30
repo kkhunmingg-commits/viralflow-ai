@@ -230,6 +230,24 @@ def _opener(base: str):
     return urllib.request.build_opener(Handler())
 
 
+def _via(base: str) -> str:
+    """Which way the website was reached, for the log (no address written)."""
+    b = base.rstrip("/")
+    if "localhost" in b or "127.0.0.1" in b:
+        return "สาย USB"
+    if b == HOME_NAME:
+        return "Wi-Fi บ้าน (ตรงไปที่คอม)" if conf().get("homeIp") else "อินเทอร์เน็ต (ผ่านคอม)"
+    return "เว็บหลัก"
+
+
+def _power_word() -> str:
+    return {"battery": "แบตเตอรี่", "usb": "เสียบสาย USB", "ac": "เสียบปลั๊กชาร์จ", "wireless": "ชาร์จไร้สาย"}.get(str(B.power()), "ไฟไม่ทราบ")
+
+
+def _where(what: str) -> None:
+    print(f"{what} · ต่อเว็บทาง: {_ROUND.get('via', '-')} · ไฟ: {_power_word()}", flush=True)
+
+
 def _call(addresses: list[str], action: str, body: dict | None, token: str = "") -> dict:
     """One call, trying each address in order. 401, 402, 403, 429, 5xx and no answer mean try the next one."""
     last = None
@@ -243,7 +261,9 @@ def _call(addresses: list[str], action: str, body: dict | None, token: str = "")
                                      data=json.dumps(body).encode() if body is not None else None, headers=headers)
         try:
             with _opener(base).open(req, timeout=60) as r:
-                return json.loads(r.read().decode() or "{}")
+                res = json.loads(r.read().decode() or "{}")
+                _ROUND["via"] = _via(base)
+                return res
         except urllib.error.HTTPError as e:
             last = e
             if (e.code not in _TRY_NEXT and e.code < 500) or (e.code == 403 and action in _OWN_JOB):
@@ -359,6 +379,8 @@ class _Sub:
         sys.stdout = buf
         code = 0
         _ROUND["dumps"] = []
+        B.jobAwake(True)
+        out.write(f"เริ่มงาน {argv[0]} {jid_now[:8]} · ต่อเว็บทาง: {_ROUND.get('via', '-')} · ไฟ: {_power_word()}\n")
         B.setLive(live_platform)
         B.setPlatform(next((p for p, c in pa.PLATFORM_COMMANDS.items() if c in argv), ""))
         try:
@@ -378,7 +400,9 @@ class _Sub:
             if B.finalPresses() > 0 and os.environ.get("VF_JOB_ID"):
                 _mark_final(os.environ["VF_JOB_ID"])
             B.setLive(""); B.setPlatform("")
+            B.jobAwake(False)
             sys.stdout = out
+            out.write(f"จบงาน {argv[0]} {jid_now[:8]} · ต่อเว็บทาง: {_ROUND.get('via', '-')} · ไฟ: {_power_word()}\n")
             for x, v in keep_env.items():
                 if v is None:
                     os.environ.pop(x, None)
@@ -563,13 +587,30 @@ def jobs_once(say) -> int:
             print("บอกเว็บว่ามีมือถือเครื่องนี้แล้ว: ใส่ชื่อบัญชีของเครื่องนี้ที่หน้าเว็บ /phones แล้วกดรับงานอีกครั้ง")
             return 0
         jobs = state.get("jobs") or []
+        _where("เช็คงาน")
+        # 30 Dec (test switch): while on, clip and practice jobs wait in the queue until the phone runs on battery.
+        # Live jobs are never held or touched by it.
+        if B.unplugOnly() and str(B.power()) != "battery":
+            held = [j for j in jobs if not j.get("live")]
+            if held:
+                print(f"สวิตช์ทดสอบเปิดอยู่: มือถือยังเสียบสาย/ชาร์จอยู่ ปล่อยงาน {len(held)} งานไว้ในคิว รอถอดสายก่อน")
+            jobs = [j for j in jobs if j.get("live")]
+            unplug_round = False
+        else:
+            unplug_round = bool(B.unplugOnly())
         if jobs:
             _ROUND["screen_was_off"] = not B.screenOn()
             B.wake()  # screen on and kept on for the round, swipe lock opened (cable-free runs)
         clips = [j for j in jobs if j.get("kind") == "metaClip"]
         jobs = [j for j in jobs if j.get("kind") != "metaClip"]
         for j in clips:
-            clip_job(j, say)
+            _where(f"เริ่มงานคลิป {str(j.get('id'))[:8]}"); B.jobAwake(True)
+            try:
+                clip_job(j, say)
+            finally:
+                B.jobAwake(False); _where(f"จบงานคลิป {str(j.get('id'))[:8]}")
+        if unplug_round and clips:
+            B.setUnplugOnly(False); print("สวิตช์ทดสอบ (เริ่มเมื่อถอดสาย) ปิดเองแล้ว: รอบนี้รับงานตอนใช้แบตแล้ว")
         # 30 Dec: deletions are real even though they post nothing: not in this version either.
         # 30 Dec: a live job alone is not enough. The server's own switch for this phone ("phoneLive", set only after
         # Lucky's yes on the card) must say so too; without it a live job is an error and is left untouched.
@@ -593,7 +634,9 @@ def jobs_once(say) -> int:
             pa.cmd_web_run([])
         finally:
             B.setPractice(False)
-        return len(jobs)
+        if unplug_round:
+            B.setUnplugOnly(False); print("สวิตช์ทดสอบ (เริ่มเมื่อถอดสาย) ปิดเองแล้ว: รอบนี้รับงานตอนใช้แบตแล้ว")
+        return len(jobs) + len(clips)
     except TokenRejected as e:
         print(f"❌ {e}"); unpair(); return -1  # 30 Dec: stop asking with a dead token (each call is a database lookup)
     except Exception as e:
