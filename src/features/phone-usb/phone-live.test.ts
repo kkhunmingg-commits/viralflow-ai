@@ -17,7 +17,7 @@ import { phoneMemory } from "./phone-memory";
 import { queuePractice, queuePracticeLook } from "./phone-practice";
 import { updatePhoneJob, workerPhoneState } from "./service";
 
-const owner = "00000000-0000-4000-8000-000000000001", serial = "app-livephone1234", REV = 203;
+const owner = "00000000-0000-4000-8000-000000000001", serial = "app-livephone1234", REV = 204;
 const id = (n: number) => `00000000-0000-4000-8000-0000000000${n}`, file = id(71);
 const phone = (live: boolean) => ({ owner, serial, live });
 let rows: Row[], clips: Row[], devices: Row[], admin: ReturnType<typeof fakeDb>;
