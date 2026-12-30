@@ -54,7 +54,7 @@
         </service>
         <service android:name=".JobService" android:exported="false" android:foregroundServiceType="dataSync" />
         <receiver android:name=".BootReceiver" android:exported="true">
-            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
+            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
         </receiver>
         <provider android:name=".ShareFiles" android:authorities="ai.viralflow.phone.share"
             android:exported="false" android:grantUriPermissions="true" />

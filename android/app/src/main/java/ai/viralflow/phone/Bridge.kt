@@ -116,9 +116,15 @@ object Bridge {
 
     @JvmStatic fun isPractice(): Boolean = Guard.practice
     @JvmStatic fun showTestNotice() = TestNotice.showNow(ctx)
-    /** The test page's "before the next top tap" option: true once, then off. */
-    @Volatile var noticeArmed = false
-    @JvmStatic fun takeNoticeArm(): Boolean = noticeArmed.also { noticeArmed = false }
+    /** The test page's "before the next top tap" option: kept (also across restarts and updates) until it has been
+     *  shown once in a practice job. */
+    fun armNotice(c: Context) { c.getSharedPreferences("vf", Context.MODE_PRIVATE).edit().putBoolean("noticeArmed", true).apply() }
+    @JvmStatic fun noticeArmed(): Boolean = ctx.getSharedPreferences("vf", Context.MODE_PRIVATE).getBoolean("noticeArmed", false)
+    @JvmStatic fun takeNoticeArm(): Boolean {
+        val p = ctx.getSharedPreferences("vf", Context.MODE_PRIVATE)
+        if (!p.getBoolean("noticeArmed", false)) return false
+        p.edit().putBoolean("noticeArmed", false).apply(); return true
+    }
 
     @JvmStatic fun deviceInfo(): Array<String> = arrayOf(Build.MANUFACTURER, Build.MODEL, Build.VERSION.SDK_INT.toString(), Build.VERSION.RELEASE)
 

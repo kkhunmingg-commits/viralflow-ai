@@ -35,6 +35,26 @@ class JobService : Service() {
             f.appendText("${SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(Date())} $line\n")
         }
         @Volatile var lastStatus = ""
+        /** The loop's heartbeat (ms): every 2 s while it waits or works. 0 = not running in this process. */
+        @Volatile var beat = 0L
+        fun lastCheck(ctx: Context) = ctx.getSharedPreferences("vf", MODE_PRIVATE).getLong("lastCheck", 0L)
+        fun nextCheck(ctx: Context) = ctx.getSharedPreferences("vf", MODE_PRIVATE).getLong("nextCheck", 0L)
+        /** 30 Dec: started again after an update, a restart, opening the app, or the system ending it, when switched
+         *  on. It never asks sooner than its own next time, so restarts don't add checks. */
+        fun ensure(ctx: Context, why: String) {
+            if (!enabled(ctx) || System.currentTimeMillis() - beat < 30_000) return
+            log(ctx, "เริ่มเช็คงานอัตโนมัติอีกครั้ง ($why)")
+            try {
+                val i = Intent(ctx, JobService::class.java)
+                if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+            } catch (e: Exception) { log(ctx, "เริ่มเช็คงานไม่ได้ ($why): ${e.message}") }
+        }
+        /** For the page: overdue when switched on and the next check is more than 3 minutes late (not 00:00-06:00). */
+        fun overdue(ctx: Context): Boolean {
+            if (!enabled(ctx) || Calendar.getInstance().get(Calendar.HOUR_OF_DAY) < 6) return false
+            val next = nextCheck(ctx)
+            return next == 0L || System.currentTimeMillis() > next + 180_000 || System.currentTimeMillis() - beat > 180_000
+        }
     }
 
     @Volatile private var running = false
@@ -47,7 +67,7 @@ class JobService : Service() {
         return START_STICKY
     }
 
-    override fun onDestroy() { running = false; super.onDestroy() }
+    override fun onDestroy() { running = false; beat = 0L; super.onDestroy() }
 
     private fun note(text: String): Notification {
         val nm = getSystemService(NotificationManager::class.java)
@@ -72,7 +92,16 @@ class JobService : Service() {
 
     private fun loop() {
         val say: (String) -> Unit = { log(this, it) }
+        val p = getSharedPreferences("vf", MODE_PRIVATE)
+        // After a restart: wait for the time already planned (at most 5 min), never an extra check.
+        val planned = nextCheck(this) - System.currentTimeMillis()
+        if (planned in 1..IDLE_S * 1000) {
+            status("เช็คงานครั้งต่อไป ${SimpleDateFormat("HH:mm", Locale.US).format(Date(nextCheck(this)))}")
+            val end = System.currentTimeMillis() + planned
+            while (running && enabled(this) && System.currentTimeMillis() < end) { beat = System.currentTimeMillis(); Thread.sleep(2000) }
+        }
         while (running && enabled(this)) {
+            beat = System.currentTimeMillis()
             var wait = IDLE_S
             val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
             when {
@@ -81,6 +110,7 @@ class JobService : Service() {
                 VfAccessibility.me == null -> status("⚠️ ผู้ช่วยกดหน้าจอปิดอยู่ เปิดแอปเพื่อดูวิธีแก้")
                 else -> {
                     countAsk()
+                    p.edit().putLong("lastCheck", System.currentTimeMillis()).apply()
                     val took = try { synchronized(Agent.lock) { Agent.jobsOnce(this, say) } } catch (e: Exception) { say("❌ ${e.message}"); 0 }
                     if (took < 0) {
                         setEnabled(this, false); status("⚠️ ต้องจับคู่มือถือกับเว็บใหม่ (เปิดแอป)"); break
@@ -93,9 +123,10 @@ class JobService : Service() {
                 }
             }
             val end = System.currentTimeMillis() + wait * 1000
-            while (running && enabled(this) && System.currentTimeMillis() < end) Thread.sleep(2000)
+            p.edit().putLong("nextCheck", end).apply()
+            while (running && enabled(this) && System.currentTimeMillis() < end) { beat = System.currentTimeMillis(); Thread.sleep(2000) }
         }
-        running = false
+        running = false; beat = 0L
         stopSelf()
     }
 }
@@ -103,6 +134,7 @@ class JobService : Service() {
 /** After a restart, starts checking for jobs again if it was switched on. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, i: Intent) {
-        if (i.action == Intent.ACTION_BOOT_COMPLETED && JobService.enabled(ctx)) JobService.setEnabled(ctx, true)
+        if (i.action == Intent.ACTION_BOOT_COMPLETED || i.action == Intent.ACTION_MY_PACKAGE_REPLACED)
+            JobService.ensure(ctx, if (i.action == Intent.ACTION_BOOT_COMPLETED) "เปิดเครื่องใหม่" else "อัปเดตแอป")
     }
 }

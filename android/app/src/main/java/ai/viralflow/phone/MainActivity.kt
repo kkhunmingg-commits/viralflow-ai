@@ -49,7 +49,10 @@ class MainActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(col) })
     }
 
-    override fun onResume() { super.onResume(); VfAccessibility.onChange = { runOnUiThread { draw() } }; draw(); pairFromLink(intent) }
+    override fun onResume() {
+        super.onResume(); JobService.ensure(applicationContext, "เปิดแอป")
+        VfAccessibility.onChange = { runOnUiThread { draw() } }; draw(); pairFromLink(intent)
+    }
 
     override fun onPause() { VfAccessibility.onChange = null; super.onPause() }
 
@@ -182,8 +185,10 @@ class MainActivity : Activity() {
                 val secs = notifyDelay.text.toString().toIntOrNull()?.coerceIn(5, 600) ?: 60
                 TestNotice.later(applicationContext, secs); say("จะขึ้นแจ้งเตือนทดสอบใน $secs วินาที")
             })
+            if (getSharedPreferences("vf", MODE_PRIVATE).getBoolean("noticeArmed", false))
+                add(TextView(this@MainActivity).apply { text = "🔔 ตั้งแจ้งเตือนทดสอบไว้แล้ว รอแตะด้านบนในงานซ้อมครั้งถัดไป" })
             add(big("▶ ขึ้นแจ้งเตือนทดสอบก่อนแตะด้านบนครั้งถัดไป (เฉพาะงานซ้อม 1 ครั้ง)") {
-                Bridge.noticeArmed = true; say("ตั้งไว้แล้ว: งานซ้อมงานถัดไป จะขึ้นแจ้งเตือนก่อนแตะในส่วนบน 300 พิกเซลครั้งแรก 1 ครั้ง")
+                Bridge.armNotice(applicationContext); say("ตั้งไว้แล้ว: งานซ้อมงานถัดไป จะขึ้นแจ้งเตือนก่อนแตะในส่วนบน 300 พิกเซลครั้งแรก 1 ครั้ง")
             })
             add(big("▶ เช็คมือถือ (check)") { runTest { Agent.run(this, arrayOf("check"), ::say) } })
             add(big("▶ อ่านหน้าจอแอปอื่นด้วยระบบคอม (สลับไปภายใน 10 วินาที)") { runTest { Thread.sleep(10_000); Agent.run(this, arrayOf("dump", "probe"), ::say) } })
@@ -233,9 +238,17 @@ class MainActivity : Activity() {
             add(TextView(this).apply { text = "✅ จับคู่แล้ว" + (if (account.isNotEmpty()) " กับบัญชี $account" else "") + " · รุ่นนี้ทำงานซ้อมและงานดูอย่างเดียว ยังไม่โพสต์จริง"; textSize = 15f })
             val auto = JobService.enabled(this)
             add(TextView(this).apply {
-                text = if (auto) "🟢 เช็คงานเองอัตโนมัติ (ว่าง: ทุก 5 นาที · มีงาน: ทุก 1 นาที · พัก 00:00-06:00)\n${JobService.lastStatus}" else "⚪ ยังไม่ได้เปิดเช็คงานอัตโนมัติ"
+                val hm = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+                val last = JobService.lastCheck(this@MainActivity); val next = JobService.nextCheck(this@MainActivity)
+                text = if (auto) "🟢 เช็คงานเองอัตโนมัติ (ว่าง: ทุก 5 นาที · มีงาน: ทุก 1 นาที · พัก 00:00-06:00)\n" +
+                    "เช็คล่าสุด: ${if (last > 0) hm.format(java.util.Date(last)) else "-"} · ครั้งต่อไป: ${if (next > 0) hm.format(java.util.Date(next)) else "-"}\n${JobService.lastStatus}"
+                    else "⚪ ยังไม่ได้เปิดเช็คงานอัตโนมัติ"
                 textSize = 15f
             })
+            if (JobService.overdue(this)) {
+                add(TextView(this).apply { text = "⚠️ เลยเวลาเช็คงานแล้ว ระบบเช็คงานอาจหยุดไป กดปุ่มด้านล่างเพื่อเริ่มใหม่"; textSize = 15f; setTextColor(Color.rgb(200, 0, 0)) })
+                add(big("▶ เริ่มเช็คงานอัตโนมัติใหม่") { JobService.beat = 0L; JobService.ensure(applicationContext, "กดเริ่มใหม่"); draw() })
+            }
             add(big(if (auto) "ปิดเช็คงานอัตโนมัติ" else "▶ เปิดเช็คงานอัตโนมัติ") { JobService.setEnabled(this, !auto); draw() })
             add(big("▶ รับงานจากเว็บ 1 รอบ") { runTest { synchronized(Agent.lock) { Agent.jobsOnce(this, ::say) } } })
             val ip = try { org.json.JSONObject(java.io.File(filesDir, "server.json").readText()).optString("homeIp") } catch (e: Exception) { "" }

@@ -26,7 +26,19 @@ class VfAccessibility : AccessibilityService() {
         }
     }
 
-    override fun onServiceConnected() { me = this; Bridge.ctx = applicationContext; onChange?.invoke() }
+    private val watch = android.os.Handler(android.os.Looper.getMainLooper())
+    /** 30 Dec: the accessibility service stays alive when the job loop is ended (an update, the system): every
+     *  2 minutes it checks the loop's heartbeat and starts it again if switched on. No web call of its own. */
+    private val watchdog = object : Runnable {
+        override fun run() { try { JobService.ensure(applicationContext, "ระบบหยุดไว้") } catch (e: Exception) {}; watch.postDelayed(this, 120_000) }
+    }
+
+    override fun onServiceConnected() {
+        me = this; Bridge.ctx = applicationContext; onChange?.invoke()
+        watch.removeCallbacks(watchdog); watch.postDelayed(watchdog, 15_000)
+    }
+
+    override fun onDestroy() { watch.removeCallbacks(watchdog); if (me === this) me = null; super.onDestroy() }
     /** 30 Dec: a short pop-up message (toast) of the app in use, such as TikTok refusing a basket. Toasts are not in the
      *  window tree, so they are kept here for a few seconds and added to the screen dump. Other apps' notifications are
      *  ignored (they are not toasts). */
@@ -39,7 +51,6 @@ class VfAccessibility : AccessibilityService() {
     }
     override fun onInterrupt() {}
     override fun onUnbind(intent: Intent?): Boolean { me = null; onChange?.invoke(); return super.onUnbind(intent) }
-    override fun onDestroy() { me = null; super.onDestroy() }
 
     fun nodes(): List<AccessibilityNodeInfo> {
         val out = ArrayList<AccessibilityNodeInfo>()
