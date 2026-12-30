@@ -79,6 +79,69 @@ def test_the_banner_offer_is_never_tapped():
     assert pa.banner_close_point(nodes, pa.gallery_banner(nodes, 1080)) is None
 
 
+# 30 Dec 20:51 (2a96200e): the gallery's top bar holds the "✓ เลือก" multi-select switch at [830,96][1044,228] and
+# another tv_title ("ล่าสุด"); agent 205 took the switch for the banner's X and turned it off.
+TOP = (N.format(t="", r="com.ss.android.ugc.trill:id/tv_title", c="android.widget.TextView", d="", k="false", a=400, b=120, e=680, f=200).replace('text=""', 'text="ล่าสุด"')
+       + N.format(t="", r="com.ss.android.ugc.trill:id/select", c="android.view.ViewGroup", d="", k="true", a=830, b=96, e=1044, f=228)
+       + N.format(t="เลือก", r="", c="android.widget.TextView", d="", k="false", a=900, b=130, e=1020, f=190))
+REAL_X = N.format(t="", r="", c="android.widget.ImageView", d="", k="true", a=940, b=595, e=1004, f=659)
+
+
+def test_the_top_bar_switch_is_never_the_x():
+    nodes = pa._all_nodes(TOP + TILES + BANNER + REAL_X)
+    banner = pa.gallery_banner(nodes, 1080, 480)
+    assert banner[1] == (180, 591, 900, 697) and banner[0][1] >= 480
+    assert pa.banner_close_point(nodes, banner) == (972, 627)
+    nodes = pa._all_nodes(TOP + TILES + BANNER)   # no X in the banner: none at all, never the switch
+    assert pa.banner_close_point(nodes, pa.gallery_banner(nodes, 1080, 480)) is None
+
+
+def test_with_the_real_top_bar_the_switch_is_left_alone():
+    class Real(Gallery):
+        def dump_hierarchy(self):
+            return TOP + super().dump_hierarchy()
+        def click(self, x, y):
+            assert not (830 <= x <= 1044 and 96 <= y <= 228), "tapped เลือก"
+            super().click(x, y)
+    g = Real(x=False)
+    pa.pick_first_clip(g, 1080, 2340, 480, fail)
+    assert g.picked == "first" and g.taps[0][1] > 730
+
+
+def test_a_tile_of_another_length_is_never_picked():
+    tile = (0, 500, 358, 986)
+    nodes = pa._all_nodes(TILES + N.format(t="00:42", r="", c="android.widget.TextView", d="", k="false", a=250, b=930, e=340, f=970))
+    assert pa.tile_seconds(nodes, tile) == 42
+    class Long(Gallery):
+        def dump_hierarchy(self):
+            return super().dump_hierarchy() + N.format(t="00:42", r="", c="android.widget.TextView", d="", k="false", a=250, b=930, e=340, f=970)
+    g = Long(banner=False)
+    try:
+        pa.pick_first_clip(g, 1080, 2340, 480, fail, want_secs=15.2)
+    except Stop as e:
+        assert str(e) == "pick-not-ours" and not g.taps
+    else:
+        raise AssertionError("picked another clip")
+    g = Long(banner=False)
+    pa.pick_first_clip(g, 1080, 2340, 480, fail, want_secs=41.6)
+    assert g.picked == "first"
+
+
+def test_mp4_length_is_read_from_the_file(tmp=pathlib.Path("/tmp/vf-mvhd.mp4")):
+    import struct
+    mvhd = b"mvhd" + bytes([0, 0, 0, 0]) + struct.pack(">II", 0, 0) + struct.pack(">II", 1000, 15200)
+    tmp.write_bytes(struct.pack(">I", 8 + len(mvhd) + 8) + b"moov" + struct.pack(">I", 8 + len(mvhd)) + mvhd)
+    assert abs(pa.mp4_seconds(tmp) - 15.2) < 0.01 and pa.mp4_seconds(pathlib.Path("/tmp/none.mp4")) is None
+
+
+def test_the_post_page_is_reached_either_way():
+    src = pathlib.Path(__file__).with_name("phone_agent.py").read_text(encoding="utf-8")
+    body = src[src.index("def tiktok_page()"):src.index("    # 6. caption")]
+    assert body.index('if page == "post":') < body.index("tap_next()")
+    tt = src[src.index("def cmd_tiktok_post("):src.index("def tiktok_ai_label(") if "def tiktok_ai_label(" in src[src.index("def cmd_tiktok_post("):] else None]
+    assert 'fail("editor", "หน้าแก้ไขไม่ขึ้น")' not in src[src.index("def cmd_tiktok_post("):src.index("    # 6. caption")]
+
+
 if __name__ == "__main__":
     for k, f in list(globals().items()):
         if k.startswith("test_"):

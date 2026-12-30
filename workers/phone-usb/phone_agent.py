@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 205
+AGENT_REV = 206
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -690,31 +690,39 @@ def _all_nodes(xml: str) -> list[dict]:
     return out
 
 
-def gallery_banner(nodes: list[dict], w: int):
-    """30 Dec 20:33: TikTok's floating banner over the gallery's first row: (its whole box, the box of its words), or None."""
-    words = [n for n in nodes if re.search(r"(^|/)(tv_title|tv_content)$", n["rid"]) or any(t in (n["text"] or n["desc"]) for t in _GALLERY_BANNER)]
-    if not words:
+def gallery_banner(nodes: list[dict], w: int, below: int = 0):
+    """30 Dec 20:33: TikTok's floating banner over the gallery's first row: (its own box, the box of its words), or None.
+    20:51 (2a96200e): another tv_title in the top bar ("✓ เลือก" sat at [830,96][1044,228]) made the words' box reach the
+    top, and its switch was taken for the X. Only the banner's own phrases, and tv_title/tv_content beside them, count;
+    nothing above `below` (the gallery's tabs) is ever part of it."""
+    phrase = [n for n in nodes if any(t in (n["text"] or n["desc"]) for t in _GALLERY_BANNER) and n["box"][1] >= below]
+    if not phrase:
         return None
+    top, bot = min(n["box"][1] for n in phrase) - 150, max(n["box"][3] for n in phrase) + 150
+    words = phrase + [n for n in nodes if re.search(r"(^|/)(tv_title|tv_content)$", n["rid"]) and n not in phrase
+                      and top <= n["box"][1] and n["box"][3] <= bot and n["box"][1] >= below]
     l, t = min(n["box"][0] for n in words), min(n["box"][1] for n in words)
     r, b = max(n["box"][2] for n in words), max(n["box"][3] for n in words)
     holders = [n["box"] for n in nodes if n["box"][0] <= l and n["box"][1] <= t and n["box"][2] >= r and n["box"][3] >= b
-               and n["box"][3] - n["box"][1] < 400 and n["box"][2] - n["box"][0] <= w]
-    whole = min(holders, key=lambda x: (x[2] - x[0]) * (x[3] - x[1])) if holders else (0, t - 20, w, b + 20)
+               and n["box"][3] - n["box"][1] < 300 and n["box"][2] - n["box"][0] <= w and n["box"][1] >= max(below, t - 120)]
+    whole = min(holders, key=lambda x: (x[2] - x[0]) * (x[3] - x[1])) if holders else (0, max(below, t - 40), w, b + 40)
     return whole, (l, t, r, b)
 
 
 def banner_close_point(nodes: list[dict], banner):
-    """The banner's X: a small element right of its words, on its rows, labelled as a close or tappable without words.
-    Never one of its words (its offer)."""
+    """The banner's X: a small element inside the banner's own box, right of its words, labelled as a close or tappable
+    without words. Never one of its words (its offer), never anything outside the banner (the gallery's top bar)."""
     whole, (l, t, r, b) = banner
     cands = []
     for n in nodes:
         x1, y1, x2, y2 = n["box"]
         cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
         label = n["text"] or n["desc"]
-        if x1 < r - 5 or not (whole[1] - 10 <= cy <= whole[3] + 10) or x2 - x1 > 220 or y2 - y1 > 220:
+        if not (whole[0] <= x1 and x2 <= whole[2] and whole[1] <= y1 and y2 <= whole[3]):
             continue
-        if label in _CLOSE_LABELS or (n["tap"] and not n["text"]):
+        if x1 < r - 5 or x2 - x1 > 200 or y2 - y1 > 200 or "เลือก" in label or "Select" in label:
+            continue
+        if label in _CLOSE_LABELS or (n["tap"] and not label):
             cands.append((label in _CLOSE_LABELS, cx, cy))
     if not cands:
         return None
@@ -744,9 +752,47 @@ def tile_point(tile, banner_box):
     return None
 
 
-def pick_first_clip(d, w: int, h: int, tabs_bottom: int, fail) -> None:
+def mp4_seconds(path) -> float | None:
+    """A video file's length from its mvhd box (no other program needed); None when it cannot be read."""
+    import struct
+    try:
+        data = pathlib_read(path)
+        i = data.find(b"mvhd")
+        if i < 4:
+            return None
+        ver = data[i + 4]
+        if ver == 1:
+            scale, dur = struct.unpack(">IQ", data[i + 24:i + 36])
+        else:
+            scale, dur = struct.unpack(">II", data[i + 16:i + 24])
+        return dur / scale if scale else None
+    except Exception:
+        return None
+
+
+def pathlib_read(path) -> bytes:
+    with open(path, "rb") as f:
+        head = f.read(4 << 20)
+        if b"mvhd" in head:
+            return head
+        f.seek(0, 2); size = f.tell(); f.seek(max(0, size - (4 << 20)))
+        return f.read()
+
+
+def tile_seconds(nodes: list[dict], tile) -> float | None:
+    """The length a gallery tile shows ("00:15", "1:02"); None when it shows none."""
+    for n in nodes:
+        x, y = (n["box"][0] + n["box"][2]) // 2, (n["box"][1] + n["box"][3]) // 2
+        m = re.fullmatch(r"(\d{1,2}):(\d{2})", (n["text"] or n["desc"]).strip())
+        if m and tile[0] <= x <= tile[2] and tile[1] <= y <= tile[3]:
+            return int(m.group(1)) * 60 + int(m.group(2))
+    return None
+
+
+def pick_first_clip(d, w: int, h: int, tabs_bottom: int, fail, want_secs: float | None = None) -> None:
     """Pick the gallery's first tile (the clip just pushed), never another: close a floating banner by its X, tap a part of
-    the tile nothing covers, and check that ถัดไป came; once more if not. Still not: stop before anything is posted."""
+    the tile nothing covers, and check that ถัดไป came; once more if not. Still not: stop before anything is posted.
+    30 Dec: a tile whose shown length is not our clip's (±1.5 s) is never picked."""
     for attempt in range(2):
         if attempt and d(text="ถัดไป").exists:
             return
@@ -754,7 +800,7 @@ def pick_first_clip(d, w: int, h: int, tabs_bottom: int, fail) -> None:
             nodes = _all_nodes(d.dump_hierarchy())
         except Exception:
             nodes = []
-        banner = gallery_banner(nodes, w)
+        banner = gallery_banner(nodes, w, tabs_bottom)
         if banner:
             x = banner_close_point(nodes, banner)
             if x:
@@ -763,10 +809,16 @@ def pick_first_clip(d, w: int, h: int, tabs_bottom: int, fail) -> None:
                     nodes = _all_nodes(d.dump_hierarchy())
                 except Exception:
                     pass
-                banner = gallery_banner(nodes, w)
+                banner = gallery_banner(nodes, w, tabs_bottom)
             else:
                 log("TikTok: the gallery's floating banner has no X that can be told apart; it is not tapped")
         tile = first_tile_box(nodes, tabs_bottom, w)
+        shown = tile_seconds(nodes, tile) if tile else None
+        if want_secs and shown is not None and abs(shown - want_secs) > 1.5:
+            snap(d, "tt-pick-not-ours", picture=True)
+            fail("pick-not-ours", f"คลิปแรกในแกลเลอรียาว {shown:.0f} วิ ไม่ใช่คลิปของเรา ({want_secs:.0f} วิ) ไม่เลือก ไม่โพสต์ (ลองใหม่ได้)")
+        if shown is not None and want_secs:
+            log(f"TikTok: the first tile is {shown:.0f} s long, our clip {want_secs:.1f} s")
         covered_by = banner[0] if banner else None
         at = tile_point(tile, covered_by) if tile else tile_point((0, int(h * 0.29) - 40, int(w * 0.33), int(h * 0.29) + 40), covered_by)
         if at is None:
@@ -3740,7 +3792,7 @@ def cmd_tiktok_post(args: list[str]) -> None:
     # 30 Dec 20:33 (c444077e): a floating banner ("ฟีเจอร์พิเศษ / อัปโหลดวิดีโอความยาวสูงสุด 3 นาที", X on its right) lay
     # over the first row; the tap at the first tile's middle hit its lower edge and no clip was picked. The banner is
     # closed by its X (never its offer), the tile tapped where nothing covers it, and the pick checked by ถัดไป.
-    pick_first_clip(d, w, h, tabs_bottom, fail)
+    pick_first_clip(d, w, h, tabs_bottom, fail, mp4_seconds(video))
     # 5. Next (gallery) -> Next (editor). Never tap "สตอรี่ของคุณ" (that posts a story).
     # 22 Dec 00:00 (three posts in a row): a plain click on "ถัดไป" left the gallery open (the clip ticked, its own
     # "ถัดไป" button at the bottom), so the editor and the caption never came. Tap the visible button by its centre,
@@ -3766,16 +3818,44 @@ def cmd_tiktok_post(args: list[str]) -> None:
     def in_gallery() -> bool:
         return bool(d(text="ใช้เลย์เอาต์").exists or d(text="การบันทึก LIVE").exists or d(text="ล่าสุด").exists)
 
-    tap_next(); human_pause("long"); time.sleep(4)
-    for _ in range(2):
-        if not in_gallery():
+    def tiktok_page() -> str:
+        """30 Dec 20:52 (2a96200e): with the gallery's multi-select off, a tile opens the editor (or the post page) straight
+        away. Which page is open, from its own words: "post" (caption box with โพสต์/ร่าง), "editor" (สตอรี่ของคุณ with
+        ถัดไป), "gallery", or "" (cannot tell)."""
+        words = _screen_words(d)
+        if d(className="android.widget.EditText").exists and (d(text="โพสต์").exists or d(text="ร่าง").exists or "เพิ่มคำอธิบาย" in words):
+            return "post"
+        if in_gallery():
+            return "gallery"
+        if d(text="ถัดไป").exists and (d(text="สตอรี่ของคุณ").exists or "สตอรี่ของคุณ" in words):
+            return "editor"
+        return ""
+
+    seen_pages, blind = [], False
+    for step in range(8):
+        page = tiktok_page()
+        if not page:
+            time.sleep(3); page = tiktok_page()
+        if not page and not blind and reader_blind(d):
+            restart_reader(d); blind = True; page = tiktok_page()
+        seen_pages.append(page or "?")
+        if page == "post":
             break
-        log("TikTok: still on the gallery after Next: tapping it again"); tap_next(); time.sleep(6)
-    if in_gallery():
-        fail("pick-next", "กดถัดไปในแกลเลอรีแล้วไม่ไปต่อ")
-    if not d(text="ถัดไป").wait(timeout=20):
-        fail("editor", "หน้าแก้ไขไม่ขึ้น")
-    tap_next(); human_pause("long")
+        if page in ("gallery", "editor") and d(text="ถัดไป").exists:
+            # nothing in the bottom row is pressed while deciding; only the page's own ถัดไป is
+            if page == "gallery" and seen_pages.count("gallery") > 3:
+                fail("pick-next", "กดถัดไปในแกลเลอรีแล้วไม่ไปต่อ")
+            if page == "editor" and seen_pages.count("editor") > 3:
+                fail("editor", "กดถัดไปในหน้าแก้ไขแล้วไม่ไปต่อ")
+            tap_next(); human_pause("long"); time.sleep(4 if page == "gallery" else 2)
+            continue
+        if page == "gallery":
+            fail("pick", "เลือกวิดีโอแล้วไม่เจอปุ่มถัดไป (ยังไม่ได้โพสต์ ลองใหม่ได้)")
+        time.sleep(4)
+    log(f"TikTok: pages after the pick: {' > '.join(seen_pages)}")
+    if seen_pages[-1] != "post":
+        snap(d, "tiktok-page-unknown", picture=True)
+        fail("editor", f"หน้าโพสต์ไม่ขึ้น (เห็น: {' > '.join(seen_pages)}) ยังไม่ได้โพสต์ ลองใหม่ได้")
     # 6. caption
     _dismiss_tiktok_prompts(d, pages=False)  # 22 Dec: e.g. the "updates by SMS?" sheet over the lower half
     box = d(className="android.widget.EditText")
