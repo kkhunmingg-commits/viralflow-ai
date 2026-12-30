@@ -6,7 +6,9 @@ import { PageHeading } from "@/components/page-heading";
 import { createClient } from "@/lib/supabase/server";
 import { PHONE_PLATFORMS, phoneJobStatusLabels, phonePlatformLabels } from "@/features/phone-usb/contracts";
 import { listPhoneJobs, listPhones, phoneTargets } from "@/features/phone-usb/service";
-import { cancelPhoneJobAction, practicePhoneAction, queuePhoneJobAction, removePhoneAction, savePhoneAction } from "./actions";
+import { cancelPhoneJobAction, practicePhoneAction, queuePhoneJobAction, removePhoneAction, removePracticeAction, savePhoneAction } from "./actions";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { MAX_PRACTICE_WAITING, practiceList } from "@/features/phone-usb/phone-practice";
 import "../post/post.css";
 import "./phones.css";
 
@@ -14,6 +16,9 @@ export const metadata: Metadata = { title: "มือถือ (USB)" };
 
 const bangkok = (iso: string) => new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
 const APP_LABELS: Record<string, string> = { tiktok: "TikTok", facebook: "Facebook", shopee: "Shopee", youtube: "YouTube", instagram: "Instagram", meta_ai: "Meta AI" };
+
+type PracticeLists = Map<string, Awaited<ReturnType<typeof practiceList>>>;
+const PRACTICE_STATUS: Record<string, string> = { QUEUED: "รอทำ", RUNNING: "กำลังทำ", DONE: "ทำคลิปแล้ว รอตรวจ", CHECKED: "ตรวจแล้ว", DRY_RUN_OK: "ซ้อมผ่าน", POSTED: "จบแล้ว", FAILED: "ไม่สำเร็จ", CANCELLED: "ยกเลิก" };
 
 /**
  * Phone mode (14 Dec, Lucky): Android phones plugged into the owner's PC over USB post the library's clips from the
@@ -35,6 +40,10 @@ export default async function PhonesPage({ searchParams }: { searchParams: Promi
   const anyPlugged = phones.some(phone => phone.connected), shown = [...phones].sort((a, b) => Number(b.connected) - Number(a.connected));
   const targets = phoneTargets(phones);
   const clipTitle = new Map(clips.map(clip => [clip.id, clip.title]));
+
+  // 30 Dec: practice jobs of phones with our app; on the PC the file is remembered, so an unchanged list costs no call.
+  const practice = app !== "1" ? new Map() as PracticeLists : new Map(await Promise.all(phones.filter(phone => phone.serial.startsWith("app-"))
+    .map(async phone => [phone.id, await practiceList(createAdminClient(), { owner, serial: phone.serial }).catch(() => [])] as const))) as PracticeLists;
 
   return <div className="phones-page">
     <PageHeading eyebrow="โหมดมือถือ" title="มือถือ Android ต่อ USB"
@@ -73,6 +82,13 @@ export default async function PhonesPage({ searchParams }: { searchParams: Promi
             <label>ทำคลิปใหม่จากรูปสินค้าของคลิปนี้<select name="clipId" required>{clips.map(clip => <option key={clip.id} value={clip.id}>{clip.title}</option>)}</select></label>
             <button className="manual-secondary" type="submit">ซ้อมทำคลิป Meta AI 1 คลิป (ไม่โพสต์)</button>
           </form>}
+          {(practice.get(phone.id)?.length ?? 0) > 0 && <div><h4>งานซ้อม (รอได้ {MAX_PRACTICE_WAITING} งาน ทำทีละงานตามลำดับ)</h4>
+            <ul className="phones-jobs">{practice.get(phone.id)!.map(job => <li key={job.id}>
+              <div><strong>{job.kind === "metaClip" ? "ทำคลิป Meta AI" : `${phonePlatformLabels[job.platform]} · ${job.account}`}</strong> · {job.kind === "metaClip" ? job.title : clipTitle.get(job.clip_id) ?? "คลิป"}
+                <small>{bangkok(job.created_at)}{job.kind === "metaClip" && job.word ? ` · ผลตรวจ ${job.word}` : ""}{job.note ? ` · ${job.note}` : ""}</small></div>
+              <span className="phones-status">{PRACTICE_STATUS[job.status] ?? job.status}</span>
+              {job.status === "QUEUED" && <form action={removePracticeAction}><input type="hidden" name="id" value={phone.id} /><input type="hidden" name="jobId" value={job.id} /><button className="library-link" type="submit">เอาออก</button></form>}
+            </li>)}</ul></div>}
           <form action={removePhoneAction}><input type="hidden" name="id" value={phone.id} /><button className="library-link danger" type="submit">เอาออกจากรายการ</button></form>
         </article>)}</div>}
     </section>

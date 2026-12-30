@@ -134,7 +134,16 @@ export async function practicePhoneAction(formData: FormData) {
     else await practice.queuePractice(admin, to, { clipId: clipId.data, account, platform });
   } catch (error) {
     if ((error as Error).message === "SHOPEE_NOT_CONFIRMED") done("คลิปนี้ยังไม่มีสินค้าที่ยืนยันแล้วใน Shopee เลือกคลิปอื่น", formData);
+    if ((error as Error).message === "PRACTICE_FULL") done("มีงานซ้อมรออยู่ครบ 3 งานแล้ว รอให้เสร็จหรือเอาออกก่อน", formData);
     done("ส่งงานซ้อมไม่สำเร็จ ลองเลือกคลิปอื่น", formData);
   }
   done(making ? "ส่งงานซ้อมทำคลิปแล้ว มือถือจะทำ 1 คลิปและไม่โพสต์" : "ส่งงานซ้อมแล้ว มือถือจะไม่กดโพสต์", formData);
+}
+
+/** 30 Dec: takes one waiting practice job off a phone's list. */
+export async function removePracticeAction(formData: FormData) {
+  const ownerId = await owner(), admin = createAdminClient(), jobId = z.uuid().safeParse(formData.get("jobId"));
+  const phone = (await admin.from("phone_devices").select("serial").eq("owner_id", ownerId).eq("id", id(formData)).maybeSingle()).data as { serial: string } | null;
+  const removed = phone && jobId.success && await import("@/features/phone-usb/phone-practice").then(m => m.removePractice(admin, { owner: ownerId, serial: phone.serial }, jobId.data)).catch(() => false);
+  done(removed ? "เอางานซ้อมออกแล้ว" : "เอาออกไม่ได้ งานนี้เริ่มทำไปแล้ว", formData);
 }

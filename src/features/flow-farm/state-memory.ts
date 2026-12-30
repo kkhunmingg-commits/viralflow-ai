@@ -12,7 +12,7 @@ import { createHash, randomUUID } from "node:crypto";
  * (affiliate-rotation.json, affiliate-socials.json), clip-engine.json, the claims in rotation-locks and phone tokens.
  */
 const REMEMBERED = [/^tokens\/[^/]+\.json$/, /^owner\/[^/]+\/(worker-token|flow-logins|channel-girl|clip-stats|custom-presenters|product-presenters|photo-picks|shopee-precheck)\.json$/,
-  /^owner\/[^/]+\/shopee-offers\/[^/]+\.json$/];
+  /^owner\/[^/]+\/shopee-offers\/[^/]+\.json$/, /^owner\/[^/]+\/phone-practice\/[^/]+\.json$/];
 export const mayRemember = (path: string) => REMEMBERED.some(p => p.test(path));
 const MAX_AGE_MS = 3 * 60_000, MAX_FILES = 300;
 type Kept = { text: string; stamp: string; at: number };
