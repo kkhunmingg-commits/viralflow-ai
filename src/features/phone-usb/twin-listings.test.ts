@@ -37,6 +37,6 @@ describe("28 Dec 17:40: a shop's other listings of the same name", () => {
     expect(p.twins).toHaveLength(1);
     expect(p.minRev).toBe(178);
     expect(p.query).toBe("LIVE Q RUSS กาแฟคิวรัสส์");
-    expect((await workerPhoneState(db, owner, 190))?.jobs.map(j => j.id)).toEqual(["qruss"]);
+    expect((await workerPhoneState(db, owner, 191))?.jobs.map(j => j.id)).toEqual(["qruss"]);
   });
 });

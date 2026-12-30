@@ -42,6 +42,6 @@ describe("28 Dec 16:20: the phone's waiting list", () => {
     // 30 Dec: a live TikTok post needs the agent with the refusal and basket guards (189); an older one gets the rest.
     expect(state?.jobs.map(j => j.id)).toEqual(["rad", "kathy"]);
     // 28 Dec 16:55: a PC on rev 174 on asks again right after each run, so it gets one job, the first in the current order.
-    expect((await workerPhoneState(db, owner, 190))?.jobs.map(j => j.id)).toEqual(["retry"]);
+    expect((await workerPhoneState(db, owner, 191))?.jobs.map(j => j.id)).toEqual(["retry"]);
   });
 });

@@ -362,7 +362,7 @@ def guard_taps(d) -> None:
     # chat): before every tap, swipe, key and typed text, the job's own app must be in front. Another app in front means
     # someone is using the phone: nothing is sent, nothing is saved from the screen, and the job goes back to the queue.
     def front_ok():
-        if not used["pkg"]:
+        if not used["pkg"] or _JOB["end"]:
             return
         for _ in range(4):  # a dialog of the system or a keyboard comes and goes: look again for up to ~12 s
             try:
@@ -546,7 +546,20 @@ def account_for(platform: str) -> str:
     return known[0] if known else ""
 
 
+# 30 Dec (Facebook practice: back_out's 7 Backs closed Facebook, another app came to the front, and the in-use check put
+# the finished job back in the queue): once a job reaches its end point (the final button is next or pressed, or it is
+# backing out), no in-use check can stop it or put it back. cmd_web_run sees "JOB_END" and never queues it again.
+_JOB = {"end": False}
+
+
+def job_end(why: str) -> None:
+    if not _JOB["end"]:
+        _JOB["end"] = True
+        print(f"JOB_END: {why}", flush=True)
+
+
 def record_post(platform: str, account: str, video: Path) -> None:
+    job_end("posted")
     entries = ledger() + [{"at": datetime.now().isoformat(), "platform": platform, "account": account,
                            "serial": SERIAL, "owner": registry().get(SERIAL, {}).get("owner", ""),
                            "video": video.name, "live": True}]
@@ -3367,12 +3380,37 @@ def push_to_gallery(video: Path) -> str:
     return remote
 
 
+_HOME_FEED = ("สำหรับคุณ", "For You", "คุณคิดอะไรอยู่", "คุณกำลังคิดอะไรอยู่", "What's on your mind")
+
+
 def back_out(d, discard=("ทิ้งโพสต์", "ละทิ้งโพสต์", "ทิ้ง", "ละทิ้ง", "Discard", "ไม่บันทึก")) -> None:
+    """Back out of a post, discarding it (never a draft). 30 Dec: stops as soon as the app is no longer in front or its home
+    feed shows (more Backs closed Facebook and brought another app forward), and from here on no in-use check applies."""
+    job_end("backing out")
+    try:
+        pkg = d.app_current().get("package", "")
+    except Exception:
+        pkg = ""
     for _ in range(7):
         d.press("back"); time.sleep(1.8)
+        hit = False
         for t in discard:
             if d(text=t).exists:
-                d(text=t).click(); time.sleep(1.5)
+                d(text=t).click(); time.sleep(1.5); hit = True
+        if hit:
+            continue
+        try:
+            front = d.app_current().get("package", "")
+        except Exception:
+            front = pkg
+        if pkg and front != pkg:
+            break
+        try:
+            words = " ".join(n["text"] + " " + n["desc"] for n in _tt_nodes(d.dump_hierarchy()) if "EditText" not in n["cls"])
+        except Exception:
+            words = ""
+        if any(w in words for w in _HOME_FEED) and not any(t in words for t in discard):
+            break
     d.press("home")
 
 
@@ -5670,6 +5708,7 @@ def held_before_post(d) -> None:
         back_out(d)
         print(f"HELD: {why}", flush=True)
         sys.exit(f"ระงับก่อนกดโพสต์: {why}")
+    job_end("final button next")
 
 
 def web_call(action: str, body: dict | None = None) -> dict:
@@ -5936,12 +5975,12 @@ def cmd_web_run(_: list[str]) -> None:
             words = next((l.split(":", 1)[1].strip() for l in r.stdout.splitlines() if l.startswith("SHOPEE_UNCONFIRMED:")), "")
             report("FAILED", (SHOPEE_UNCONFIRMED_NOTE if "SHOPEE_UNCONFIRMED" in r.stdout else f"{SHOPEE_UNCONFIRMED_NOTE} · หยุดหลังกดโพสต์: {lines[-1] if lines else r.returncode}")
                    + (f" · จอ: {words}" if words else ""))
-        elif "PHONE_IN_USE" in r.stdout:
+        elif "PHONE_IN_USE" in r.stdout and "JOB_END" not in r.stdout:
             app = (re.search(r"PHONE_IN_USE ([\w.]+)", r.stdout) or [None, "?"])[1]  # the package name only, never the screen
             report("QUEUED", f"มีคนใช้มือถืออยู่ (แอป {app} อยู่หน้าจอ) ไม่ได้แตะหรือพิมพ์อะไรต่อ รอแล้วทำต่อเอง")
             log(f"web: someone is using {serial}, job {job['id'][:8]} goes back to the queue")
             return
-        elif dropped_before_any_tap(r.stdout + "\n" + r.stderr):
+        elif dropped_before_any_tap(r.stdout + "\n" + r.stderr) and "JOB_END" not in r.stdout:
             # Three posts of one round were marked failed this way while the cable link kept dropping. Put the job back
             # and stop here, so the worker can reconnect the phone (it never does while posts are running).
             report("QUEUED", "มือถือหลุดก่อนเริ่มโพสต์ รอมือถือกลับมาแล้วโพสต์ต่อเอง")
