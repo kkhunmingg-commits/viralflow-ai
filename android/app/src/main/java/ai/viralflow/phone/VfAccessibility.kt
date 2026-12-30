@@ -73,12 +73,12 @@ class VfAccessibility : AccessibilityService() {
     }
 
     fun tapNode(n: AccessibilityNodeInfo): Boolean {
-        Guard.check(Guard.label(n))
+        Guard.check(Guard.label(n), n.packageName?.toString() ?: "")
         var c: AccessibilityNodeInfo? = n
         while (c != null && !c.isClickable) c = c.parent
         // 30 Dec: the button that really gets the click, and everything inside it, must not be a buy button.
         c?.let { b -> subtree(b).map { Guard.label(it) }.firstOrNull { Guard.buying(it) }?.let { throw Guard.Refused("ไม่กดปุ่มที่มี '$it'") } }
-        if (c != null) Guard.check(Guard.label(c))
+        if (c != null && c != n && !Guard.isFinal(Guard.label(n))) Guard.check(Guard.label(c), c.packageName?.toString() ?: "")
         if (c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
         val r = Rect().also { n.getBoundsInScreen(it) }
         return tapAt(r.exactCenterX(), r.exactCenterY())
@@ -87,8 +87,9 @@ class VfAccessibility : AccessibilityService() {
     fun tapAt(x: Float, y: Float): Boolean {
         for (n in allNodes()) {  // never tap where a forbidden button is, in any window
             val r = Rect().also { n.getBoundsInScreen(it) }
-            if (r.contains(x.toInt(), y.toInt()) && Guard.forbidden(Guard.label(n))) throw Guard.Refused("แตะตรงปุ่ม '${Guard.label(n)}' ไม่ได้")
+            if (r.contains(x.toInt(), y.toInt()) && Guard.forbidden(Guard.label(n), n.packageName?.toString() ?: "")) throw Guard.Refused("แตะตรงปุ่ม '${Guard.label(n)}' ไม่ได้")
         }
+        allNodes().firstOrNull { n -> Rect().also { n.getBoundsInScreen(it) }.contains(x.toInt(), y.toInt()) && Guard.isFinal(Guard.label(n)) }?.let { Guard.finalPresses++ }
         val p = Path().apply { moveTo(x, y) }
         return dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 80)).build(), null, null)
     }
@@ -136,7 +137,26 @@ object Guard {
     /** 30 Dec: on only while a web job marked practice runs. Then the steps before posting (add, pick, done, confirm) may be
      *  pressed; posting, buying, sharing, following, liking and deleting never are. */
     @Volatile var practice = false
-    private val always = setOf("โพสต์", "Post", "แชร์", "Share", "เผยแพร่", "Publish", "ซื้อ", "Buy", "Checkout", "ชำระ", "Pay")
+    /** 30 Dec: set only while a live job of this platform runs (after Lucky's card and the server's live mark): the steps
+     *  before posting and this platform's own final button may be pressed. Buying, following, liking, deleting never. */
+    @Volatile var live = ""
+        set(v) { field = v; finalPresses = 0 }
+    /** The final button is pressed at most once per live job (Instagram twice: the Reel, then its Story); a further
+     *  press is refused (never post twice). */
+    @Volatile var finalPresses = 0
+    private val maxFinals = mapOf("instagram" to 2)
+    val finalPressed get() = finalPresses >= (maxFinals[live] ?: 1)
+    /** The platform of the job running now (practice or live), for the few buttons that depend on it. */
+    @Volatile var platform = ""
+    private val finals = mapOf(
+        "tiktok" to setOf("โพสต์", "Post", "โพสต์เลย", "Post now"),
+        "shopee" to setOf("โพสต์", "Post", "โพสต์เลย", "Post now"),
+        "facebook" to setOf("แชร์", "Share", "โพสต์", "Post", "แชร์เลย", "แชร์ตอนนี้", "Share now"),
+        "instagram" to setOf("แชร์", "Share", "โพสต์", "Post"),
+        "youtube" to setOf("อัปโหลด", "อัพโหลด", "Upload", "อัปโหลด Shorts", "Upload Shorts"),
+    )
+    private val always = setOf("โพสต์", "Post", "แชร์", "Share", "เผยแพร่", "Publish", "ซื้อ", "Buy", "Checkout", "ชำระ", "Pay",
+        "อัปโหลด", "อัพโหลด", "Upload", "อัปโหลด Shorts", "Upload Shorts", "แชร์เลย", "แชร์ตอนนี้", "Share now")
     private val buyWords = listOf("ซื้อเลย", "ซื้อทันที", "ซื้อสินค้า", "ซื้อตอนนี้", "สั่งซื้อ", "ชำระเงิน", "จ่ายเงิน", "checkout", "check out", "buy now", "buynow", "place order", "order now", "add to cart", "รถเข็น", "cart")
     /** Buying, in any mode, also when it is inside the button that gets the click. */
     fun buying(label: String): Boolean = label.trim() in setOf("ซื้อ", "Buy", "ชำระ", "Pay") || label.lowercase().let { l -> buyWords.any { it in l } }
@@ -147,7 +167,22 @@ object Guard {
     // 30 Dec: Shopee's own buttons, some with English descriptions only ("click video product card buynow",
     // "click video share icon"). Buying, cart, following, liking and sharing are never pressed, in either language.
     private val anywhere = listOf("ลบ", "delete", "ซื้อเลย", "ซื้อทันที", "ซื้อสินค้า", "ซื้อตอนนี้", "สั่งซื้อ", "ชำระเงิน", "จ่ายเงิน", "checkout", "check out", "pay", "place order", "order now", "รถเข็น", "ติดตาม", "ถูกใจ", "แชร์", "buynow", "buy now", "buy", "cart", "follow", "like", "share", "heart")
-    fun forbidden(label: String): Boolean = label in always || alwaysStarts.any { label.startsWith(it) } ||
-        (!practice && (label in outsidePractice || startsOutsidePractice.any { label.startsWith(it) })) || label.lowercase().let { l -> anywhere.any { it in l } }
-    fun check(label: String) { if (forbidden(label)) throw Refused("ไม่กดปุ่ม '$label' (รุ่นทดลองไม่โพสต์)") }
+    fun isFinal(label: String) = live.isNotEmpty() && !buying(label) && label.trim() in (finals[live] ?: emptySet())
+    /** 30 Dec: harmless in these jobs: Facebook and Instagram jobs open the Shopee app's product page and press its
+     *  แชร์ to copy the product link (คัดลอกลิงก์), and Instagram's camera has a "โพสต์" mode tab. */
+    private fun harmless(label: String, pkg: String): Boolean {
+        if (buying(label)) return false
+        val l = label.lowercase()
+        if (platform in setOf("facebook", "instagram") && pkg == "com.shopee.th" && (l.contains("แชร์") || l.contains("share"))) return true
+        if (platform == "instagram" && pkg == "com.instagram.android" && label.trim() in setOf("โพสต์", "POST", "Post")) return true
+        return false
+    }
+    fun forbidden(label: String, pkg: String): Boolean = if (isFinal(label)) finalPressed else !harmless(label, pkg) && forbidden(label)
+    fun forbidden(label: String): Boolean = if (isFinal(label)) finalPressed else
+        label in always || alwaysStarts.any { label.startsWith(it) } ||
+        (!practice && live.isEmpty() && (label in outsidePractice || startsOutsidePractice.any { label.startsWith(it) })) || label.lowercase().let { l -> anywhere.any { it in l } }
+    fun check(label: String, pkg: String = "") {
+        if (forbidden(label, pkg)) throw Refused(if (isFinal(label)) "ไม่กดปุ่ม '$label' ซ้ำในงานเดียวกัน" else "ไม่กดปุ่ม '$label' (รุ่นทดลองไม่โพสต์)")
+        if (isFinal(label)) finalPresses++
+    }
 }

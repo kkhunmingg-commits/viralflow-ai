@@ -117,6 +117,8 @@ object Bridge {
     @JvmStatic fun productCheck(question: String, sheet: String, photo: String, say: Agent.Say): String =
         MetaClipTest(ctx) { say.say(it) }.productCheck(question, sheet, photo)
     @JvmStatic fun setPractice(on: Boolean) { Guard.practice = on }
+    @JvmStatic fun setLive(platform: String) { Guard.live = platform }
+    @JvmStatic fun setPlatform(platform: String) { Guard.platform = platform }
     @JvmStatic fun filesDir(): String = ctx.filesDir.path
     @JvmStatic fun tempPath(name: String): String = File(ctx.cacheDir, name).path
 

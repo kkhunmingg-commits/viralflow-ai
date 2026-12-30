@@ -28,5 +28,31 @@ class GuardTest {
         listOf("ซื้อ 1 แถม 1 แก้วกาแฟ", "เพิ่มสินค้า", "ขายแล้ว 1.2k").forEach { assertFalse(it, Guard.buying(it)) }
     }
 
+    @Test fun liveJobOnlyItsOwnFinalButton() {
+        Guard.live = "tiktok"
+        assertFalse(Guard.forbidden("โพสต์")); assertFalse(Guard.forbidden("เพิ่ม")); assertFalse(Guard.forbidden("Done"))
+        listOf("แชร์", "ซื้อเลย", "ติดตาม", "ลบ", "Buy", "Checkout").forEach { assertTrue(it, Guard.forbidden(it)) }
+        Guard.check("โพสต์"); assertTrue("second press refused", Guard.forbidden("โพสต์"))
+        Guard.live = "instagram"
+        assertFalse(Guard.forbidden("แชร์")); assertTrue(Guard.forbidden("ซื้อเลย")); assertTrue(Guard.forbidden("Like"))
+        Guard.live = ""
+        assertTrue(Guard.forbidden("โพสต์")); assertTrue(Guard.forbidden("แชร์"))
+    }
+
+    @Test fun shopeeLinkCopyInFacebookJobsOnly() {
+        Guard.platform = "facebook"
+        assertFalse(Guard.forbidden("แชร์", "com.shopee.th")); assertTrue(Guard.forbidden("แชร์", "com.facebook.katana"))
+        assertTrue(Guard.forbidden("ซื้อเลย", "com.shopee.th"))
+        Guard.platform = "tiktok"; assertTrue(Guard.forbidden("แชร์", "com.shopee.th"))
+        Guard.platform = "instagram"; assertFalse(Guard.forbidden("POST", "com.instagram.android")); assertTrue(Guard.forbidden("แชร์", "com.instagram.android"))
+        Guard.platform = ""
+    }
+
+    @Test fun youtubeUploadNeverInPractice() = both { assertTrue(Guard.forbidden("อัปโหลด Shorts")) }
+
+    @Test fun instagramReelAndStory() {
+        Guard.live = "instagram"; Guard.check("แชร์"); Guard.check("แชร์"); assertTrue(Guard.forbidden("แชร์")); Guard.live = ""
+    }
+
     @Test fun ordinaryLabels() = both { fine.forEach { assertFalse(it, Guard.forbidden(it)) } }
 }

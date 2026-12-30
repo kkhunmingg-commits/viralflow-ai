@@ -296,6 +296,9 @@ class _Sub:
         if len(cmd) < 2 or not cmd[1].endswith("phone_agent.py"):
             return _Done(0, "")
         argv = cmd[2:]
+        live_platform = ""
+        if "--live" in argv and _ROUND.get("phoneLive"):
+            live_platform = next((p for p, c in pa.PLATFORM_COMMANDS.items() if c in argv), "")
         if "--device" in argv:
             i = argv.index("--device"); del argv[i:i + 2]
         if "--account" in argv:
@@ -314,6 +317,8 @@ class _Sub:
         buf = _Tee()
         sys.stdout = buf
         code = 0
+        B.setLive(live_platform)
+        B.setPlatform(next((p for p, c in pa.PLATFORM_COMMANDS.items() if c in argv), ""))
         try:
             pa.COMMANDS[argv[0]](argv[1:])
         except SystemExit as e:
@@ -323,6 +328,7 @@ class _Sub:
         except Exception:
             print(traceback.format_exc()[-800:]); code = 1
         finally:
+            B.setLive(""); B.setPlatform("")
             sys.stdout = out
             for x, v in keep_env.items():
                 if v is None:
@@ -381,7 +387,13 @@ def jobs_once(say) -> int:
         for j in clips:
             clip_job(j, say)
         # 30 Dec: deletions are real even though they post nothing: not in this version either.
-        live = [j for j in jobs if j.get("live") or {"deleteVideo", "deleteTikTok"} & set(j.get("product") or {})]
+        # 30 Dec: a live job alone is not enough. The server's own switch for this phone ("phoneLive", set only after
+        # Lucky's yes on the card) must say so too; without it a live job is an error and is left untouched.
+        real = state.get("phoneLive") is True
+        _ROUND["phoneLive"] = real
+        if any(j.get("live") for j in jobs) and not real:
+            print("❌ เว็บส่งงานโพสต์จริงมา แต่มือถือเครื่องนี้ยังไม่ได้เปิดโพสต์จริง: ไม่ทำงานนั้น")
+        live = [j for j in jobs if (j.get("live") and not real) or {"deleteVideo", "deleteTikTok"} & set(j.get("product") or {})]
         jobs = [j for j in jobs if j not in live]
         if live:
             print(f"มีงานโพสต์จริงหรืองานลบ {len(live)} งาน: รุ่นนี้ยังไม่ทำ ปล่อยไว้ในคิว")
@@ -404,6 +416,7 @@ def jobs_once(say) -> int:
         print(f"รับงานไม่สำเร็จ: {e}"); return 0
     finally:
         _ROUND["screen_was_off"] = False
+        _ROUND["phoneLive"] = False
         B.stayAwake(False)
         sys.stdout.flush()
         sys.stdout, sys.stderr = out, err
