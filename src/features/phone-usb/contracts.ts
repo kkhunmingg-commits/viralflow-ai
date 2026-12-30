@@ -44,8 +44,9 @@ export const TIKTOK_SAFE_REV = 199;
  * Instagram on the OPPO was on another account than the job's; rev 193: an Instagram Reel whose link Story fails still
  * counts as posted, so it is never posted twice; rev 198: all of 30 Dec's fixes, Facebook's Home tab, Shopee's account id,
  * YouTube's discard, visibility, audience, AI use and daily-limit check; rev 199: an error before the final button backs
- * out like a normal stop, on every app, TikTok included). */
-export const ACCOUNT_SAFE_REV = 199;
+ * out like a normal stop, on every app, TikTok included; rev 200: YouTube reads its choices back where the label is now,
+ * and a refused tap while leaving falls back to Back). */
+export const ACCOUNT_SAFE_REV = 200;
 /** 30 Dec: YouTube's own words on a clip it refused for the account's daily upload limit (the phone's note carries them). */
 export const YT_DAILY_LIMIT = "อัปโหลดวิดีโอครบจำนวนที่จำกัดต่อวันแล้ว";
 /** 28 Dec 17:40: the phone tells a shop's other listing of the same name apart (product.twins). */

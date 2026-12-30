@@ -3502,6 +3502,23 @@ _DISCARD_IDS = ("close_bottom_sheet_reshoot",)
 _FEED_IDS = ("pivot_bar", "feed_tab", "sp_bottom_tab_layout")
 
 
+def leave_tap(d, tap) -> None:
+    """A tap while leaving a post. 30 Dec (YouTube: the cover check blocked the way out and the editor stayed open): a tap
+    that is refused falls back to the Back key and leaving goes on (a tap left out quietly is seen on the next read);
+    someone using the phone still stops it."""
+    try:
+        tap(); return
+    except BaseException as e:
+        if _ACCT["in_use"]:
+            raise
+        log(f"leaving: a tap was refused ({str(e)[:60]}), pressing Back instead")
+    try:
+        d.press("back")
+    except BaseException:
+        if _ACCT["in_use"]:
+            raise
+
+
 def back_out(d, discard=("ทิ้งโพสต์", "ละทิ้งโพสต์", "ทิ้ง", "ละทิ้ง", "Discard", "ไม่บันทึก")) -> bool:
     """Back out of a post, discarding it (never a draft). 30 Dec: stops as soon as the app is no longer in front or its home
     feed shows (more Backs closed Facebook and brought another app forward), and from here on no in-use check applies.
@@ -3517,11 +3534,11 @@ def back_out(d, discard=("ทิ้งโพสต์", "ละทิ้งโ�
         hit = False
         for t in discard:
             if d(text=t).exists:
-                d(text=t).click(); time.sleep(1.5); hit = True
+                leave_tap(d, lambda t=t: d(text=t).click() or True); time.sleep(1.5); hit = True
         for rid in _DISCARD_IDS:
             sel = d(resourceIdMatches=f"(.*:id/)?{rid}")
             if sel.exists:
-                sel.click(); time.sleep(1.5); hit = True
+                leave_tap(d, lambda sel=sel: sel.click() or True); time.sleep(1.5); hit = True
         if hit:
             continue
         try:
@@ -5286,6 +5303,28 @@ def radio_filled(img, label_box: tuple) -> bool | None:
     return sum(1 for p in core if far(p)) >= len(core) // 2
 
 
+def label_box(xml: str, label: str) -> tuple | None:
+    """Where the choice's label is on this screen read (30 Dec: after "ไม่" is chosen YouTube adds a "ตั้งค่าโดยคุณ"
+    badge and the label moves 87 px down, so it is found again on a fresh read before every look)."""
+    for n in _tt_nodes(xml):
+        if label in (n["text"].strip(), n["desc"].strip()):
+            return n["box"]
+    return None
+
+
+def _yt_read_choice(d, label: str, page: str) -> bool | None:
+    """The choice's round button, from a fresh screen read and picture (3 tries): True chosen, False not, None unread."""
+    for _ in range(3):  # 30 Dec: a picture can fail; a few tries, then the caller stops with a Thai note
+        try:
+            box = label_box(d.dump_hierarchy(), label)
+            if box is None:
+                time.sleep(1.5); continue
+            return radio_filled(d.screenshot().convert("RGB"), box)
+        except Exception as e:
+            log(f"YouTube {page}: no picture to read the choice back ({str(e)[:50]})"); time.sleep(2)
+    return None
+
+
 def _yt_choose(d, label: str, page: str) -> bool | None:
     """Tap the choice whose label is label and read it back from the picture: True chosen, False not, None unreadable."""
     sel = d(text=label)
@@ -5293,21 +5332,13 @@ def _yt_choose(d, label: str, page: str) -> bool | None:
         sel = d(description=label)
         if not sel.exists:
             return None
-    b = sel.info["bounds"]
-    box = (b["left"], b["top"], b["right"], b["bottom"])
-    try:
-        before = radio_filled(d.screenshot().convert("RGB"), box)
-    except Exception:
-        before = None
+    before = _yt_read_choice(d, label, page)
     if before is not True:
+        box = label_box(d.dump_hierarchy(), label)
+        if box is None:
+            return None
         human_pause(); d.click((box[0] + box[2]) // 2, (box[1] + box[3]) // 2); time.sleep(2)
-    after = None
-    for _ in range(3):  # 30 Dec: a picture can fail; a few tries, then the caller stops with a Thai note
-        try:
-            after = radio_filled(d.screenshot().convert("RGB"), box)
-            break
-        except Exception as e:
-            log(f"YouTube {page}: no picture to read the choice back ({str(e)[:50]})"); time.sleep(2)
+    after = _yt_read_choice(d, label, page)
     snap(d, f"yt-{page}-chosen", picture=True)
     return after
 
@@ -5386,10 +5417,10 @@ def yt_leave(d) -> bool:
         words = [(n["text"] or n["desc"]).strip() for n in nodes]
         sheet = next((n for n in nodes if re.search(r"(^|:id/)close_bottom_sheet_reshoot$", n["rid"])), None)
         if sheet is not None:
-            l, t, r, b = sheet["box"]; d.click((l + r) // 2, (t + b) // 2); time.sleep(2); continue
+            l, t, r, b = sheet["box"]; leave_tap(d, lambda: d.click((l + r) // 2, (t + b) // 2)); time.sleep(2); continue
         hit = next((n for n in nodes if (n["text"] or n["desc"]).strip() in YT_DISCARD), None)
         if hit is not None:
-            l, t, r, b = hit["box"]; d.click((l + r) // 2, (t + b) // 2); time.sleep(2); continue
+            l, t, r, b = hit["box"]; leave_tap(d, lambda: d.click((l + r) // 2, (t + b) // 2)); time.sleep(2); continue
         on_page = any(re.search(r"(^|:id/)(upload_bottom_button|shorts_post_bottom_button|shorts_edit_back)$", n["rid"]) for n in nodes)
         if not on_page and any(w in YT_SAVE_DRAFT for w in words):  # a choice box, not the details page's own draft button
             dump(d, "yt-leave-unknown")
@@ -5398,9 +5429,9 @@ def yt_leave(d) -> bool:
         x = next((n for n in nodes if (n["desc"] or n["text"]).strip() in ("ปิด", "Close", "ออก", "Exit", "ออกจากเครื่องมือแก้ไข")
                   or re.search(r"(^|:id/)(close|exit|cancel)(_button)?$", n["rid"])), None)
         if x is not None:
-            l, t, r, b = x["box"]; d.click((l + r) // 2, (t + b) // 2)
+            l, t, r, b = x["box"]; leave_tap(d, lambda: d.click((l + r) // 2, (t + b) // 2))
         else:
-            d.press("back")
+            leave_tap(d, lambda: d.press("back") or True)
         time.sleep(2.5)
     dump(d, "yt-leave-unknown")
     return False

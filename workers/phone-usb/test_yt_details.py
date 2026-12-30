@@ -30,6 +30,55 @@ def test_radio_from_the_picture():
     assert pa.radio_filled(Image.new("RGB", (1080, 2208), (255, 255, 255)), label) is None
 
 
+def dark(chosen_at=None):
+    """30 Dec 15:09 (the OPPO's dark theme, background (15,15,15)): white rings, a white dot in the chosen one."""
+    img = Image.new("RGB", (1080, 2340), (15, 15, 15))
+    g = ImageDraw.Draw(img)
+    for cy in (893, 1085, 980, 1172):
+        g.ellipse((96, cy - 30, 156, cy + 30), outline=(241, 241, 241), width=6)
+    if chosen_at:
+        g.ellipse((112, chosen_at - 14, 140, chosen_at + 14), fill=(241, 241, 241))
+    return img
+
+
+def test_dark_theme_and_the_label_that_moves():
+    # before the tap: "ไม่" at [192,1053][800,1118], nothing chosen; after: the badge pushes it to [192,1140][800,1205]
+    assert pa.radio_filled(dark(), (192, 1053, 800, 1118)) is False
+    after = dark(chosen_at=1172)
+    assert pa.radio_filled(after, (192, 1140, 800, 1205)) is True
+    assert pa.radio_filled(after, (192, 948, 696, 1013)) is False  # "ใช่" stays empty
+    xml_before = node("ไม่ วิดีโอนี้ไม่ได้สร้างมาเพื่อเด็ก", box=(192, 1053, 800, 1118))
+    xml_after = node("ตั้งค่าโดยคุณ", box=(72, 400, 400, 460)) + node("ไม่ วิดีโอนี้ไม่ได้สร้างมาเพื่อเด็ก", box=(192, 1140, 800, 1205))
+
+    class D:
+        def __init__(self): self.chosen = False
+        def __call__(self, text=None, **_): return type("S", (), {"wait": lambda s, timeout=0: True, "exists": True})()
+        def dump_hierarchy(self): return xml_after if self.chosen else xml_before
+        def screenshot(self): return dark(chosen_at=1172) if self.chosen else dark()
+        def click(self, x, y): self.chosen = (x, y) == (496, 1085)
+    pa.human_pause = lambda *a, **k: None
+    pa.snap = lambda *a, **k: None
+    assert pa._yt_choose(D(), "ไม่ วิดีโอนี้ไม่ได้สร้างมาเพื่อเด็ก", "audience") is True
+
+
+def test_a_refused_tap_while_leaving_falls_back_to_back():
+    backs = []
+
+    class D:
+        def press(self, key): backs.append(key)
+    pa._ACCT["in_use"] = False
+    pa.leave_tap(D(), lambda: (_ for _ in ()).throw(SystemExit("covered")))
+    assert backs == ["back"]
+    pa._ACCT["in_use"] = True
+    try:
+        pa.leave_tap(D(), lambda: (_ for _ in ()).throw(SystemExit("in use")))
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError("went on while someone uses the phone")
+    pa._ACCT["in_use"] = False
+
+
 def node(text="", desc="", rid="", box=(0, 0, 10, 10)):
     l, t, r, b = box
     return f'<node text="{text}" content-desc="{desc}" resource-id="{rid}" class="android.view.ViewGroup" bounds="[{l},{t}][{r},{b}]" />'
