@@ -699,8 +699,14 @@ def jobs_once(say) -> int:
             elif j.get("live"):
                 # 30 Dec: the web's link gives the library clip it was made from, another file than the one checked:
                 # a real post of it is refused.
+                # 30 Dec (server): reported FAILED, nothing posted; left queued it would come back every round.
                 jobs.remove(j)
-                print(f"ปล่อยงาน {str(j.get('id'))[:8]} ไว้ในคิว: คลิปที่ทำบนมือถือไม่อยู่ในเครื่องหรือไม่ตรง (ลิงก์เว็บเป็นคลิปต้นฉบับ คนละไฟล์)")
+                why = "คลิปที่ทำบนมือถือไม่อยู่ในเครื่องหรือไม่ตรงกับที่ตรวจไว้ ไม่ได้โพสต์"
+                print(f"งาน {str(j.get('id'))[:8]}: {why}")
+                try:
+                    _report({"jobId": j["id"], "status": "FAILED", "note": why})
+                except Exception as e:
+                    print(f"แจ้งเว็บไม่สำเร็จ: {str(e)[:120]}")
             else:
                 print("⚠️ คลิปที่ทำบนมือถือไม่อยู่ในเครื่องหรือไม่ตรง: งานซ้อมนี้ใช้คลิปต้นฉบับจากเว็บแทน (คนละไฟล์กับที่ตรวจ)")
         if not jobs:
