@@ -35,3 +35,7 @@ test("the web hears the revision of the program that really runs, 0 when it is a
   assert.deepEqual(sent, [String(PHONE_AGENT_REV), "0"]);
   delete process.env.PHONE_AGENT_DIR;
 });
+test("30 Dec: the newest clips on this computer, by the date their file names start with", async () => {
+  const { newestClipIds } = await import("./farm.mjs");
+  assert.deepEqual(newestClipIds(new Map([["aaaaaaaa", "D:/x/2026-12-27 A aaaaaaaa.mp4"], ["bbbbbbbb", "D:/x/2026-12-30 B bbbbbbbb.mp4"], ["cccccccc", "D:/x/2026-12-28 C cccccccc.mp4"]]), 2), ["bbbbbbbb", "cccccccc"]);
+});

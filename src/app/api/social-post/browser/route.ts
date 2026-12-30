@@ -47,7 +47,7 @@ export async function GET(request: NextRequest) {
     // clip to check, when one waits; then the next clip to make. Same request.
     let check = null;
     if (request.nextUrl.searchParams.get("meta") === "1" && request.nextUrl.searchParams.get("check") === "1")
-      check = await import("@/features/affiliate/meta-check").then(m => m.claimMetaCheck(admin, owner)).catch(error => { console.error("[social-post/browser] check claim failed", error); return null; });
+      check = await import("@/features/affiliate/meta-check").then(m => m.claimMetaCheck(admin, owner, new Date(), (request.nextUrl.searchParams.get("have") ?? "").split(".").filter(id => /^[0-9a-f]{8}$/.test(id)).slice(0, 200))).catch(error => { console.error("[social-post/browser] check claim failed", error); return null; });
     if (request.nextUrl.searchParams.get("meta") === "1" && !check) {
       const { claimMetaClip } = await import("@/features/flow-farm/meta-ai");
       meta = await claimMetaClip(admin, owner).catch(error => { console.error("[social-post/browser] meta claim failed", error); return null; });

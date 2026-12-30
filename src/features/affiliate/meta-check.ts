@@ -106,7 +106,10 @@ interface Row { asked?: boolean; id: string; final_clip_id: string | null; exter
  * The next clip for Meta AI to check, asked on the extension's regular check (no extra calls). Unposted clips first,
  * newest first. Returns the question and two short links, or null. Never throws past the route (its caller catches).
  */
-export async function claimMetaCheck(admin: SupabaseClient, owner: string, now = new Date()) {
+/** have: the first 8 letters of the finished clips on the computer that asks. A clip that is not there is left for the
+ * computer that has it (30 Dec: PC Luck's Chrome would have put every clip of the laptop off for 6 hours). */
+export async function claimMetaCheck(admin: SupabaseClient, owner: string, now = new Date(), have?: string[]) {
+  if (have && !have.length) return null;
   if ((idleUntil.get(owner) ?? 0) > now.getTime()) return null;
   const { spendShared } = await import("@/lib/storage-egress");
   const count = { period: `meta-check-n-${checkDay(now)}`, cap: CHECKS_A_DAY };
@@ -133,7 +136,8 @@ export async function claimMetaCheck(admin: SupabaseClient, owner: string, now =
   const list = rows.filter(r => r.final_clip_id && (r.asked || !String(r.plan ?? "").startsWith(TUNED_PLAN)) && open(r))
     .sort((a, b) => Number(!a.asked) - Number(!b.asked) || Number(!!a.handed) - Number(!!b.handed));
   if (!list.length) { idleUntil.set(owner, now.getTime() + IDLE_MS); return null; }
-  for (const row of list.slice(0, 3)) {
+  const here = have ? list.filter(r => have.includes(r.final_clip_id!.slice(0, 8).toLowerCase())) : list;
+  for (const row of here.slice(0, 3)) {
     const tries = mine(row) ? Number(row.mcTries ?? 0) : 0;
     const mark: MetaCheckMark = { clipId: row.final_clip_id!, at: now.toISOString(), tries: tries + 1, claimedAt: now.toISOString() };
     // The listing photo only from the shop's own address (the owner's Chrome downloads it). None: never checked.

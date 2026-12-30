@@ -14,7 +14,7 @@
  * FLOW_URL (https://flow.google.com/), FLOW_WATCH_SECONDS (60).
  */
 import { access, appendFile, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { message, runFarmPass, runLoginPass } from "./farm-core.mjs";
@@ -403,6 +403,8 @@ async function findLocalClip(clipId) {
   }
   return localIndex.get(clipId.slice(0, 8).toLowerCase()) ?? null;
 }
+/** The newest clips of the library index; the file names start with their date. */
+export const newestClipIds = (index, most = 200) => [...index].sort(([, a], [, b]) => basename(b).localeCompare(basename(a))).slice(0, most).map(([id]) => id);
 /** The sheet beside a clip in the library ("… 1a2b3c4d.mp4" → "… 1a2b3c4d.sheet.jpg"). */
 export const sheetBeside = clipPath => clipPath.replace(/\.mp4$/i, ".sheet.jpg");
 async function localSheet(clipId) {
@@ -436,6 +438,14 @@ async function startLocalClipServer(settings = null) {
       const api = apiBase(localSettings.portal);
       res.writeHead(200, { ...head, "content-type": "application/json" });
       return res.end(JSON.stringify(api === localSettings.portal ? { api: "" } : { api, token: localSettings.token }));
+    }
+    // 30 Dec: which finished clips are on this computer (8 letters each, newest first): the extension tells ViralFlow, so a
+    // clip's check only goes to a Chrome beside the file, never to the owner's other computer.
+    if (url.pathname === "/clip-ids" && req.method === "GET") {
+      if (req.headers["x-vf-extension"] !== "1") { res.writeHead(403, head); return res.end(); }
+      await findLocalClip("00000000").catch(() => null);
+      res.writeHead(200, { ...head, "content-type": "application/json" });
+      return res.end(JSON.stringify({ ids: newestClipIds(localIndex) }));
     }
     if (url.pathname === "/ping") { res.writeHead(200, { ...head, "content-type": "application/json" }); return res.end(JSON.stringify({ ok: true })); }
     // 23 Dec (Supabase free egress): the Chrome extension hands each Meta AI take it uploaded to this computer's shot cache

@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.59";
+export const EXTENSION_VERSION = "1.11.60";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file; 29 Dec: the website on the owner's PC). */
 const SITE_NAMES = ["https://viralflow-ai-ivory.vercel.app", "https://viralflow-ai-blond.vercel.app", "https://luck.tail831301.ts.net"];
 export const EXTENSION_DIR = "chrome-extension";
@@ -449,9 +449,11 @@ function background({ portal, sites = [portal], start }) {
       // 30 Dec: "check=1": this extension can also have Meta AI check a finished clip (an older one never asks), only when
       // the clip maker answers on this computer (the clip's sheet comes from it, never from the cloud).
       const maker = metaIdle ? await fetch("http://127.0.0.1:47391/ping", { cache: "no-store", signal: AbortSignal.timeout(2000) }).then(r => r.ok, () => false) : false;
+      // The clips on this computer: only one of them is handed out to check here (the owner may have several computers).
+      const have = maker ? await fetch("http://127.0.0.1:47391/clip-ids", { cache: "no-store", headers: { "x-vf-extension": "1" }, signal: AbortSignal.timeout(3000) }).then(r => r.ok ? r.json() : null).then(d => (d && d.ids || []).filter(id => /^[0-9a-f]{8}$/.test(id)).slice(0, 200), () => []) : [];
       // 30 Dec: "photo=1": with nothing to check or make, read a ranked product's listing photos or have Meta AI pick one.
       const photoIdle = metaIdle && !(await get("photoTab"));
-      const query = [metaIdle ? (maker ? "meta=1&check=1" : "meta=1") + (photoIdle ? "&photo=1" : "") : "", saffIdle ? "shopee=1" : ""].filter(Boolean).join("&");
+      const query = [metaIdle ? (have.length ? "meta=1&check=1&have=" + have.join(".") : "meta=1") + (photoIdle ? "&photo=1" : "") : "", saffIdle ? "shopee=1" : ""].filter(Boolean).join("&");
       const response = await postFetch(query ? "?" + query : "");
       body = await response.json();
     } catch { return; }

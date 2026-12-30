@@ -52,7 +52,7 @@ test("ships scripts that parse and carry the ViralFlow origin", () => {
   // Meta AI: only in a tab the extension opened for a clip; the claim rides on the regular post check (?meta=1).
   assert.match(files["meta.js"], /vf-meta-task/);
   assert.doesNotMatch(files["meta.js"], /document\.cookie|localStorage|password/i);
-  assert.ok(files["background.js"].includes('"meta=1&check=1" : "meta=1"'));
+  assert.ok(files["background.js"].includes('"meta=1&check=1&have=" + have.join(".") : "meta=1"'));
 });
 
 test("13 Dec: Meta AI makes one clip at a time and keeps it across an update or a Chrome restart", () => {
@@ -358,7 +358,7 @@ test("Meta AI never takes the chat's earlier video (with a new link signature) f
 
 test("30 Dec: Meta AI checks a finished clip in a new chat and sends its whole answer back; a check never fails a clip being made", () => {
   const background = files["background.js"], meta = files["meta.js"];
-  assert.match(background, /maker \? "meta=1&check=1" : "meta=1"/);
+  assert.match(background, /have\.length \? "meta=1&check=1&have=" \+ have\.join\("\."\) : "meta=1"/);
   // the sheet only from the clip maker on this computer, the photo only from the shop: no Supabase address in a check
   assert.match(background, /imageData\("http:\/\/127\.0\.0\.1:47391\/sheet\/" \+ clip\.id/);
   assert.match(background, /error: "NOT_HERE: no sheet on this computer"/);
