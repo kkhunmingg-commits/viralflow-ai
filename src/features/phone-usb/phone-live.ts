@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ClipCheck } from "@/features/affiliate/rotation-plan";
 import type { PhoneAccounts, PhoneJobProduct } from "./contracts";
-import { joinedChecks, keptClip, postParts, practiceJobs, type JoinedCheck } from "./phone-practice";
+import { joinedChecks, keptClip, postParts, practiceJobs, sameTwice, type JoinedCheck } from "./phone-practice";
 
 /**
  * 30 Dec 2026: real posts by the ViralFlow app on a phone. Three things must all be so, or the post stays the computer's:
@@ -99,9 +99,9 @@ export const ONCE_MS = 3 * 3600_000;
 export async function postOnce(admin: SupabaseClient, phone: { owner: string; serial: string }, input: { clipJob: string; account: string }, now = new Date()) {
   const made = (await practiceJobs(admin, phone)).find(job => job.id === input.clipJob), own = made && keptClip(made);
   if (!own) throw new Error("CLIP_NOT_KEPT");
-  // Only a clip the phone's own check called SAME, not even by the owner's press (Cheerlux ff96c771: wrong size; Madame Fin
+  // Only a clip the phone's own check called SAME twice in a row, not even by the owner's press (Cheerlux ff96c771: wrong size; Madame Fin
   // df2856f9: UNSURE, one bottle in another colour).
-  if (!("check" in made) || made.check?.word !== "SAME") throw new Error("CLIP_DIFFERENT");
+  if (!("check" in made) || !sameTwice(made.check)) throw new Error("CLIP_DIFFERENT");
   const before = await admin.from("phone_post_jobs").select("clip_id,status,note").eq("owner_id", phone.owner).eq("live", true).not("product->phoneClip", "is", null).is("product->appPlan", null).limit(200);
   if (before.error) throw new Error("phone_jobs_unavailable");
   const { mayBeOut } = await import("./service");

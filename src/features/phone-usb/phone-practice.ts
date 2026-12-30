@@ -59,6 +59,10 @@ export async function practiceJobs(admin: SupabaseClient, phone: Phone): Promise
 }
 /** A finished clip job whose file the phone kept and can prove (sha256, bytes): it can practise a post with it. */
 export const keptClip = (job: Job) => isClip(job) && ["DONE", "CHECKED"].includes(job.status) && job.from && job.clip?.sha256 && job.clip.bytes ? { from: job.from, phoneClip: { jobId: job.id, sha256: job.clip.sha256, bytes: job.clip.bytes } } : null;
+/** 31 Dec (Cheerlux: DIFFERENT, then SAME for the same file): one answer is not steady enough. A clip is posted only after two
+ * SAME answers in a row about the same file, the second from asking again. */
+export const sameTwice = (check: { word?: string | null; before?: string[] } | null | undefined) => check?.word === "SAME" && check.before?.at(-1) === "SAME";
+const wordsBefore = (check: PracticeClipJob["check"]) => [...(check?.before ?? []), ...(check ? [check.word] : [])].slice(-5);
 /** What /phones lists: waiting, running, and the last results. */
 export async function practiceList(admin: SupabaseClient, phone: Phone, now = Date.now()) {
   return (await practiceJobs(admin, phone)).filter(job => !planOf(job) && (job.status !== "QUEUED" || waits(job, now))).map(job => ({ id: job.id, status: job.status, note: job.note ?? null, created_at: job.created_at,
@@ -219,10 +223,10 @@ export async function practiceCall(admin: SupabaseClient, phone: Phone, action: 
       if (ended(job)) return { jobs: null, answer: input.status === "CHECKED" && job.status === "CHECKED" && clip && isClip(clip) && clip.check ? said(clip.check) : { ok: input.status === job.status } };
       if (input.status !== "CHECKED") return { jobs: saved({ ...job, status: input.status, note: input.note }), answer: { ok: true } };
       if (!clip || !isClip(clip) || clip.clip?.sha256 !== job.sha256) return { jobs: saved({ ...job, status: "FAILED", note: "ไม่มีคลิปนี้ในรายการแล้ว" }), answer: { ok: false } };
-      const verdict = checkVerdict(input.answer), answer = input.answer.slice(-2000), before = [...(clip.check?.before ?? []), ...(clip.check ? [clip.check.word] : [])].slice(-5);
+      const verdict = checkVerdict(input.answer), answer = input.answer.slice(-2000), before = wordsBefore(clip.check);
       await keepCheck(admin, phone, { jobId: clip.id, counted: JOINED_ENFORCE, at: now.toISOString(), title: clip.title, ...verdict, answer });
       const next: PracticeClipJob = { ...clip, status: "CHECKED", updated_at: now.toISOString(), check: { form: "joined", counted: JOINED_ENFORCE, ...verdict, answer, ...(before.length ? { before } : {}) } };
-      return { jobs: saved({ ...job, status: "CHECKED" }).map(other => other.id === clip.id ? next : other), answer: said(verdict) };
+      return { jobs: saved({ ...job, status: "CHECKED" }).map(other => other.id === clip.id ? next : other), answer: { ...said(verdict), ...(job.plan ? { pass: sameTwice(next.check) } : {}) } };
     }
     const { status, note } = phoneJobUpdateSchema.parse(body);
     // An ended job is not handed out again; a repeated report gets the same answer.
@@ -262,7 +266,7 @@ async function clipReport(admin: SupabaseClient, phone: Phone, job: PracticeClip
   if (job.status === "CHECKED" && input.status === "CHECKED" && input.again) {
     const verdict = checkVerdict(input.answer), answer = input.answer.slice(-2000);
     await keepCheck(admin, phone, { jobId: job.id, counted: JOINED_ENFORCE, at: now.toISOString(), title: job.title, ...verdict, answer });
-    return { next: { ...job, check: { form: "joined", counted: JOINED_ENFORCE, ...verdict, answer } }, answer: { ok: true, word: verdict.word, why: verdict.why, pass: JOINED_ENFORCE && verdict.ok, trial: !JOINED_ENFORCE } };
+    return { next: { ...job, check: { form: "joined", counted: JOINED_ENFORCE, ...verdict, answer, before: wordsBefore(job.check) } }, answer: { ok: true, word: verdict.word, why: verdict.why, pass: JOINED_ENFORCE && verdict.ok, trial: !JOINED_ENFORCE } };
   }
   if (job.status === "CHECKED") return { answer: input.status === "CHECKED" ? { ok: true, word: job.check?.word, why: job.check?.why, pass: JOINED_ENFORCE && job.check?.ok === true, trial: !JOINED_ENFORCE } : input.status === "DONE" ? { ok: true } : null };
   if (input.status === "CHECKED") {
