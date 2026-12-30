@@ -199,20 +199,21 @@ class Device:
 
     def app_start(self, package_name: str, activity: str | None = None, stop: bool = False, **kw) -> None:
         """30 Dec: Android holds app launches for up to 5 s after Home, and ColorOS can drop one. The launch is
-        confirmed by the app really being in front, and tried again for about 15 s, each try in the log."""
+        tried for about 8 s until the app is really in front, each try in the log. It returns once the result is known
+        and never raises for a slow app: phone_agent (194) then checks the front itself and starts again up to 3 times."""
         t0 = time.time()
-        for n in range(1, 7):
+        for n in range(1, 5):
             if not B.startApp(package_name, bool(stop) and n == 1):
                 raise RuntimeError(f"cannot open {package_name} (not installed)")
-            while time.time() - t0 < 2.5 * n:
+            while time.time() - t0 < 2.2 * n:
                 time.sleep(0.4)
                 if str(B.currentPackage() or "") == package_name:
                     print(f"open {package_name}: in front after try {n} ({time.time() - t0:.1f} s)", flush=True)
                     return
             print(f"open {package_name}: try {n} not in front yet (front: {B.currentPackage() or '-'})", flush=True)
-            if time.time() - t0 > 15:
+            if time.time() - t0 > 8:
                 break
-        raise RuntimeError(f"cannot open {package_name}: not in front after {time.time() - t0:.0f} s")
+        print(f"open {package_name}: not in front after {time.time() - t0:.0f} s, left to phone_agent's check", flush=True)
 
     def app_stop(self, package_name: str) -> None:
         """30 Dec: an app can't force-stop another. Back until the app (e.g. TikTok's composer) is no longer in front,
