@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import { fakeDb } from "@/test/fake-db";
-import { TIKTOK_SAFE_REV } from "@/features/phone-usb/contracts";
+import { COMPUTER_POST_REV } from "@/features/phone-usb/contracts";
 
 // 28 Dec 17:40 (Q RUSS 4ef9ac73 on lunarissie): the shop's other listing of the same coffee was pinned.
 const owner = "00000000-0000-4000-8000-000000000041";
@@ -38,6 +38,6 @@ describe("28 Dec 17:40: a shop's other listings of the same name", () => {
     expect(p.twins).toHaveLength(1);
     expect(p.minRev).toBe(178);
     expect(p.query).toBe("LIVE Q RUSS กาแฟคิวรัสส์");
-    expect((await workerPhoneState(db, owner, TIKTOK_SAFE_REV))?.jobs.map(j => j.id)).toEqual(["qruss"]);
+    expect((await workerPhoneState(db, owner, COMPUTER_POST_REV))?.jobs.map(j => j.id)).toEqual(["qruss"]);
   });
 });

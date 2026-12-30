@@ -54,6 +54,11 @@ export const LOOK_WALK_REV = 208;
  * out like a normal stop, on every app, TikTok included; rev 200: YouTube reads its choices back where the label is now,
  * and a refused tap while leaving falls back to Back; rev 202: no tap on a final button under the keyboard). */
 export const ACCOUNT_SAFE_REV = 204;
+/** 31 Dec (a practice at 01:30: the add-to-showcase step aimed at "ซื้อเลย ฿1,770" on a page without the affiliate panel): a
+ * computer gets no TikTok or Shopee post, real or practice, before its phone program has the guard against buy buttons.
+ * They wait in line. The phone's own app has its own guard. */
+export const COMPUTER_POST_REV = 214;
+export const WAITS_FOR_AGENT_NOTE = `ยังไม่ส่งให้คอมโพสต์: รอโปรแกรมมือถือในคอมอัปเดตเป็นรุ่น ${COMPUTER_POST_REV} ก่อน (อัปเดตเองเมื่อเปิดคอม)`;
 /** 30 Dec: YouTube's own words on a clip it refused for the account's daily upload limit (the phone's note carries them). */
 export const YT_DAILY_LIMIT = "อัปโหลดวิดีโอครบจำนวนที่จำกัดต่อวันแล้ว";
 /** 28 Dec 17:40: the phone tells a shop's other listing of the same name apart (product.twins). */

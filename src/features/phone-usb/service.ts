@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { clipSignedUrl, closeClip, readStateFile, saveStateFile } from "@/features/flow-farm/service";
 import { stripFiller } from "@/features/product-links/shopee-match";
 import { foundByAccount, MISSING_DAYS, missingByAccount, productMissingNote, type TikTokPhoneJob } from "@/features/affiliate/showcase-fit";
-import { addFoundAccounts, leftFromEarlierDay, MAX_QUEUED_PHONE_JOBS, ONE_AT_A_TIME_REV, TIKTOK_SAFE_REV, LOOK_WALK_REV, ACCOUNT_SAFE_REV, YT_DAILY_LIMIT, UNCONFIRMED_POST_NOTE, onUnpluggedPhone, TWIN_LISTING_REV, phoneAgentCan, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
+import { addFoundAccounts, leftFromEarlierDay, MAX_QUEUED_PHONE_JOBS, ONE_AT_A_TIME_REV, TIKTOK_SAFE_REV, LOOK_WALK_REV, ACCOUNT_SAFE_REV, COMPUTER_POST_REV, WAITS_FOR_AGENT_NOTE, YT_DAILY_LIMIT, UNCONFIRMED_POST_NOTE, onUnpluggedPhone, TWIN_LISTING_REV, phoneAgentCan, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
 
 function check<T>(result: { data: T; error: { message: string } | null }, code: string): T {
   if (result.error) throw new Error(code);
@@ -223,6 +223,8 @@ async function postsFirst<T extends { id: string; clip_id: string; platform: str
 }
 
 /** app: the serial of a phone whose own app asks (phone-live.ts); without it a computer asks. */
+/** Waiting posts whose reason is already written down. */
+const guardSaid = new Set<string>();
 export async function workerPhoneState(admin: SupabaseClient, owner: string, agentRev = 0, app: string | null = null) {
   const devices = check(await admin.from("phone_devices").select("serial,model,accounts,connected,updated_at,last_seen_at").eq("owner_id", owner), "phones_unavailable") as
     { serial: string; model: string | null; accounts: PhoneAccounts; connected: boolean; updated_at: string; last_seen_at: string }[];
@@ -381,7 +383,15 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
     for (const row of refused ?? []) ytLimited.add(row.account);
   }
   await addTwins(admin, owner, queued, now).catch(() => {});
-  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder((await postsFirst(admin, owner, queued, now)).filter(job => !onUnpluggedPhone(job, devices) && !(job.platform === "youtube" && ytLimited.has(job.account)) && phoneAgentCan(job.platform, agentRev) && (agentRev >= (job.platform === "shopee" ? 159 : 161) || !["tiktok", "shopee"].includes(job.platform)) && (!job.live || agentRev >= (job.platform === "tiktok" ? TIKTOK_SAFE_REV : ACCOUNT_SAFE_REV)) && (!(job.product?.deleteTikTok || job.product?.checkPost) || agentRev >= LOOK_WALK_REV) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= (job.product?.checkVideo ? LOOK_WALK_REV : 156)) && (!job.product?.minRev || agentRev >= job.product.minRev) && walkOk(job)))).slice(0, agentRev >= ONE_AT_A_TIME_REV ? 1 : 3);
+  // 31 Dec: a computer whose phone program lacks the buy-button guard gets no TikTok or Shopee post; the list says why.
+  const { isPost } = await import("./phone-live"), needsGuard = (job: { platform: string; product: PhoneJobProduct | null }) => !app && agentRev < COMPUTER_POST_REV && ["tiktok", "shopee"].includes(job.platform) && isPost({ live: true, product: job.product }); // practice too
+  const unsaid = queued.filter(job => needsGuard(job) && !guardSaid.has(job.id)).map(job => job.id);
+  if (unsaid.length) {
+    if (guardSaid.size > 2000) guardSaid.clear();
+    const said = await admin.from("phone_post_jobs").update({ note: WAITS_FOR_AGENT_NOTE }).eq("owner_id", owner).eq("status", "QUEUED").in("id", unsaid);
+    if (!said.error) for (const id of unsaid) guardSaid.add(id);
+  }
+  const jobs = deletingFirst((await import("@/features/affiliate/rotation-plan")).phoneJobOrder((await postsFirst(admin, owner, queued, now)).filter(job => !needsGuard(job) && !onUnpluggedPhone(job, devices) && !(job.platform === "youtube" && ytLimited.has(job.account)) && phoneAgentCan(job.platform, agentRev) && (agentRev >= (job.platform === "shopee" ? 159 : 161) || !["tiktok", "shopee"].includes(job.platform)) && (!job.live || agentRev >= (job.platform === "tiktok" ? TIKTOK_SAFE_REV : ACCOUNT_SAFE_REV)) && (!(job.product?.deleteTikTok || job.product?.checkPost) || agentRev >= LOOK_WALK_REV) && (!job.product?.deleteVideo?.reach || agentRev >= 148) && (!(job.product?.deleteVideo?.at || job.product?.checkVideo?.at) || agentRev >= (job.product?.checkVideo ? LOOK_WALK_REV : 156)) && (!job.product?.minRev || agentRev >= job.product.minRev) && walkOk(job)))).slice(0, agentRev >= ONE_AT_A_TIME_REV ? 1 : 3);
   await addLateShopee(admin, owner, jobs);
   await freshCaptions(admin, owner, jobs).catch(() => {});
   await freshCounts(admin, owner, jobs).catch(() => {});
