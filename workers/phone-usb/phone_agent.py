@@ -5039,7 +5039,7 @@ def cmd_tiktok_check(_: list[str]) -> None:
 
 def ig_home(d) -> None:
     """17 Dec (seen): Instagram can open on the Reels feed, where the Create (+) button is hidden: go to Home first."""
-    for sel in (d(resourceIdMatches=".*:id/feed_tab"), d(description="หน้าหลัก"), d(description="Home")):
+    for sel in (d(resourceIdMatches="(.*:id/)?feed_tab"), d(description="หน้าหลัก"), d(description="Home")):
         if sel.exists:
             sel[0].click(); time.sleep(2.5); return
 
@@ -5082,7 +5082,7 @@ def account_names_from(platform: str, xml: str, h: int) -> list[str]:
             out.append(s)
     if platform == "instagram":
         for n in top:  # never the highlight titles (their id is "username")
-            if re.search(r":id/(action_bar_title|action_bar_large_title(_auto_size)?)$", n["rid"]):
+            if re.search(r"(^|:id/)(action_bar_title|action_bar_large_title(_auto_size)?)$", n["rid"]):
                 add(n["text"] or n["desc"])
         for n in top:  # "สตอรี่ของ runarisie, 0 จาก 1" on the own avatar
             m = re.match(r"(?:สตอรี่ของ|Story of|.*'s story)\s*([\w.]+)", n["desc"])
@@ -5101,7 +5101,7 @@ def account_names_from(platform: str, xml: str, h: int) -> list[str]:
         return out
     if platform == "shopee":  # 30 Dec (OPPO): the Me tab's own username field ("lunarissie"), never a banner or an offer
         for n in nodes:
-            if n["rid"].endswith(":id/labelUserName"):
+            if re.search(r"(^|:id/)labelUserName$", n["rid"]):  # 30 Dec: Shopee's id has no package in front
                 add(n["text"])
         return out
     if platform == "facebook":
@@ -5157,7 +5157,7 @@ def fb_feed(d) -> bool:
 def yt_bottom_bar(d, w: int, h: int) -> bool:
     """The bottom bar (หน้าแรก / Shorts / สร้าง / คุณ) is showing; a small pull down brings it back when it hid."""
     for k in range(4):
-        if d(resourceIdMatches=".*:id/pivot_bar").exists or d(description="สร้าง").exists or d(description="Create").exists:
+        if d(resourceIdMatches="(.*:id/)?pivot_bar").exists or d(description="สร้าง").exists or d(description="Create").exists:
             return True
         if k < 3:
             log("YouTube: bottom bar hidden, pulling the feed down a little")
@@ -5203,7 +5203,7 @@ def _acct_read(d, platform: str) -> list[str]:
 def _acct_profile(d, platform: str) -> None:
     """The app's own profile screen, by exact labels only (a loose match could tap a post)."""
     if platform == "instagram":
-        tab = d(resourceIdMatches=".*:id/(profile_tab|tab_avatar)")
+        tab = d(resourceIdMatches="(.*:id/)?(profile_tab|tab_avatar)")
         if tab.exists:
             tab[0].click(); time.sleep(4); return
     if platform == "facebook":
@@ -5237,7 +5237,7 @@ def _acct_switch_to(d, platform: str, name) -> bool:
         return False
     opened = False
     if platform == "instagram":
-        title = d(resourceIdMatches=".*:id/(action_bar_title|action_bar_large_title.*|action_bar_username_container)")
+        title = d(resourceIdMatches="(.*:id/)?(action_bar_title|action_bar_large_title.*|action_bar_username_container)")
         if title.exists:
             title[0].click(); opened = True
     if platform == "facebook":
@@ -5410,7 +5410,7 @@ IG_CAPTION_HINT = ("เขียนคำบรรยายและแฮชแ
 def ig_on_share_page(d) -> bool:
     """30 Dec ("คลิป Reels ใหม่"): the page whose bottom button already reads "แชร์" is the caption page, even when its
     dump shows no caption box yet."""
-    btn = d(resourceIdMatches=".*:id/share_button")
+    btn = d(resourceIdMatches="(.*:id/)?share_button")
     try:
         if btn.exists and (btn.info.get("text") or btn.info.get("contentDescription") or "") in ("แชร์", "Share"):
             return True
@@ -5529,7 +5529,7 @@ def cmd_ig_post(args: list[str]) -> None:
     human_pause("long")
     snap(d, "ig-6-before-share")
     share = None
-    for sel in (d(resourceIdMatches=".*:id/share_button"), d(text="แชร์"), d(description="แชร์"), d(text="Share"), d(description="Share")):
+    for sel in (d(resourceIdMatches="(.*:id/)?share_button"), d(text="แชร์"), d(description="แชร์"), d(text="Share"), d(description="Share")):
         if sel.exists:
             share = sel; break
     if share is None:
@@ -5541,7 +5541,7 @@ def cmd_ig_post(args: list[str]) -> None:
             human_pause(); share.click(); time.sleep(random.uniform(5, 7)); snap(d, "ig-7-dry-next")
             if d(text="แชร์").exists or d(description="แชร์").exists or d(text="Share").exists:
                 log("IG DRY RUN: final Share button seen")
-            elif d(resourceIdMatches=".*:id/share_button").exists:
+            elif d(resourceIdMatches="(.*:id/)?share_button").exists:
                 pass
             else:
                 fail("share-final", "กดถัดไปแล้วไม่เห็นปุ่มแชร์สุดท้าย")
@@ -5551,7 +5551,7 @@ def cmd_ig_post(args: list[str]) -> None:
         ig_story_link(d, live=False)
         return
     ig_ai_label(d)  # 30 Dec: before the final tap, read back; a version without the switch goes on
-    share = next((sel for sel in (d(resourceIdMatches=".*:id/share_button"), d(text="แชร์"), d(description="แชร์"), d(text="Share"), d(description="Share")) if sel.exists), share)
+    share = next((sel for sel in (d(resourceIdMatches="(.*:id/)?share_button"), d(text="แชร์"), d(description="แชร์"), d(text="Share"), d(description="Share")) if sel.exists), share)
     human_pause()
     job_end("final button pressed")
     print("POST_TAPPED: instagram", flush=True)  # from here on the job is never put back in the queue (cmd_web_run)
@@ -5579,7 +5579,7 @@ def ig_story_leave(d) -> None:
     Story camera): every way out ends at Instagram's home feed; when Back does not get there, the app is opened afresh."""
     try:
         for _ in range(6):
-            if d(resourceIdMatches=".*:id/feed_tab").exists or d.app_current().get("package") != "com.instagram.android":
+            if d(resourceIdMatches="(.*:id/)?feed_tab").exists or d.app_current().get("package") != "com.instagram.android":
                 return
             d.press("back"); time.sleep(1.8)
             tap_any(d, ["ทิ้ง", "ละทิ้ง", "Discard", "ทิ้งสตอรี่", "เริ่มต้นใหม่"], timeout=2, desc=False, _again=False)

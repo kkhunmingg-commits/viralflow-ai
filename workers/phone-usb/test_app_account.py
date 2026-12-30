@@ -227,6 +227,15 @@ def test_facebook_switch_message_and_unsure_note():
     assert 'descriptionStartsWith=t' in src[src.index("def fb_feed("):src.index("def yt_bottom_bar(")]
 
 
+def test_shopee_real_dumps():
+    """30 Dec (practice on 195 stopped: Shopee's id is the bare "labelUserName"): the app's own dump and uiautomator's."""
+    here = pathlib.Path(__file__).with_name("fixtures")
+    for f in ("sh-unread-trimmed.xml", "shopee-me-trimmed.xml"):
+        assert pa.account_names_from("shopee", (here / f).read_text(encoding="utf-8"), 2208) == ["lunarissie"], f
+    bare = node("runarisie", rid="action_bar_title", box=(377, 96, 655, 264))  # Instagram without the package, too
+    assert pa.account_names_from("instagram", bare, 2208) == ["runarisie"]
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):
