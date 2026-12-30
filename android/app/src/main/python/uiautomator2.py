@@ -60,6 +60,28 @@ class _Exists:
     def __call__(self, timeout: float = 0): return self.sel.wait(timeout=timeout) if timeout else bool(self)
 
 
+COVERED_AT: int | None = None
+
+
+def _wait_uncovered(x: int, y: int, wait: float = 8.0) -> bool:
+    """30 Dec: a dropped-down notification or another app's window over the point: wait for it to go away (never tap,
+    open or swipe it). True when it was covered and has gone, so the caller reads the screen again. Raises a plain
+    Thai reason when it stays; its words are never written anywhere."""
+    why = str(B.coverAt(int(x), int(y)) or "")
+    if not why:
+        return False
+    print(f"รอ: {why} (ไม่แตะ ไม่ปัด)", flush=True)
+    end = time.time() + wait
+    while time.time() < end:
+        time.sleep(0.5)
+        if not str(B.coverAt(int(x), int(y)) or ""):
+            time.sleep(0.4)
+            return True
+    global COVERED_AT
+    COVERED_AT = int(B.actions())  # how many presses had been sent when this one was given up (nothing sent for it)
+    raise RuntimeError(f"COVERED: {why} นานเกิน {wait:.0f} วินาที จึงไม่แตะต่อ")
+
+
 class Selector:
     def __init__(self, dev: "Device", kw: dict, index: int | None = None):
         self.dev, self.kw, self.index = dev, kw, kw.get("instance", index)
@@ -111,18 +133,29 @@ class Selector:
         b = self.info["bounds"]
         return (b["left"] + b["right"]) // 2, (b["top"] + b["bottom"]) // 2
 
+    def _fresh_center(self) -> tuple[int, int]:
+        """The target's centre; when something covered it, found again on a fresh screen after it went away."""
+        x, y = self.center()
+        for _ in range(3):
+            if not _wait_uncovered(x, y):
+                return x, y
+            if not self.wait(3):
+                raise UiObjectNotFoundError(str(self.kw))
+            x, y = self.center()
+        return x, y
+
     def click(self, timeout: float | None = None, offset=None) -> None:
         if not self.wait(timeout if timeout is not None else self.dev.wait_s):
             raise UiObjectNotFoundError(str(self.kw))
-        self.dev.click(*self.center())
+        self.dev.click(*self._fresh_center())
 
     def click_exists(self, timeout: float = 0) -> bool:
         if not self.wait(timeout):
             return False
-        self.dev.click(*self.center()); return True
+        self.dev.click(*self._fresh_center()); return True
 
     def long_click(self, duration: float = 0.8) -> None:
-        x, y = self.center(); B.swipe(x, y, x, y, int(duration * 1000))
+        x, y = self._fresh_center(); B.swipe(x, y, x, y, int(duration * 1000))
 
     def set_text(self, text: str) -> None:
         self.click(); time.sleep(0.4); B.typeText(text, True)
@@ -164,6 +197,7 @@ class Device:
 
     def click(self, x, y) -> None:
         x, y = self._xy(x, y)
+        _wait_uncovered(x, y)
         if not B.tap(x, y):
             raise RuntimeError(f"tap {x},{y} was not delivered")
 
@@ -171,10 +205,11 @@ class Device:
         self.click(x, y); time.sleep(duration); self.click(x, y)
 
     def long_click(self, x, y, duration: float = 0.8) -> None:
-        x, y = self._xy(x, y); B.swipe(x, y, x, y, int(duration * 1000))
+        x, y = self._xy(x, y); _wait_uncovered(x, y); B.swipe(x, y, x, y, int(duration * 1000))
 
     def swipe(self, fx, fy, tx, ty, duration: float = 0.3, steps=None) -> None:
         fx, fy = self._xy(fx, fy); tx, ty = self._xy(tx, ty)
+        _wait_uncovered(fx, fy)
         B.swipe(fx, fy, tx, ty, max(60, int((duration or 0.3) * 1000)))
         time.sleep((duration or 0.3) + 0.2)
 

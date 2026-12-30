@@ -34,7 +34,9 @@ def adb(*args: str, check: bool = False) -> str:
         if words[:2] == ["input", "keyevent"]:
             B.key(_KEYS.get(words[2], words[2].lower())); return ""
         if words[:2] == ["input", "tap"]:
-            B.tap(int(float(words[2])), int(float(words[3]))); return ""
+            import uiautomator2 as _u2
+            x, y = int(float(words[2])), int(float(words[3]))
+            _u2._wait_uncovered(x, y); B.tap(x, y); return ""
         if words[:2] == ["dumpsys", "power"]:
             return "mWakefulness=Awake" if B.screenOn() else "mWakefulness=Asleep"
         if words[:2] == ["dumpsys", "input_method"]:
@@ -338,12 +340,16 @@ class _Sub:
                 out.write(s)
                 if jid_now and "--live" in argv:  # saved the moment it is printed, before the final share
                     if "POST_TAPPED" in s:
+                        _ROUND["acts_at_tap"] = int(B.actions())
                         _mark_final(jid_now)
                     if "JOB_END: posted" in s:
                         _mark_final(jid_now, posted=True)
                 return super().write(s)
 
         buf = _Tee()
+        import uiautomator2 as _u2
+        _u2.COVERED_AT = None
+        _ROUND["acts_at_tap"] = None
         sys.stdout = buf
         code = 0
         _ROUND["dumps"] = []
@@ -368,6 +374,19 @@ class _Sub:
                 else:
                     os.environ[x] = v
         text = buf.getvalue()
+        # 30 Dec: the final button covered by a notification. When the app gave that press up with nothing sent since
+        # POST_TAPPED was printed, the post certainly did not go out: reported as not posted, never as "unconfirmed".
+        at = _ROUND.get("acts_at_tap")
+        if at is not None and _u2.COVERED_AT is not None and _u2.COVERED_AT == at and "JOB_END: posted" not in text:
+            jid = jid_now
+            text = "\n".join(l for l in text.splitlines() if "POST_TAPPED" not in l)
+            text += "\nยังไม่ได้โพสต์: มีการแจ้งเตือนบังปุ่มโพสต์ แอปไม่ได้แตะปุ่มโพสต์เลย"
+            code = code or 1
+            if jid:
+                c = conf()
+                c["finalJobs"] = [j for j in (c.get("finalJobs") or []) if j != jid]
+                (c.get("unreported") or {}).pop(jid, None)
+                _save(c)
         # 30 Dec: once a job reached its end point (the post screen was seen, or it was held or done), nothing that
         # happens while cleaning up may put it back in the queue: "someone is using the phone" then only goes in the log.
         ended = any(e in n for n in _ROUND.get("dumps", []) for e in _END_DUMPS) or "DRY RUN" in text or "HELD:" in text

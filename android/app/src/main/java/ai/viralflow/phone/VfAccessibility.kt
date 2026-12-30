@@ -8,6 +8,7 @@ import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 
 /** The phone's own hands: reads the screen of the app in front and taps or types in it. No root, no PC. */
 class VfAccessibility : AccessibilityService() {
@@ -72,23 +73,61 @@ class VfAccessibility : AccessibilityService() {
         return out
     }
 
+    /** 30 Dec: every tap, swipe, click or key sent, so a job can tell for certain that nothing was pressed after a point. */
+    @Volatile var actions = 0
+
+    /** "" when nothing covers (x, y); else a plain reason. Another app's window or the notification shade lying over the
+     *  app in front at that point (a dropped-down message). The status and navigation bars are not counted. The
+     *  covering window's own words are never returned: a notification is private. */
+    fun coverAt(x: Int, y: Int): String {
+        val ws = try { windows } catch (e: Exception) { return "" }
+        val front = rootInActiveWindow?.packageName?.toString() ?: return ""
+        val screenH = resources.displayMetrics.heightPixels
+        val r = Rect()
+        val target = ws.filter { it.root?.packageName?.toString() == front }.filter { it.getBoundsInScreen(r); r.contains(x, y) }
+            .maxByOrNull { it.layer } ?: return ""
+        for (w in ws) {
+            if (w.layer <= target.layer || w.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY || w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue
+            w.getBoundsInScreen(r)
+            if (!r.contains(x, y)) continue
+            val pkg = w.root?.packageName?.toString() ?: ""
+            if (pkg == front || pkg == packageName || pkg == "android") continue
+            if (w.type == AccessibilityWindowInfo.TYPE_SYSTEM && r.height() < screenH * 0.08) continue  // status / nav bar
+            return if (pkg == "com.android.systemui") "มีการแจ้งเตือนเลื่อนลงมาบังปุ่ม" else "มีหน้าต่างของแอปอื่นบังปุ่ม"
+        }
+        return ""
+    }
+
+    private fun refuseIfCovered(x: Float, y: Float) {
+        val c = coverAt(x.toInt(), y.toInt())
+        if (c.isNotEmpty()) throw Guard.Refused("COVERED: $c ไม่แตะ (รอแล้วยังไม่หาย)")
+    }
+
     fun tapNode(n: AccessibilityNodeInfo): Boolean {
+        Rect().also { n.getBoundsInScreen(it) }.let { refuseIfCovered(it.exactCenterX(), it.exactCenterY()) }
         Guard.check(Guard.label(n), n.packageName?.toString() ?: "")
         var c: AccessibilityNodeInfo? = n
         while (c != null && !c.isClickable) c = c.parent
         // 30 Dec: the button that really gets the click, and everything inside it, must not be a buy button.
         c?.let { b -> subtree(b).map { Guard.label(it) }.firstOrNull { Guard.buying(it) }?.let { throw Guard.Refused("ไม่กดปุ่มที่มี '$it'") } }
         if (c != null && c != n && !Guard.isFinal(Guard.label(n))) Guard.check(Guard.label(c), c.packageName?.toString() ?: "")
+        actions++
         if (c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
         val r = Rect().also { n.getBoundsInScreen(it) }
         return tapAt(r.exactCenterX(), r.exactCenterY())
     }
 
     fun tapAt(x: Float, y: Float): Boolean {
+        refuseIfCovered(x, y)  // first, so a notification's words never reach a refusal message
         for (n in allNodes()) {  // never tap where a forbidden button is, in any window
             val r = Rect().also { n.getBoundsInScreen(it) }
-            if (r.contains(x.toInt(), y.toInt()) && Guard.forbidden(Guard.label(n), n.packageName?.toString() ?: "")) throw Guard.Refused("แตะตรงปุ่ม '${Guard.label(n)}' ไม่ได้")
+            if (r.contains(x.toInt(), y.toInt()) && Guard.forbidden(Guard.label(n), n.packageName?.toString() ?: "")) {
+                // Another app's words (a notification) are private: only the app in front's button is named.
+                val mine = n.packageName?.toString() == rootInActiveWindow?.packageName?.toString()
+                throw Guard.Refused(if (mine) "แตะตรงปุ่ม '${Guard.label(n)}' ไม่ได้" else "แตะไม่ได้: ตรงนั้นมีหน้าต่างของแอปอื่น")
+            }
         }
+        actions++
         allNodes().firstOrNull { n -> Rect().also { n.getBoundsInScreen(it) }.contains(x.toInt(), y.toInt()) && Guard.isFinal(Guard.label(n)) }?.let { Guard.finalPresses++ }
         val p = Path().apply { moveTo(x, y) }
         return dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 80)).build(), null, null)
@@ -96,6 +135,8 @@ class VfAccessibility : AccessibilityService() {
 
     fun stroke(x1: Float, y1: Float, x2: Float, y2: Float, ms: Long): Boolean {
         // A stroke that barely moves is a tap (or a long press): checked like one.
+        refuseIfCovered(x1, y1)  // a swipe that starts on a notification would open or dismiss it
+        actions++
         if (kotlin.math.hypot((x2 - x1).toDouble(), (y2 - y1).toDouble()) < 40) for (n in allNodes()) {
             val r = Rect().also { n.getBoundsInScreen(it) }
             if (r.contains(x1.toInt(), y1.toInt()) && Guard.forbidden(Guard.label(n))) throw Guard.Refused("แตะตรงปุ่ม '${Guard.label(n)}' ไม่ได้")

@@ -40,7 +40,10 @@ object Bridge {
 
     @JvmStatic fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Int): Boolean = svc.stroke(x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), ms.toLong())
 
-    @JvmStatic fun key(name: String): Boolean = when (name) {
+    @JvmStatic fun coverAt(x: Int, y: Int): String = svc.coverAt(x, y)
+    @JvmStatic fun actions(): Int = svc.actions
+
+    @JvmStatic fun key(name: String): Boolean = run { svc.actions++ }.let { when (name) {
         "back" -> svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
         "home" -> svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
         "recent", "app_switch" -> svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
@@ -49,7 +52,7 @@ object Bridge {
         } ?: false
         "wakeup", "power" -> { wake(); true }
         else -> false
-    }
+    } }
 
     private fun focused(): AccessibilityNodeInfo? =
         svc.rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: svc.nodes().firstOrNull { it.isFocused && it.isEditable }
