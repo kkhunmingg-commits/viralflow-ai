@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { clipSignedUrl, closeClip, readStateFile, saveStateFile } from "@/features/flow-farm/service";
 import { stripFiller } from "@/features/product-links/shopee-match";
 import { foundByAccount, MISSING_DAYS, missingByAccount, productMissingNote, type TikTokPhoneJob } from "@/features/affiliate/showcase-fit";
-import { addFoundAccounts, leftFromEarlierDay, MAX_QUEUED_PHONE_JOBS, ONE_AT_A_TIME_REV, TIKTOK_SAFE_REV, ACCOUNT_SAFE_REV, YT_DAILY_LIMIT, onUnpluggedPhone, TWIN_LISTING_REV, phoneAgentCan, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
+import { addFoundAccounts, leftFromEarlierDay, MAX_QUEUED_PHONE_JOBS, ONE_AT_A_TIME_REV, TIKTOK_SAFE_REV, ACCOUNT_SAFE_REV, YT_DAILY_LIMIT, UNCONFIRMED_POST_NOTE, onUnpluggedPhone, TWIN_LISTING_REV, phoneAgentCan, PHONE_PLATFORMS, type PhoneAccounts, type PhoneJobProduct, type PhoneStatus, type PhoneJobStatus, type PhonePlatform } from "./contracts";
 
 function check<T>(result: { data: T; error: { message: string } | null }, code: string): T {
   if (result.error) throw new Error(code);
@@ -536,6 +536,11 @@ async function addTwins(admin: SupabaseClient, owner: string, jobs: { id: string
   }
 }
 
+/** 30 Dec: a failed live post whose clip may be out anyway: the final button was pressed and the result was never
+ * seen (the unconfirmed note), or the PC restarted while it ran. YouTube's daily-limit refusal is not one. */
+export const mayBeOut = (note: string | null | undefined) => !!note && !note.includes(YT_DAILY_LIMIT)
+  && [UNCONFIRMED_POST_NOTE, "ค้างเพราะคอมรีสตาร์ตระหว่างโพสต์"].some(n => note.includes(n));
+
 export async function queuePhoneJob(admin: SupabaseClient, owner: string, input: { clipId: string; target: string; caption: string }) {
   // 16 Dec: real posting once the owner switched it on (Affiliate phone panel); practice runs until then.
   const live = await import("@/features/flow-farm/meta-ai").then(m => m.clipEngine(admin, owner)).then(e => e.phoneLive, () => false);
@@ -555,6 +560,12 @@ export async function queuePhoneJob(admin: SupabaseClient, owner: string, input:
       .is("product->checkOf", null).is("product->checkPost", null).is("product->checkVideo", null).is("product->deleteVideo", null).is("product->deleteTikTok", null).is("product->storyOnly", null);
     if (same.error) throw new Error("phone_jobs_unavailable");
     if ((same.count ?? 0) > 0) return;
+    // A failed post that may have gone out (the final button was pressed and the result was never seen, or the PC
+    // restarted during the run) blocks it too; only a stop before the final button, or the app's own refusal, is retried.
+    const failed = await admin.from("phone_post_jobs").select("note").eq("owner_id", owner).eq("clip_id", input.clipId)
+      .eq("platform", platform).eq("account", account).eq("live", true).eq("status", "FAILED").limit(20);
+    if (failed.error) throw new Error("phone_jobs_unavailable");
+    if ((failed.data as { note: string | null }[]).some(row => mayBeOut(row.note))) return;
   }
   // Product clip captions already end with their tags: add only the tags that are missing.
   const base = clip.caption ?? "", tags = (clip.hashtags ?? []).filter(tag => !base.includes(tag)).join(" ");

@@ -24,6 +24,15 @@ describe("30 Dec (17-18 Dec: one YouTube clip went out four times): one clip, on
     await queuePhoneJob(db(jobs), owner, { clipId, target: "youtube:KairiszaAi", caption: "" });
     expect(jobs).toHaveLength(3);
   });
+  it("a failed post that may be out blocks it; a stop before the final button or YouTube's limit refusal does not", async () => {
+    const { UNCONFIRMED_POST_NOTE, YT_DAILY_LIMIT } = await import("./contracts");
+    for (const [note, blocked] of [[`${UNCONFIRMED_POST_NOTE} (ไม่กดซ้ำ ไม่ลงแทนเอง) · หยุดหลังกดโพสต์: x`, true], ["ค้างเพราะคอมรีสตาร์ตระหว่างโพสต์ เช็กในแอป", true],
+      [`YouTube ไม่รับคลิปนี้: ${YT_DAILY_LIMIT}`, false], ["หาปุ่มสร้างไม่เจอ", false]] as const) {
+      const jobs = [job("FAILED", { note })];
+      await queuePhoneJob(db(jobs), owner, { clipId, target: "youtube:KairiszaAi", caption: "" });
+      expect(jobs.length, note).toBe(blocked ? 1 : 2);
+    }
+  });
   it("a look or deletion of the post does not count as a post", async () => {
     const jobs = [job("POSTED", { product: { checkVideo: { at: "x" } } })];
     await queuePhoneJob(db(jobs), owner, { clipId, target: "youtube:KairiszaAi", caption: "" });
