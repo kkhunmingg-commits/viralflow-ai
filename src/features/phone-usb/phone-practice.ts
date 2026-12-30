@@ -102,8 +102,9 @@ export async function queuePracticeClip(admin: SupabaseClient, phone: Phone, inp
   const photo = made?.external_id && ((await admin.from("tiktok_shop_products").select("image_url").eq("owner_id", phone.owner).eq("product_id", made.external_id).limit(1).maybeSingle()).data as { image_url: string | null } | null)?.image_url;
   if (!made || !take?.prompt || !photo || !SHOP_PHOTO.test(photo)) throw new Error("TAKE_NOT_FOUND");
   const { checkQuestion } = await import("@/features/affiliate/meta-check");
+  const { currentSize } = await import("@/features/product-links/script");
   const at = now.toISOString();
-  const job: PracticeClipJob = { id: crypto.randomUUID(), kind: "metaClip", from: input.clipId, live: false, title: made.title.slice(0, 160), prompt: take.prompt, photoUrl: photo, question: checkQuestion(made.title, "joined"), created_at: at, status: "QUEUED", updated_at: at };
+  const job: PracticeClipJob = { id: crypto.randomUUID(), kind: "metaClip", from: input.clipId, live: false, title: made.title.slice(0, 160), prompt: currentSize(take.prompt, made.title), photoUrl: photo, question: checkQuestion(made.title, "joined"), created_at: at, status: "QUEUED", updated_at: at };
   await put(admin, phone, job, now);
   return job;
 }

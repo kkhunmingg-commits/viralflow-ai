@@ -758,7 +758,15 @@ export function productLookLine(title: string) {
  */
 export type ProductSize = "SMALL" | "MEDIUM" | "LARGE";
 const LARGE_ITEM = /ทีวี|โทรทัศน์|\btv\b|smart\s*tv|มอนิเตอร์|monitor|ตู้เย็น|เครื่องซักผ้า|เครื่องอบผ้า|โซฟา|sofa|เตียง|ที่นอน|mattress|ฟูก|โต๊ะ|\bdesk\b|เก้าอี้|chair|ตู้|ชั้นวาง|shelf|ลู่วิ่ง|treadmill|จักรยาน|bicycle|\bbike\b|เครื่องสั่น|vibration|เครื่องออกกำลัง|แอร์|เครื่องปรับอากาศ|พัดลมตั้งพื้น|พัดลมไอเย็น|เครื่องฟอกอากาศ|air\s*purifier|หุ่นยนต์|robot|กระเป๋าเดินทาง|luggage|suitcase|carry\s*on|เครื่องชั่งน้ำหนัก|body\s*scale|รถเข็น|stroller|ราวตากผ้า|บันได|ladder|\b(3[2-9]|[4-9]\d)\s*(นิ้ว|inch|")/i;
-const SMALL_ITEM = /ลิป|lip|หวี|\bcomb\b|แปรง|brush|หูฟัง|earbud|earphone|power\s*bank|พาวเวอร์แบงค์|ครีม|cream|เซรั่ม|serum|คุชชั่น|cushion|มาสคาร่า|mascara|น้ำหอม|perfume|นาฬิกา|watch|แหวน|\bring\b|สร้อย|ต่างหู|เคสโทรศัพท์|phone\s*case|สายชาร์จ|cable|ปากกา|\bpen\b|ไฟฉาย|พวงกุญแจ|แว่น|glasses|สบู่|soap|ขวด|bottle|มือถือ|smartphone|เมาส์|mouse/i;
+const SMALL_ITEM = /ลิป|\blip(?:s|stick|\s*balm|\s*gloss|\s*tint|\s*oil|\s*liner)?\b|หวี|\bcomb\b|แปรง|\b(?:tooth)?brush(?:es)?\b|หูฟัง|earbud|earphone|power\s*bank|พาวเวอร์แบงค์|ครีม|cream|เซรั่ม|serum|คุชชั่น|cushion|มาสคาร่า|mascara|น้ำหอม|perfume|นาฬิกา|\b(?:smart\s*)?watch(?:es)?\b|smartwatch|แหวน|\bring\b|สร้อย|ต่างหู|เคสโทรศัพท์|phone\s*case|สายชาร์จ|\bcables?\b|ปากกา|\bpen\b|ไฟฉาย|พวงกุญแจ|แว่น|\bglasses\b|สบู่|\bsoap\b|ขวด|\bbottles?\b|มือถือ|smartphone|เมาส์|\bmouse\b|จอยเกม|\bgamepad\b|ไมค์ติดปก|ไมค์หนีบ|lavalier/i;
+/**
+ * 30 Dec (Cheerlux C10NE Pro projector, held up beside the cheek like a palm camera): words that only say what the
+ * product connects to, plays or comes with ("เชื่อมต่อมือถือ", "Netflix Youtube Watch", "แถมสาย HDMI cable") never make
+ * it a small, hand-held thing.
+ */
+const SIZE_ASIDE = /(?:(?:เชื่อม\s*)?ต่อ(?:\s*กับ|เข้ากับ)?|ใช้ได้ทั้ง|ติดตาม(?:ผ่าน)?|ผ่าน|แชร์หน้าจอ|หน้าจอ|และ)\s*(?:มือถือ|โทรศัพท์|smartphone)|(?:แถม|ฟรี|\bfree\b|สำหรับ|ใช้กับ|เข้ากับ|รองรับ|\bsupports?\b|\bfor\b|\bwith\b)\s*\S+|\b(?:netflix|youtube|disney\+?|prime\s*video|apps?)\b[\s\w,/&+]*?\bwatch\b|\bwatch\s+(?:movies?|films?|netflix|youtube|tv|videos?)\b/gi;
+/** A projector is a table unit: it stands on a table or its stand and is never held up in one hand, nor stood on the floor like a TV. */
+const TABLE_UNIT = /โปรเจคเตอร์|โปรเจกเตอร์|โปรเจ็คเตอร์|โปรเจ็กเตอร์|projector/i;
 /**
  * 26 Dec (Lucky: "ไม่ตรงปก"): bed sheets, blankets and bedding sets came out as a box held up beside the face, with the
  * listing banner printed on it. Bedding is shown the way it is sold: spread on a whole bed.
@@ -767,7 +775,9 @@ const BEDDING = /ผ้าปู|ผ้าห่ม|ผ้านวม|ชุด
 export const isBedding = (title: string) => BEDDING.test(title.normalize("NFC"));
 const SOUNDBAR = /ซาวด์บาร์|ซาวด์บา|soundbar|sound\s*bar/i;
 export const productSize = (title: string, category?: string | null): ProductSize =>
-  isBedding(title) || LARGE_ITEM.test(title) || SOUNDBAR.test(title) ? "LARGE" : SMALL_ITEM.test(title) ? "SMALL" : isFurniture(title, category) ? "LARGE" : "MEDIUM";
+  TABLE_UNIT.test(title) && !isFurniture(title, category) ? "MEDIUM"
+    : isBedding(title) || LARGE_ITEM.test(title) || SOUNDBAR.test(title) ? "LARGE"
+    : SMALL_ITEM.test(title.normalize("NFC").replace(SIZE_ASIDE, " ")) ? "SMALL" : isFurniture(title, category) ? "LARGE" : "MEDIUM";
 /**
  * 12 Dec (Lucky: TikTok rules, furniture and other large products say their rough size so the clip is not misleading).
  * Only a number the product name or its facts really give: W×D(×H) with a unit, inch sizes (a list of sizes is said as
@@ -863,6 +873,20 @@ export function dimensionsEnglish(d: Dimensions) {
 const toCm = (d: Dimensions, v: string) => Number(v) * (d.unit === "ม." ? 100 : d.unit === "มม." ? 0.1 : 1);
 
 /** The first line after the opening, so a long prompt never loses it. The short Meta AI prompt reads its first word. */
+/**
+ * 30 Dec (Cheerlux C10NE Pro projector): a table-sized product's own measurements from the listing, for the SIZE line
+ * only (never spoken, never a fact). A line about the picture, the screen or the resolution ("ฉายภาพ 120 นิ้ว",
+ * "1920x1080") is not the product's size; nothing over 150 cm counts.
+ */
+const NOT_BODY = /ความละเอียด|resolution|pixel|\bpx\b|\d{3,4}\s*[x×*]\s*\d{3,4}\s*p\b|ฉาย|จอภาพ|หน้าจอ|ขนาดภาพ|\bscreen\b|\bimage\b|\bthrow\b|ระยะ|กล่อง|แพ็คเกจ|package|\bbox\b/i;
+export function bodySize(facts: string[]): Dimensions | null {
+  for (const line of facts.join("\n").normalize("NFC").split(/\n+/)) {
+    if (NOT_BODY.test(line)) continue;
+    const d = furnitureDimensions(line);
+    if (d && d.parts.length >= 2 && d.parts.every(p => toCm(d, p.value) > 0 && toCm(d, p.value) <= 150)) return d;
+  }
+  return null;
+}
 export function sizeLine(size: ProductSize, person: boolean, title = "", exact?: Dimensions | null) {
   // 17 Dec (Lucky): furniture with its listed width × length × height keeps exactly those proportions.
   const scale = size === "LARGE" ? ` ${exact ? `Real size from the listing: ${dimensionsEnglish(exact)} (${bodyScale(Math.max(...exact.parts.map(p => toCm(exact, p.value))))}); keep exactly these proportions.` : scaleFor(title)}` : "";
@@ -873,7 +897,7 @@ export function sizeLine(size: ProductSize, person: boolean, title = "", exact?:
   if (size === "LARGE") return `SIZE: LARGE. The product is shown at real-life scale${person ? " next to the presenter" : ""}, standing where it belongs (on the floor or its stand); ${person ? "the presenter does not hold or lift it, only points at it and touches it" : "nobody holds or lifts it"}.${scale} True real-world size, never miniature, never shrunk to fit her hands or a tabletop; a floor item stands on the floor, never on a table.`;
   if (size === "SMALL") return `SIZE: SMALL. A small item at its true real-life size, held in ${person ? "the presenter's hand" : "one hand"}.`;
   // 27 Dec (Acer: a product of no known size came out held up in one hand): it stays where it is used, never held up.
-  return `SIZE: MEDIUM. Shown at its true real-life size and in the exact shape and proportions of the listing photo; it rests where it is used${person ? ", beside the presenter, who touches it" : ", a hand touches it"}, never held up to the camera. True real-world size, never miniature, never shrunk.`;
+  return `SIZE: MEDIUM. Shown at its true real-life size${exact ? ` (real size from the listing: ${dimensionsEnglish(exact)})` : ""} and in the exact shape and proportions of the listing photo; it rests where it is used${person ? ", beside the presenter, who touches it" : ", a hand touches it"}, never held up to the camera. True real-world size, never miniature, never shrunk.`;
 }
 
 /**
@@ -925,6 +949,24 @@ const STILL_FRAMING: Partial<Record<ShotRole, string>> = {
   PRESENTER_CLOSE: "medium shot of the presenter beside the product, which rests on the surface facing the camera, a little empty space at the bottom of the frame for the end caption",
   LIFESTYLE: "medium-wide shot showing the whole upper body and the room around the person, the product clearly visible beside the person where it is used",
 };
+/**
+ * 30 Dec (Cheerlux C10NE Pro, job ff96c771): the phone makes its clip from a take's prompt saved when the library clip
+ * was made, so a size read wrongly then is carried along. Only the size facts are brought up to date: the SIZE line,
+ * and for a product that now rests where it is used, the framings that held it up. Nothing else in the prompt changes.
+ */
+export function currentSize(prompt: string, title: string, category?: string | null) {
+  const size = productSize(title, category);
+  const lines = prompt.split("\n"), at = lines.findIndex(l => /^SIZE: (SMALL|MEDIUM|LARGE)\./.test(l));
+  if (at < 0 || lines[at].startsWith(`SIZE: ${size}.`) || SOUNDBAR.test(title)) return prompt;
+  const was = lines[at];
+  lines[at] = sizeLine(size, lines.some(l => l.startsWith("PERSON:")), title);
+  // The saved prompt was already cut to fit Meta AI: a longer size line takes its short form.
+  if (prompt.length - was.length + lines[at].length > META_PROMPT_MAX && size === "MEDIUM") lines[at] = "SIZE: MEDIUM. True real-life size and the listing photo's exact shape; it rests where it is used, never held up to the camera.";
+  let text = lines.join("\n");
+  const bare = (f: string) => f.replace(/, both sharp$/, "");
+  if (size === "MEDIUM") for (const [role, still] of Object.entries(STILL_FRAMING)) text = text.split(bare(ROLE_SHOT[role as ShotRole].framing)).join(bare(still!));
+  return text;
+}
 export function metaShotPrompt(input: { title: string; style: SetStyle; role: ShotRole; position: number; total: number; narration: string; presenter?: string; pose?: string; nextRole?: ShotRole;
   category?: string | null; exactSize?: Dimensions | null; details?: string[]; size?: ProductSize; still?: boolean; reels?: boolean; beauty?: boolean; problem?: string; boxed?: boolean }) {
   const shot = ROLE_SHOT[input.role], s = input.style, first = input.position === 0, last = input.position === input.total - 1;
@@ -1268,6 +1310,8 @@ export function writeProductClip(given: ScriptInput): ProductClipScript {
   const furniture = isFurniture(input.title, input.category);
   const dims = furniture ? furnitureDimensions([input.title, ...input.facts].join("\n")) : null;
   const sizeFact = dims ? dimensionsWritten(dims) : "";
+  // 30 Dec (Cheerlux projector held up like a palm camera): a table-sized product keeps its listed measurements in the picture.
+  const shownSize = dims ?? (size === "MEDIUM" ? bodySize(input.facts) : null);
   const spokenSize = dims ? dimensionsSaid(dims) : size === "LARGE" ? sizeToSay(input.title, input.facts) : "";
   const screened = screenFacts(input.facts.filter(f => !dims || !furnitureDimensions(f)), family);
   const dropped = screened.dropped;
@@ -1339,7 +1383,7 @@ export function writeProductClip(given: ScriptInput): ProductClipScript {
       // One photo for every take (10 Nov: a different listing photo per take showed a puff, a pink case, a white case).
       imageIndex: 0,
       prompt: shotPrompt({ title: mainProductTitle(input.title).slice(0, 200), style: spot, role, position, total: roles.length, narration, trend: trend.format, setTouch: moment?.setTouch || undefined,
-        presenter, pose: (beat === "TRY" || beat === "TRY_MORE") && (beat === "TRY_MORE" ? use.show2 : use.show) ? (beat === "TRY_MORE" ? use.show2 : use.show) : pose, nextRole: roles[position + 1], shotSeconds, category: input.category, exactSize: dims, ...(reels ? { size: shotSize, still: true, reels: true, beauty: !!use.beauty, boxed: !!use.pack, ...(beat === "PROBLEM" && family !== "HEALTH_SUPPLEMENT" ? { problem: use.problemShow } : {}) } : {}),
+        presenter, pose: (beat === "TRY" || beat === "TRY_MORE") && (beat === "TRY_MORE" ? use.show2 : use.show) ? (beat === "TRY_MORE" ? use.show2 : use.show) : pose, nextRole: roles[position + 1], shotSeconds, category: input.category, exactSize: shownSize, ...(reels ? { size: shotSize, still: true, reels: true, beauty: !!use.beauty, boxed: !!use.pack, ...(beat === "PROBLEM" && family !== "HEALTH_SUPPLEMENT" ? { problem: use.problemShow } : {}) } : {}),
         details: furniture ? sayable.slice(0, 4) : undefined }) };
   });
   const store = PLATFORM_LABEL[input.platform], tiktok = input.platform === "TIKTOK";

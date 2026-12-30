@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseProductLink, sameMarketplace } from "./link";
 import { factCandidates, followLink, readProductPage } from "./source";
-import { productSize, scaleFor, screenFacts, sizeToSay, shortProductName, speakableName, speechSeconds, speechSyllables, writeProductClip } from "./script";
+import { currentSize, productSize, scaleFor, screenFacts, sizeToSay, shortProductName, speakableName, speechSeconds, speechSyllables, writeProductClip } from "./script";
 import { buildProductSubtitles } from "./subtitles";
 import { detailsFromBrowser } from "./browser-lookup";
 
@@ -335,7 +335,42 @@ describe("affiliate auto lengths (9 Dec)", () => {
     const sofa = writeProductClip({ ...input, title: titles[3], facts: ["ปรับนอนได้", "ใช้งานได้หลายแบบ"], lengthSeconds: 10, shotSeconds: 10, presenterIndex: 0 });
     expect(sofa.shots[0].narration.split("ปรับนอนได้").length - 1).toBeLessThanOrEqual(1);
     expect(speechSeconds(sofa.shots[0].narration)).toBeGreaterThanOrEqual(9.0);
-  });  it("12 Dec: shows each product at its real size: large ones stand and are pointed at, never held", () => {
+  });  it("30 Dec (Cheerlux C10NE Pro): a projector is a table unit; what a product connects to never makes it small", () => {
+    for (const title of [
+      "Cheerlux C10NE Pro Projector Android 4K Full HD 1080P WiFi6 Netflix Youtube Watch",
+      "[ประกันศูนย์] Cheerlux C10NE Pro Mini Projector 1080P โปรเจคเตอร์ ดูหนัง เชื่อมต่อมือถือ",
+      "โปรเจคเตอร์ Cheerlux C10NE Pro ฉายภาพ 200 นิ้ว ต่อมือถือ HDMI cable",
+      "Cheerlux C10NE Pro โปรเจคเตอร์ 4K Android TV WiFi Bluetooth มินิโปรเจคเตอร์",
+      "ลำโพงบลูทูธ เชื่อมต่อมือถือได้ เสียงดี",
+      "เครื่องฟอกน้ำ แถมขวด 2 ใบ",
+      "Flip Stand Speaker",
+      "[12.12 ดีลสุดพิเศษ]Cheerlux C10NE Pro 1080P 900ANSI โปรเจคเตอร์ Netflix การแก้ไขภาพอัตโนมัติ ออโต้โฟกัส Linux WiFi6 รองรับการแชร์หน้าจอมือถือ ตั้งพื้นได้อิสระ MiNi Projector",
+      "Wanbo X5 Pro Projector Full HD 4K โปรเจคเตอร์ ความสว่างสูง 1100ANSI Google TV ลำโพง HIFI ASA3.0 ใช้งานอเนกประสงค์",
+      "[ผ่อน 0%] Philips เครื่องนวดเท้าอัตโนมัติ Foot Massage กดจุด เครื่องนวดที่บ้าน PPM6331 รับประกัน 2 ปี",
+      "【พร้อมส่ง】Philips Water AWH1501 เครื่องทำน้ำอุ่น 4500W ทำความร้อนทันที พร้อมระบบความปลอดภัย เลือกปรับอุณหภูมิได้",
+      "Acer OSK221 ลำโพงบลูทูธ คอมพิวเตอร์ เสียง Hi-Fi เบสหนักแน่น Bluetooth 5.4 เชื่อมต่อเร็ว ใช้ได้ทั้งมือถือและโน้ตบุ๊ก ดูหนัง ฟังเพลง",
+      "FNKvision กล้องสองเลนส์ IP กลางแจ้ง 8MP การโทรสองทาง สัญญาณเตือนการติดตามมือถือ 360 องศา",
+    ]) expect(productSize(title), title).toBe("MEDIUM");
+    for (const title of ["ลิปสติก เนื้อแมท", "Lip Tint สีชมพู", "Casio Watch กันน้ำ", "สายชาร์จ USB-C 1 เมตร", "Smartwatch จอ AMOLED", "เคสมือถือ iPhone 15", "Toothbrush ไฟฟ้า", "JisuLife Handheld Fan Life10S พัดลมมือถือ", "[ประกันศูนย์ไทย] จอยเกม Flydigi Apex6 pro จอยเกมส์สำหรับมือถือ"])
+      expect(productSize(title), title).toBe("SMALL");
+    const clip = writeProductClip({ ...input, title: "Cheerlux C10NE Pro Mini Projector 1080P โปรเจคเตอร์ เชื่อมต่อมือถือ", facts: ["ความละเอียด 1920 x 1080", "ขนาดเครื่อง 20 x 15 x 12 ซม."], lengthSeconds: 60, shotSeconds: 10, presenterIndex: 0 });
+    const prompts = clip.shots.map(s => s.prompt).join("\n");
+    expect(prompts).not.toContain("SIZE: SMALL");
+    expect(prompts).toContain("SIZE: MEDIUM");
+    expect(prompts).toContain("real size from the listing: 20");
+    expect(prompts.split("\n").filter(l => l.startsWith("SIZE")).join("\n")).not.toContain("1920");
+  });  it("30 Dec (job ff96c771): a take saved with a wrong size gets only its size facts brought up to date", () => {
+    const title = "[12.12 ดีลสุดพิเศษ]Cheerlux C10NE Pro 1080P 900ANSI โปรเจคเตอร์ Netflix รองรับการแชร์หน้าจอมือถือ MiNi Projector";
+    const fresh = writeProductClip({ ...input, title, lengthSeconds: 60, shotSeconds: 10, presenterIndex: 0 }).shots.find(s => s.prompt.includes("PERSON:") && s.prompt.includes("\nSIZE: MEDIUM."))!.prompt;
+    const saved = fresh.replace(/^SIZE: MEDIUM\..*$/m, "SIZE: SMALL. A small item at its true real-life size, held in the presenter's hand.")
+      .replace(/^SHOT: .*$/m, "SHOT: vertical medium close-up of the presenter from the chest up, face in the upper third, the product held up beside the cheek in the lower third, both sharp. Camera: handheld.");
+    const fixed = currentSize(saved, title);
+    expect(fixed).not.toContain("SIZE: SMALL");
+    expect(fixed).toContain("SIZE: MEDIUM");
+    expect(fixed).not.toContain("held up beside the cheek");
+    expect(fixed.split("\n").filter(l => !l.startsWith("SIZE") && !l.startsWith("SHOT"))).toEqual(saved.split("\n").filter(l => !l.startsWith("SIZE") && !l.startsWith("SHOT")));
+    expect(currentSize(fresh, title)).toBe(fresh);
+  });;  it("12 Dec: shows each product at its real size: large ones stand and are pointed at, never held", () => {
     const cases: Array<[string, string]> = [
       ["เครื่องสั่นสลายไขมัน Vibration Plate เครื่องออกกำลังกาย แบบยืน", "LARGE"],
       ["Xiaomi Smart TV A 55 นิ้ว 4K Google TV", "LARGE"],
