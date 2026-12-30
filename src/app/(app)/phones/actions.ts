@@ -21,7 +21,7 @@ function done(message: string, formData?: FormData): never {
   revalidatePath("/phones");
   revalidatePath("/product-clips/affiliate");
   if (formData?.get("back") === AFFILIATE_BACK) redirect(`/product-clips/affiliate?msg=${encodeURIComponent(message)}#aff-post`);
-  redirect(`/phones?msg=${encodeURIComponent(message)}`);
+  redirect(`/phones?${formData?.get("app") === "1" ? "app=1&" : ""}msg=${encodeURIComponent(message)}`);
 }
 
 const id = (formData: FormData) => z.uuid().parse(formData.get("id"));
