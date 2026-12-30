@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0" vf-no-words="1">
+<node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.coloros.smartsidebar" content-desc="" clickable="false" bounds="[984,673][1080,895]"></node>
+<node index="0" text="" resource-id="" package="com.ss.android.ugc.trill" content-desc="" clickable="false" class="android.view.ViewGroup" bounds="[120,744][960,1596]"><node index="0" text="" resource-id="" package="com.ss.android.ugc.trill" content-desc="" clickable="false" class="android.widget.ScrollView" bounds="[120,927][960,1098]"><node index="0" text="" resource-id="" package="com.ss.android.ugc.trill" content-desc="" clickable="false" class="android.widget.HorizontalScrollView" bounds="[120,927][960,1098]"><node index="0" text="" resource-id="" package="com.ss.android.ugc.trill" content-desc="" clickable="false" class="android.widget.LinearLayout" bounds="[120,927][960,1098]"></node></node></node>
+<node index="1" text="" resource-id="" package="com.ss.android.ugc.trill" content-desc="" clickable="false" class="android.view.ViewGroup" bounds="[120,1159][960,1160]"></node>
+<node index="2" text="" resource-id="" package="com.ss.android.ugc.trill" content-desc="" clickable="false" class="android.view.ViewGroup" bounds="[120,1303][960,1304]"></node>
+<node index="3" text="" resource-id="" package="com.ss.android.ugc.trill" content-desc="" clickable="false" class="android.view.ViewGroup" bounds="[120,1450][960,1451]"></node></node>
+</hierarchy>

@@ -342,13 +342,13 @@ export async function takenProducts(admin: SupabaseClient, owner: string, planId
  * account in the last REFUSED_REST_DAYS days is not picked again for TikTok (the limit is said to be temporary). */
 export const REFUSED_REST_DAYS = 3;
 async function tiktokRefused(admin: SupabaseClient, owner: string, now: Date) {
-  const { TIKTOK_REFUSED_JOBS, TIKTOK_REFUSED_NOTES } = await import("@/features/phone-usb/service");
+  const { TIKTOK_REFUSED_JOBS, TIKTOK_REFUSED_NOTES, FALSE_REFUSAL } = await import("@/features/phone-usb/service");
   const since = new Date(now.getTime() - REFUSED_REST_DAYS * 86_400_000).toISOString();
-  const base = () => admin.from("phone_post_jobs").select("tiktokId:product->>tiktokId").eq("owner_id", owner).eq("platform", "tiktok").eq("status", "FAILED").gte("updated_at", since);
+  const base = () => admin.from("phone_post_jobs").select("tiktokId:product->>tiktokId,note").eq("owner_id", owner).eq("platform", "tiktok").eq("status", "FAILED").gte("updated_at", since);
   const reads = await Promise.all([...TIKTOK_REFUSED_NOTES.map(t => base().like("note", `%${t}%`).limit(50)),
     ...TIKTOK_REFUSED_JOBS.map(p => base().gte("id", `${p}-0000-0000-0000-000000000000`).lte("id", `${p}-ffff-ffff-ffff-ffffffffffff`).limit(1))]);
   const rested = REFUSED_PRODUCTS.filter(p => now.getTime() < Date.parse(p.until)).map(p => p.tiktokId);
-  return [...rested, ...reads.flatMap(r => (r.data ?? []) as { tiktokId: string | null }[]).map(r => r.tiktokId).filter((v): v is string => !!v)];
+  return [...rested, ...reads.flatMap(r => (r.data ?? []) as { tiktokId: string | null; note: string | null }[]).filter(r => !r.note?.includes(FALSE_REFUSAL)).map(r => r.tiktokId).filter((v): v is string => !!v)];
 }
 /** 30 Dec (coordinator): refused on practice runs whose jobs may not carry the id: the Anchi bicycle and the Lunio pillow. */
 export const REFUSED_PRODUCTS = [

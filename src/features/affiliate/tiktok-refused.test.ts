@@ -17,7 +17,10 @@ describe("a product TikTok refused", () => {
       { id: "dddd0000-0000-4000-8000-000000000004", owner_id: owner, platform: "tiktok", status: "FAILED", updated_at: "2026-12-29T13:30:00Z", created_at: "2026-12-29T13:20:00Z",
         note: "กดเพิ่มสินค้าแล้วเปิดหน้าร้านค้าแทนหน้าโพสต์ ไม่โพสต์", product: { tiktokId: "444" } },
       { id: "eeee0000-0000-4000-8000-000000000005", owner_id: owner, platform: "tiktok", status: "FAILED", updated_at: "2026-12-29T13:30:00Z", created_at: "2026-12-29T13:20:00Z",
-        note: "หาปุ่มโพสต์ไม่เจอ", product: { tiktokId: "555" } }] });
+        note: "หาปุ่มโพสต์ไม่เจอ", product: { tiktokId: "555" } },
+      // 30 Dec 12:01 (HAN RIVER 12L): rev 189 read TikTok's own wordless question as a refusal
+      { id: "ffff0000-0000-4000-8000-000000000006", owner_id: owner, platform: "tiktok", status: "FAILED", updated_at: "2026-12-29T13:30:00Z", created_at: "2026-12-29T13:20:00Z",
+        note: "TikTok ไม่ให้ปักสินค้านี้ (กล่องข้อความหลังกดเพิ่มอ่านไม่ได้ (น่าจะเป็นสินค้าไม่พร้อมจำหน่าย)) ไม่โพสต์ ให้ลงสินค้าอื่นแทน", product: { tiktokId: "666" } }] });
     const { takenProducts } = await import("./rotation");
     const taken = await takenProducts(db, owner, "plan", now);
     expect(taken.has("111")).toBe(true);
@@ -25,10 +28,12 @@ describe("a product TikTok refused", () => {
     expect(taken.has("333")).toBe(false);   // more than three days ago
     expect(taken.has("444")).toBe(true);
     expect(taken.has("555")).toBe(false);   // not a refusal
+    expect(taken.has("666")).toBe(false);   // a false refusal is not rested
     expect(taken.has("1733915263174870110")).toBe(true);   // Anchi, rested by id until 2 Jan
     const { tiktokRefusedNote } = await import("@/features/phone-usb/service");
     expect(tiktokRefusedNote("กดเพิ่มสินค้าแล้วเปิดหน้าร้านค้าแทนหน้าโพสต์ ไม่โพสต์")).toBe(true);
     expect(tiktokRefusedNote("TikTok ไม่ให้ปักสินค้านี้ (กล่องข้อความหลังกดเพิ่มอ่านไม่ได้) ไม่โพสต์ ให้ลงสินค้าอื่นแทน")).toBe(true);
     expect(tiktokRefusedNote("หาปุ่มโพสต์ไม่เจอ")).toBe(false);
+    expect(tiktokRefusedNote("TikTok ไม่ให้ปักสินค้านี้ (กล่องข้อความหลังกดเพิ่มอ่านไม่ได้ (น่าจะเป็นสินค้าไม่พร้อมจำหน่าย)) ไม่โพสต์ ให้ลงสินค้าอื่นแทน")).toBe(false);
   });
 });

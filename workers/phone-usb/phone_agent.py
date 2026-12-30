@@ -1109,29 +1109,87 @@ def _add_dialog_shown(d) -> bool:
     return min(box) > 225 and max(dim) < 200
 
 
+def box_dividers(xml: str, width: int | None = None):
+    """30 Dec 12:01 (OPPO 1080x2340, TikTok's boxes with no readable words): the centred box and its full-width 1 px
+    dividers, from the screen read's shapes. The question "เพิ่มสินค้าหรือไม่" has three (เพิ่ม / ยกเลิก / ไม่ต้องแสดงอีก),
+    the refusal "สินค้าไม่พร้อมจำหน่าย" one (รับทราบ). Returns (box, [divider y ...]) or (None, [])."""
+    nodes = _tt_nodes(xml)
+    width = width or (max(n["box"][2] for n in nodes) if nodes else 0)
+    boxes = [n for n in nodes if n["box"][2] - n["box"][0] >= width * 0.6 and n["box"][0] > 0 and n["box"][2] < width
+             and n["box"][3] - n["box"][1] >= 300 and abs((n["box"][0] + n["box"][2]) - width) <= width * 0.05]
+    if not boxes:
+        return None, []
+    box = min(boxes, key=lambda n: (n["box"][2] - n["box"][0]) * (n["box"][3] - n["box"][1]))
+    l, t, r, b = box["box"]
+    lines = sorted({n["box"][1] for n in nodes if n["box"][3] - n["box"][1] <= 3 and n["box"][2] - n["box"][0] >= (r - l) * 0.9
+                    and l - 5 <= n["box"][0] and n["box"][2] <= r + 5 and t < n["box"][1] < b})
+    return box, lines
+
+
+def _box_button(box, lines, which: str):
+    """The centre of the box's button: "first" (between the first and second divider, the question's เพิ่ม), "second"
+    (the question's ยกเลิก) or "last" (below the only divider, the refusal's รับทราบ)."""
+    l, t, r, b = box["box"]
+    if which == "first" and len(lines) >= 2:
+        return (l + r) // 2, (lines[0] + lines[1]) // 2
+    if which == "second" and len(lines) >= 3:
+        return (l + r) // 2, (lines[1] + lines[2]) // 2
+    if which == "last" and lines:
+        return (l + r) // 2, (lines[-1] + b) // 2
+    return None
+
+
+def dismiss_tiktok_box(d) -> None:
+    """30 Dec: Back does nothing while one of TikTok's boxes is open. Close it with its own button first: รับทราบ on the
+    refusal, ยกเลิก on the question (by word, else from the dividers); never เพิ่ม."""
+    try:
+        if tap_exact(d, ["รับทราบ", "ยกเลิก", "OK", "Cancel"], timeout=1):
+            time.sleep(1.5); return
+        box, lines = box_dividers(d.dump_hierarchy(), d.window_size()[0])
+        if box is None:
+            return
+        at = _box_button(box, lines, "second") if len(lines) == 3 else _box_button(box, lines, "last") if len(lines) == 1 else None
+        if at:
+            d.click(*at); log(f"TikTok: closed the box with its own button ({len(lines)} dividers)"); time.sleep(1.5)
+    except Exception:
+        pass
+
+
 def confirm_add_product_dialog(d) -> None:
-    """21 Dec (seen on @rosierachel._, first product on that account): TikTok asks once per account "เพิ่มสินค้าหรือไม่"
-    (follow the guidelines?) with "เพิ่ม" / "ยกเลิก"; nothing went on until it was answered, so the post button was never
-    found. Answer "เพิ่ม" (the upper of the two buttons, ~55 % down the screen; "ยกเลิก" is at ~62 %)."""
+    """21 Dec (seen on @rosierachel._, first product on that account): TikTok asks "เพิ่มสินค้าหรือไม่" (follow the
+    guidelines?) with "เพิ่ม" / "ยกเลิก" / "ไม่ต้องแสดงอีก"; nothing went on until it was answered.
+    30 Dec: the words first. Without words (12:01 HAN RIVER, 11:13 Anchi): the box's full-width dividers tell the two boxes
+    apart: three are the question (เพิ่ม is between the first and second), one is the refusal "สินค้าไม่พร้อมจำหน่าย".
+    Any other box without words is taken as a refusal and never tapped."""
     for _ in range(4):
-        # 30 Dec (app 0.26 on): a dump the app marks as wordless after a second read is a box we can't read: a refusal.
+        if d(text="เพิ่มสินค้าหรือไม่").exists or d(textContains="Add product?").exists:
+            if tap_exact(d, ["เพิ่ม", "Add"], timeout=3):
+                log("TikTok: confirmed 'add product?' dialog"); human_pause("long"); return
+        refused = refusal_shown(d, wait=0)
+        if refused:
+            raise TikTokUnavailable(refused)
         try:
             raw = d.dump_hierarchy()
         except Exception:
             raw = ""
-        if 'vf-no-words="1"' in raw or 'resource-id="vf:no-words"' in raw or 'class="vf.NoWords"' in raw:
+        marked = 'vf-no-words="1"' in raw or 'resource-id="vf:no-words"' in raw or 'class="vf.NoWords"' in raw
+        try:
+            screen_w = d.window_size()[0]
+        except Exception:
+            screen_w = None
+        box, lines = box_dividers(raw, screen_w)
+        if box is not None and (marked or not _screen_words(d).strip() or _add_dialog_shown(d)):
+            snap(d, f"tt-prod-box-{len(lines)}", picture=True)
+            if len(lines) == 3:
+                x, y = _box_button(box, lines, "first")
+                d.click(x, y); log(f"TikTok: confirmed 'add product?' dialog (no words: three dividers, เพิ่ม at {x},{y})")
+                human_pause("long"); return
+            if len(lines) == 1:
+                raise TikTokUnavailable("สินค้าไม่พร้อมจำหน่าย (กล่องปุ่มเดียว อ่านคำไม่ได้)")
+            raise TikTokUnavailable(f"กล่องข้อความอ่านไม่ได้ (เส้นแบ่ง {len(lines)} เส้น)")
+        if box is None and _add_dialog_shown(d):
             snap(d, "tt-prod-box-unread", picture=True)
-            raise TikTokUnavailable(refusal_shown(d, wait=0) or "กล่องข้อความหลังกดเพิ่มอ่านไม่ได้ (น่าจะเป็นสินค้าไม่พร้อมจำหน่าย)")
-        if d(text="เพิ่มสินค้าหรือไม่").exists or d(textContains="Add product?").exists:
-            if tap_exact(d, ["เพิ่ม", "Add"], timeout=3):
-                log("TikTok: confirmed 'add product?' dialog"); human_pause("long"); return
-        if _add_dialog_shown(d):
-            # 30 Dec 11:13 (Anchi bicycle, practice 0.24): TikTok's refusal box "สินค้าไม่พร้อมจำหน่าย" came with no words in
-            # the screen read either; the tap by position hit it and the shop page opened. A box that can't be read is
-            # never tapped: it is taken as TikTok refusing the product.
-            refused = refusal_shown(d, wait=3)
-            snap(d, "tt-prod-box-unread", picture=True)
-            raise TikTokUnavailable(refused or "กล่องข้อความหลังกดเพิ่มอ่านไม่ได้ (น่าจะเป็นสินค้าไม่พร้อมจำหน่าย)")
+            raise TikTokUnavailable("กล่องข้อความอ่านไม่ได้ (ไม่พบรูปกล่อง)")
         time.sleep(1.5)
 
 
@@ -3089,7 +3147,7 @@ def cmd_tiktok_post(args: list[str]) -> None:
         time.sleep(random.uniform(3, 9))
     def fail(name: str, msg: str):
         # 30 Dec: back out of the composer, discarding (never "save draft"), so no filled caption is left open.
-        words = screen_words(d); dump(d, f"tiktok-{name}"); back_out(d); time.sleep(1); close_pip()
+        words = screen_words(d); dump(d, f"tiktok-{name}"); dismiss_tiktok_box(d); back_out(d); time.sleep(1); close_pip()
         # 30 Dec 11:13: the composer stayed open after backing out; closing TikTok leaves nothing open (no draft is saved).
         try:
             d.app_stop(pkg)
@@ -3182,7 +3240,7 @@ def cmd_tiktok_post(args: list[str]) -> None:
     try:
         tiktok_add_product(d, job_product(), fail)
     except TikTokUnavailable as e:
-        dump(d, "tiktok-prod-refused"); back_out(d); close_pip()
+        dump(d, "tiktok-prod-refused"); dismiss_tiktok_box(d); back_out(d); close_pip()
         try:
             d.app_stop(pkg)
         except Exception:

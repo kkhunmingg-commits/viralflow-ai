@@ -673,7 +673,10 @@ export const TIKTOK_REFUSED_JOBS = ["bef71963", "eff7d5ac"];
 /** 30 Dec (Anchi bicycle, practice 0.24): TikTok refusing a product, in the phone's words. Older agents stopped on the
  * shop page or on the refusal box itself without the "ไม่ให้ปัก" line; those are refusals too. */
 export const TIKTOK_REFUSED_NOTES = ["TikTok ไม่ให้ปักสินค้านี้", "สินค้าไม่พร้อมจำหน่าย", "กดเพิ่มสินค้าแล้วเปิดหน้าร้านค้าแทนหน้าโพสต์", "ไม่มีสิทธิ์ในการรับค่าคอมมิชชั่น"];
-export const tiktokRefusedNote = (note: string | null | undefined) => !!note && TIKTOK_REFUSED_NOTES.some(t => note.includes(t));
+/** 30 Dec 12:01 (HAN RIVER 12L on rosierachel._): rev 189 took TikTok's own wordless "เพิ่มสินค้าหรือไม่" box for a refusal.
+ * Those stops carry this phrase; they are no refusal, so the product is neither rested nor counted against. */
+export const FALSE_REFUSAL = "(น่าจะเป็นสินค้าไม่พร้อมจำหน่าย)";
+export const tiktokRefusedNote = (note: string | null | undefined) => !!note && !note.includes(FALSE_REFUSAL) && TIKTOK_REFUSED_NOTES.some(t => note.includes(t));
 export async function postAgainAfterGuard(admin: SupabaseClient, owner: string, jobId: string, listed = false) {
   const job = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,live,status,note,product").eq("owner_id", owner).eq("id", jobId).maybeSingle()).data as
     { id: string; clip_id: string; platform: string; account: string; caption: string; live: boolean; status: string; note: string | null; product: PhoneJobProduct | null } | null;

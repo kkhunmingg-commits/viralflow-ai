@@ -125,7 +125,7 @@ def test_our_caption_never_makes_a_shop_page():
 
 
 class Box:
-    """A screen with a centred white box and no words (or the app's no-words mark)."""
+    """A screen with TikTok's box and no words (a real dump)."""
     def __init__(self, xml): self.xml, self.clicks = xml, []
     def dump_hierarchy(self): return self.xml
     def __call__(self, **_): return Sel(False)
@@ -133,22 +133,40 @@ class Box:
     def window_size(self): return (1080, 2340)
 
 
-def test_unreadable_box_after_add_is_a_refusal_never_tapped():
+def _fixture(name):
+    return pathlib.Path(__file__).with_name("fixtures").joinpath(name).read_text(encoding="utf-8")
+
+
+def test_wordless_boxes_told_apart_by_their_dividers():
+    """30 Dec 11:50 (refusal) and 12:01 (HAN RIVER's question), the boxes' nodes as dumped."""
     clock["t"] = 0.0
     pa.snap = lambda *a, **k: None
-    for xml, shown in (('<hierarchy vf-no-words="1"></hierarchy>', False), ('<hierarchy><node resource-id="vf:no-words" class="vf.NoWords" bounds="[0,0][1,1]" /></hierarchy>', False),
-                       ('<hierarchy></hierarchy>', True)):
-        pa._add_dialog_shown = lambda d, s=shown: s
-        box = Box(xml)
-        try:
-            pa.confirm_add_product_dialog(box); raised = False
-        except pa.TikTokUnavailable:
-            raised = True
-        assert raised and box.clicks == []
+    pa._add_dialog_shown = lambda d: False
+    pa.tap_exact = lambda d, texts, timeout=8: False
+    box, lines = pa.box_dividers(_fixture("tt-box-question-120100.xml"), 1080)
+    assert box["box"] == (120, 744, 960, 1596) and lines == [1159, 1303, 1450]
+    q = Box(_fixture("tt-box-question-120100.xml"))
+    pa.confirm_add_product_dialog(q)              # the question: เพิ่ม, between the first and second divider
+    assert q.clicks == [(540, 1231)]
+    r = Box(_fixture("tt-box-refusal-115028.xml"))
+    try:
+        pa.confirm_add_product_dialog(r); raised = False
+    except pa.TikTokUnavailable as e:
+        raised = "สินค้าไม่พร้อมจำหน่าย" in str(e)
+    assert raised and r.clicks == []               # the refusal: never tapped
+    pa.dismiss_tiktok_box(r); assert r.clicks == [(540, 1377)]   # closed with its own รับทราบ (below the divider)
+    q2 = Box(_fixture("tt-box-question-120100.xml"))
+    pa.dismiss_tiktok_box(q2); assert q2.clicks == [(540, 1376)]  # the question is closed with ยกเลิก, never เพิ่ม
+    two = Box(_fixture("tt-box-question-120100.xml").replace('bounds="[120,1450][960,1451]"', 'bounds="[120,1450][960,1490]"'))
+    try:
+        pa.confirm_add_product_dialog(two); raised = False
+    except pa.TikTokUnavailable:
+        raised = True
+    assert raised and two.clicks == []             # any other count: a refusal, never tapped
 
 
 if __name__ == "__main__":
-    test_unreadable_box_after_add_is_a_refusal_never_tapped()
+    test_wordless_boxes_told_apart_by_their_dividers()
     test_basket_chip_on_both_layouts(); test_real_post_screen_dump(); test_our_caption_never_makes_a_shop_page()
     test_box_read_after_the_tap(); test_box_read_before_any_other_tap()
     test_shop_page_is_never_the_post_screen(); test_basket_and_red_button_guards_in_order(); print("refused ok")
