@@ -174,14 +174,21 @@ object Bridge {
      *  empty dump for an empty screen. */
     @JvmStatic fun dumpXml(): String {
         val first = dumpXmlOnce(false)
-        if (hasWords(first)) return first
-        Thread.sleep(1500)
+        // 30 Dec (IG "คลิป Reels ใหม่"): words only from y=1551 down while the preview and caption box were on screen.
+        // When the top third of the screen has no words, read again the fuller way and keep the read with more words.
+        val third = size()[1] / 3
+        if (hasWords(first) && wordsTop(first) < third) return first
+        Thread.sleep(if (hasWords(first)) 400 else 1500)
         val second = dumpXmlOnce(true)
+        if (hasWords(first) && wordCount(first) >= wordCount(second)) return first
         if (hasWords(second)) return second
         return second.replaceFirst("<hierarchy rotation=\"0\">", "<hierarchy rotation=\"0\" vf-no-words=\"1\">")
             .replace("</hierarchy>", "<node index=\"0\" text=\"\" resource-id=\"vf:no-words\" class=\"vf.NoWords\" package=\"${svc.rootInActiveWindow?.packageName ?: ""}\" content-desc=\"\" checkable=\"false\" checked=\"false\" clickable=\"false\" enabled=\"true\" focusable=\"false\" focused=\"false\" scrollable=\"false\" long-clickable=\"false\" password=\"false\" selected=\"false\" bounds=\"[0,0][0,0]\"></node>\n</hierarchy>")
     }
 
+    private val wordNode = Regex("<node [^>]*?(?:text|content-desc)=\"[^\"]*\\p{L}[^>]*bounds=\"\\[\\d+,(\\d+)\\]")
+    private fun wordsTop(xml: String): Int = wordNode.findAll(xml).minOfOrNull { it.groupValues[1].toInt() } ?: Int.MAX_VALUE
+    private fun wordCount(xml: String): Int = wordNode.findAll(xml).count()
     private fun hasWords(xml: String): Boolean = Regex("(?:text|content-desc)=\"[^\"]*\\p{L}[^\"]*\"").containsMatchIn(xml)
 
     private fun dumpXmlOnce(everyWindow: Boolean): String {
@@ -199,9 +206,15 @@ object Bridge {
             if (count++ > 6000) return
             val r = Rect().also { n.getBoundsInScreen(it) }
             // 30 Dec: Shopee keeps the next video's items below the screen (top larger than bottom). uiautomator leaves them out too.
-            if (r.top >= r.bottom || r.left >= r.right) return
             // Second read: nodes Android marks not visible are kept when they lie on the screen (some notices are).
-            if (!n.isVisibleToUser && (!everyWindow || r.bottom <= 0 || r.top >= screenH || r.right <= 0)) return
+            val skip = r.top >= r.bottom || r.left >= r.right ||
+                (!n.isVisibleToUser && (!everyWindow || r.bottom <= 0 || r.top >= screenH || r.right <= 0))
+            if (skip) {
+                // 30 Dec (IG): a container with odd bounds or marked not visible used to drop everything inside it,
+                // the caption box included. The node itself is left out, its children are still read one by one.
+                for (c in 0 until n.childCount) n.getChild(c)?.let { walk(it, c) }
+                return
+            }
             sb.append("<node index=\"$i\" text=\"${esc(if (n.isShowingHintText) "" else n.text)}\" resource-id=\"${esc(n.viewIdResourceName)}\" class=\"${esc(n.className)}\" package=\"${esc(n.packageName)}\" ")
               .append("content-desc=\"${esc(n.contentDescription)}\" checkable=\"${n.isCheckable}\" checked=\"${n.isChecked}\" clickable=\"${n.isClickable}\" enabled=\"${n.isEnabled}\" ")
               .append("focusable=\"${n.isFocusable}\" focused=\"${n.isFocused}\" scrollable=\"${n.isScrollable}\" long-clickable=\"${n.isLongClickable}\" password=\"${n.isPassword}\" ")
