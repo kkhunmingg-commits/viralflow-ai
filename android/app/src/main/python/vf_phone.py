@@ -423,6 +423,21 @@ def jobs_once(say) -> int:
 
 
 
+def _report(body: dict) -> dict:
+    """A clip job's result, tried again (15 s, 60 s, 120 s) if the site is briefly away, e.g. while PC Luck swaps in a new
+    version. Repeating DONE or CHECKED is safe on the server."""
+    for wait in (0, 15, 60, 120):
+        time.sleep(wait)
+        try:
+            return _web_call("phone-job", body)
+        except TokenRejected:
+            raise
+        except Exception as e:
+            last = e
+    print(f"ส่งผลงานขึ้นเว็บไม่สำเร็จ: {last}")
+    return {}
+
+
 def clip_job(job: dict, say) -> None:
     """30 Dec: a web clip job. One Meta AI clip from the job's own photo and prompt (word for word), kept on this phone
     (the same phone posts it later; nothing is uploaded), then the central product check through Meta AI on the phone."""
@@ -444,8 +459,8 @@ def clip_job(job: dict, say) -> None:
     except Exception as e:
         msg = str(e).splitlines()[0][:250] if str(e) else type(e).__name__
         print(f"ทำคลิปไม่สำเร็จ: {msg}")
-        _web_call("phone-job", {"jobId": jid, "status": "FAILED", "note": f"ทำคลิปบนมือถือไม่สำเร็จ: {msg}"}); return
-    _web_call("phone-job", {"jobId": jid, "status": "DONE", "kept": "phone", "seconds": int(secs), "width": int(w), "height": int(h)})
+        _report({"jobId": jid, "status": "FAILED", "note": f"ทำคลิปบนมือถือไม่สำเร็จ: {msg}"}); return
+    _report({"jobId": jid, "status": "DONE", "kept": "phone", "seconds": int(secs), "width": int(w), "height": int(h)})
     print(f"✅ ได้คลิป {int(secs)} วิ {w}x{h} เก็บไว้ในเครื่อง ไม่ได้โพสต์")
     question = job.get("question") or ""
     if not question:
@@ -456,7 +471,7 @@ def clip_job(job: dict, say) -> None:
         print(f"ตรวจสินค้าไม่สำเร็จ: {e} (คลิปยังไม่ผ่านการตรวจ)"); return
     if not answer.strip():
         print("Meta AI ไม่ตอบ: คลิปยังไม่ผ่านการตรวจ"); return
-    r = _web_call("phone-job", {"jobId": jid, "status": "CHECKED", "answer": answer[:8000]})
+    r = _report({"jobId": jid, "status": "CHECKED", "answer": answer[:8000]})
     if r.get("trial"):
         print(f"ผลตรวจสินค้า: {r.get('word')} · บันทึกไว้อย่างเดียว (วิธีตรวจแบบนี้ยังอยู่ในช่วงทดลอง ยังไม่ใช้ตัดสินคลิป)")
     else:
