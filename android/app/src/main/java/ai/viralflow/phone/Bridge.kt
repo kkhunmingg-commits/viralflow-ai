@@ -162,9 +162,16 @@ object Bridge {
     }
 
     /** The screen as uiautomator's XML, so phone_agent reads it as it does on the laptop. */
+    private fun it_is_keyboard(r: AccessibilityNodeInfo): Boolean =
+        svc.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD && it.root?.packageName == r.packageName }
+
     @JvmStatic fun dumpXml(): String {
         val sb = StringBuilder("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>\n<hierarchy rotation=\"0\">\n")
+        // 30 Dec: the app in use, its pop-ups, the keyboard and system dialogs only. The status bar and notification
+        // shade (systemui) and other apps' floating windows are left out, so their text never reaches notes on the web.
+        val front = svc.rootInActiveWindow?.packageName?.toString()
         val roots = svc.windows.filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }.mapNotNull { it.root }
+            .filter { r -> val p = r.packageName?.toString() ?: ""; p != "com.android.systemui" && (p == front || p == "android" || p == ctx.packageName || it_is_keyboard(r)) }
             .ifEmpty { listOfNotNull(svc.rootInActiveWindow) }
         var count = 0
         fun esc(s: CharSequence?) = (s ?: "").toString().replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "&#10;")
@@ -181,6 +188,14 @@ object Bridge {
             sb.append("</node>\n")
         }
         roots.forEachIndexed { i, r -> walk(r, i) }
+        VfAccessibility.toast?.let { (pkg, text, at) ->
+            if (pkg == front && System.currentTimeMillis() - at < 6000) {
+                val (w, h) = size().let { it[0] to it[1] }
+                sb.append("<node index=\"0\" text=\"${esc(text)}\" resource-id=\"vf:toast\" class=\"android.widget.Toast\" package=\"${esc(pkg)}\" content-desc=\"\" ")
+                  .append("checkable=\"false\" checked=\"false\" clickable=\"false\" enabled=\"true\" focusable=\"false\" focused=\"false\" scrollable=\"false\" long-clickable=\"false\" password=\"false\" ")
+                  .append("selected=\"false\" bounds=\"[${w / 8},${h * 3 / 4}][${w * 7 / 8},${h * 3 / 4 + 120}]\"></node>\n")
+            }
+        }
         return sb.append("</hierarchy>").toString()
     }
 

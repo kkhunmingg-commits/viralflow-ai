@@ -13,6 +13,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 class VfAccessibility : AccessibilityService() {
     companion object {
         @Volatile var me: VfAccessibility? = null
+        @Volatile var toast: Triple<String, String, Long>? = null
         /** The setup page redraws when the service connects or drops. */
         @Volatile var onChange: (() -> Unit)? = null
 
@@ -25,7 +26,16 @@ class VfAccessibility : AccessibilityService() {
     }
 
     override fun onServiceConnected() { me = this; Bridge.ctx = applicationContext; onChange?.invoke() }
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    /** 30 Dec: a short pop-up message (toast) of the app in use, such as TikTok refusing a basket. Toasts are not in the
+     *  window tree, so they are kept here for a few seconds and added to the screen dump. Other apps' notifications are
+     *  ignored (they are not toasts). */
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType != AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) return
+        if (event.className?.toString()?.contains("Toast") != true) return
+        val pkg = event.packageName?.toString() ?: return
+        val text = event.text.joinToString(" ").trim()
+        if (text.isNotEmpty()) toast = Triple(pkg, text, System.currentTimeMillis())
+    }
     override fun onInterrupt() {}
     override fun onUnbind(intent: Intent?): Boolean { me = null; onChange?.invoke(); return super.onUnbind(intent) }
     override fun onDestroy() { me = null; super.onDestroy() }
@@ -42,17 +52,40 @@ class VfAccessibility : AccessibilityService() {
         return out
     }
 
+    /** Every window's nodes (pop-ups included), for the guard: a tap lands on whatever is on top. */
+    fun allNodes(): List<AccessibilityNodeInfo> {
+        val out = ArrayList<AccessibilityNodeInfo>()
+        val roots = windows.mapNotNull { it.root }.ifEmpty { listOfNotNull(rootInActiveWindow) }
+        for (root in roots) {
+            val stack = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }
+            while (stack.isNotEmpty() && out.size < 8000) {
+                val n = stack.removeLast(); out.add(n)
+                for (i in n.childCount - 1 downTo 0) n.getChild(i)?.let { stack.add(it) }
+            }
+        }
+        return out
+    }
+
+    private fun subtree(n: AccessibilityNodeInfo, max: Int = 300): List<AccessibilityNodeInfo> {
+        val out = ArrayList<AccessibilityNodeInfo>(); val stack = ArrayDeque<AccessibilityNodeInfo>().apply { add(n) }
+        while (stack.isNotEmpty() && out.size < max) { val c = stack.removeLast(); out.add(c); for (i in 0 until c.childCount) c.getChild(i)?.let { stack.add(it) } }
+        return out
+    }
+
     fun tapNode(n: AccessibilityNodeInfo): Boolean {
         Guard.check(Guard.label(n))
         var c: AccessibilityNodeInfo? = n
         while (c != null && !c.isClickable) c = c.parent
+        // 30 Dec: the button that really gets the click, and everything inside it, must not be a buy button.
+        c?.let { b -> subtree(b).map { Guard.label(it) }.firstOrNull { Guard.buying(it) }?.let { throw Guard.Refused("ไม่กดปุ่มที่มี '$it'") } }
+        if (c != null) Guard.check(Guard.label(c))
         if (c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
         val r = Rect().also { n.getBoundsInScreen(it) }
         return tapAt(r.exactCenterX(), r.exactCenterY())
     }
 
     fun tapAt(x: Float, y: Float): Boolean {
-        for (n in nodes()) {  // never tap where a forbidden button is
+        for (n in allNodes()) {  // never tap where a forbidden button is, in any window
             val r = Rect().also { n.getBoundsInScreen(it) }
             if (r.contains(x.toInt(), y.toInt()) && Guard.forbidden(Guard.label(n))) throw Guard.Refused("แตะตรงปุ่ม '${Guard.label(n)}' ไม่ได้")
         }
@@ -61,6 +94,11 @@ class VfAccessibility : AccessibilityService() {
     }
 
     fun stroke(x1: Float, y1: Float, x2: Float, y2: Float, ms: Long): Boolean {
+        // A stroke that barely moves is a tap (or a long press): checked like one.
+        if (kotlin.math.hypot((x2 - x1).toDouble(), (y2 - y1).toDouble()) < 40) for (n in allNodes()) {
+            val r = Rect().also { n.getBoundsInScreen(it) }
+            if (r.contains(x1.toInt(), y1.toInt()) && Guard.forbidden(Guard.label(n))) throw Guard.Refused("แตะตรงปุ่ม '${Guard.label(n)}' ไม่ได้")
+        }
         val p = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
         return dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, ms.coerceAtLeast(1))).build(), null, null)
     }
@@ -98,7 +136,10 @@ object Guard {
     /** 30 Dec: on only while a web job marked practice runs. Then the steps before posting (add, pick, done, confirm) may be
      *  pressed; posting, buying, sharing, following, liking and deleting never are. */
     @Volatile var practice = false
-    private val always = setOf("โพสต์", "Post", "แชร์", "Share", "เผยแพร่", "Publish")
+    private val always = setOf("โพสต์", "Post", "แชร์", "Share", "เผยแพร่", "Publish", "ซื้อ", "Buy", "Checkout", "ชำระ", "Pay")
+    private val buyWords = listOf("ซื้อเลย", "ซื้อทันที", "ซื้อสินค้า", "ซื้อตอนนี้", "สั่งซื้อ", "ชำระเงิน", "จ่ายเงิน", "checkout", "check out", "buy now", "buynow", "place order", "order now", "add to cart", "รถเข็น", "cart")
+    /** Buying, in any mode, also when it is inside the button that gets the click. */
+    fun buying(label: String): Boolean = label.trim() in setOf("ซื้อ", "Buy", "ชำระ", "Pay") || label.lowercase().let { l -> buyWords.any { it in l } }
     private val outsidePractice = setOf("เพิ่ม", "Add", "ยืนยัน", "Confirm", "เสร็จ", "Done", "เลือก")
     private val alwaysStarts = listOf("โพสต์เลย", "Post now", "แชร์ไปยัง", "Share to")
     private val startsOutsidePractice = listOf("เพิ่มสินค้า (")

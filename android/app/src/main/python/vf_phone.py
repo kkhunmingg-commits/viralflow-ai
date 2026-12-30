@@ -415,6 +415,10 @@ def clip_job(job: dict, say) -> None:
     (the same phone posts it later; nothing is uploaded), then the central product check through Meta AI on the phone."""
     import shutil
     jid = job["id"]
+    pa = agent()
+    front = _front()  # 30 Dec: clip jobs wait like posting jobs while someone uses the phone (left queued, not claimed)
+    if front and not pa.is_home_screen(front) and front not in pa._SYSTEM_FRONT:
+        print(f"มีคนใช้มือถืออยู่ (แอป {front}) งานคลิป {jid[:8]} รอก่อน"); return
     if _web_call("phone-job", {"jobId": jid, "status": "RUNNING"}).get("ok") is False:
         print(f"งานคลิป {jid[:8]} มีเครื่องอื่นรับไปแล้ว"); return
     print(f"งานทำคลิป {jid[:8]}: เริ่ม")
