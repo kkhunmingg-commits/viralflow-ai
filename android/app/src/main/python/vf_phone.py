@@ -43,11 +43,16 @@ def adb(*args: str, check: bool = False) -> str:
             link = words[words.index("-d") + 1]
             pkg = words[words.index("-p") + 1] if "-p" in words else (words[-1] if "." in words[-1] and "/" not in words[-1] else "")
             B.viewUrl(link, pkg); return ""
-        if words[:1] == ["appops"] or words[:2] == ["am", "force-stop"]:
-            raise RuntimeError("แอปปิดสิทธิ์แอปอื่นเองไม่ได้")  # 30 Dec: said "switching off" while nothing happened
         if words[:1] == ["getprop"]:
             return str(B.deviceInfo()[3])
-    return ""  # statusbar, appops, force-stop, locale, mkdir, touch, media scan: not needed or not allowed for an app
+        # Not needed inside the app (its own files, or the app does it another way): answered empty on purpose.
+        if words[:1] in (["mkdir"], ["touch"], ["stat"]) or words[:2] in (["wm", "dismiss-keyguard"], ["dumpsys", "activity"]) \
+                or (words[:2] == ["am", "broadcast"] and "MEDIA_SCANNER_SCAN_FILE" in " ".join(words)) or words[:2] == ["cmd", "locale"] \
+                or (words[:1] == ["find"] and "/DCIM/ViralFlow" in " ".join(words)):
+            return ""
+        # 30 Dec: other apps' settings are not ours to change (appops, force-stop): never done from the app.
+        raise RuntimeError(f"ViralFlow Phone: ไม่ทำคำสั่ง adb '{' '.join(words)[:60]}' ในแอป")
+    raise RuntimeError(f"ViralFlow Phone: ไม่ทำคำสั่ง adb '{' '.join(a)[:60]}' ในแอป")
 
 
 def agent():
@@ -69,6 +74,10 @@ def agent():
         pa.push_to_gallery = lambda video: str(B.saveVideoToGallery(str(video), pa.gallery_name(video)))
         pa.clear_old_gallery = lambda: B.deleteOurVideos(120)
         pa.clear_gallery_now = lambda serial: B.deleteOurVideos(0)
+        # 30 Dec: customers' other apps are not ours to change: no switching off their floating windows or
+        # picture-in-picture from the app. The shade is closed and the job goes on.
+        pa.close_pip = lambda *a, **k: None
+        pa.clear_phone_screen = lambda d: None
         try:
             pa.MODE_FILE.write_text(json.dumps({"mode": "phone"}), encoding="utf-8")
         except Exception:
@@ -295,7 +304,14 @@ class _Sub:
         for x in keep_env:
             if env and x in env:
                 os.environ[x] = env[x]
-        buf, out = io.StringIO(), sys.stdout
+        out = sys.stdout
+
+        class _Tee(io.StringIO):  # 30 Dec: each step reaches the log as it happens, not when the job ends
+            def write(self, s):
+                out.write(s)
+                return super().write(s)
+
+        buf = _Tee()
         sys.stdout = buf
         code = 0
         try:
@@ -314,11 +330,9 @@ class _Sub:
                 else:
                     os.environ[x] = v
         text = buf.getvalue()
+        echoed = True
         if code and "HELD:" in text and "งานซ้อม" in text:
             code = 0  # 30 Dec: the server holds every practice job at the post button: a finished practice, not a failure
-        for line in text.splitlines():
-            if line.strip():
-                print(line)
         return _Done(code, text)
 
 

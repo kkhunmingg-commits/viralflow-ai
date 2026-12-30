@@ -126,7 +126,18 @@ object Bridge {
         latch.await(3, TimeUnit.SECONDS); return text
     }
 
+    @Volatile private var lastClip = ""
+
+    /** KEYCODE_PASTE (279): what phone_agent last put on the clipboard is added to the focused box. Taken from the app's
+     *  own copy, since Android may refuse a background read of the clipboard. */
+    @JvmStatic fun paste(): Boolean {
+        val box = focused() ?: return false
+        val now = (box.text?.toString() ?: "").let { if (box.isShowingHintText) "" else it }
+        return svc.type(box, now + lastClip)
+    }
+
     @JvmStatic fun setClipboard(text: String) {
+        lastClip = text
         main.post { (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("vf", text)) }
         Thread.sleep(300)
     }

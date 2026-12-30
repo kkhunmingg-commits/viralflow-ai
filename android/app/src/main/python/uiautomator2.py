@@ -180,7 +180,18 @@ class Device:
 
     def drag(self, sx, sy, ex, ey, duration: float = 0.5) -> None: self.swipe(sx, sy, ex, ey, duration)
 
-    def press(self, key: str) -> bool: return bool(B.key(str(key).lower()))
+    # 30 Dec: every key phone_agent presses, and a loud failure for any other (so gaps show in one run, not one per run).
+    _KEYS = {"back", "home", "enter", "search", "recent", "app_switch", "wakeup", "power", "3", "4", "66", "224"}
+
+    def press(self, key) -> bool:
+        k = str(key).lower()
+        if k in ("279", "paste"):  # KEYCODE_PASTE: what phone_agent put on the clipboard goes into the focused box
+            if not B.paste():
+                raise RuntimeError("ViralFlow Phone: วางข้อความ (paste) ไม่ได้ ไม่มีช่องพิมพ์ที่เลือกอยู่")
+            return True
+        if k not in self._KEYS:
+            raise RuntimeError(f"ViralFlow Phone: ยังไม่รองรับปุ่ม {key}")
+        return bool(B.key({"3": "home", "4": "back", "66": "enter", "224": "wakeup"}.get(k, k)))
 
     def send_keys(self, text: str, clear: bool = False) -> None:
         if not B.typeText(text, bool(clear)):
@@ -222,7 +233,7 @@ class Device:
         c = cmd if isinstance(cmd, str) else " ".join(cmd)
         if "input_method" in c:
             return _Shell("mInputShown=true" if B.keyboardShown() else "mInputShown=false")
-        return _Shell("")
+        raise RuntimeError(f"ViralFlow Phone: ยังไม่รองรับคำสั่ง shell '{c[:60]}'")
 
     @property
     def info(self) -> dict:
