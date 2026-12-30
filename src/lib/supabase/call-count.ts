@@ -10,6 +10,9 @@ let counts = new Map<string, number>(), since = 0;
 /** "GET rest/flow_clips", "POST rpc/spend_video_egress", "GET storage/object": the table or service only. */
 export function callKind(method: string, url: string) {
   const parts = new URL(url).pathname.split("/").filter(Boolean), service = parts[0] ?? "";
+  // State files: which kind (rotation.json, phone-status.json), with everything that looks like an id or a time taken out.
+  const bucket = parts.indexOf("flow-farm-state");
+  if (service === "storage" && bucket > 0) return `${method.toUpperCase()} state/${parts[3] === "info" ? "info/" : ""}${parts.slice(bucket + 1).filter(p => !/[0-9a-f]{8}-[0-9a-f]{4}|^app-/.test(p) || /\.json$/.test(p)).slice(-2).map(p => /^[a-z.-]{1,40}$/.test(p) ? p : "*").join("/")}`;
   const where = service === "rest" ? parts[2] === "rpc" ? `rpc/${parts[3]}` : `rest/${parts[2]}`
     : service === "storage" ? `storage/${[parts[2], parts[3]].filter(p => /^(object|sign|list|info|upload|authenticated|public|flow-farm-state|video-assets)$/.test(p ?? "")).join("/")}`
       : `${service}/${parts[2] ?? ""}`;

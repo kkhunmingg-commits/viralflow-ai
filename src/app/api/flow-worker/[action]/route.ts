@@ -251,6 +251,13 @@ export async function POST(request: Request, context: { params: Promise<{ action
         const [{ phoneJobUpdateSchema }, { updatePhoneJob }] = await Promise.all([import("@/features/phone-usb/contracts"), import("@/features/phone-usb/service")]);
         return reply(await updatePhoneJob(admin, owner, phoneJobUpdateSchema.parse(body)));
       }
+      // 30 Dec: the website copy on the PC queued a phone app's job or took the phone off (phone-memory.ts). Its own token only.
+      case "phone-changed": {
+        if (request.headers.get("authorization")?.slice(7).trimStart().startsWith("vfw_")) return reply({ error: "forbidden" }, 403);
+        const input = z.object({ owner: z.uuid(), serial: z.string().max(80) }).parse(body);
+        (await import("@/features/phone-usb/phone-memory")).forgetPhone(input.owner, input.serial);
+        return reply({ ok: true });
+      }
       case "phone-dump": {
         const [{ phoneDumpSchema }, { savePhoneDump }] = await Promise.all([import("@/features/phone-usb/contracts"), import("@/features/phone-usb/service")]);
         await savePhoneDump(admin, owner, phoneDumpSchema.parse(body));

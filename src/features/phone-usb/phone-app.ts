@@ -1,13 +1,16 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { phoneDevicesSchema, phoneDumpSchema, phoneJobRefSchema, phoneJobUpdateSchema, type PhoneAccounts } from "./contracts";
+import { changesOf, phoneChanged, phoneKey, phoneMemory, quietKeepMs } from "./phone-memory";
 import { practiceCall, practiceState } from "./phone-practice";
 import { phoneJobClipUrl, phoneJobHeld, savePhoneDump, syncPhoneDevices, updatePhoneJob, workerPhoneState } from "./service";
 
 type Phone = { owner: string; serial: string; live: boolean };
 type Answer = { body: unknown; status?: number };
 const SEEN_MS = 10 * 60_000;
-const quiet = new Map<string, number>();
+/** /phones shows a phone as calling in for 30 minutes after this. */
+const SEEN_QUIET_MS = 20 * 60_000;
+const { quiet, seen } = phoneMemory;
 
 async function accountsOf(admin: SupabaseClient, phone: Phone) {
   const row = (await admin.from("phone_devices").select("accounts,connected,last_seen_at").eq("owner_id", phone.owner).eq("serial", phone.serial).maybeSingle()).data as
@@ -17,25 +20,34 @@ async function accountsOf(admin: SupabaseClient, phone: Phone) {
 const has = (accounts: PhoneAccounts | undefined, job: { platform: string; account: string }) =>
   !!(accounts as Record<string, string[] | undefined> | undefined)?.[job.platform]?.includes(job.account);
 
-/** GET phone-state: this phone's waiting jobs. A quiet answer is kept 60 s, so an eager app costs no database reads. */
+/**
+ * GET phone-state: this phone's waiting jobs. An empty answer is kept (phone-memory.ts), so an empty check costs no Supabase
+ * call but one every 20 minutes that notes when the phone last called.
+ */
 export async function phoneAppState(admin: SupabaseClient, phone: Phone, agentRev: number, now = Date.now()): Promise<Answer> {
-  const key = `${phone.owner}|${phone.serial}`;
-  if ((quiet.get(key) ?? 0) > now) return { body: { jobs: [] } };
+  const key = phoneKey(phone.owner, phone.serial);
+  const note = async () => { seen.set(key, now); await admin.from("phone_devices").update({ connected: true, last_seen_at: new Date(now).toISOString() }).eq("owner_id", phone.owner).eq("serial", phone.serial); };
+  if ((quiet.get(key) ?? 0) > now) {
+    if (now - (seen.get(key) ?? 0) >= SEEN_QUIET_MS) await note();
+    return { body: { jobs: [] } };
+  }
+  const changes = changesOf(key);
+  const settle = (jobs: unknown[]) => {
+    if (quiet.size > 2000) { quiet.clear(); seen.clear(); }
+    if (jobs.length) quiet.delete(key); else if (changesOf(key) === changes) quiet.set(key, now + quietKeepMs(phone.live));
+  };
   const device = await accountsOf(admin, phone);
   if (!device) return { body: { jobs: [], register: true } }; // phone-devices first
-  if (!device.connected || now - Date.parse(device.last_seen_at) > SEEN_MS)
-    await admin.from("phone_devices").update({ connected: true, last_seen_at: new Date(now).toISOString() }).eq("owner_id", phone.owner).eq("serial", phone.serial);
+  if (!device.connected || now - Date.parse(device.last_seen_at) > SEEN_MS) await note(); else seen.set(key, Date.parse(device.last_seen_at));
   // Practice only: its own practice job, and the real queue is not even read.
   if (!phone.live) {
     const jobs = await practiceState(admin, phone, now);
-    if (quiet.size > 2000) quiet.clear();
-    if (jobs.length) quiet.delete(key); else quiet.set(key, now + 60_000);
+    settle(jobs);
     return { body: { practiceOnly: true, accounts: device.accounts, jobs } };
   }
   const state = await workerPhoneState(admin, phone.owner, agentRev);
   const jobs = (state?.jobs ?? []).filter(job => has(device.accounts, job)).map(job => ({ ...job, localPath: null }));
-  if (quiet.size > 2000) quiet.clear();
-  if (jobs.length) quiet.delete(key); else quiet.set(key, now + 60_000);
+  settle(jobs);
   return { body: { accounts: device.accounts, jobs } };
 }
 
@@ -46,7 +58,7 @@ export async function phoneAppCall(admin: SupabaseClient, phone: Phone, action: 
     const mine = phoneDevicesSchema.parse(body).devices.filter(device => device.serial === phone.serial);
     if (mine.length !== 1) return { body: { error: "forbidden" }, status: 403 };
     const devices = await syncPhoneDevices(admin, phone.owner, phone.live ? mine : mine.map(({ accounts: _a, foundAccounts: _f, ...device }) => { void _a; void _f; return device; }), new Date(), phone.serial);
-    quiet.delete(`${phone.owner}|${phone.serial}`);
+    quiet.delete(phoneKey(phone.owner, phone.serial));
     return { body: { devices: devices.filter(d => d.serial === phone.serial).map(d => ({ serial: d.serial, accounts: d.accounts })) } };
   }
   if (action === "phone-dump") { await savePhoneDump(admin, phone.owner, phoneDumpSchema.parse(body)); return { body: { ok: true } }; }
@@ -54,6 +66,8 @@ export async function phoneAppCall(admin: SupabaseClient, phone: Phone, action: 
   const { jobId } = phoneJobRefSchema.parse({ jobId: (body as { jobId?: unknown } | null)?.jobId });
   if (!phone.live) {
     const answer = await practiceCall(admin, phone, action, jobId, body);
+    // Handed back: it waits again.
+    if (answer && action === "phone-job" && (body as { status?: unknown }).status === "QUEUED") await phoneChanged(phone.owner, phone.serial);
     return answer ? { body: answer } : { body: { error: "forbidden" }, status: 403 };
   }
   const [job, device] = await Promise.all([admin.from("phone_post_jobs").select("platform,account").eq("owner_id", phone.owner).eq("id", jobId).maybeSingle(), accountsOf(admin, phone)]);

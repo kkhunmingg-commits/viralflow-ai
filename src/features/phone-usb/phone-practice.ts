@@ -40,6 +40,7 @@ async function put(admin: SupabaseClient, phone: Phone, job: PracticeJob | Pract
   const { pairedPhones } = await import("./phone-auth");
   if (!(await pairedPhones(admin, phone.owner))[phone.serial]) throw new Error("PHONE_NOT_PAIRED");
   await saveStateFile(admin, path(phone), job, "practice_not_saved");
+  await (await import("./phone-memory")).phoneChanged(phone.owner, phone.serial);
 }
 
 /** The shop's own picture addresses: the phone reads the photo there, so it costs no Supabase egress. */

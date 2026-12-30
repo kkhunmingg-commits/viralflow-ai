@@ -1,0 +1,43 @@
+import "server-only";
+
+/**
+ * 30 Dec (Supabase free log allowance: every call to it writes log lines): the owner's PC answers a phone app's empty check
+ * from its own memory. Two copies of the server run there: the website (127.0.0.1:3998), where jobs are queued and phones
+ * taken off, and the posting copy (3999), which the phones ask. A change on the website drops the phone's memory in both.
+ * Kept on globalThis: pages and routes may load their own copy of a module.
+ */
+export type KnownPhone = { owner: string; serial: string; live: boolean; until: number };
+type Memory = { tokens: Map<string, KnownPhone>; quiet: Map<string, number>; seen: Map<string, number>; changes: Map<string, number> };
+const store = globalThis as typeof globalThis & { __vfPhones?: Memory };
+export const phoneMemory: Memory = store.__vfPhones ??= { tokens: new Map(), quiet: new Map(), seen: new Map(), changes: new Map() };
+export const phoneKey = (owner: string, serial: string) => `${owner}|${serial}`;
+/** On the PC every change reaches the memory, so it lasts; elsewhere another server may have made the change. */
+const onPc = () => process.env.VF_POSTING_ONLY !== undefined;
+export const tokenKeepMs = () => onPc() ? 60 * 60_000 : 2 * 60_000;
+export const quietKeepMs = (live: boolean) => onPc() && !live ? 2 * 3600_000 : 60_000;
+/** Read before asking the database, compared before remembering: an answer older than a change is never kept. */
+export const changesOf = (key: string) => phoneMemory.changes.get(key) ?? 0;
+
+/** Forgets a phone in this copy only. */
+export function forgetPhone(owner: string, serial: string) {
+  const key = phoneKey(owner, serial);
+  if (phoneMemory.changes.size > 5000) phoneMemory.changes.clear();
+  phoneMemory.changes.set(key, Date.now() + Math.random());
+  phoneMemory.quiet.delete(key);
+  for (const [hash, known] of phoneMemory.tokens) if (known.owner === owner && known.serial === serial) phoneMemory.tokens.delete(hash);
+}
+
+/** A job was queued, or the phone was changed or taken off: the next check asks the database again. */
+export async function phoneChanged(owner: string, serial: string, fetchImpl: typeof fetch = fetch) {
+  forgetPhone(owner, serial);
+  const token = (process.env.FLOW_WORKER_TOKEN ?? "").replace(/^\uFEFF/, "").trim();
+  if (process.env.VF_POSTING_ONLY !== "0" || token.length < 32) return;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    // Swapping in a new version takes about a second; the new copy starts with an empty memory anyway.
+    if (attempt) await new Promise(done => setTimeout(done, 1500));
+    const response = await fetchImpl("http://127.0.0.1:3999/api/flow-worker/phone-changed", { method: "POST", cache: "no-store", signal: AbortSignal.timeout(5000),
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ owner, serial }) }).catch(() => null);
+    if (response?.ok) return;
+  }
+  console.error("[phone] the posting copy was not told about a change; it asks again by itself within 2 hours");
+}

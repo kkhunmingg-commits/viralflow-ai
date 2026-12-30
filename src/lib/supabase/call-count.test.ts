@@ -6,7 +6,10 @@ describe("Supabase calls counted on the PC", () => {
   it("names the table or service, never an id, a filter or a path", () => {
     expect(callKind("get", `${B}/rest/v1/flow_clips?select=id&owner_id=eq.secret`)).toBe("GET rest/flow_clips");
     expect(callKind("POST", `${B}/rest/v1/rpc/spend_video_egress`)).toBe("POST rpc/spend_video_egress");
-    expect(callKind("GET", `${B}/storage/v1/object/flow-farm-state/owner/abc/phone.json`)).toBe("GET storage/object/flow-farm-state");
+    expect(callKind("GET", `${B}/storage/v1/object/flow-farm-state/owner/abc/phone.json`)).toBe("GET state/abc/phone.json");
+    expect(callKind("GET", `${B}/storage/v1/object/flow-farm-state/owner/79a1dabd-d076-45e4-bd5f-b4edffd75c13/rotation.json`)).toBe("GET state/owner/rotation.json");
+    expect(callKind("GET", `${B}/storage/v1/object/flow-farm-state/tokens/${"a1".repeat(32)}.json`)).toBe("GET state/tokens/*");
+    expect(callKind("GET", `${B}/storage/v1/object/info/flow-farm-state/owner/79a1dabd-d076-45e4-bd5f-b4edffd75c13/plan.json`)).toBe("GET state/info/owner/plan.json");
     expect(callKind("GET", `${B}/storage/v1/object/other-secret/owner`)).toBe("GET storage/object");
     expect(callKind("GET", `${B}/auth/v1/user`)).toBe("GET auth/user");
   });

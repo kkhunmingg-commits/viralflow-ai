@@ -2,6 +2,7 @@ import "server-only";
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
+import { changesOf, forgetPhone, phoneChanged, phoneKey, phoneMemory, tokenKeepMs } from "./phone-memory";
 import { claimStateFile, readStateFile, removeStateFile, saveStateFile } from "@/features/flow-farm/service";
 
 /**
@@ -14,7 +15,7 @@ const TOKEN = /^vfp_[A-Za-z0-9_-]{43}$/, OWNER = /^[0-9a-f-]{36}$/i;
 /** No 0/O, 1/I/L: read from a screen and typed on a phone. */
 const LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 export const PAIR_MS = 10 * 60_000, PHONE_SEEN_MS = 30 * 60_000;
-const CACHE_MS = 2 * 60_000, MAX_PHONES = 20;
+const MAX_PHONES = 20;
 /** The id the app makes once: never the serial of a phone that a computer reports over USB. */
 export const appSerial = z.string().regex(/^app-[A-Za-z0-9-]{8,56}$/);
 export const phonePairSchema = z.object({ code: z.string().max(20), serial: appSerial, model: z.string().max(60).optional() });
@@ -25,7 +26,7 @@ const hashOf = (text: string) => createHash("sha256").update(text).digest("hex")
 const codePath = (code: string, used = false) => `phone-pair/${hashOf(code)}${used ? ".used" : ""}.json`;
 const tokenPath = (hash: string) => `phone-tokens/${hash}.json`;
 const listPath = (owner: string) => { if (!OWNER.test(owner)) throw new Error("INVALID_OWNER"); return `owner/${owner}/phone-tokens.json`; };
-const cache = new Map<string, { owner: string; serial: string; live: boolean; until: number }>();
+const cache = phoneMemory.tokens;
 
 export const pairedPhones = async (admin: SupabaseClient, owner: string) => await readStateFile<Record<string, PairedPhone>>(admin, listPath(owner)) ?? {};
 
@@ -50,6 +51,7 @@ export async function pairPhone(admin: SupabaseClient, input: z.infer<typeof pho
   const token = `vfp_${randomBytes(32).toString("base64url")}`, hash = hashOf(token), before = phones[input.serial]?.hash;
   await saveStateFile(admin, tokenPath(hash), { owner: entry.owner, serial: input.serial }, "phone_token_not_saved");
   await saveStateFile(admin, listPath(entry.owner), { ...phones, [input.serial]: { hash, model: input.model ?? null, pairedAt: new Date(now).toISOString() } }, "phone_token_not_saved");
+  forgetPhone(entry.owner, input.serial);
   if (before) { cache.delete(before); await removeStateFile(admin, tokenPath(before)).catch(() => {}); }
   return { owner: entry.owner, token };
 }
@@ -63,19 +65,21 @@ export async function authorizePhone(request: Request, admin: () => SupabaseClie
   if (known && known.until > now) return { owner: known.owner, serial: known.serial, live: known.live };
   cache.delete(hash);
   const client = admin(), entry = await readStateFile<{ owner: string; serial: string }>(client, tokenPath(hash));
+  const changes = entry ? changesOf(phoneKey(entry.owner, entry.serial)) : 0;
   const paired = entry && OWNER.test(entry.owner) ? (await pairedPhones(client, entry.owner))[entry.serial] : undefined;
   if (!entry || paired?.hash !== hash) return null;
   const live = paired.live === true;
   if (cache.size > 2000) cache.clear();
-  cache.set(hash, { owner: entry.owner, serial: entry.serial, live, until: now + CACHE_MS });
+  if (changesOf(phoneKey(entry.owner, entry.serial)) === changes) cache.set(hash, { owner: entry.owner, serial: entry.serial, live, until: now + tokenKeepMs() });
   return { owner: entry.owner, serial: entry.serial, live };
 }
 
-/** Taken off on the web: this phone's token stops working (within 2 minutes on another copy of the server). */
+/** Taken off on the web: this phone's token stops working (on another server than the PC within 2 minutes). */
 export async function unpairPhone(admin: SupabaseClient, owner: string, serial: string) {
   const { [serial]: gone, ...rest } = await pairedPhones(admin, owner);
   if (!gone) return;
   cache.delete(gone.hash);
   await saveStateFile(admin, listPath(owner), rest, "phone_token_not_saved");
   await removeStateFile(admin, tokenPath(gone.hash)).catch(() => {});
+  await phoneChanged(owner, serial);
 }
