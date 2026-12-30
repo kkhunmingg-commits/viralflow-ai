@@ -156,7 +156,19 @@ class VfAccessibility : AccessibilityService() {
         }
     }
 
+    @Volatile var keyboardOk = false
+
+    /** 30 Dec (TikTok "เปลี่ยนชื่อสินค้า"): a tap meant for the app behind the keyboard would hit a key (the space bar). */
+    private fun refuseOnKeyboard(x: Float, y: Float) {
+        if (keyboardOk) return
+        val r = Rect()
+        val ime = try { windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } } catch (e: Exception) { null } ?: return
+        ime.getBoundsInScreen(r)
+        if (r.contains(x.toInt(), y.toInt())) throw Guard.Refused("KEYBOARD: จุดที่จะแตะอยู่บนคีย์บอร์ด ไม่แตะ (ต้องซ่อนคีย์บอร์ดก่อน)")
+    }
+
     fun tapAt(x: Float, y: Float): Boolean {
+        refuseOnKeyboard(x, y)
         refuseIfCovered(x, y)  // first, so a notification's words never reach a refusal message
         val v = judgeAt(x.toInt(), y.toInt())
         v.refused?.let { throw Guard.Refused(it) }
@@ -168,6 +180,7 @@ class VfAccessibility : AccessibilityService() {
 
     fun stroke(x1: Float, y1: Float, x2: Float, y2: Float, ms: Long): Boolean {
         // A stroke that barely moves is a tap (or a long press): checked like one.
+        if (kotlin.math.hypot((x2 - x1).toDouble(), (y2 - y1).toDouble()) < 40) refuseOnKeyboard(x1, y1)
         refuseIfCovered(x1, y1)  // a swipe that starts on a notification would open or dismiss it
         actions++
         if (kotlin.math.hypot((x2 - x1).toDouble(), (y2 - y1).toDouble()) < 40) {

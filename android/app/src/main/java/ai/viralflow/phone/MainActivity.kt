@@ -182,6 +182,9 @@ class MainActivity : Activity() {
                 val secs = notifyDelay.text.toString().toIntOrNull()?.coerceIn(5, 600) ?: 60
                 TestNotice.later(applicationContext, secs); say("จะขึ้นแจ้งเตือนทดสอบใน $secs วินาที")
             })
+            add(big("▶ ขึ้นแจ้งเตือนทดสอบก่อนแตะด้านบนครั้งถัดไป (เฉพาะงานซ้อม 1 ครั้ง)") {
+                Bridge.noticeArmed = true; say("ตั้งไว้แล้ว: งานซ้อมงานถัดไป จะขึ้นแจ้งเตือนก่อนแตะในส่วนบน 300 พิกเซลครั้งแรก 1 ครั้ง")
+            })
             add(big("▶ เช็คมือถือ (check)") { runTest { Agent.run(this, arrayOf("check"), ::say) } })
             add(big("▶ อ่านหน้าจอแอปอื่นด้วยระบบคอม (สลับไปภายใน 10 วินาที)") { runTest { Thread.sleep(10_000); Agent.run(this, arrayOf("dump", "probe"), ::say) } })
             add(big("บันทึกหน้าจอแอปอื่น (สลับไปภายใน 10 วินาที)") {

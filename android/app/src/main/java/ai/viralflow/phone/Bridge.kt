@@ -104,6 +104,22 @@ object Bridge {
 
     @JvmStatic fun keyboardShown(): Boolean = svc.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
 
+    /** 30 Dec: the keyboard's box [l,t,r,b] and package, or an empty array when it isn't up. */
+    @JvmStatic fun keyboardRect(): Array<String> {
+        val w = svc.windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } ?: return arrayOf()
+        val r = Rect().also { w.getBoundsInScreen(it) }
+        return arrayOf(r.left.toString(), r.top.toString(), r.right.toString(), r.bottom.toString(), w.root?.packageName?.toString() ?: "")
+    }
+
+    /** A tap meant for the keyboard itself (a step that presses one of its keys). */
+    @JvmStatic fun tapKeyboard(x: Int, y: Int): Boolean { svc.keyboardOk = true; return try { tap(x, y) } finally { svc.keyboardOk = false } }
+
+    @JvmStatic fun isPractice(): Boolean = Guard.practice
+    @JvmStatic fun showTestNotice() = TestNotice.showNow(ctx)
+    /** The test page's "before the next top tap" option: true once, then off. */
+    @Volatile var noticeArmed = false
+    @JvmStatic fun takeNoticeArm(): Boolean = noticeArmed.also { noticeArmed = false }
+
     @JvmStatic fun deviceInfo(): Array<String> = arrayOf(Build.MANUFACTURER, Build.MODEL, Build.VERSION.SDK_INT.toString(), Build.VERSION.RELEASE)
 
     /** A web clip job: the job's own photo and prompt, word for word. Returns [clip, sheet, seconds, width, height]. */

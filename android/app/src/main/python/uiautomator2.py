@@ -97,6 +97,39 @@ def _wait_uncovered(x: int, y: int, wait: float = 8.0) -> bool:
     raise RuntimeError(f"COVERED: {why} นานเกิน {wait:.0f} วินาที จึงไม่แตะต่อ")
 
 
+def _keyboard() -> tuple | None:
+    """The keyboard's box (l, t, r, b, package), or None when it isn't up."""
+    k = list(B.keyboardRect() or [])
+    return (int(k[0]), int(k[1]), int(k[2]), int(k[3]), str(k[4])) if len(k) == 5 else None
+
+
+def _on_keyboard(x: int, y: int) -> bool:
+    k = _keyboard()
+    return bool(k) and k[0] <= x < k[2] and k[1] <= y < k[3]
+
+
+def hide_keyboard() -> bool:
+    """Back only when the keyboard is really up (so Back can't leave the page); True once it has gone."""
+    for _ in range(2):
+        if not B.keyboardShown():
+            return True
+        B.key("back")
+        end = time.time() + 2
+        while time.time() < end:
+            time.sleep(0.25)
+            if not B.keyboardShown():
+                time.sleep(0.3)
+                return True
+    return not B.keyboardShown()
+
+
+def _maybe_notice(y: int) -> None:
+    """Test option (practice jobs only, once): a drop-down notification right before a tap in the top 300 px."""
+    if y < 300 and B.isPractice() and B.takeNoticeArm():
+        print("ทดสอบ: ขึ้นแจ้งเตือนก่อนแตะด้านบน 1 ครั้ง", flush=True)
+        B.showTestNotice(); time.sleep(1.5)
+
+
 def _refused(e: Exception) -> bool:
     return "Refused" in type(e).__name__ or "Guard$Refused" in str(e) or "Guard.Refused" in str(e)
 
@@ -114,6 +147,10 @@ def _tap_judged(x: int, y: int, refind=None) -> None:
         except Exception as e:
             if not _refused(e) or n == 3:
                 raise
+            if "KEYBOARD:" in str(e) and refind is None:
+                raise  # a bare position on the keyboard: refused, nothing to find again
+            if "KEYBOARD:" in str(e):
+                hide_keyboard()
             print(f"ไม่แตะ: {str(e).split(': ', 1)[-1][:200]} · ลองอ่านหน้าจอใหม่ ({n + 1}/3)", flush=True)
             if before is None:
                 before = str(B.dumpXml())
@@ -183,7 +220,28 @@ class Selector:
         return (b["left"] + b["right"]) // 2, (b["top"] + b["bottom"]) // 2
 
     def _fresh_center(self) -> tuple[int, int]:
-        """The target's centre; when something covered it, found again on a fresh screen after it went away."""
+        """The target's centre; when something covered it, found again on a fresh screen after it went away.
+        30 Dec: a target Android says isn't visible to the user, or one lying under the keyboard (TikTok's
+        edit_anchor_add_button), is never tapped: the keyboard is hidden and the target found again, a few times."""
+        for n in range(4):
+            node = self._find()
+            if not node:
+                raise UiObjectNotFoundError(str(self.kw))
+            l, t, r, b = node["_box"]
+            cx, cy = (l + r) // 2, (t + b) // 2
+            k = _keyboard()
+            mine = bool(k) and node.get("package", "") == k[4]
+            under = bool(k) and not mine and k[0] <= cx < k[2] and k[1] <= cy < k[3]
+            if node.get("visible-to-user") != "false" and not under:
+                break
+            if n == 3:
+                raise UiObjectNotFoundError(f"ปุ่มมองไม่เห็นบนจอ (อยู่ใต้คีย์บอร์ดหรือถูกบัง) ไม่แตะ: {self.kw}")
+            print(f"ปุ่มยังมองไม่เห็นบนจอ{' (อยู่ใต้คีย์บอร์ด)' if under else ''} ซ่อนคีย์บอร์ดแล้วหาใหม่ ({n + 1}/3)", flush=True)
+            if k and not mine:
+                hide_keyboard()
+            time.sleep(1.0)
+            self.wait(2)
+        _maybe_notice(cy)
         x, y = self.center()
         for _ in range(3):
             if not _wait_uncovered(x, y):
@@ -199,12 +257,20 @@ class Selector:
     def click(self, timeout: float | None = None, offset=None) -> None:
         if not self.wait(timeout if timeout is not None else self.dev.wait_s):
             raise UiObjectNotFoundError(str(self.kw))
-        _tap_judged(*self._fresh_center(), refind=self._refind)
+        self._tap()
+
+    def _tap(self) -> None:
+        x, y = self._fresh_center()
+        k = _keyboard()
+        n = self._find()
+        if k and n and n.get("package", "") == k[4]:
+            B.tapKeyboard(x, y); return  # a key of the keyboard itself, meant for it
+        _tap_judged(x, y, refind=self._refind)
 
     def click_exists(self, timeout: float = 0) -> bool:
         if not self.wait(timeout):
             return False
-        _tap_judged(*self._fresh_center(), refind=self._refind); return True
+        self._tap(); return True
 
     def long_click(self, duration: float = 0.8) -> None:
         x, y = self._fresh_center(); B.swipe(x, y, x, y, int(duration * 1000))
@@ -249,6 +315,7 @@ class Device:
 
     def click(self, x, y) -> None:
         x, y = self._xy(x, y)
+        _maybe_notice(y)
         _wait_uncovered(x, y)
         _tap_judged(x, y)
 

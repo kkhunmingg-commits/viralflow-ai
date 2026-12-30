@@ -14,6 +14,8 @@ object TestNotice {
         Handler(Looper.getMainLooper()).postDelayed({ show(ctx) }, secs * 1000L)
     }
 
+    fun showNow(ctx: Context) = show(ctx)
+
     private fun show(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("test-drop", "ทดสอบการแจ้งเตือน", NotificationManager.IMPORTANCE_HIGH))
