@@ -157,7 +157,7 @@ object Hit {
         val bad = everyNode.firstOrNull { n ->
             Guard.forbidden(n.label, n.pkg) && run {
                 val c = if (n.label.trim() == "โพสต์" && Guard.deleting.isNotEmpty()) chainTo(roots, n, x, y) else null
-                val why = c?.let { profileTabWhy(n, it.first, it.second) } ?: "not checked"
+                val why = c?.let { profileTabWhy(it.first.last(), it.first, it.second) } ?: "not checked"
                 if (c != null && why != "not checked") note = " · tab: $why"
                 c == null || why != null
             }
