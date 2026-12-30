@@ -41,6 +41,36 @@ object Hit {
     private fun clickableAt(n: HitNode, x: Int, y: Int, depth: Int = 0): Boolean =
         depth < 40 && n.has(x, y) && (n.clickable && n.visible || n.kids().any { clickableAt(it, x, y, depth + 1) })
 
+    private val tiktokApps = setOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill")
+
+    /** 30 Dec (TikTok look ae0fc9f7): the profile's videos tab, a small grid icon TikTok labels "โพสต์". Allowed only
+     *  in TikTok's look, menu and delete jobs, and only when all of this is read: a small ImageView, in a row of at
+     *  least three tabs of its size beside it, and no edit box anywhere on the page (no composer or editor open). */
+    fun profileTab(n: HitNode, path: List<HitNode>, root: HitNode): Boolean {
+        if (Guard.deleting.isEmpty() || Guard.platform != "tiktok" || n.pkg !in tiktokApps) return false
+        if (n.label.trim() != "โพสต์" || !n.cls.endsWith("ImageView") || !n.visible) return false
+        val w = n.r - n.l; val h = n.b - n.t; val rootW = root.r - root.l
+        if (w <= 0 || h <= 0 || w > rootW / 6 || h > 200) return false
+        val cy = (n.t + n.b) / 2
+        val at = path.indexOf(n).let { if (it < 0) path.size else it }
+        val row = (at - 1 downTo maxOf(0, at - 4)).map { path[it] }.firstOrNull { a ->
+            a.kids().count { k -> val kh = k.b - k.t; kotlin.math.abs((k.t + k.b) / 2 - cy) < 40 && kh in 1..260 && (k.r - k.l) < rootW / 2 } >= 3
+        } ?: return false
+        if (row.kids().isEmpty()) return false
+        return !anyEditText(root)
+    }
+
+    private fun anyEditText(root: HitNode): Boolean {
+        val st = ArrayDeque<HitNode>().apply { add(root) }; var n = 0
+        while (st.isNotEmpty()) {
+            if (n++ > 6000) return true  // too big to read whole: treat as an editor being open
+            val c = st.removeLast()
+            if (c.cls.contains("EditText")) return true
+            c.kids().forEach { st.add(it) }
+        }
+        return false
+    }
+
     private val containerClasses = listOf("Layout", "ViewGroup", "RecyclerView", "ScrollView", "ListView", "ViewPager", "ComposeView")
 
     /** A big wrapper (a layout with no words of its own, over a fifth of the window) rather than a real button. */
@@ -83,7 +113,7 @@ object Hit {
         val chain = path.subList(at, path.size)               // the receiver and the nodes inside it down to the point
         // A real button is judged with everything inside it; a big wrapper only by the nodes at the tap point.
         val inside = if (container(receiver, path[0])) allAt(listOf(receiver), x, y) else subtree(receiver)
-        val bad = (chain + inside).firstOrNull { Guard.forbidden(it.label, it.pkg) || Guard.buying(it.label) }
+        val bad = (chain + inside).firstOrNull { (Guard.forbidden(it.label, it.pkg) || Guard.buying(it.label)) && !profileTab(it, path, path[0]) }
         if (bad != null) return Verdict(name(bad, front), false, true)
         return Verdict(null, chain.any { Guard.isFinal(it.label) }, true, chain.any { Guard.isDelete(it.label, it.pkg) })
     }
