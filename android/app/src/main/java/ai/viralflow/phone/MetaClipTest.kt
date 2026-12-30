@@ -87,7 +87,8 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
 
     /** 30 Dec: the central product check on the phone. Picture 1 the clip's sheet, picture 2 the shop photo, the server's
      *  question word for word; returns Meta's whole answer, or "" when none came (the clip then stays unchecked). */
-    fun productCheck(question: String, sheetPath: String, photoPath: String): String {
+    fun productCheck(question0: String, sheetPath: String, photoPath: String): String {
+        val question = CheckAnswer.clean(question0)  // 30 Dec: no Markdown marks (Meta AI shows **x** as bold, stars gone)
         val pkg = metaPackages.firstOrNull { ctx.packageManager.getLaunchIntentForPackage(it) != null }
             ?: throw IllegalStateException("ไม่พบแอป Meta AI ในมือถือ")
         // 30 Dec: Meta AI takes one picture per share, so one joined picture: the clip's frames on top (CLIP), the shop
@@ -111,8 +112,9 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
             val end = System.currentTimeMillis() + ms
             while (System.currentTimeMillis() < end) {
                 Thread.sleep(3000)
-                val fresh = svc.nodes().map { Guard.label(it) }.filter { it.length > 8 && it !in before }.distinct()
-                val now = CheckAnswer.pick(fresh, question)
+                val ns = svc.nodes()
+                val fresh = ns.map { Guard.label(it) }.filter { it.length > 8 && it !in before }.distinct()
+                val now = CheckAnswer.pick(withBottoms(ns, before), question)
                 if (now.isEmpty()) { CheckAnswer.partial(fresh, question).let { if (it.isNotEmpty() && it != seen) { seen = it } }; same = 0; answer = ""; continue }
                 if (now == answer) same++ else same = 0
                 answer = now
@@ -135,8 +137,7 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
                     val end2 = System.currentTimeMillis() + 120_000; var same = 0; var last = ""
                     while (System.currentTimeMillis() < end2) {
                         Thread.sleep(3000)
-                        val fresh = svc.nodes().map { Guard.label(it) }.filter { it.length > 8 && it !in before && it !in before2 }.distinct()
-                        val now = CheckAnswer.pick(fresh, q2)
+                        val now = CheckAnswer.pick(withBottoms(svc.nodes(), before + before2), q2)
                         if (now.isNotEmpty() && now == last) same++ else same = 0
                         last = now
                         if (now.isNotEmpty() && same >= 2) { answer = now; break }
@@ -148,6 +149,12 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
         svc.back(); pause(); svc.back()
         say(if (answer.isEmpty()) "Meta AI ไม่ตอบ (ถามซ้ำแล้ว 1 ครั้ง)" else "ได้คำตอบแล้ว (${answer.length} ตัวอักษร)")
         return answer.take(8000)
+    }
+
+    /** New texts on screen with their bottom edge (for "the lowest on the screen"). */
+    private fun withBottoms(ns: List<android.view.accessibility.AccessibilityNodeInfo>, before: Collection<String>): List<Pair<String, Int>> {
+        val r = android.graphics.Rect()
+        return ns.mapNotNull { n -> Guard.label(n).takeIf { it.length > 8 && it !in before }?.let { n.getBoundsInScreen(r); it to r.bottom } }.distinctBy { it.first }
     }
 
     fun joinForCheck(sheet: File, photo: File): File {

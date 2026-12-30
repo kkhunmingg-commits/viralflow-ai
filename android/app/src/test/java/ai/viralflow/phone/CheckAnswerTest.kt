@@ -40,3 +40,21 @@ class CheckAnswerCutTest {
         assertEquals("", CheckAnswer.pick(listOf("Answer with one line RESULT-SAME, RESULT-DIFFERENT or RESULT-UNSURE"), q))
     }
 }
+
+class CheckAnswerMarkdownTest {
+    private val q = "Is the product in the CLIP the same as \"**NEW Package** Madame Fin Eau de Parfum 30 ml\" in the SHOP PHOTO?\n" +
+        "Answer with one line RESULT-SAME, RESULT-DIFFERENT or RESULT-UNSURE,\nand one short line: the feature that differs and its frames, or none. Do not make a picture or a video."
+    private val shown = q.replace("**", "")  // Meta AI shows **x** as bold x
+    private val a = "RESULT-DIFFERENT, REASON-Bottle design/colours differ, frames 2-6"
+
+    @Test fun boldNameInTheQuestionIsStillTheQuestion() {
+        assertEquals("", CheckAnswer.pick(listOf(shown), q))
+        assertEquals(a, CheckAnswer.pick(listOf(shown to 400, a to 1500), q))
+        assertEquals(a, CheckAnswer.pick(listOf(shown + "\n" + a), q))
+        assertEquals(false, CheckAnswer.clean(q).contains("*"))
+    }
+    @Test fun onlyAVerdictWordCountsAndTheLowestWins() {
+        assertEquals("", CheckAnswer.pick(listOf("I will look at RESULT- now, one moment please"), q))
+        assertEquals("RESULT-SAME\nREASON- none", CheckAnswer.pick(listOf("RESULT-UNSURE\nREASON- blurry" to 900, "RESULT-SAME\nREASON- none" to 1700), q))
+    }
+}

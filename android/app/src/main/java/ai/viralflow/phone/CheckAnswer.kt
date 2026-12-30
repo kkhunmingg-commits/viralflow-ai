@@ -5,7 +5,11 @@ package ai.viralflow.phone
  *  word RESULT- itself, so a text is the answer only after every line of the question is taken out. Pure, for tests. */
 object CheckAnswer {
     private val folds = listOf("ดูเพิ่มเติม", "อ่านเพิ่มเติม", "See more", "Read more", "more", "…", "...")
-    fun norm(s: String) = s.replace(Regex("\\s+"), " ").trim().lowercase()
+    /** Spaces folded, case ignored, and Markdown marks left out (Meta AI shows **x** as bold x, without the stars). */
+    fun norm(s: String) = s.replace(Regex("[*_`#~]"), "").replace(Regex("\\s+"), " ").trim().lowercase()
+    /** The question as typed: Markdown marks taken out, so the screen shows it as written. */
+    fun clean(question: String) = question.replace(Regex("[*_`#~]"), "")
+    private val verdict = Regex("RESULT-\\s?(SAME|DIFFERENT|UNSURE)\\b", RegexOption.IGNORE_CASE)
     private fun unfold(line: String): String {
         var l = line.trim()
         var again = true
@@ -30,9 +34,11 @@ object CheckAnswer {
         if (kept.size < lines.size && folded(text)) return ""
         return kept.joinToString("\n").trim()
     }
-    /** The answer among the new texts on screen: the stripped text holding RESULT-, else "". */
-    fun pick(fresh: List<String>, question: String): String =
-        fresh.map { strip(it, question) }.filter { it.contains("RESULT-") }.maxByOrNull { it.length } ?: ""
+    /** The answer among the new texts on screen, each with its bottom edge: a stripped text with RESULT- directly
+     *  followed by SAME, DIFFERENT or UNSURE; of several, the lowest on the screen (the newest); else "". */
+    @JvmName("pickAt") fun pick(fresh: List<Pair<String, Int>>, question: String): String =
+        fresh.map { strip(it.first, question) to it.second }.filter { verdict.containsMatchIn(it.first) }.maxByOrNull { it.second }?.first ?: ""
+    fun pick(fresh: List<String>, question: String): String = pick(fresh.mapIndexed { i, t -> t to i }, question)
     /** Any new text that is not the question (Meta AI is answering, but no RESULT- line yet). */
     fun partial(fresh: List<String>, question: String): String =
         fresh.map { strip(it, question) }.filter { it.length > 20 }.maxByOrNull { it.length } ?: ""
