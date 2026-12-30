@@ -37,12 +37,14 @@ class JobService : Service() {
         @Volatile var lastStatus = ""
         /** The loop's heartbeat (ms): every 2 s while it waits or works. 0 = not running in this process. */
         @Volatile var beat = 0L
+        /** True while the loop's thread lives in this process (a long job doesn't beat). */
+        @Volatile var alive = false
         fun lastCheck(ctx: Context) = ctx.getSharedPreferences("vf", MODE_PRIVATE).getLong("lastCheck", 0L)
         fun nextCheck(ctx: Context) = ctx.getSharedPreferences("vf", MODE_PRIVATE).getLong("nextCheck", 0L)
         /** 30 Dec: started again after an update, a restart, opening the app, or the system ending it, when switched
          *  on. It never asks sooner than its own next time, so restarts don't add checks. */
         fun ensure(ctx: Context, why: String) {
-            if (!enabled(ctx) || System.currentTimeMillis() - beat < 30_000) return
+            if (!enabled(ctx) || alive || System.currentTimeMillis() - beat < 30_000) return
             log(ctx, "เริ่มเช็คงานอัตโนมัติอีกครั้ง ($why)")
             try {
                 val i = Intent(ctx, JobService::class.java)
@@ -53,7 +55,7 @@ class JobService : Service() {
         fun overdue(ctx: Context): Boolean {
             if (!enabled(ctx) || Calendar.getInstance().get(Calendar.HOUR_OF_DAY) < 6) return false
             val next = nextCheck(ctx)
-            return next == 0L || System.currentTimeMillis() > next + 180_000 || System.currentTimeMillis() - beat > 180_000
+            return next == 0L || System.currentTimeMillis() > next + 180_000 && !alive || !alive && System.currentTimeMillis() - beat > 180_000
         }
     }
 
@@ -91,6 +93,11 @@ class JobService : Service() {
     private fun countAsk() { val p = getSharedPreferences("vf", MODE_PRIVATE); p.edit().putInt("asks", p.getInt("asks", 0) + 1).apply() }
 
     private fun loop() {
+        alive = true
+        try { loopBody() } finally { alive = false; beat = 0L }
+    }
+
+    private fun loopBody() {
         val say: (String) -> Unit = { log(this, it) }
         val p = getSharedPreferences("vf", MODE_PRIVATE)
         // After a restart: wait for the time already planned (at most 5 min), never an extra check.
@@ -126,7 +133,7 @@ class JobService : Service() {
             p.edit().putLong("nextCheck", end).apply()
             while (running && enabled(this) && System.currentTimeMillis() < end) { beat = System.currentTimeMillis(); Thread.sleep(2000) }
         }
-        running = false; beat = 0L
+        running = false
         stopSelf()
     }
 }
