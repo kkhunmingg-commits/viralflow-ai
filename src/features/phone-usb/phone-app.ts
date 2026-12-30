@@ -1,8 +1,9 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { phoneDevicesSchema, phoneDumpSchema, phoneJobRefSchema, phoneJobUpdateSchema, type PhoneAccounts } from "./contracts";
+import { phoneDevicesSchema, phoneDumpSchema, phoneJobRefSchema, phoneJobUpdateSchema, type PhoneAccounts, type PhoneJobProduct } from "./contracts";
 import { changesOf, phoneChanged, phoneKey, phoneMemory, quietKeepMs } from "./phone-memory";
-import { practiceCall, practiceState } from "./phone-practice";
+import { APP_BACK_NOTE, isPost, mayPostNow, onPhone } from "./phone-live";
+import { phoneCheck, practiceCall, practiceState } from "./phone-practice";
 import { phoneJobClipUrl, phoneJobHeld, savePhoneDump, syncPhoneDevices, updatePhoneJob, workerPhoneState } from "./service";
 
 type Phone = { owner: string; serial: string; live: boolean };
@@ -17,8 +18,28 @@ async function accountsOf(admin: SupabaseClient, phone: Phone) {
     { accounts: PhoneAccounts; connected: boolean; last_seen_at: string } | null;
   return row;
 }
-const has = (accounts: PhoneAccounts | undefined, job: { platform: string; account: string }) =>
-  !!(accounts as Record<string, string[] | undefined> | undefined)?.[job.platform]?.includes(job.account);
+/** Overdue jobs are closed and follow-ups queued by the full check; with no computer running, the app's own does it this often. */
+const FULL_MS = 30 * 60_000;
+const store = globalThis as typeof globalThis & { __vfPhoneFull?: Map<string, number> };
+const fullAt = store.__vfPhoneFull ??= new Map();
+
+/** A switched-on phone's next real post, or none. One small read tells whether the full check is worth its calls. */
+async function realJobs(admin: SupabaseClient, phone: Phone, accounts: PhoneAccounts, agentRev: number, now: number) {
+  const open = await admin.from("phone_post_jobs").select("platform,account,status").eq("owner_id", phone.owner).in("status", ["QUEUED", "RUNNING"]).limit(60);
+  if (open.error) throw new Error("phone_jobs_unavailable");
+  const mine = ((open.data ?? []) as { platform: string; account: string; status: string }[]).filter(job => onPhone(accounts, job));
+  // Something runs on one of its accounts (this app, or a computer over the cable): one pair of hands on a phone.
+  const busy = mine.some(job => job.status === "RUNNING"), full = now - (fullAt.get(phone.owner) ?? 0) > FULL_MS;
+  if (!full && (busy || !mine.length)) return [];
+  if (fullAt.size > 2000) fullAt.clear();
+  fullAt.set(phone.owner, now);
+  const state = await workerPhoneState(admin, phone.owner, agentRev, phone.serial), out = [];
+  for (const job of busy ? [] : state?.jobs ?? []) {
+    const pass = onPhone(accounts, job) && await mayPostNow(admin, phone.owner, phone.serial, job);
+    if (pass) out.push({ ...job, product: { ...job.product, checkPassed: true, checkBy: pass.by }, localPath: null });
+  }
+  return out;
+}
 
 /**
  * GET phone-state: this phone's waiting jobs. An empty answer is kept (phone-memory.ts), so an empty check costs no Supabase
@@ -29,7 +50,7 @@ export async function phoneAppState(admin: SupabaseClient, phone: Phone, agentRe
   const note = async () => { seen.set(key, now); await admin.from("phone_devices").update({ connected: true, last_seen_at: new Date(now).toISOString() }).eq("owner_id", phone.owner).eq("serial", phone.serial); };
   if ((quiet.get(key) ?? 0) > now) {
     if (now - (seen.get(key) ?? 0) >= SEEN_QUIET_MS) await note();
-    return { body: { jobs: [] } };
+    return { body: { phoneLive: phone.live, jobs: [] } };
   }
   const changes = changesOf(key);
   const settle = (jobs: unknown[]) => {
@@ -37,18 +58,17 @@ export async function phoneAppState(admin: SupabaseClient, phone: Phone, agentRe
     if (jobs.length) quiet.delete(key); else if (changesOf(key) === changes) quiet.set(key, now + quietKeepMs(phone.live));
   };
   const device = await accountsOf(admin, phone);
-  if (!device) return { body: { jobs: [], register: true } }; // phone-devices first
+  if (!device) return { body: { phoneLive: phone.live, jobs: [], register: true } }; // phone-devices first
   if (!device.connected || now - Date.parse(device.last_seen_at) > SEEN_MS) await note(); else seen.set(key, Date.parse(device.last_seen_at));
   // Practice only: its own practice job, and the real queue is not even read.
   if (!phone.live) {
     const jobs = await practiceState(admin, phone, now);
     settle(jobs);
-    return { body: { practiceOnly: true, accounts: device.accounts, jobs } };
+    return { body: { practiceOnly: true, phoneLive: false, accounts: device.accounts, jobs } };
   }
-  const state = await workerPhoneState(admin, phone.owner, agentRev);
-  const jobs = (state?.jobs ?? []).filter(job => has(device.accounts, job)).map(job => ({ ...job, localPath: null }));
+  const real = await realJobs(admin, phone, device.accounts, agentRev, now), jobs = real.length ? real : await practiceState(admin, phone, now);
   settle(jobs);
-  return { body: { accounts: device.accounts, jobs } };
+  return { body: { phoneLive: true, accounts: device.accounts, jobs } };
 }
 
 /** The few calls a phone may make, for itself and its own accounts' jobs only. */
@@ -62,17 +82,37 @@ export async function phoneAppCall(admin: SupabaseClient, phone: Phone, action: 
     return { body: { devices: devices.filter(d => d.serial === phone.serial).map(d => ({ serial: d.serial, accounts: d.accounts })) } };
   }
   if (action === "phone-dump") { await savePhoneDump(admin, phone.owner, phoneDumpSchema.parse(body)); return { body: { ok: true } }; }
+  if (action === "phone-check") { const kept = await phoneCheck(admin, phone, body); return kept ? { body: kept } : { body: { error: "forbidden" }, status: 403 }; }
   if (!["phone-job", "phone-clip", "phone-hold"].includes(action)) return { body: { error: "forbidden" }, status: 403 };
   const { jobId } = phoneJobRefSchema.parse({ jobId: (body as { jobId?: unknown } | null)?.jobId });
-  if (!phone.live) {
-    const answer = await practiceCall(admin, phone, action, jobId, body);
-    // Handed back: it waits again.
-    if (answer && action === "phone-job" && (body as { status?: unknown }).status === "QUEUED") await phoneChanged(phone.owner, phone.serial);
-    return answer ? { body: answer } : { body: { error: "forbidden" }, status: 403 };
+  // The phone program posts when this question gets an error, so for a phone it is always answered, and "held" unless sure.
+  if (action === "phone-hold") return { body: await hold(admin, phone, jobId).catch(() => ({ hold: true, why: APP_BACK_NOTE })) };
+  const practice = await practiceCall(admin, phone, action, jobId, body);
+  // Handed back: it waits again.
+  if (practice && action === "phone-job" && (body as { status?: unknown }).status === "QUEUED") await phoneChanged(phone.owner, phone.serial);
+  if (practice) return { body: practice };
+
+  const job = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,live,product,status,taken_by").eq("owner_id", phone.owner).eq("id", jobId).maybeSingle()).data as RealJob | null;
+  const holds = job?.taken_by === phone.serial, read = action === "phone-job" ? phoneJobUpdateSchema.safeParse(body) : null, input = read?.data ?? null;
+  if (job && input?.status === "RUNNING") {
+    // The start: only a switched-on phone, its own account, a checked clip, and nobody else's job. The answer is final.
+    if (!phone.live || !isPost(job) || job.status !== "QUEUED" || !onPhone((await accountsOf(admin, phone))?.accounts, job) || !await mayPostNow(admin, phone.owner, phone.serial, job).catch(() => null)) return { body: { ok: false } };
+    return { body: await updatePhoneJob(admin, phone.owner, input, phone.serial) };
   }
-  const [job, device] = await Promise.all([admin.from("phone_post_jobs").select("platform,account").eq("owner_id", phone.owner).eq("id", jobId).maybeSingle(), accountsOf(admin, phone)]);
-  if (!job.data || !has(device?.accounts, job.data as { platform: string; account: string })) return { body: { error: "forbidden" }, status: 403 };
-  if (action === "phone-clip") return { body: await phoneJobClipUrl(admin, phone.owner, jobId) };
-  if (action === "phone-hold") return { body: await phoneJobHeld(admin, phone.owner, jobId) };
-  return { body: await updatePhoneJob(admin, phone.owner, phoneJobUpdateSchema.parse(body)) };
+  // Everything after the start is for the phone that holds the job, also when it was switched off in between.
+  if (!job || !holds || read?.success === false) return { body: { error: "forbidden" }, status: 403 };
+  if (!input) return { body: await phoneJobClipUrl(admin, phone.owner, jobId) };
+  const back = input.status === "FAILED" && input.note?.startsWith(`ระงับก่อนกดโพสต์: ${APP_BACK_NOTE}`);
+  return { body: await updatePhoneJob(admin, phone.owner, back ? { ...input, status: "QUEUED" } : input, phone.serial) };
+}
+
+type RealJob = { id: string; clip_id: string; platform: string; account: string; live: boolean; product: PhoneJobProduct | null; status: string; taken_by: string | null };
+/** Asked just before the final post button. The switch and the check are read again here, never from memory. */
+async function hold(admin: SupabaseClient, phone: Phone, jobId: string) {
+  const practice = await practiceCall(admin, phone, "phone-hold", jobId, {});
+  if (practice) return practice;
+  const read = await admin.from("phone_post_jobs").select("id,clip_id,platform,account,live,product,status,taken_by").eq("owner_id", phone.owner).eq("id", jobId).maybeSingle();
+  const job = read.data as RealJob | null;
+  if (!job || job.taken_by !== phone.serial || job.status !== "RUNNING" || !await mayPostNow(admin, phone.owner, phone.serial, job)) return { hold: true, why: APP_BACK_NOTE };
+  return phoneJobHeld(admin, phone.owner, jobId);
 }

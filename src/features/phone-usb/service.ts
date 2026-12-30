@@ -25,11 +25,13 @@ export async function listPhones(client: SupabaseClient, owner: string) {
   const [phones, worker] = await Promise.all([
     client.from("phone_devices").select(DEVICE_COLUMNS).eq("owner_id", owner).order("created_at"),
     client.from("flow_worker_status").select("last_seen_at").eq("owner_id", owner).maybeSingle()]);
-  const list = check(phones, "phones_unavailable") as PhoneDevice[];
+  const list = (check(phones, "phones_unavailable") as PhoneDevice[])
+    // 30 Dec: a phone with our app says itself that it is there, computer or not.
+    .map(phone => phone.serial.startsWith("app-") && Date.now() - Date.parse(phone.last_seen_at) > 45 * 60_000 ? { ...phone, connected: false } : phone);
   // 27 Dec: "connected" is what the computer said last; with the computer off nobody can say, so no phone is shown as
   // plugged in. The idle computer checks in every 20 minutes (plus the check itself), so only 45 minutes of silence counts.
   const seen = (worker.data as { last_seen_at: string } | null)?.last_seen_at;
-  return seen && Date.now() - Date.parse(seen) < 45 * 60_000 ? list : list.map(phone => ({ ...phone, connected: false }));
+  return seen && Date.now() - Date.parse(seen) < 45 * 60_000 ? list : list.map(phone => phone.serial.startsWith("app-") ? phone : { ...phone, connected: false });
 }
 
 export async function listPhoneJobs(client: SupabaseClient, owner: string, limit = 30) {
@@ -218,9 +220,10 @@ async function postsFirst<T extends { id: string; clip_id: string; platform: str
   return queued.map(j => (isPost(j) ? ordered[k++] : j));
 }
 
-export async function workerPhoneState(admin: SupabaseClient, owner: string, agentRev = 0) {
-  const devices = check(await admin.from("phone_devices").select("serial,accounts,connected,updated_at").eq("owner_id", owner), "phones_unavailable") as
-    { serial: string; accounts: PhoneAccounts; connected: boolean; updated_at: string }[];
+/** app: the serial of a phone whose own app asks (phone-live.ts); without it a computer asks. */
+export async function workerPhoneState(admin: SupabaseClient, owner: string, agentRev = 0, app: string | null = null) {
+  const devices = check(await admin.from("phone_devices").select("serial,accounts,connected,updated_at,last_seen_at").eq("owner_id", owner), "phones_unavailable") as
+    { serial: string; accounts: PhoneAccounts; connected: boolean; updated_at: string; last_seen_at: string }[];
   if (!devices.length) return null;
   await sweepFollowUps(admin, owner).catch(() => {});
   await phoneFollowUpPass(admin, owner).catch(e => console.error("[phone] follow-up pass", e));
@@ -307,7 +310,7 @@ export async function workerPhoneState(admin: SupabaseClient, owner: string, age
   // 29 Dec 18:10 (Lefant 5a5ecadc: the list jumped from video 31 to 48): a paused listed deletion waits, never cancelled.
   const paused = (j: { product: PhoneJobProduct | null }) => !!j.product?.checkOf && (!!j.product.deleteVideo || !!j.product.deleteTikTok)
     && LISTED_DELETIONS.some(e => e.paused && j.product!.checkOf!.startsWith(e.job));
-  const queuedAll = waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job) && !paused(job));
+  const queuedAll = await (await import("./phone-live")).jobsFor(admin, owner, devices, waiting.filter(job => !old.includes(job) && !wrong.includes(job) && !otherPin.includes(job) && !looksWrong.includes(job) && !paused(job)), app, now);
   // 29 Dec 18:25: the look-only Shopee survey waits while any other job waits or runs.
   let surveyOk = false;
   const { quietLook } = await import("./contracts");
@@ -619,12 +622,13 @@ export async function phoneJobHeld(admin: SupabaseClient, owner: string, jobId: 
 }
 
 /** The worker's progress on one job: QUEUED → RUNNING → a final state, or back to QUEUED when the phone dropped off USB before the post began. */
-export async function updatePhoneJob(admin: SupabaseClient, owner: string, input: { jobId: string; status: "RUNNING" | "QUEUED" | "DRY_RUN_OK" | "POSTED" | "FAILED"; note?: string }) {
+export async function updatePhoneJob(admin: SupabaseClient, owner: string, input: { jobId: string; status: "RUNNING" | "QUEUED" | "DRY_RUN_OK" | "POSTED" | "FAILED"; note?: string }, by: string | null = null) {
+  // 30 Dec: whoever starts a job holds it (taken_by: an app phone; empty: a computer); only the holder may report on it.
   // 26 Dec (Lucky: "หาสินค้าไม่เจอ ... อย่าให้เป็นอีก"): a product Shopee does not sell is not a failed post. The clip skips Shopee and is done.
   if (input.status === "FAILED" && input.note?.startsWith("ค้น Shopee ")) {
     const at = new Date().toISOString();
     const skipped = check(await admin.from("phone_post_jobs").update({ status: "CANCELLED", note: `ข้าม Shopee: ไม่มีสินค้าตัวนี้ใน Shopee · ${input.note}`.slice(0, 299), updated_at: at, finished_at: at })
-      .eq("owner_id", owner).eq("id", input.jobId).eq("platform", "shopee").in("status", ["QUEUED", "RUNNING"]).select("clip_id,account,live,product"), "phone_job_not_saved") as { clip_id: string; account: string; live: boolean; product: PhoneJobProduct | null }[];
+      .eq("owner_id", owner).eq("id", input.jobId).eq("platform", "shopee").in("status", ["QUEUED", "RUNNING"])[by ? "eq" : "is"]("taken_by", by as never).select("clip_id,account,live,product"), "phone_job_not_saved") as { clip_id: string; account: string; live: boolean; product: PhoneJobProduct | null }[];
     if (skipped[0]) {
       await closePostedClip(admin, owner, skipped[0].clip_id).catch(() => {});
       // 26 Dec (Lucky: "ถ้าไม่ตรงหาชิ้นใหม่ลงเลย"): Shopee gets another clip whose product it does sell, instead of one post fewer.
@@ -642,8 +646,9 @@ export async function updatePhoneJob(admin: SupabaseClient, owner: string, input
   }
   const from = input.status === "RUNNING" ? ["QUEUED"] : input.status === "QUEUED" ? ["RUNNING"] : ["QUEUED", "RUNNING"];
   const finished = input.status === "RUNNING" || input.status === "QUEUED" ? null : new Date().toISOString();
-  const updated = check(await admin.from("phone_post_jobs").update({ status: input.status, note: input.note ?? null, updated_at: new Date().toISOString(), finished_at: finished })
-    .eq("owner_id", owner).eq("id", input.jobId).in("status", from).select("id,clip_id,platform,account,caption,product,live"), "phone_job_not_saved") as
+  const change = admin.from("phone_post_jobs").update({ status: input.status, note: input.note ?? null, updated_at: new Date().toISOString(), finished_at: finished,
+    ...(input.status === "RUNNING" ? { taken_by: by } : input.status === "QUEUED" ? { taken_by: null } : {}) }).eq("owner_id", owner).eq("id", input.jobId).in("status", from);
+  const updated = check(await (input.status === "RUNNING" ? change : by ? change.eq("taken_by", by) : change.is("taken_by", null)).select("id,clip_id,platform,account,caption,product,live"), "phone_job_not_saved") as
     { id: string; clip_id: string; platform: string; account: string; caption: string; product: PhoneJobProduct | null; live: boolean }[];
   // 27 Dec: a job put back because another app was in front: after 3 times it stops and is flagged, never looping.
   if (input.status === "QUEUED" && updated[0] && /มีคนใช้มือถืออยู่/.test(input.note ?? "")) {

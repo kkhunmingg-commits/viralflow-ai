@@ -2,6 +2,8 @@ import "server-only";
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
+import type { PhoneAccounts } from "./contracts";
+import { oneAtATime } from "@/lib/pc-lock";
 import { changesOf, forgetPhone, phoneChanged, phoneKey, phoneMemory, tokenKeepMs } from "./phone-memory";
 import { claimStateFile, readStateFile, removeStateFile, saveStateFile } from "@/features/flow-farm/service";
 
@@ -19,8 +21,8 @@ const MAX_PHONES = 20;
 /** The id the app makes once: never the serial of a phone that a computer reports over USB. */
 export const appSerial = z.string().regex(/^app-[A-Za-z0-9-]{8,56}$/);
 export const phonePairSchema = z.object({ code: z.string().max(20), serial: appSerial, model: z.string().max(60).optional() });
-/** live: may get real posts. Not set by pairing (and dropped when paired again), so an app phone is practice only by default. */
-export type PairedPhone = { hash: string; model: string | null; pairedAt: string; live?: boolean };
+/** live: may get real posts (phone-live.ts). Set only by the owner on /phones (setPhoneAppLive), never by pairing (and dropped when paired again), so an app phone is practice only by default. */
+export type PairedPhone = { hash: string; model: string | null; pairedAt: string; live?: boolean; /** Kept while real posts are off, put back when they are on again. */ accounts?: PhoneAccounts };
 
 const hashOf = (text: string) => createHash("sha256").update(text).digest("hex");
 const codePath = (code: string, used = false) => `phone-pair/${hashOf(code)}${used ? ".used" : ""}.json`;
@@ -29,6 +31,35 @@ const listPath = (owner: string) => { if (!OWNER.test(owner)) throw new Error("I
 const cache = phoneMemory.tokens;
 
 export const pairedPhones = async (admin: SupabaseClient, owner: string) => await readStateFile<Record<string, PairedPhone>>(admin, listPath(owner)) ?? {};
+
+/** The website and the posting copy both change this list: one at a time, so a switch turned off never comes back. */
+const changeList = (admin: SupabaseClient, owner: string, change: (list: Record<string, PairedPhone>) => Record<string, PairedPhone> | null) => oneAtATime(listPath(owner), async () => {
+  const next = change(await pairedPhones(admin, owner));
+  if (next) await saveStateFile(admin, listPath(owner), next, "phone_token_not_saved");
+});
+
+/** Real posts by the app on this phone, on or off. Off by default; only the owner's own press on /phones calls this. */
+export async function setPhoneAppLive(admin: SupabaseClient, owner: string, serial: string, live: boolean) {
+  await changeList(admin, owner, list => {
+    const phone = list[serial];
+    if (!phone) throw new Error("PHONE_NOT_PAIRED");
+    const { live: _was, ...rest } = phone; void _was;
+    return { ...list, [serial]: live ? { ...rest, live: true } : rest };
+  });
+  await phoneChanged(owner, serial);
+  // While off, its accounts leave the phone list, so nothing is planned for a phone that will not post; they come back with it.
+  const row = (await admin.from("phone_devices").select("accounts").eq("owner_id", owner).eq("serial", serial).maybeSingle()).data as { accounts: PhoneAccounts | null } | null;
+  const any = (accounts: PhoneAccounts | null | undefined) => Object.values(accounts ?? {}).some(list => list?.length), set = async (accounts: PhoneAccounts) => {
+    if ((await admin.from("phone_devices").update({ accounts }).eq("owner_id", owner).eq("serial", serial)).error) throw new Error("phone_not_saved");
+  };
+  if (!live && any(row?.accounts)) {
+    await changeList(admin, owner, list => list[serial] ? { ...list, [serial]: { ...list[serial], accounts: row!.accounts! } } : null);
+    await set({});
+  } else if (live && !any(row?.accounts)) {
+    const before = (await pairedPhones(admin, owner))[serial]?.accounts;
+    if (any(before)) await set(before!);
+  }
+}
 
 export async function makePairCode(admin: SupabaseClient, owner: string, now = Date.now()) {
   if (!OWNER.test(owner)) throw new Error("INVALID_OWNER");
@@ -50,7 +81,7 @@ export async function pairPhone(admin: SupabaseClient, input: z.infer<typeof pho
   await removeStateFile(admin, codePath(code)).catch(() => {});
   const token = `vfp_${randomBytes(32).toString("base64url")}`, hash = hashOf(token), before = phones[input.serial]?.hash;
   await saveStateFile(admin, tokenPath(hash), { owner: entry.owner, serial: input.serial }, "phone_token_not_saved");
-  await saveStateFile(admin, listPath(entry.owner), { ...phones, [input.serial]: { hash, model: input.model ?? null, pairedAt: new Date(now).toISOString() } }, "phone_token_not_saved");
+  await changeList(admin, entry.owner, list => ({ ...list, [input.serial]: { hash, model: input.model ?? null, pairedAt: new Date(now).toISOString() } }));
   forgetPhone(entry.owner, input.serial);
   if (before) { cache.delete(before); await removeStateFile(admin, tokenPath(before)).catch(() => {}); }
   return { owner: entry.owner, token };
@@ -76,10 +107,10 @@ export async function authorizePhone(request: Request, admin: () => SupabaseClie
 
 /** Taken off on the web: this phone's token stops working (on another server than the PC within 2 minutes). */
 export async function unpairPhone(admin: SupabaseClient, owner: string, serial: string) {
-  const { [serial]: gone, ...rest } = await pairedPhones(admin, owner);
+  let gone: PairedPhone | undefined;
+  await changeList(admin, owner, ({ [serial]: found, ...rest }) => (gone = found) ? rest : null);
   if (!gone) return;
   cache.delete(gone.hash);
-  await saveStateFile(admin, listPath(owner), rest, "phone_token_not_saved");
   await removeStateFile(admin, tokenPath(gone.hash)).catch(() => {});
   await phoneChanged(owner, serial);
 }

@@ -9,7 +9,7 @@ vi.mock("@/features/flow-farm/service", () => ({
   removeStateFile: async (_: unknown, path: string) => { files.delete(path); },
 }));
 const calls: unknown[][] = [];
-const jobs = [{ id: "00000000-0000-4000-8000-0000000000a1", platform: "tiktok", account: "mine" }, { id: "00000000-0000-4000-8000-0000000000a2", platform: "tiktok", account: "other" }];
+const jobs = [{ id: "00000000-0000-4000-8000-0000000000a1", platform: "tiktok", account: "mine", live: true, status: "QUEUED" }, { id: "00000000-0000-4000-8000-0000000000a2", platform: "tiktok", account: "other", live: true, status: "QUEUED" }];
 vi.mock("./service", () => ({
   workerPhoneState: async () => ({ devices: [], jobs: jobs.map(job => ({ ...job, localPath: "D:\\x.mp4" })) }),
   updatePhoneJob: async (...a: unknown[]) => { calls.push(a); return { ok: true }; },
@@ -53,12 +53,13 @@ describe("30 Dec: a phone with the app signs in with its own token", () => {
   it("sees and touches only its own accounts' jobs, and reports only itself", async () => {
     const admin = fakeDb({ phone_devices: [{ id: "d", owner_id: owner, serial, accounts: { tiktok: ["mine"] }, connected: true, last_seen_at: new Date().toISOString() }], phone_post_jobs: jobs.map(job => ({ ...job, owner_id: owner })) });
     const phone = { owner, serial, live: true };
-    expect((await phoneAppState(admin, phone, 188)).body).toMatchObject({ jobs: [{ id: jobs[0].id, localPath: null }] });
-    expect((await phoneAppCall(admin, phone, "phone-job", { jobId: jobs[0].id, status: "RUNNING" })).body).toEqual({ ok: true });
-    for (const action of ["phone-job", "phone-clip", "phone-hold"]) expect((await phoneAppCall(admin, phone, action, { jobId: jobs[1].id, status: "RUNNING" })).status).toBe(403);
+    // Real posts have their own tests (phone-live.test.ts): here no clip has a product check that counts.
+    expect((await phoneAppState(admin, phone, 188)).body).toMatchObject({ phoneLive: true, jobs: [] });
+    for (const job of jobs) expect((await phoneAppCall(admin, phone, "phone-job", { jobId: job.id, status: "RUNNING" })).body).toEqual({ ok: false });
+    for (const job of jobs) expect((await phoneAppCall(admin, phone, "phone-clip", { jobId: job.id })).status).toBe(403);
     expect((await phoneAppCall(admin, phone, "phone-devices", { devices: [{ serial: "USB123", connected: true }] })).status).toBe(403);
     for (const action of ["claim", "accounts", "phone-status", "worker-files"]) expect((await phoneAppCall(admin, phone, action, {})).status).toBe(403);
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(0);
   });
   it("is practice only by default: its own practice job, never the real queue, and always held before the post button", async () => {
     const clipId = "00000000-0000-4000-8000-0000000000c1", serial2 = "app-practice12345";
@@ -70,7 +71,10 @@ describe("30 Dec: a phone with the app signs in with its own token", () => {
     expect(phone.live).toBe(false);
     // The real job is of an account this phone has, and still does not reach it.
     expect((await phoneAppState(admin, phone, 188, 1)).body).toMatchObject({ practiceOnly: true, jobs: [] });
-    for (const action of ["phone-job", "phone-clip", "phone-hold"]) expect((await phoneAppCall(admin, phone, action, { jobId: jobs[0].id, status: "RUNNING" })).status).toBe(403);
+    expect((await phoneAppCall(admin, phone, "phone-job", { jobId: jobs[0].id, status: "RUNNING" })).body).toEqual({ ok: false });
+    expect((await phoneAppCall(admin, phone, "phone-job", { jobId: jobs[0].id, status: "POSTED" })).status).toBe(403);
+    expect((await phoneAppCall(admin, phone, "phone-clip", { jobId: jobs[0].id })).status).toBe(403);
+    expect((await phoneAppCall(admin, phone, "phone-hold", { jobId: jobs[0].id })).body).toMatchObject({ hold: true });
     const job = await queuePractice(admin, phone, { clipId, account: "tester" });
     expect(real).toHaveLength(1);
     expect((await phoneAppState(admin, phone, 188)).body).toMatchObject({ jobs: [{ id: job.id, live: false, account: "tester", platform: "tiktok" }] });
@@ -95,7 +99,8 @@ describe("30 Dec: a phone with the app signs in with its own token", () => {
     expect((await phoneAppState(admin, phone, 188)).body).toMatchObject({ jobs: [{ kind: "metaClip", live: false, prompt: "make it", photoUrl: photo, question: checkQuestion("Fan 2 pcs", "joined") }] });
     expect((await send({ status: "RUNNING" })).body).toEqual({ ok: true });
     expect((await send({ status: "CHECKED", answer: "RESULT- SAME" })).status).toBe(403); // no clip yet
-    for (const action of ["phone-clip", "phone-hold", "phone-clip-upload"]) expect((await send({}, action)).status).toBe(403);
+    for (const action of ["phone-clip", "phone-clip-upload"]) expect((await send({}, action)).status).toBe(403);
+    expect((await send({}, "phone-hold")).body).toMatchObject({ hold: true });
     expect((await send(done)).body).toEqual({ ok: true });
     expect((await send(done)).body).toEqual({ ok: true });
     expect((await send({ status: "QUEUED" })).status).toBe(403);

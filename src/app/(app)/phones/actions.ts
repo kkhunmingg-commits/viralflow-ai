@@ -123,7 +123,9 @@ export async function pairPhoneAction(): Promise<{ code?: string; qr?: string; l
 /** 30 Dec: one practice job for one phone running the app. It is kept apart from the real queue (phone-practice.ts). */
 export async function practicePhoneAction(formData: FormData) {
   const ownerId = await owner(), admin = createAdminClient();
-  const clipId = z.uuid().safeParse(formData.get("clipId")), account = parseAccountField(formData.get("account"))[0];
+  // "phone:<job>": the clip this phone made and kept itself.
+  const picked = String(formData.get("clipId") ?? ""), kept = picked.startsWith("phone:");
+  const clipId = z.uuid().safeParse(kept ? picked.slice(6) : picked), account = parseAccountField(formData.get("account"))[0];
   const making = formData.get("kind") === "metaClip", platform = PHONE_PLATFORMS.find(p => p === formData.get("platform")) ?? "tiktok";
   if (!clipId.success || (!account && !making)) done("เลือกคลิปและใส่ชื่อบัญชีก่อน", formData);
   try {
@@ -131,7 +133,7 @@ export async function practicePhoneAction(formData: FormData) {
     if (!phone) throw new Error("PHONE_NOT_PAIRED");
     const practice = await import("@/features/phone-usb/phone-practice"), to = { owner: ownerId, serial: phone.serial };
     if (making) await practice.queuePracticeClip(admin, to, { clipId: clipId.data });
-    else await practice.queuePractice(admin, to, { clipId: clipId.data, account, platform });
+    else await practice.queuePractice(admin, to, { ...(kept ? { clipJob: clipId.data } : { clipId: clipId.data }), account, platform });
   } catch (error) {
     if ((error as Error).message === "SHOPEE_NOT_CONFIRMED") done("คลิปนี้ยังไม่มีสินค้าที่ยืนยันแล้วใน Shopee เลือกคลิปอื่น", formData);
     if ((error as Error).message === "PRACTICE_FULL") done("มีงานซ้อมรออยู่ครบ 3 งานแล้ว รอให้เสร็จหรือเอาออกก่อน", formData);
@@ -146,4 +148,28 @@ export async function removePracticeAction(formData: FormData) {
   const phone = (await admin.from("phone_devices").select("serial").eq("owner_id", ownerId).eq("id", id(formData)).maybeSingle()).data as { serial: string } | null;
   const removed = phone && jobId.success && await import("@/features/phone-usb/phone-practice").then(m => m.removePractice(admin, { owner: ownerId, serial: phone.serial }, jobId.data)).catch(() => false);
   done(removed ? "เอางานซ้อมออกแล้ว" : "เอาออกไม่ได้ งานนี้เริ่มทำไปแล้ว", formData);
+}
+
+/** 30 Dec: the app on this phone may post for real, or not. Off by default; the owner's own press only. */
+export async function setPhoneAppLiveAction(formData: FormData) {
+  const ownerId = await owner(), admin = createAdminClient(), live = formData.get("live") === "1";
+  if (live && formData.get("sure") !== "1") done("ติ๊กยืนยันก่อนเปิดโพสต์จริง", formData);
+  try {
+    const phone = (await admin.from("phone_devices").select("serial").eq("owner_id", ownerId).eq("id", id(formData)).maybeSingle()).data as { serial: string } | null;
+    if (!phone?.serial.startsWith("app-")) throw new Error("PHONE_NOT_PAIRED");
+    await (await import("@/features/phone-usb/phone-auth")).setPhoneAppLive(admin, ownerId, phone.serial, live);
+  } catch { done(live ? "เปิดไม่สำเร็จ ลองใหม่อีกครั้ง" : "ปิดไม่สำเร็จ กดปิดอีกครั้ง", formData); }
+  done(live ? "เปิดโพสต์จริงจากแอปเครื่องนี้แล้ว" : "ปิดโพสต์จริงจากแอปเครื่องนี้แล้ว", formData);
+}
+
+/** 30 Dec: practice for deletions: find one posted TikTok or Shopee clip (and open its menu). Nothing is deleted. */
+export async function practiceLookAction(formData: FormData) {
+  const ownerId = await owner(), admin = createAdminClient(), postId = z.uuid().safeParse(formData.get("postId"));
+  if (!postId.success) done("เลือกโพสต์ก่อน", formData);
+  try {
+    const phone = (await admin.from("phone_devices").select("serial").eq("owner_id", ownerId).eq("id", id(formData)).maybeSingle()).data as { serial: string } | null;
+    if (!phone) throw new Error("PHONE_NOT_PAIRED");
+    await (await import("@/features/phone-usb/phone-practice")).queuePracticeLook(admin, { owner: ownerId, serial: phone.serial }, { postId: postId.data, menuOnly: formData.get("menuOnly") === "1" });
+  } catch (error) { done((error as Error).message === "PRACTICE_FULL" ? "มีงานซ้อมรออยู่ครบ 3 งานแล้ว รอให้เสร็จหรือเอาออกก่อน" : "ส่งงานซ้อมไม่สำเร็จ ลองเลือกโพสต์อื่น", formData); }
+  done("ส่งงานซ้อมแล้ว มือถือจะแค่ดู ไม่ลบอะไร", formData);
 }

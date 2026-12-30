@@ -6,8 +6,9 @@ import { PageHeading } from "@/components/page-heading";
 import { createClient } from "@/lib/supabase/server";
 import { PHONE_PLATFORMS, phoneJobStatusLabels, phonePlatformLabels } from "@/features/phone-usb/contracts";
 import { listPhoneJobs, listPhones, phoneTargets } from "@/features/phone-usb/service";
-import { cancelPhoneJobAction, practicePhoneAction, queuePhoneJobAction, removePhoneAction, removePracticeAction, savePhoneAction } from "./actions";
+import { cancelPhoneJobAction, practiceLookAction, practicePhoneAction, queuePhoneJobAction, removePhoneAction, removePracticeAction, savePhoneAction, setPhoneAppLiveAction } from "./actions";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { pairedPhones } from "@/features/phone-usb/phone-auth";
 import { MAX_PRACTICE_WAITING, practiceList } from "@/features/phone-usb/phone-practice";
 import "../post/post.css";
 import "./phones.css";
@@ -45,6 +46,10 @@ export default async function PhonesPage({ searchParams }: { searchParams: Promi
   const practice = app !== "1" ? new Map() as PracticeLists : new Map(await Promise.all(phones.filter(phone => phone.serial.startsWith("app-"))
     .map(async phone => [phone.id, await practiceList(createAdminClient(), { owner, serial: phone.serial }).catch(() => [])] as const))) as PracticeLists;
 
+  const appPhones = app === "1" && phones.some(phone => phone.serial.startsWith("app-"));
+  const paired = appPhones ? await pairedPhones(createAdminClient(), owner).catch(() => null) : null;
+  const up = jobs.filter(job => ["tiktok", "shopee"].includes(job.platform) && job.status === "POSTED" && job.live);
+
   return <div className="phones-page">
     <PageHeading eyebrow="โหมดมือถือ" title="มือถือ Android ต่อ USB"
       description="เสียบมือถือเข้าคอมที่ลงโปรแกรม ClipMaker ไว้ ระบบจะเห็นมือถือเองภายในประมาณ 10 นาที ใส่ชื่อบัญชีที่ล็อกอินไว้ในแต่ละแอป แล้วส่งคลิปจากคลังไปให้มือถือโพสต์ (ตอนนี้เป็นโหมดซ้อม: กรอกโพสต์ถึงปุ่มโพสต์แล้วถอยออก ยังไม่โพสต์จริง)" />
@@ -72,7 +77,7 @@ export default async function PhonesPage({ searchParams }: { searchParams: Promi
           </form>
           {app === "1" && phone.serial.startsWith("app-") && clips.length > 0 && <form action={practicePhoneAction} className="manual-fields phones-form">
             <input type="hidden" name="id" value={phone.id} />
-            <label>คลิปสำหรับซ้อม<select name="clipId" required>{clips.map(clip => <option key={clip.id} value={clip.id}>{clip.title}</option>)}</select></label>
+            <label>คลิปสำหรับซ้อม<select name="clipId" required>{(practice.get(phone.id) ?? []).map(job => job.kind === "metaClip" && job.kept && <option key={job.id} value={`phone:${job.id}`}>คลิปที่มือถือทำเอง · {job.title}</option>)}{clips.map(clip => <option key={clip.id} value={clip.id}>{clip.title}</option>)}</select></label>
             <label>แอปที่ซ้อมโพสต์<select name="platform" defaultValue="tiktok">{PHONE_PLATFORMS.map(p => <option key={p} value={p}>{phonePlatformLabels[p]}{p === "shopee" ? " (คลิปที่ยืนยันสินค้าแล้ว)" : ""}</option>)}</select></label>
             <label>บัญชีของแอปนั้นที่ล็อกอินในเครื่องนี้<input name="account" required maxLength={60} /></label>
             <button className="manual-secondary" type="submit">ส่งงานซ้อม 1 งาน (ไม่โพสต์จริง)</button>
@@ -82,9 +87,21 @@ export default async function PhonesPage({ searchParams }: { searchParams: Promi
             <label>ทำคลิปใหม่จากรูปสินค้าของคลิปนี้<select name="clipId" required>{clips.map(clip => <option key={clip.id} value={clip.id}>{clip.title}</option>)}</select></label>
             <button className="manual-secondary" type="submit">ซ้อมทำคลิป Meta AI 1 คลิป (ไม่โพสต์)</button>
           </form>}
+          {app === "1" && phone.serial.startsWith("app-") && up.length > 0 && <form action={practiceLookAction} className="manual-fields phones-form">
+            <input type="hidden" name="id" value={phone.id} />
+            <label>ซ้อมหาโพสต์ที่ลงแล้ว<select name="postId" required>{up.map(job => <option key={job.id} value={job.id}>{phonePlatformLabels[job.platform]} · {job.account} · {clipTitle.get(job.clip_id) ?? "คลิป"} · {bangkok(job.finished_at ?? job.created_at)}</option>)}</select></label>
+            <button className="manual-secondary" type="submit">ซ้อมหาโพสต์ (แค่ดู)</button>
+            <button className="manual-secondary" type="submit" name="menuOnly" value="1">ซ้อมเปิดเมนูโพสต์ TikTok (ไม่ลบ)</button>
+          </form>}
+          {app === "1" && paired?.[phone.serial] && <form action={setPhoneAppLiveAction} className="manual-fields phones-form">
+            <input type="hidden" name="id" value={phone.id} /><input type="hidden" name="live" value={paired[phone.serial].live ? "0" : "1"} />
+            <p><strong>โพสต์จริงจากแอป: {paired[phone.serial].live ? "เปิดอยู่" : "ปิดอยู่"}</strong> แอปโพสต์เฉพาะคลิปที่ตรวจสินค้าผ่านแล้ว คลิปอื่นคอมโพสต์ให้เหมือนเดิม ใส่ชื่อบัญชีของเครื่องนี้ในช่องด้านบนด้วย</p>
+            {!paired[phone.serial].live && <label><input type="checkbox" name="sure" value="1" required /> ให้แอปในเครื่องนี้โพสต์จริง</label>}
+            <button className={paired[phone.serial].live ? "manual-primary" : "manual-secondary"} type="submit">{paired[phone.serial].live ? "ปิดโพสต์จริงเดี๋ยวนี้" : "เปิดโพสต์จริง"}</button>
+          </form>}
           {(practice.get(phone.id)?.length ?? 0) > 0 && <div><h4>งานซ้อม (รอได้ {MAX_PRACTICE_WAITING} งาน ทำทีละงานตามลำดับ)</h4>
             <ul className="phones-jobs">{practice.get(phone.id)!.map(job => <li key={job.id}>
-              <div><strong>{job.kind === "metaClip" ? "ทำคลิป Meta AI" : `${phonePlatformLabels[job.platform]} · ${job.account}`}</strong> · {job.kind === "metaClip" ? job.title : clipTitle.get(job.clip_id) ?? "คลิป"}
+              <div><strong>{job.kind === "metaClip" ? "ทำคลิป Meta AI" : `${job.look === "menu" ? "ซ้อมเปิดเมนู · " : job.look ? "ซ้อมหาโพสต์ · " : ""}${phonePlatformLabels[job.platform]} · ${job.account}`}</strong> · {job.kind === "metaClip" ? job.title : clipTitle.get(job.clip_id) ?? "คลิป"}
                 <small>{bangkok(job.created_at)}{job.kind === "metaClip" && job.word ? ` · ผลตรวจ ${job.word}` : ""}{job.note ? ` · ${job.note}` : ""}</small></div>
               <span className="phones-status">{PRACTICE_STATUS[job.status] ?? job.status}</span>
               {job.status === "QUEUED" && <form action={removePracticeAction}><input type="hidden" name="id" value={phone.id} /><input type="hidden" name="jobId" value={job.id} /><button className="library-link" type="submit">เอาออก</button></form>}

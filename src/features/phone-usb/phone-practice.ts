@@ -6,8 +6,8 @@ import { clipSignedUrl, readStateFile, saveStateFile } from "@/features/flow-far
 import { phoneJobUpdateSchema, type PhoneJobProduct, type PhonePlatform } from "./contracts";
 
 /**
- * 30 Dec 2026: practice jobs of phones running the ViralFlow app. A phone is practice only until its pairing entry says
- * live: true, which nothing sets yet. Its jobs are kept here, at most three waiting per phone, handed out one after the
+ * 30 Dec 2026: practice jobs of phones running the ViralFlow app. A phone is practice only until its owner switches real
+ * posts on (phone-live.ts); it can still get practice jobs then. Its jobs are kept here, at most three waiting per phone, handed out one after the
  * other, and never in phone_post_jobs: a computer cannot take one, no plan, count or make-up sees it, and the phone gets
  * nothing from the real queue.
  */
@@ -19,9 +19,9 @@ export type PracticeJob = { id: string; clip_id: string; platform: PhonePlatform
  * Supabase. The rule on the answer is the one every clip gets (affiliate/meta-check.ts). It joins no library, plan or post.
  */
 export type PracticeClipJob = { id: string; kind: "metaClip"; live: false; prompt: string; photoUrl: string; question: string; created_at: string; status: "QUEUED" | "RUNNING" | "DONE" | "CHECKED" | "FAILED";
-  note?: string; clip?: { kept: "phone"; seconds: number; width: number; height: number };
+  note?: string; clip?: { kept: "phone"; seconds: number; width: number; height: number; /** Of the file kept on the phone. */ sha256?: string; bytes?: number };
   /** The library clip it was made from. */ from?: string;
-  title: string; check?: { form: "joined"; word: string; ok: boolean; why: string; answer: string }; updated_at: string };
+  title: string; check?: { form: "joined"; counted: boolean; word: string; ok: boolean; why: string; answer: string }; updated_at: string };
 type Phone = { owner: string; serial: string };
 const KEEP_MS = 24 * 3600_000;
 /** One file per phone: two phones reporting together never overwrite each other. */
@@ -31,7 +31,7 @@ const path = (phone: Phone) => {
 };
 
 const clipJobSchema = z.discriminatedUnion("status", [
-  z.object({ jobId: z.uuid(), status: z.literal("DONE"), note: z.string().max(300).optional(), kept: z.literal("phone"), seconds: z.number().min(1).max(120), width: z.number().int().min(100).max(4000), height: z.number().int().min(100).max(4000) }),
+  z.object({ jobId: z.uuid(), status: z.literal("DONE"), note: z.string().max(300).optional(), kept: z.literal("phone"), sha256: z.string().regex(/^[0-9a-f]{64}$/i).optional(), bytes: z.number().int().positive().optional(), seconds: z.number().min(1).max(120), width: z.number().int().min(100).max(4000), height: z.number().int().min(100).max(4000) }),
   z.object({ jobId: z.uuid(), status: z.literal("CHECKED"), answer: z.string().trim().min(1).max(8000) }),
   z.object({ jobId: z.uuid(), status: z.enum(["QUEUED", "RUNNING", "FAILED"]), note: z.string().max(300).optional() }),
 ]);
@@ -48,10 +48,12 @@ export async function practiceJobs(admin: SupabaseClient, phone: Phone): Promise
   const file = await readStateFile<Job | { jobs: Job[] }>(admin, path(phone));
   return !file ? [] : "jobs" in file ? file.jobs : [file];
 }
+/** A finished clip job whose file the phone kept and can prove (sha256, bytes): it can practise a post with it. */
+const keptClip = (job: Job) => isClip(job) && ["DONE", "CHECKED"].includes(job.status) && job.from && job.clip?.sha256 && job.clip.bytes ? { from: job.from, phoneClip: { jobId: job.id, sha256: job.clip.sha256, bytes: job.clip.bytes } } : null;
 /** What /phones lists: waiting, running, and the last results. */
 export async function practiceList(admin: SupabaseClient, phone: Phone, now = Date.now()) {
   return (await practiceJobs(admin, phone)).filter(job => job.status !== "QUEUED" || waits(job, now)).map(job => ({ id: job.id, status: job.status, note: job.note ?? null, created_at: job.created_at,
-    ...(isClip(job) ? { kind: "metaClip" as const, title: job.title, word: job.check?.word ?? null } : { kind: "post" as const, platform: job.platform, account: job.account, clip_id: job.clip_id }) }));
+    ...(isClip(job) ? { kind: "metaClip" as const, title: job.title, word: job.check?.word ?? null, kept: !!keptClip(job) } : { kind: "post" as const, platform: job.platform, account: job.account, clip_id: job.clip_id, look: lookKind(job) }) }));
 }
 /** Read, change and save as one step (pc-lock.ts); `change` returns null to leave the file as it is. */
 async function changeJobs<T>(admin: SupabaseClient, phone: Phone, change: (jobs: Job[]) => Promise<{ jobs: Job[] | null; answer: T }>, now: Date): Promise<T> {
@@ -61,14 +63,15 @@ async function changeJobs<T>(admin: SupabaseClient, phone: Phone, change: (jobs:
       // Small: what waits or runs, and the newest five results without the texts they no longer need.
       const done = new Set(jobs.filter(ended).sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, KEEP_DONE).map(job => job.id));
       const kept = jobs.filter(job => ended(job) ? done.has(job.id) : job.status === "QUEUED" ? waits(job, now.getTime()) : now.getTime() - Date.parse(job.updated_at) <= KEEP_MS)
-        .map(job => !ended(job) ? job : isClip(job) ? { ...job, prompt: "", question: "", ...(job.check ? { check: { ...job.check, answer: job.check.answer.slice(-300) } } : {}) } : { ...job, caption: job.caption.slice(0, 100), product: null });
+        .map(job => !ended(job) ? job : isClip(job) ? { ...job, prompt: "", question: "", ...(job.check ? { check: { ...job.check, answer: job.check.answer.slice(-300) } } : {}) } : { ...job, caption: job.caption.slice(0, 100), product: job.product?.deleteTikTok ? { deleteTikTok: { ...job.product.deleteTikTok, has: [], basket: [], near: [] } } : job.product?.checkVideo ? { checkVideo: { ...job.product.checkVideo, has: [], hasNot: [] } } : null });
       await saveStateFile(admin, path(phone), { jobs: kept }, "practice_not_saved");
     }
     return answer;
   });
 }
+const lookKind = (job: PracticeJob) => job.product?.checkVideo ? "look" : job.product?.deleteTikTok ? job.product.deleteTikTok.menuOnly ? "menu" : "look" : null;
 const sameWork = (a: Job, b: Job) => isClip(a) ? isClip(b) && (a.from && b.from ? a.from === b.from : a.title === b.title && a.photoUrl === b.photoUrl)
-  : !isClip(b) && a.clip_id === b.clip_id && a.platform === b.platform && a.account === b.account;
+  : !isClip(b) && a.clip_id === b.clip_id && a.platform === b.platform && a.account === b.account && lookKind(a) === lookKind(b) && a.product?.phoneClip?.jobId === b.product?.phoneClip?.jobId;
 /** At the end of the line; the same work still waiting is replaced where it stands. */
 async function put(admin: SupabaseClient, phone: Phone, job: Job, now: Date) {
   const { pairedPhones } = await import("./phone-auth");
@@ -103,10 +106,13 @@ export async function queuePracticeClip(admin: SupabaseClient, phone: Phone, inp
   return job;
 }
 
-/** 30 Dec: every app the phone posts to. The job carries what a real post of the clip does; Shopee only with a confirmed item. */
-export async function queuePractice(admin: SupabaseClient, phone: Phone, input: { clipId: string; account: string; platform?: PhonePlatform }, now = new Date()) {
+/** With clipJob: the clip the phone made and kept, its text and product from the library clip it was made from.
+ * 30 Dec: every app the phone posts to. The job carries what a real post of the clip does; Shopee only with a confirmed item. */
+export async function queuePractice(admin: SupabaseClient, phone: Phone, input: { clipId?: string; clipJob?: string; account: string; platform?: PhonePlatform }, now = new Date()) {
+  const own = input.clipJob ? (await practiceJobs(admin, phone)).filter(job => job.id === input.clipJob).map(keptClip)[0] : null, clipId = own?.from ?? input.clipId;
+  if (!clipId || (input.clipJob && !own)) throw new Error("CLIP_NOT_IN_LIBRARY");
   const platform = input.platform ?? "tiktok", tiktok = platform === "tiktok";
-  const clip = (await admin.from("flow_clips").select("id,caption,hashtags").eq("owner_id", phone.owner).eq("id", input.clipId).in("status", ["READY", "SCHEDULED"]).not("storage_path", "is", null).maybeSingle()).data as { id: string; caption: string | null; hashtags: string[] | null } | null;
+  const clip = (await admin.from("flow_clips").select("id,caption,hashtags").eq("owner_id", phone.owner).eq("id", clipId).in("status", ["READY", "SCHEDULED"]).not("storage_path", "is", null).maybeSingle()).data as { id: string; caption: string | null; hashtags: string[] | null } | null;
   if (!clip) throw new Error("CLIP_NOT_IN_LIBRARY");
   const made = (await admin.from("product_link_clips").select("platform,external_id,product_url,title,shopee:script->shopee,words:script->>caption").eq("owner_id", phone.owner).eq("final_clip_id", clip.id)
     .order("created_at", { ascending: false }).limit(1).maybeSingle()).data as { platform: string; external_id: string | null; product_url: string | null; title: string; words?: string | null; shopee?: { itemId: string; title: string; link: string; price?: number; rate?: number } | null } | null;
@@ -118,7 +124,24 @@ export async function queuePractice(admin: SupabaseClient, phone: Phone, input: 
   const whole = [base, tags].filter(Boolean).join("\n").slice(0, 2200);
   const caption = tiktok ? whole : platform === "shopee" ? shopeeCaption(whole) : carried?.shopee ? await socialCaption(made?.words ?? whole, carried.shopee.link) : whole;
   const at = now.toISOString();
-  const job: PracticeJob = { id: crypto.randomUUID(), clip_id: clip.id, platform, account: input.account, caption, live: false, product, created_at: at, status: "QUEUED", updated_at: at };
+  const job: PracticeJob = { id: crypto.randomUUID(), clip_id: clip.id, platform, account: input.account, caption, live: false, product: own ? { ...product, phoneClip: own.phoneClip } : product, created_at: at, status: "QUEUED", updated_at: at };
+  await put(admin, phone, job, now);
+  return job;
+}
+
+/**
+ * 30 Dec: practice for deletions on a post that is up (Shopee: only the look, its basket read): "look" finds it on the profile and says so, "menu" also opens
+ * its menu and backs out. Neither presses ลบ; the job is never live, and its result changes nothing about the post.
+ */
+export async function queuePracticeLook(admin: SupabaseClient, phone: Phone, input: { postId: string; menuOnly?: boolean }, now = new Date()) {
+  const post = (await admin.from("phone_post_jobs").select("id,clip_id,platform,account,caption,title:product->>title,deleted:product->>deleted").eq("owner_id", phone.owner).eq("id", input.postId)
+    .in("platform", ["tiktok", "shopee"]).eq("status", "POSTED").eq("live", true).maybeSingle()).data as { id: string; platform: "tiktok" | "shopee"; clip_id: string; account: string; caption: string; title: string | null; deleted: string | null } | null;
+  const { brandOf, checkPhrases } = await import("./pin-check"), has = checkPhrases(post?.caption ?? ""), basket = [brandOf(post?.title ?? "")].filter(Boolean);
+  if (!post || post.deleted === "true" || has.length < 2 || !basket.length || (input.menuOnly && post.platform !== "tiktok")) throw new Error("POST_NOT_FOUND");
+  const asked: { product: PhoneJobProduct | null }[] = [{ product: { title: post.title ?? undefined, checkOf: post.id, ...(post.platform === "shopee" ? { checkVideo: { has, hasNot: [], basket: basket[0], at: 1 } } : { deleteTikTok: { has, basket, ...(input.menuOnly ? { menuOnly: true } : { look: true }), newer: 0 } }) } }];
+  await (await import("./service")).freshCounts(admin, phone.owner, asked);
+  const at = now.toISOString();
+  const job: PracticeJob = { id: crypto.randomUUID(), clip_id: post.clip_id, platform: post.platform, account: post.account, caption: post.caption, live: false, product: asked[0].product, created_at: at, status: "QUEUED", updated_at: at };
   await put(admin, phone, job, now);
   return job;
 }
@@ -153,9 +176,25 @@ export async function practiceCall(admin: SupabaseClient, phone: Phone, action: 
 }
 
 /** The phone's one-picture answers, kept apart for that form's own trial: the newest 60 of one phone. */
-export type JoinedCheck = { jobId: string; at: string; title: string; word: string; ok: boolean; why: string; answer: string };
+/** counted: given once this form was out of its trial. Only then can it let the app post (phone-live.ts), never afterwards. */
+export type JoinedCheck = { jobId?: string; clipId?: string; counted?: boolean; at: string; title: string; word: string; ok: boolean; why: string; answer: string };
 const checksPath = (phone: Phone) => path(phone).replace(/\.json$/, "-checks.json");
 export const joinedChecks = async (admin: SupabaseClient, phone: Phone) => await readStateFile<JoinedCheck[]>(admin, checksPath(phone)) ?? [];
+
+const keepCheck = (admin: SupabaseClient, phone: Phone, check: JoinedCheck) => oneAtATime(checksPath(phone), async () => {
+  const kept = (await joinedChecks(admin, phone)).filter(c => check.jobId ? c.jobId !== check.jobId : c.clipId !== check.clipId);
+  await saveStateFile(admin, checksPath(phone), [check, ...kept].slice(0, 60), "practice_not_saved");
+});
+export const phoneCheckSchema = z.object({ clipId: z.uuid(), answer: z.string().trim().min(1).max(8000) });
+/** phone-check: the phone asked Meta AI about a library clip. Judged by the central rule and kept as text, null for another's clip. */
+export async function phoneCheck(admin: SupabaseClient, phone: Phone, body: unknown, now = new Date()) {
+  const input = phoneCheckSchema.parse(body);
+  const made = (await admin.from("product_link_clips").select("title").eq("owner_id", phone.owner).eq("final_clip_id", input.clipId).limit(1).maybeSingle()).data as { title: string } | null;
+  if (!made) return null;
+  const { checkVerdict, JOINED_ENFORCE } = await import("@/features/affiliate/meta-check"), verdict = checkVerdict(input.answer);
+  await keepCheck(admin, phone, { clipId: input.clipId, counted: JOINED_ENFORCE, at: now.toISOString(), title: made.title.slice(0, 160), ...verdict, answer: input.answer.slice(-2000) });
+  return { ok: true, word: verdict.word, pass: JOINED_ENFORCE && verdict.ok, trial: !JOINED_ENFORCE };
+}
 
 async function clipReport(admin: SupabaseClient, phone: Phone, job: PracticeClipJob, body: unknown, now: Date): Promise<{ next?: PracticeClipJob; answer: Record<string, unknown> | null }> {
   const input = clipJobSchema.parse(body);
@@ -165,12 +204,11 @@ async function clipReport(admin: SupabaseClient, phone: Phone, job: PracticeClip
   if (input.status === "CHECKED") {
     if (job.status !== "DONE") return { answer: null };
     const verdict = checkVerdict(input.answer), answer = input.answer.slice(-2000);
-    const kept = (await joinedChecks(admin, phone)).filter(c => c.jobId !== job.id);
-    await saveStateFile(admin, checksPath(phone), [{ jobId: job.id, at: now.toISOString(), title: job.title, ...verdict, answer }, ...kept].slice(0, 60), "practice_not_saved");
+    await keepCheck(admin, phone, { jobId: job.id, counted: JOINED_ENFORCE, at: now.toISOString(), title: job.title, ...verdict, answer });
     // Until this form has had its own trial its answer neither passes nor holds a clip.
-    return { next: { ...job, status: "CHECKED", check: { form: "joined", ...verdict, answer } }, answer: { ok: true, word: verdict.word, pass: JOINED_ENFORCE && verdict.ok, trial: !JOINED_ENFORCE } };
+    return { next: { ...job, status: "CHECKED", check: { form: "joined", counted: JOINED_ENFORCE, ...verdict, answer } }, answer: { ok: true, word: verdict.word, pass: JOINED_ENFORCE && verdict.ok, trial: !JOINED_ENFORCE } };
   }
   if (job.status === "DONE") return { answer: input.status === "DONE" ? { ok: true } : null };
   if (job.status === "FAILED" && input.status !== "DONE") return { answer: { ok: input.status === "FAILED" } };
-  return { next: { ...job, status: input.status, note: input.note, ...(input.status === "DONE" ? { clip: { kept: input.kept, seconds: input.seconds, width: input.width, height: input.height } } : {}) }, answer: { ok: true } };
+  return { next: { ...job, status: input.status, note: input.note, ...(input.status === "DONE" ? { clip: { kept: input.kept, seconds: input.seconds, width: input.width, height: input.height, sha256: input.sha256, bytes: input.bytes } } : {}) }, answer: { ok: true } };
 }
