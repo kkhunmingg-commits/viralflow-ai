@@ -176,6 +176,12 @@ class MainActivity : Activity() {
             add(big("▶ แชร์รูปสินค้าให้ Meta AI แล้วพิมพ์คำสั่ง (หยุดก่อนส่ง)") { runTest { MetaClipTest(this, ::say).shareTest("a hand slowly lifts the mug, soft morning light, close-up") } })
             add(big("▶ ดูวิธีใส่รูปสินค้าใน Meta AI (ดูอย่างเดียว ไม่ส่ง)") { runTest { MetaClipTest(this, ::say).photoProbe() } })
             add(TextView(this).apply { text = "ทดสอบระบบโพสต์ตัวเดียวกับคอม (ดูอย่างเดียว ไม่โพสต์)"; textSize = 15f; setPadding(0, (12 * dp).toInt(), 0, 0) })
+            add(TextView(this@MainActivity).apply { text = "ทดสอบการรอแจ้งเตือน: ตั้งเวลา (วินาที) แล้วกด จากนั้นส่งงานซ้อมจากเว็บ แอปจะขึ้นแจ้งเตือนทดสอบ 1 ครั้ง (ไม่มีอะไรต้องกด)" })
+            add(notifyDelay)
+            add(big("▶ ขึ้นแจ้งเตือนทดสอบ 1 ครั้งหลังเวลาที่ตั้ง") {
+                val secs = notifyDelay.text.toString().toIntOrNull()?.coerceIn(5, 600) ?: 60
+                TestNotice.later(applicationContext, secs); say("จะขึ้นแจ้งเตือนทดสอบใน $secs วินาที")
+            })
             add(big("▶ เช็คมือถือ (check)") { runTest { Agent.run(this, arrayOf("check"), ::say) } })
             add(big("▶ อ่านหน้าจอแอปอื่นด้วยระบบคอม (สลับไปภายใน 10 วินาที)") { runTest { Thread.sleep(10_000); Agent.run(this, arrayOf("dump", "probe"), ::say) } })
             add(big("บันทึกหน้าจอแอปอื่น (สลับไปภายใน 10 วินาที)") {
@@ -204,6 +210,7 @@ class MainActivity : Activity() {
     }
 
     private val photoPrompt by lazy { EditText(this).apply { setText("The product stays exactly at the photo's angle and does not turn. Slow camera push-in, soft natural light, nothing else moves."); minLines = 2 } }
+    private val notifyDelay by lazy { EditText(this).apply { isSingleLine = true; setText("60"); inputType = android.text.InputType.TYPE_CLASS_NUMBER } }
     private val homeIp by lazy { EditText(this).apply { isSingleLine = true; hint = "192.168.1.33" } }
     private val chosenClip by lazy { EditText(this).apply { hint = "ชื่อคลิปใน DCIM/ViralFlow (ว่าง = คลิปล่าสุดของ Meta AI)"; isSingleLine = true } }
     private val checkQuestion by lazy { EditText(this).apply { hint = "คำถามตรวจสินค้า (วางคำถามแบบรูปรวมจากระบบคลิป)"; minLines = 2 } }

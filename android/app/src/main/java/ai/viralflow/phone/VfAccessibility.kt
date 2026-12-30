@@ -117,18 +117,35 @@ class VfAccessibility : AccessibilityService() {
         return tapAt(r.exactCenterX(), r.exactCenterY())
     }
 
+    private class Wrap(val n: AccessibilityNodeInfo) : HitNode {
+        private val box = Rect().also { n.getBoundsInScreen(it) }
+        override val l get() = box.left; override val t get() = box.top; override val r get() = box.right; override val b get() = box.bottom
+        override val order get() = if (android.os.Build.VERSION.SDK_INT >= 24) n.drawingOrder else 0
+        override val clickable get() = n.isClickable
+        override val visible get() = n.isVisibleToUser
+        override val label get() = Guard.label(n)
+        override val pkg get() = n.packageName?.toString() ?: ""
+        override fun kids() = (0 until n.childCount).mapNotNull { n.getChild(it)?.let(::Wrap) }
+    }
+
+    /** The element that really gets a tap at (x, y), judged by the guard (Hit). */
+    fun judgeAt(x: Int, y: Int): Hit.Verdict {
+        val front = rootInActiveWindow?.packageName?.toString() ?: ""
+        val r = Rect()
+        val tops = try {
+            windows.filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
+                .filter { it.getBoundsInScreen(r); r.contains(x, y) }.sortedByDescending { it.layer }.mapNotNull { it.root?.let(::Wrap) }
+        } catch (e: Exception) { emptyList() }
+        val every = allNodes().filter { Rect().also { b -> it.getBoundsInScreen(b) }.contains(x, y) }.map(::Wrap)
+        return Hit.judge(tops, every, x, y, front)
+    }
+
     fun tapAt(x: Float, y: Float): Boolean {
         refuseIfCovered(x, y)  // first, so a notification's words never reach a refusal message
-        for (n in allNodes()) {  // never tap where a forbidden button is, in any window
-            val r = Rect().also { n.getBoundsInScreen(it) }
-            if (r.contains(x.toInt(), y.toInt()) && Guard.forbidden(Guard.label(n), n.packageName?.toString() ?: "")) {
-                // Another app's words (a notification) are private: only the app in front's button is named.
-                val mine = n.packageName?.toString() == rootInActiveWindow?.packageName?.toString()
-                throw Guard.Refused(if (mine) "แตะตรงปุ่ม '${Guard.label(n)}' ไม่ได้" else "แตะไม่ได้: ตรงนั้นมีหน้าต่างของแอปอื่น")
-            }
-        }
+        val v = judgeAt(x.toInt(), y.toInt())
+        v.refused?.let { throw Guard.Refused(it) }
         actions++
-        allNodes().firstOrNull { n -> Rect().also { n.getBoundsInScreen(it) }.contains(x.toInt(), y.toInt()) && Guard.isFinal(Guard.label(n)) }?.let { Guard.finalPresses++ }
+        if (v.final) Guard.finalPresses++
         val p = Path().apply { moveTo(x, y) }
         return dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 80)).build(), null, null)
     }
@@ -137,9 +154,10 @@ class VfAccessibility : AccessibilityService() {
         // A stroke that barely moves is a tap (or a long press): checked like one.
         refuseIfCovered(x1, y1)  // a swipe that starts on a notification would open or dismiss it
         actions++
-        if (kotlin.math.hypot((x2 - x1).toDouble(), (y2 - y1).toDouble()) < 40) for (n in allNodes()) {
-            val r = Rect().also { n.getBoundsInScreen(it) }
-            if (r.contains(x1.toInt(), y1.toInt()) && Guard.forbidden(Guard.label(n))) throw Guard.Refused("แตะตรงปุ่ม '${Guard.label(n)}' ไม่ได้")
+        if (kotlin.math.hypot((x2 - x1).toDouble(), (y2 - y1).toDouble()) < 40) {
+            val v = judgeAt(x1.toInt(), y1.toInt())
+            v.refused?.let { throw Guard.Refused(it) }
+            if (v.final) Guard.finalPresses++
         }
         val p = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
         return dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, ms.coerceAtLeast(1))).build(), null, null)
