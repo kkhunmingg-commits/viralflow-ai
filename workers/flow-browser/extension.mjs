@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export const EXTENSION_VERSION = "1.11.60";
+export const EXTENSION_VERSION = "1.11.61";
 /** Other names of the same ViralFlow site (12 Dec: blond is back, it is the address TikTok has on file; 29 Dec: the website on the owner's PC). */
 const SITE_NAMES = ["https://viralflow-ai-ivory.vercel.app", "https://viralflow-ai-blond.vercel.app", "https://luck.tail831301.ts.net"];
 export const EXTENSION_DIR = "chrome-extension";
@@ -2193,7 +2193,10 @@ function metaPage() {
   const count = (re, text) => (text.match(new RegExp(re.source, "gi")) || []).length;
   // What Meta AI says when it will not make the video (English or Thai).
   const NO_VIDEO = /(can.?t|cannot|unable to) (create|generate|make) videos?( yet| right now)?|video (creation|generation) (isn.?t|is not) available|ยังสร้างวิดีโอไม่ได้|ไม่สามารถสร้างวิดีโอ/;
-  const LIMIT = /(reached|hit) (your|the) (daily |video )?limit|try again (later|tomorrow)|too many requests|ถึงขีดจำกัด|ลองใหม่ภายหลัง/;
+  // 30 Dec (the phone: "โควต้าสร้างสื่อหมด" until 2 Jan after about 10 clips): Meta's quota words, Thai and English.
+  const LIMIT = /(reached|hit) (your|the) (daily |weekly |video |generation |usage )?limits?|try again (later|tomorrow|on)|too many requests|out of (free )?(video |media )?(generations|credits)|(usage|generation|media) (limit|quota)|quota|ถึงขีดจำกัด|ลองใหม่ภายหลัง|โควต้า|โควตา/;
+  // The words of Meta's own quota line (it may say until when); never a button: nothing in it is pressed.
+  const limitLine = text => (String(text).split(/\n+/).reverse().find(l => LIMIT.test(l)) || "").trim().slice(0, 220);
   const BUSY = /something went wrong|please try again|เกิดข้อผิดพลาดบางอย่าง/i;
   const REFUSED = /(can.?t|cannot|won.?t) (help with|generate|create) (that|this)|against our (policies|guidelines)|ไม่สามารถช่วย|ขัดต่อนโยบาย/;
 
@@ -2511,7 +2514,7 @@ function metaPage() {
       const found = await until(() => {
         const text = pageText();
         if (count(NO_VIDEO, text) > counts.no) fail("META_NO_VIDEO", true);
-        if (count(LIMIT, text) > counts.limit) fail("META_LIMIT", true);
+        if (count(LIMIT, text) > counts.limit) fail(`META_LIMIT: ${limitLine(text)}`.slice(0, 290), true);
         if (count(BUSY, text) > counts.busy && !newVideos(known).length) fail("META_BUSY", true);
         if (count(REFUSED, text) > counts.refused && Date.now() - started > 8000 && !newVideos(known).length) fail("META_REFUSED");
         const fresh = newVideos(known);

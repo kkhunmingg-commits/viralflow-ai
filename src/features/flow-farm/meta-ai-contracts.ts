@@ -30,6 +30,55 @@ export function noVideoPause(previous: MetaLogin | null | undefined, madeLately:
   return { streak, short, until: new Date(now.getTime() + (short ? META_SHORT_RETRY_MS : META_RETRY_MS)).toISOString() };
 }
 
+const TH_MONTHS = ["ม.ค", "ก.พ", "มี.ค", "เม.ย", "พ.ค", "มิ.ย", "ก.ค", "ส.ค", "ก.ย", "ต.ค", "พ.ย", "ธ.ค"];
+const TH_LONG = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
+const EN_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const BANGKOK_MS = 7 * 60 * 60_000;
+/** Midnight in Bangkok at the start of the given day (month 0-11), this year or, when that has passed, the next. */
+function bangkokDay(day: number, month: number, now: Date) {
+  const year = new Date(now.getTime() + BANGKOK_MS).getUTCFullYear();
+  for (const y of [year, year + 1]) {
+    const at = Date.UTC(y, month, day) - BANGKOK_MS;
+    if (at > now.getTime() - 24 * 60 * 60_000) return new Date(Math.max(at, now.getTime() + META_SHORT_RETRY_MS));
+  }
+  return null;
+}
+/**
+ * 30 Dec (the phone: "โควต้าสร้างสื่อหมด" until 2 Jan): when Meta's quota line says until when ("จนถึง 2 ม.ค.",
+ * "until January 2", "in 5 hours", "tomorrow"), the time it ends; null when it gives none.
+ */
+export function limitEnds(line: string, now = new Date()): Date | null {
+  const t = line.normalize("NFC").toLowerCase();
+  const hours = /(?:in|ใน(?:อีก)?|อีก)\s*(\d{1,2})\s*(?:hours?|hrs?|ชั่วโมง|ชม)/.exec(t);
+  if (hours) return new Date(now.getTime() + Number(hours[1]) * 60 * 60_000);
+  const minutes = /(?:in|ใน(?:อีก)?|อีก)\s*(\d{1,3})\s*(?:minutes?|mins?|นาที)/.exec(t);
+  if (minutes) return new Date(now.getTime() + Math.max(5, Number(minutes[1])) * 60_000);
+  for (let m = 0; m < 12; m++) {
+    const th = new RegExp(`(\\d{1,2})\\s*(?:${TH_LONG[m]}|${TH_MONTHS[m].replace(".", "\\.?")}\\.?)`).exec(t);
+    const en = new RegExp(`(?:${EN_MONTHS[m]}[a-z]*\\.?\\s+(\\d{1,2})(?!\\d))|(?:(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${EN_MONTHS[m]}[a-z]*)`).exec(t);
+    const day = Number(th?.[1] ?? en?.[1] ?? en?.[2] ?? 0);
+    if (day >= 1 && day <= 31) return bangkokDay(day, m, now);
+  }
+  if (/tomorrow|พรุ่งนี้/.test(t)) {
+    const local = new Date(now.getTime() + BANGKOK_MS);
+    return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() + 1) - BANGKOK_MS);
+  }
+  return null;
+}
+/** Waits when the quota line gives no end: 30 minutes, then 1, 2, 4 and 8 hours, never longer. */
+export const LIMIT_WAITS_MIN = [30, 60, 120, 240, 480];
+/**
+ * 30 Dec (coordinator): Meta's quota answer pauses clip making on this sign-in until the end it gives, or, with none,
+ * for a wait that grows with each such answer in a row (within a day). The take and its product are not blamed.
+ */
+export function limitPause(previous: MetaLogin | null | undefined, line: string, now = new Date()) {
+  const inARow = previous?.state === "FAILED" && /^META_LIMIT/.test(previous.note ?? "") && now.getTime() - Date.parse(previous.checkedAt) < 24 * 60 * 60_000;
+  const streak = (inARow ? previous.streak ?? 1 : 0) + 1;
+  const ends = limitEnds(line, now);
+  const until = ends ?? new Date(now.getTime() + LIMIT_WAITS_MIN[Math.min(streak, LIMIT_WAITS_MIN.length) - 1] * 60_000);
+  return { streak, until: until.toISOString(), dated: !!ends };
+}
+
 /** What the extension reports about a Meta AI clip (POST /api/social-post/browser with "meta"). */
 export const metaReportSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("upload-url"), clipId: z.uuid() }),

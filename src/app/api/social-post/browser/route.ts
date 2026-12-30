@@ -133,7 +133,9 @@ async function metaReport(owner: string, input: unknown, origin: string | null) 
       return NextResponse.json({ ok: true, ...done }, { headers: noStore });
     }
     const ownBrowser = /^META_(NO_VIDEO|LOGIN)/.test(report.reason) && await meta.handToWorkingBrowser(admin, owner, report.clipId, report.reason, extensionId(origin));
-    if (!ownBrowser) {
+    // 30 Dec (coordinator): Meta's quota answer pauses making until it ends; the take waits in the queue, unblamed.
+    if (!ownBrowser && /^META_LIMIT/.test(report.reason)) await meta.pauseForLimit(admin, owner, report.clipId, report.reason);
+    else if (!ownBrowser) {
       const noVideo = /^META_NO_VIDEO/.test(report.reason);
       const before = noVideo ? ((await admin.from("flow_clips").select("error").eq("owner_id", owner).eq("id", report.clipId).maybeSingle()).data as { error: string | null } | null)?.error ?? null : null;
       await farm.failClip(admin, owner, { clipId: report.clipId, reason: report.reason, notStarted: report.notStarted });

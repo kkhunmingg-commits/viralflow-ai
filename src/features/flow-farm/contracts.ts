@@ -118,7 +118,7 @@ export function flowErrorLabel(error: string | null | undefined) {
     // 9 Dec: clips made on Meta AI by the Chrome extension.
     [/^META_LOGIN/, "Meta AI ยังไม่ได้ล็อกอินใน Chrome (ล็อกอิน meta.ai แล้วกด “ลองใหม่” ที่ตัวเลือกเครื่องทำคลิป)"],
     [/^META_NO_VIDEO/, "Meta AI ไม่ยอมสร้างวิดีโอนี้ในรอบล่าสุด"],
-    [/^META_LIMIT/, "Meta AI แจ้งให้รอก่อนสร้างต่อ (จำกัดชั่วคราว)"], [/^META_PROMPT_BOX/, "หาช่องพิมพ์คำสั่งใน Meta AI ไม่เจอ (หน้าเว็บอาจเปลี่ยน)"],
+    [/^META_LIMIT/, "Meta AI แจ้งว่าโควต้าสร้างคลิปหมด (หยุดรอ ไม่นับว่าสินค้าผิด)"], [/^META_PROMPT_BOX/, "หาช่องพิมพ์คำสั่งใน Meta AI ไม่เจอ (หน้าเว็บอาจเปลี่ยน)"],
     [/^META_REFUSED/, "Meta AI ไม่ยอมสร้างคลิปนี้ (อาจติดนโยบายเนื้อหา)"], [/^META_TIMEOUT/, "รอวิดีโอจาก Meta AI นานเกินกำหนด ดูในประวัติแชท meta.ai"],
     [/^META_DOWNLOAD/, "ดาวน์โหลดวิดีโอจาก Meta AI ไม่สำเร็จ"], [/^META_IMAGE/, "ใส่รูปสินค้าใน Meta AI ไม่สำเร็จ"], [/^META_TAB_CLOSED/, "แท็บ Meta AI ถูกปิดก่อนเสร็จ"],
     [/^NO_CREDIT/, "เครดิต Flow หมด"], [/LOGIN/, "บัญชี Google หลุดล็อกอิน กด “ล็อกอินใหม่”"],

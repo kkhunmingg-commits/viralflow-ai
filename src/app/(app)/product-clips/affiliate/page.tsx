@@ -329,7 +329,7 @@ function Progress({ job, metaLogin }: { job: ProductClipView; metaLogin: MetaLog
       return note ? <li key={i}><b>{s.roleTh}</b> {note}</li> : null;
     })}</ul>}
     {paused && <form action={clipEngineAction} className="aff-warn"><input type="hidden" name="back" value={BACK} />
-      Meta AI พักไว้: {flowErrorLabel(metaLogin?.note) ?? "ล็อกอินไม่สำเร็จ"} จะลองใหม่เวลา {new Date(resumes).toLocaleTimeString("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" })} น.{" "}
+      Meta AI พักไว้: {flowErrorLabel(metaLogin?.note) ?? "ล็อกอินไม่สำเร็จ"} จะลองใหม่ {new Date(resumes).toLocaleString("th-TH", { timeZone: "Asia/Bangkok", ...(resumes - Date.now() > 12 * 3_600_000 ? { day: "numeric", month: "short" } : {}), hour: "2-digit", minute: "2-digit" })} น.{" "}
       <button className="aff-link" type="submit" name="retry" value="1">{/^META_LOGIN/.test(metaLogin?.note ?? "") ? "ล็อกอิน meta.ai แล้ว ลองใหม่" : "ลองใหม่เลย"}</button></form>}
     {job.error && <p className="aff-warn">{job.error}</p>}
     {job.status === "PRODUCING" && parkedShot(isReelsClip(job.length_seconds, job.script.shotSeconds ?? 8), job.shots.map(s => s?.status), job.shot_attempts, MAX_SHOT_ATTEMPTS) !== null &&

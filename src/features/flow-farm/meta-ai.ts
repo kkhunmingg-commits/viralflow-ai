@@ -86,6 +86,25 @@ export async function pauseForNoVideo(admin: SupabaseClient, owner: string, clip
     ...(row?.prompt.includes("\nONE PLACE:") ? { prompt: simplePrompt(row.prompt) } : {}) }).eq("owner_id", owner).eq("id", clipId).eq("status", "QUEUED");
 }
 
+/**
+ * 30 Dec (coordinator): Meta AI said its quota for making media is used up. Clip making on this sign-in pauses until the
+ * end it gives (else a growing wait, see limitPause); the take goes back to the queue in its place, not counted as a try,
+ * so neither it nor its product is blamed. The reason is shown with the pause (metaLogin.note) and on the take.
+ */
+export async function pauseForLimit(admin: SupabaseClient, owner: string, clipId: string, reason: string, now = new Date()) {
+  const { limitPause } = await import("./meta-ai-contracts");
+  const file = await engineFile(admin, owner);
+  const line = reason.replace(/^META_LIMIT:?\s*/, "");
+  const pause = limitPause(file.metaLogin, line, now);
+  const ends = new Date(pause.until).toLocaleString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const note = `META_LIMIT: Meta AI แจ้งว่าโควต้าสร้างคลิปหมด หยุดสร้างถึง ${ends}${pause.dated ? "" : " แล้วลองใหม่"}${line ? ` (${line.slice(0, 120)})` : ""}`;
+  await setMetaLogin(admin, owner, { state: "FAILED", note, until: pause.until, streak: pause.streak }, now);
+  const saved = await admin.from("flow_clips").update({ status: "QUEUED", flow_account_id: null, lease_until: null, error: `รอโควต้า Meta AI ถึง ${ends}`.slice(0, 300), updated_at: now.toISOString() })
+    .eq("owner_id", owner).eq("id", clipId).eq("status", "GENERATING");
+  if (saved.error) throw new Error("flow_clip_not_saved");
+  return pause;
+}
+
 const makerPath = (owner: string) => enginePath(owner).replace("clip-engine", "meta-maker");
 export async function noteMadeBy(admin: SupabaseClient, owner: string, id: string, now = new Date()) {
   await saveStateFile(admin, makerPath(owner), { id, at: now.toISOString(), handed: 0 } satisfies MetaMaker, "meta_maker_not_saved");
