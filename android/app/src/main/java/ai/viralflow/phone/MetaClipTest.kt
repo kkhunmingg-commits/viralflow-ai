@@ -28,6 +28,18 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
         return null
     }
 
+    /** 30 Dec: Meta AI's media quota used up: the screen is saved, nothing on it is pressed (never อัพเกรด or a
+     *  subscription), the app leaves with Back, and MetaQuota.Hit carries the date it comes back. */
+    private fun quotaCheck(ns: List<AccessibilityNodeInfo>) {
+        val texts = ns.map { Guard.label(it) }.filter { it.isNotEmpty() }
+        val w = MetaQuota.words(texts) ?: return
+        val until = MetaQuota.until(texts)
+        saveDump("meta-quota")
+        say("⚠️ Meta AI แจ้งว่าโควต้าสร้างวิดีโอหมด" + (if (until.isNotEmpty()) " ใช้ได้อีกครั้ง $until" else " (ไม่บอกวันที่)") + " · ไม่กดอัพเกรดหรือสมัครอะไร")
+        svc.back(); pause(); svc.back()
+        throw MetaQuota.Hit(until, w.take(200))
+    }
+
     private fun pause(lo: Long = 900, hi: Long = 1800) = Thread.sleep(lo + (Math.random() * (hi - lo)).toLong())
 
     private fun fail(step: String, msg: String): Nothing {
@@ -228,7 +240,9 @@ class MetaClipTest(private val ctx: Context, private val say: (String) -> Unit) 
         // with Back, only while it shows, and look again.
         val label = waitFor(5 * 60_000, 5000) {
             if (try { Bridge.keyboardShown() } catch (e: Exception) { false }) { svc.back(); Thread.sleep(800) }
-            svc.nodes().firstOrNull { Regex("^\\d:\\d\\d$").matches(Guard.label(it)) }
+            val ns = svc.nodes()
+            quotaCheck(ns)
+            ns.firstOrNull { Regex("^\\d:\\d\\d$").matches(Guard.label(it)) }
         }
             ?: fail("timeout", "รอนานแล้วยังไม่ได้วิดีโอ (Meta AI อาจตอบเป็นรูปหรือข้อความ)")
         say("ได้วิดีโอแล้ว เปิดดู"); pause(2000, 3500)

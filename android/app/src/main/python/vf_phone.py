@@ -697,6 +697,11 @@ def jobs_once(say) -> int:
         if jobs:
             _ROUND["screen_was_off"] = not B.screenOn()
             B.wake()  # screen on and kept on for the round, swipe lock opened (cable-free runs)
+        q = str(B.metaQuota())
+        if q and any(j.get("kind") == "metaClip" for j in jobs):
+            n = sum(1 for j in jobs if j.get("kind") == "metaClip")
+            print(f"Meta AI โควต้าสร้างวิดีโอหมดถึง {q}: ปล่อยงานทำคลิป {n} งานไว้ในคิว (ตรวจซ้ำและโพสต์ทำต่อ)")
+            jobs = [j for j in jobs if j.get("kind") != "metaClip"]
         clips = [j for j in jobs if j.get("kind") in ("metaClip", "metaCheck")]
         jobs = [j for j in jobs if j.get("kind") not in ("metaClip", "metaCheck")]
         for j in clips:
@@ -878,10 +883,13 @@ def clip_job(job: dict, say) -> None:
         clip = shutil.move(clip, keep / f"{jid}.mp4"); sheet = shutil.move(sheet, keep / f"{jid}-sheet.jpg")
         photo = shutil.copy(photo, keep / f"{jid}-photo.jpg")
     except Exception as e:
+        q = re.search(r"QUOTA\|([0-9-]*)\|(.*)", str(e))
+        if q:
+            return _quota_hit(jid, q.group(1), q.group(2))
         msg = str(e).splitlines()[0][:250] if str(e) else type(e).__name__
         print(f"ทำคลิปไม่สำเร็จ: {msg}")
         _report({"jobId": jid, "status": "FAILED", "note": f"ทำคลิปบนมือถือไม่สำเร็จ: {msg}"}); return
-    _report({"jobId": jid, "status": "DONE", "kept": "phone", "seconds": int(secs), "width": int(w), "height": int(h),
+    _report({"jobId": jid, "status": "DONE", "kept": "phone", "made": int(B.metaMade()), "seconds": int(secs), "width": int(w), "height": int(h),
              "sha256": _sha256(Path(str(clip))), "bytes": Path(str(clip)).stat().st_size})
     print(f"✅ ได้คลิป {int(secs)} วิ {w}x{h} เก็บไว้ในเครื่อง ไม่ได้โพสต์")
     question = job.get("question") or ""
@@ -923,6 +931,26 @@ def _prune_kept(keep: Path, days: int = 7) -> None:
             pass
     if gone:
         print(f"ลบคลิปที่เก็บไว้เกิน {days} วันออกจากเครื่อง {gone} ไฟล์")
+
+
+def _quota_hit(jid: str, until: str, words: str) -> None:
+    """30 Dec: Meta AI's media quota used up. Not the product's fault: reported QUOTA {until, made} (agreed with the
+    server thread), remembered on the phone, and no clip job is taken until that day. Re-checks and posts go on."""
+    made = int(B.metaMade())
+    B.setMetaQuota(until)
+    day = str(B.metaQuota()) or until
+    note = f"Meta AI โควต้าสร้างวิดีโอหมด ใช้ได้อีกครั้ง {day or '(ไม่บอกวันที่ รอ 24 ชม.)'} · ทำไปแล้ว {made} คลิปในรอบนี้ · ไม่ใช่สินค้าผิด"
+    print(f"⚠️ {note}")
+    r = None
+    try:
+        r = _web_call("phone-job", {"jobId": jid, "status": "QUOTA", "until": until, "made": made, "note": note[:300]})
+    except TokenRejected:
+        raise
+    except Exception as e:
+        print(f"เว็บยังไม่รับผล QUOTA ({str(e)[:100]})")
+    if not r or r.get("ok") is False:
+        # an older server without QUOTA: the clip job ends with the reason in its note, so it is not left RUNNING
+        _report({"jobId": jid, "status": "FAILED", "note": ("QUOTA: " + note)[:300]})
 
 
 def check_job(job: dict, say) -> None:

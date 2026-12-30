@@ -171,9 +171,24 @@ object Bridge {
         say.say("ตัด 0.75 วินาทีแรก (ภาพโปสเตอร์ร้าน) ออก")
         val clip = ClipTrim.trim(ctx, raw, File(ctx.cacheDir, "meta-clip-trimmed.mp4")).also { raw.delete() }
         ClipTrim.storedSize(clip).let { (w, h, r) -> say.say("ขนาดที่เก็บจริง: ${w}x$h หมุน $r") }
+        prefs().edit().putInt("metaMade", metaMade() + 1).apply()
         return arrayOf(clip.path, *t.clipSheet(clip), File(ctx.cacheDir, "share/vf-product.jpg").path)
     }
 
+    private fun prefs() = ctx.getSharedPreferences("vf", Context.MODE_PRIVATE)
+    /** 30 Dec: clips Meta AI made since its quota last came back. */
+    @JvmStatic fun metaMade(): Int = prefs().getInt("metaMade", 0)
+    /** Meta AI's media quota used up: no clip job until this day (yyyy-MM-dd; "" = for 24 h from now). */
+    @JvmStatic fun setMetaQuota(until: String) {
+        val day = until.ifEmpty { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(System.currentTimeMillis() + 86_400_000L)) }
+        prefs().edit().putString("metaQuotaUntil", day).putInt("metaMadeLast", metaMade()).putInt("metaMade", 0).apply()
+    }
+    /** The day Meta AI's quota comes back while it is still used up, else "". */
+    @JvmStatic fun metaQuota(): String {
+        val d = prefs().getString("metaQuotaUntil", "") ?: ""
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        return if (d.isNotEmpty() && today < d) d else ""
+    }
     @JvmStatic fun productCheck(question: String, sheet: String, photo: String, say: Agent.Say): String =
         MetaClipTest(ctx) { say.say(it) }.productCheck(question, sheet, photo)
     @JvmStatic fun setPractice(on: Boolean) { Guard.practice = on }

@@ -303,7 +303,11 @@ object Guard {
         if (platform == "instagram" && pkg == "com.instagram.android" && label.trim() in setOf("โพสต์", "POST", "Post")) return true
         return false
     }
-    fun forbidden(label: String, pkg: String): Boolean = if (isFinal(label)) finalPressed else !harmless(label, pkg) && forbidden(label)
+    /** 30 Dec: Meta AI's paid offers (its quota screen): never pressed, in any mode. */
+    private val metaApps = setOf("com.facebook.stella", "com.meta.ai", "com.facebook.metaai")
+    private val paidWords = listOf("อัพเกรด", "อัปเกรด", "upgrade", "subscribe", "สมัครสมาชิก", "สมัคร meta", "meta one", "premium", "ทดลองใช้ฟรี", "free trial")
+    fun paid(label: String, pkg: String) = pkg in metaApps && label.lowercase().let { l -> paidWords.any { it in l } }
+    fun forbidden(label: String, pkg: String): Boolean = paid(label, pkg) || (if (isFinal(label)) finalPressed else !harmless(label, pkg) && forbidden(label))
     fun forbidden(label: String): Boolean = if (isFinal(label)) finalPressed else
         label in always || alwaysStarts.any { label.startsWith(it) } ||
         (!practice && live.isEmpty() && (label in outsidePractice || startsOutsidePractice.any { label.startsWith(it) })) || label.lowercase().let { l -> anywhere.any { it in l && !(it in shareWords && explains(l)) } }

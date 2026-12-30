@@ -269,6 +269,10 @@ class MainActivity : Activity() {
                     text = if (now.endsWith("n")) "⚠️ เช็คงานครบ ${JobService.NIGHT_CAP} ครั้งของกลางคืนแล้ว แอปเช็คต่อตอน 06:00" else "⚠️ เช็คงานครบ ${JobService.DAY_CAP} ครั้งของวันนี้แล้ว แอปเช็คต่อหลังเที่ยงคืน งานที่เหลือรออยู่ในคิว"
                     textSize = 15f; setTextColor(Color.rgb(200, 0, 0)) })
             }
+            Bridge.metaQuota().let { q -> if (q.isNotEmpty()) add(TextView(this).apply {
+                text = "⚠️ Meta AI โควต้าสร้างวิดีโอหมด ใช้ได้อีกครั้ง $q · งานทำคลิปรอในคิว (ตรวจซ้ำและโพสต์ยังทำต่อ) · รอบที่แล้วทำได้ ${getSharedPreferences("vf", MODE_PRIVATE).getInt("metaMadeLast", 0)} คลิป"
+                textSize = 15f; setTextColor(Color.rgb(200, 0, 0)) }) }
+            add(TextView(this).apply { text = "คลิปที่ Meta AI ทำให้ตั้งแต่โควต้ารอบนี้เริ่ม: ${Bridge.metaMade()} คลิป" })
             if (JobService.overdue(this)) {
                 add(TextView(this).apply { text = "⚠️ เลยเวลาเช็คงานแล้ว ระบบเช็คงานอาจหยุดไป กดปุ่มด้านล่างเพื่อเริ่มใหม่"; textSize = 15f; setTextColor(Color.rgb(200, 0, 0)) })
                 add(big("▶ เริ่มเช็คงานอัตโนมัติใหม่") { JobService.beat = 0L; JobService.ensure(applicationContext, "กดเริ่มใหม่"); draw() })
