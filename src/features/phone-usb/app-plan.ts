@@ -33,7 +33,7 @@ const MAKE_AGAIN_MS = 10 * MIN, MAX_MAKE_FAILS = 4, MAX_CHECKS = 5, /** The app 
 export interface AppPlanProduct { id: string; title: string; url: string | null; photo: string; category?: string | null; caption: string; hashtags: string[];
   shopee?: { itemId: string; title: string; link: string; price?: number; rate?: number } }
 export type AppPostStatus = "WAITING" | "OPEN" | "OK" | "FAILED" | "SKIPPED" | "UNSURE";
-export interface AppPlanPost { platform: PhonePlatform; account: string; status: AppPostStatus; tries: number; id?: string; at?: string; note?: string }
+export interface AppPlanPost { platform: PhonePlatform; account: string; status: AppPostStatus; tries: number; id?: string; at?: string; /** When its result came. */ doneAt?: string; note?: string }
 export interface AppPlanItem { id: string; round: number; slot: number; accountId: string; account: string; due: string; state: "MAKE" | "MAKING" | "READY" | "POSTING" | "DONE" | "STOPPED";
   product?: AppPlanProduct; /** The clip job on the phone, waiting, running or kept. */ job?: string; jobAt?: string; again?: string;
   /** Clips of this product, and products of this place, so far. */ clips: number; products: number; makeFails: number; /** Checks of this clip asked again because no answer came. */ checks?: number; /** The one waiting or running now. */ check?: string; posts: AppPlanPost[]; note?: string; /** One line per clip that did not count. */ log?: string[] }
@@ -184,7 +184,7 @@ export async function tickAppPlan(admin: SupabaseClient, phone: Phone, now = new
     for (const item of plan.items) for (const post of item.posts.filter(p => p.status === "OPEN")) {
       const row = rows.get(post.id!), age = t - Date.parse(row?.updated_at ?? post.at ?? now.toISOString());
       if (!row) { if (age > LOST_MS) { post.status = "UNSURE"; post.note = "ไม่พบงานนี้แล้ว ไม่ส่งซ้ำ"; } continue; }
-      post.note = row.note?.slice(0, 200) ?? undefined;
+      post.note = row.note?.slice(0, 200) ?? undefined; post.doneAt = row.updated_at;
       if (row.status === "QUEUED") {
         if (t - Date.parse(post.at!) > GIVE_UP_MS && await takeBack(admin, phone, plan, post.id!, "มือถือไม่ได้เริ่มโพสต์ งานนี้หยุดแล้ว ไม่ได้โพสต์", now)) { post.status = "FAILED"; post.tries = 9; post.note = "มือถือไม่ได้เริ่มโพสต์ งานนี้หยุดแล้ว ไม่ได้โพสต์"; }
       } else if (row.status === "RUNNING") {
@@ -253,7 +253,7 @@ export async function tickAppPlan(admin: SupabaseClient, phone: Phone, now = new
       const { caption, product } = await postText(admin, phone.owner, item.product!, post.platform, now);
       const carried: PhoneJobProduct = { ...product, phoneClip: { jobId: job.id, sha256: job.clip.sha256, bytes: job.clip.bytes }, appPlan: plan.id };
       // Written down first: if anything fails after this, the same id is found again and never doubled.
-      Object.assign(post, { status: "OPEN", id, at, tries: post.tries + 1, note: undefined });
+      Object.assign(post, { status: "OPEN", id, at, tries: post.tries + 1, note: undefined, doneAt: undefined });
       await save();
       if (plan.live) {
         const saved = await admin.from("phone_post_jobs").insert({ id, owner_id: phone.owner, clip_id: job.id, platform: post.platform, account: post.account, caption, live: true, status: "QUEUED", product: carried });

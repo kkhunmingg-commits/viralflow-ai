@@ -6,6 +6,11 @@ import { bangkokTime } from "../clip-cards";
 import { startAppPlanAction, stopAppPlanAction } from "./actions";
 
 const STATE: Record<AppPlanItem["state"], string> = { MAKE: "รอทำคลิป", MAKING: "มือถือกำลังทำคลิปและตรวจ", READY: "คลิปผ่านแล้ว รอเวลาโพสต์", POSTING: "กำลังโพสต์", DONE: "เสร็จ", STOPPED: "ข้ามที่นี้" };
+/** How an ended (or stopped) plan went: clips whose TikTok post came through, of all it was to make. */
+export function planResult(plan: AppPlan) {
+  const good = plan.items.filter(i => i.posts.some(p => p.platform === "tiktok" && p.status === "OK")).length, all = plan.accounts.length * plan.rounds;
+  return { good, all, text: `${plan.stoppedAt ? "หยุดแล้ว" : "เสร็จแล้ว"} ${good}/${all}${plan.live ? "" : " (ซ้อม)"}` };
+}
 const postState = (p: AppPlanPost, live: boolean) => p.status === "OK" ? (live ? "โพสต์แล้ว" : "ซ้อมผ่าน") : p.status === "OPEN" ? "ส่งให้มือถือแล้ว" : p.status === "WAITING" ? "รอคิว" : p.status === "SKIPPED" ? "ข้าม" : p.status === "UNSURE" ? "ไม่แน่ใจว่าขึ้นหรือยัง เช็กในแอป (ไม่ส่งซ้ำ)" : "ไม่ได้โพสต์";
 /** The phone calls every 5 minutes; the list notes it at most every 20. */
 const SILENT_MS = 35 * 60_000;
@@ -29,14 +34,15 @@ export function AppPlanPanel({ phones, plans, accounts, products, now }: { phone
     const phone = phones.find(p => p.serial === serial), plan = plans[serial], running = appPlanRunning(plan) ? plan : null;
     const name = phone?.model ?? "มือถือ", tiktok = (phone?.accounts.tiktok ?? []).map(handle), mine = accounts.filter(a => tiktok.includes(handle(a.label)));
     const socials = Object.entries(phone?.accounts ?? {}).filter(([p]) => p !== "tiktok").flatMap(([p, names]) => (names ?? []).map(n => ({ value: `${p}:${n}`, label: `${phonePlatformLabels[p as keyof typeof phonePlatformLabels]} · ${n}` })));
-    const live = running ? running.live : phone?.live === true, trouble = running ? planTrouble(running, phone, now) : [];
+    const live = running ? running.live : phone?.live === true, ended = plan && !running ? plan : null, result = ended ? planResult(ended) : null, trouble = running ? planTrouble(running, phone, now) : [];
     return <section key={serial} className={running ? "aff-auto on" : "aff-auto"} aria-label={`แผนของแอปมือถือ ${name}`}>
       <header className="aff-auto-head"><div>
         <p className="aff-kicker">ให้แอปมือถือทำแทนคอม</p>
         <h2>📱 โพสต์ออโต้ด้วยแอปใน {name}</h2>
         <p className="aff-muted">มือถือทำคลิป ตรวจว่าสินค้าตรง และโพสต์ตามเวลาเอง ไม่ต้องกดทีละโพสต์ และไม่ต้องเปิดคอม · แผนทางคอมด้านบนใช้ได้เหมือนเดิม</p>
-      </div><span className={running ? "aff-auto-state on" : "aff-auto-state"}>{running ? "● กำลังทำงาน" : "○ ยังไม่เริ่ม"}</span></header>
-      <p className={live ? "aff-warn" : "aff-muted"}><b>{live ? "🔴 โพสต์จริง" : "🟡 แผนซ้อม: ทำทุกอย่างจนถึงปุ่มโพสต์แล้วถอยออก ไม่โพสต์จริง"}</b>
+      </div><span className={running ? "aff-auto-state on" : "aff-auto-state"}>{running ? "● กำลังทำงาน" : result ? `${result.good === result.all ? "✓" : "■"} ${result.text}` : "○ ยังไม่เริ่ม"}</span></header>
+      {ended && <div className="aff-auto-run" role="status"><p><b>แผนล่าสุด: {result!.text}</b> · เริ่ม {bangkokTime(ended.startedAt)} น. · {ended.stoppedAt ? "หยุด" : "จบ"} {bangkokTime(ended.stoppedAt ?? ended.finishedAt!)} น.</p></div>}
+      <p className={live ? "aff-warn" : "aff-muted"}><b>{!running && ended ? "แผนต่อไป: " : ""}{live ? "🔴 โพสต์จริง" : "🟡 แผนซ้อม: ทำทุกอย่างจนถึงปุ่มโพสต์แล้วถอยออก ไม่โพสต์จริง"}</b>
         {!running && !live && <> · จะโพสต์จริงต้องเปิดสวิตช์ของเครื่องนี้ที่ <Link href="/phones?app=1">หน้ามือถือ</Link> ก่อนเริ่มแผน</>}</p>
       {trouble.map(t => <p key={t} className="aff-warn" role="alert">⚠️ {t}</p>)}
       {running ? <div className="aff-auto-run">
@@ -48,23 +54,23 @@ export function AppPlanPanel({ phones, plans, accounts, products, now }: { phone
         </div>
         <form action={stopAppPlanAction}><input type="hidden" name="serial" value={serial} /><button className="aff-btn ghost danger" type="submit">■ หยุดแผนนี้</button></form>
       </div> : mine.length ? <form action={startAppPlanAction} className="aff-auto-form"><input type="hidden" name="serial" value={serial} />
-        <fieldset className="aff-auto-box"><legend><i>1</i> บัญชี TikTok ในมือถือนี้</legend>{mine.map(a => <label key={a.id} className="aff-toggle"><input type="checkbox" name="account" value={a.id} defaultChecked /><span>{a.label}</span></label>)}</fieldset>
+        <fieldset className="aff-auto-box"><legend><i>1</i> บัญชี TikTok ในมือถือนี้</legend>{mine.map(a => <label key={a.id} className="aff-toggle"><input type="checkbox" name="account" value={a.id} defaultChecked={plan?.accounts.some(x => x.id === a.id) ?? false} /><span>{a.label}</span></label>)}</fieldset>
         <fieldset className="aff-auto-box"><legend><i>2</i> จำนวนและเวลา</legend><div className="aff-auto-row">
-          <label className="aff-select"><span className="aff-label">จำนวนรอบ (คลิปต่อบัญชี)</span><input name="rounds" type="number" inputMode="numeric" min={1} max={ROTATION_MAX_ROUNDS} step={1} defaultValue={1} required /></label>
-          <label className="aff-select"><span className="aff-label">เว้นแต่ละรอบ (ชั่วโมง)</span><input name="gapHours" type="number" inputMode="decimal" min={ROTATION_MIN_GAP_HOURS} max={ROTATION_MAX_GAP_HOURS} step={0.25} defaultValue={1} required /></label>
+          <label className="aff-select"><span className="aff-label">จำนวนรอบ (คลิปต่อบัญชี)</span><input name="rounds" type="number" inputMode="numeric" min={1} max={ROTATION_MAX_ROUNDS} step={1} defaultValue={plan?.rounds ?? 1} required /></label>
+          <label className="aff-select"><span className="aff-label">เว้นแต่ละรอบ (ชั่วโมง)</span><input name="gapHours" type="number" inputMode="decimal" min={ROTATION_MIN_GAP_HOURS} max={ROTATION_MAX_GAP_HOURS} step={0.25} defaultValue={plan?.gapHours ?? (mine.length > 1 ? 2 : 1)} required /></label>
           <label className="aff-select"><span className="aff-label">สินค้าที่ให้ทำก่อน</span><select name="first" defaultValue=""><option value="">ให้ระบบเลือก</option>{products.map(p => <option key={p.id} value={p.id}>{p.title.slice(0, 60)}</option>)}</select></label>
-        </div><p className="aff-muted">คลิปละ 10 วินาที · คลิปไม่ตรงสินค้าจะทำใหม่ไม่เกิน 2 ครั้ง แล้วเปลี่ยนสินค้า · มือถือเริ่มงานช้ากว่าเวลาที่ตั้งได้ราว 5 นาที · โพสต์จริงพัก 00:00–06:00 น.</p></fieldset>
+        </div><p className="aff-muted">หลายบัญชีแนะนำเว้น 2 ชั่วโมงขึ้นไป ให้มือถือทำคลิปและโพสต์ทัน · คลิปละ 10 วินาที · คลิปไม่ตรงสินค้าจะทำใหม่ไม่เกิน 2 ครั้ง แล้วเปลี่ยนสินค้า · มือถือเริ่มงานช้ากว่าเวลาที่ตั้งได้ราว 5 นาที · โพสต์จริงพัก 00:00–06:00 น.</p></fieldset>
         {socials.length > 0 && <fieldset className="aff-auto-box"><legend><i>3</i> ลงแอปอื่นด้วยคลิปเดียวกัน</legend>
-          <div className="aff-auto-socials">{socials.map(t => <label key={t.value} className="aff-toggle"><input type="checkbox" name="social" value={t.value} /><span>{t.label}</span></label>)}</div>
-          <div className="aff-auto-row"><label className="aff-select"><span className="aff-label">ต่อวันไม่เกิน (คลิปต่อบัญชี)</span><input name="dailyCap" type="number" inputMode="numeric" min={1} max={70} defaultValue={10} /></label>
-            <label className="aff-select"><span className="aff-label">Facebook · Instagram · YouTube ห่างกัน (ชั่วโมง)</span><input name="socialGapHours" type="number" inputMode="numeric" min={1} max={24} defaultValue={3} /></label></div>
+          <div className="aff-auto-socials">{socials.map(t => <label key={t.value} className="aff-toggle"><input type="checkbox" name="social" value={t.value} defaultChecked={plan?.socials.includes(t.value) ?? false} /><span>{t.label}</span></label>)}</div>
+          <div className="aff-auto-row"><label className="aff-select"><span className="aff-label">ต่อวันไม่เกิน (คลิปต่อบัญชี)</span><input name="dailyCap" type="number" inputMode="numeric" min={1} max={70} defaultValue={plan?.dailyCap ?? 10} /></label>
+            <label className="aff-select"><span className="aff-label">Facebook · Instagram · YouTube ห่างกัน (ชั่วโมง)</span><input name="socialGapHours" type="number" inputMode="numeric" min={1} max={24} defaultValue={plan?.socialGapHours ?? 3} /></label></div>
           <p className="aff-muted">Shopee ลงเฉพาะสินค้าที่ยืนยันแล้วว่ามีใน Shopee</p></fieldset>}
         <div className="aff-auto-go"><button className="aff-auto-start" type="submit">{live ? "▶ เริ่มแผน (โพสต์จริง)" : "▶ เริ่มแผนซ้อม (ไม่โพสต์จริง)"}</button></div>
       </form> : <p className="aff-warn">ยังไม่รู้ว่ามือถือนี้มีบัญชี TikTok ไหน ใส่ชื่อบัญชีที่ <Link href="/phones">หน้ามือถือ</Link></p>}
-      {plan && plan.items.length > 0 && <details className="aff-more" open={!!running}><summary>งานของแผนนี้ ({plan.items.length}){plan.live ? "" : " · ซ้อม"}{plan.stoppedAt ? " · หยุดแล้ว" : plan.finishedAt ? " · จบแล้ว" : ""}</summary>
+      {plan && plan.items.length > 0 && <details className="aff-more" open><summary>งานของแผนนี้ ({plan.items.length}){plan.live ? "" : " · ซ้อม"}{plan.stoppedAt ? " · หยุดแล้ว" : plan.finishedAt ? " · จบแล้ว" : ""}</summary>
         <ul className="aff-resting">{plan.items.slice(-40).reverse().map(i => <li key={i.id}>
           <span>รอบ {i.round + 1} · @{handle(i.account)} · {bangkokTime(i.due)} น. · {i.product?.title.slice(0, 50) ?? "ยังไม่ได้เลือกสินค้า"}</span>
-          <small>{STATE[i.state]}{i.clips > 1 ? ` · คลิปที่ ${i.clips}` : ""}{i.note ? ` · ${i.note}` : ""}{i.posts.map(p => ` · ${phonePlatformLabels[p.platform]}: ${postState(p, plan.live)}${p.note && p.status !== "OK" ? ` (${p.note.slice(0, 80)})` : ""}`).join("")}{(i.log ?? []).map(l => ` · ไม่ใช้: ${l}`).join("")}</small>
+          <small>{STATE[i.state]}{i.clips > 1 ? ` · คลิปที่ ${i.clips}` : ""}{i.note ? ` · ${i.note}` : ""}{i.posts.map(p => ` · ${phonePlatformLabels[p.platform]}: ${postState(p, plan.live)}${p.doneAt && !["OPEN", "WAITING"].includes(p.status) ? ` ${bangkokTime(p.doneAt)} น.` : ""}${p.note && p.status !== "OK" ? ` (${p.note.slice(0, 80)})` : ""}`).join("")}{(i.log ?? []).map(l => ` · ไม่ใช้: ${l}`).join("")}</small>
         </li>)}</ul></details>}
     </section>;
   })}</>;
