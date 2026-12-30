@@ -584,6 +584,15 @@ def _guarded_web_call(action: str, body: dict | None = None) -> dict:
         except Exception:
             pass
         return {"ok": False}
+    if action == "phone-hold":
+        # 30 Dec: phone_agent posts "as usual" when the hold check fails. In the app no answer, a 403 or a timeout
+        # means hold: never press the final button.
+        try:
+            res = _web_call(action, body)
+        except Exception as e:
+            print(f"เช็คก่อนกดโพสต์ไม่ได้ ({type(e).__name__}) ไม่กดโพสต์")
+            return {"hold": True, "why": "เช็คกับเว็บก่อนกดโพสต์ไม่ได้ จึงไม่กดโพสต์"}
+        return res if isinstance(res, dict) and "hold" in res else {"hold": True, "why": "เว็บไม่ได้ตอบว่าให้โพสต์ จึงไม่กดโพสต์"}
     res = _web_call(action, body)
     if action == "phone-job" and body and body.get("status") not in ("RUNNING", None):
         c = conf()
@@ -671,7 +680,7 @@ def jobs_once(say) -> int:
                 left.append((j, "งานลบจริงต้องเปิดโพสต์จริงก่อน"))
             elif j.get("live") and not real:
                 left.append((j, "ยังไม่ได้เปิดโพสต์จริง"))
-            elif j.get("live") and not kind and (j.get("product") or {}).get("checkPassed") is not True:
+            elif j.get("live") and not kind and not _check_counts(j):
                 left.append((j, "สินค้ายังไม่ผ่านการตรวจที่นับจริง"))
         jobs = [j for j in jobs if all(j is not x for x, _ in left)]
         for j, why in left:
@@ -746,6 +755,12 @@ def _platform_of(pa, argv: list) -> str:
     if any(str(a).startswith("shopee-") for a in argv):
         return "shopee"
     return ""
+
+
+def _check_counts(job: dict) -> bool:
+    """A counted product check: the server's job.check {pass: true, by, at} (agreed 30 Dec), or product.checkPassed."""
+    c = job.get("check") or {}
+    return c.get("pass") is True or (job.get("product") or {}).get("checkPassed") is True
 
 
 def _delete_kind(job: dict) -> str:
