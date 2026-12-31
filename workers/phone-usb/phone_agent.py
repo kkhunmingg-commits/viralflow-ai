@@ -705,8 +705,24 @@ def clear_phone_screen(d) -> None:
         log(f"screen: overlay check failed: {e}")
 
 
+LEAVE_ALONE_FILE = HERE / "leave-alone.json"
+
+
+def left_alone(serial: str) -> bool:
+    """31 Dec (Lucky, a second phone plugged in: "ห้ามยุ่งกับมือถือ คนละเครื่องกัน"): the phones this computer must not touch,
+    ["serial", ...] in leave-alone.json beside this file. Take the serial out to use the phone again. A file that cannot be
+    read leaves every phone alone."""
+    if not LEAVE_ALONE_FILE.exists():
+        return False
+    try:
+        alone = json.loads(LEAVE_ALONE_FILE.read_text(encoding="utf-8-sig"))
+        return not isinstance(alone, list) or serial in [str(s) for s in alone]
+    except Exception:
+        return True
+
+
 def list_serials() -> list[str]:
-    return [l.split()[0] for l in adb("devices").splitlines()[1:] if l.strip().endswith("device")]
+    return [s for s in (l.split()[0] for l in adb("devices").splitlines()[1:] if l.strip().endswith("device")) if not left_alone(s)]
 
 
 def ledger_file() -> Path:

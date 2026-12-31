@@ -772,6 +772,12 @@ let phoneLastGood = 0, phoneLastKick = 0, phoneDownSince = 0;
  */
 let phoneWatchStarted = false, phoneOfflineSince = 0, phoneKicks = 0, phoneBatteryAt = 0, phoneBatteryNote = "", phoneStayOn = false;
 const phoneUsbLog = [];
+/** 31 Dec (Lucky: a second phone on the cable is not ours to touch): serials in leave-alone.json beside the phone program
+ * (phone_agent.py reads the same file). Null: the file cannot be read, so no phone is touched. */
+export async function leaveAlone(dir) {
+  const text = await readFile(join(dir, "leave-alone.json"), "utf8").catch(error => error?.code === "ENOENT" ? "[]" : "");
+  try { const list = JSON.parse(text.replace(/^\uFEFF/, "")); return Array.isArray(list) ? list.map(String) : null; } catch { return null; }
+}
 async function phoneWatch(settings) {
   const dir = phoneDir(), adbs = [join(dir, "platform-tools", "adb.exe"), join(process.env.LOCALAPPDATA ?? "", "Android", "Sdk", "platform-tools", "adb.exe")];
   let adb = "";
@@ -781,7 +787,8 @@ async function phoneWatch(settings) {
   const run = args => new Promise(done => execFile(adb, args, { windowsHide: true, timeout: 15_000 }, (error, stdout) => done(error ? null : String(stdout))));
   const out = await run(["devices"]);
   if (out == null) return;
-  const lines = out.split(/\r?\n/).slice(1).map(line => line.trim()).filter(line => line && !line.startsWith("*"));
+  const plugged = out.split(/\r?\n/).slice(1).map(line => line.trim()).filter(line => line && !line.startsWith("*"));
+  const alone = await leaveAlone(dir), lines = plugged.filter(line => alone && !alone.includes(line.split(/\s+/)[0])), others = plugged.length > lines.length;
   const states = lines.map(line => line.split(/\s+/)[1] ?? "");
   const nowMs = Date.now();
   if (!phoneWatchStarted) {
@@ -798,8 +805,10 @@ async function phoneWatch(settings) {
     // so a phone that ran flat or stopped charging on the notebook's port shows in the log.
     if (nowMs - phoneBatteryAt > 600_000) {
       phoneBatteryAt = nowMs;
-      if (!phoneStayOn) { phoneStayOn = true; await run(["shell", "svc", "power", "stayon", "usb"]); }
-      const battery = await run(["shell", "dumpsys", "battery"]);
+      // Named when a phone to leave alone is plugged in too, so that nothing reaches that one.
+      const to = others ? ["-s", lines.find(line => line.split(/\s+/)[1] === "device").split(/\s+/)[0]] : [];
+      if (!phoneStayOn) { phoneStayOn = true; await run([...to, "shell", "svc", "power", "stayon", "usb"]); }
+      const battery = await run([...to, "shell", "dumpsys", "battery"]);
       const level = Number((/\blevel:\s*(\d+)/.exec(battery ?? "") || [])[1]), charging = /(AC|USB) powered:\s*true/.test(battery ?? "");
       const note = Number.isFinite(level) && battery ? `battery ${Math.floor(level / 10) * 10}%+ ${charging ? "charging" : "NOT charging"}` : "";
       if (note && note !== phoneBatteryNote) { phoneBatteryNote = note; phoneUsbNote(settings, `${note} (${level}%)`); }
@@ -809,7 +818,8 @@ async function phoneWatch(settings) {
     if (phoneLastGood && !phoneDownSince) phoneDownSince = nowMs;
   }
   // A phone that was working is offline or gone: try to bring it back without anyone touching the cable.
-  if (phoneDownSince && nowMs - phoneLastGood < 12 * 3600_000) {
+  // Not while a phone to leave alone is plugged in: a restart of ADB would drop and greet that one too.
+  if (phoneDownSince && !others && nowMs - phoneLastGood < 12 * 3600_000) {
     if (!states.includes("offline")) phoneOfflineSince = 0;
     else if (!phoneOfflineSince) phoneOfflineSince = nowMs;
     else if (nowMs - phoneOfflineSince > 60_000) { phoneOfflineSince = nowMs; await run(["reconnect", "offline"]); }

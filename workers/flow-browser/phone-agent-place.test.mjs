@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-const { lastError, PHONE_AGENT_REV, placePhoneAgent, portalApi, runningPhoneRev } = await import("./farm.mjs");
+const { lastError, leaveAlone, PHONE_AGENT_REV, placePhoneAgent, portalApi, runningPhoneRev } = await import("./farm.mjs");
 
 test("30 Dec: the phone program that runs is the one shipped with the worker, an older one is kept beside it", async () => {
   const dir = await mkdtemp(join(tmpdir(), "vf-agent-")), shipped = join(dir, "shipped.py"), there = join(dir, "phone_agent.py");
@@ -38,4 +38,10 @@ test("the web hears the revision of the program that really runs, 0 when it is a
 test("30 Dec: the newest clips on this computer, by the date their file names start with", async () => {
   const { newestClipIds } = await import("./farm.mjs");
   assert.deepEqual(newestClipIds(new Map([["aaaaaaaa", "D:/x/2026-12-27 A aaaaaaaa.mp4"], ["bbbbbbbb", "D:/x/2026-12-30 B bbbbbbbb.mp4"], ["cccccccc", "D:/x/2026-12-28 C cccccccc.mp4"]]), 2), ["bbbbbbbb", "cccccccc"]);
+});
+test("31 Dec: the phones to leave alone; a list that cannot be read leaves every phone alone", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "vf-alone-")), file = join(dir, "leave-alone.json");
+  assert.deepEqual(await leaveAlone(dir), []);
+  await writeFile(file, '\uFEFF["TECNO2"]'); assert.deepEqual(await leaveAlone(dir), ["TECNO2"]);
+  await writeFile(file, "oops"); assert.equal(await leaveAlone(dir), null);
 });
