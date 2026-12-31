@@ -457,6 +457,12 @@ class _Sub:
             B.setLive(""); B.setPlatform(""); B.setDeleting("")
             B.jobAwake(False)
             sys.stdout = out
+            # 31 Dec: the command put the account back itself (post_command wrapper); then Home, as phone_agent's main does.
+            if hasattr(pa, "end_on_home") and argv and argv[0] in getattr(pa, "_POST_COMMANDS", ()):
+                try:
+                    pa.end_on_home()
+                except Exception as e:
+                    print(f"end_on_home: {str(e)[:100]}")
             _home_after(pa, _platform_of(pa, argv))
             out.write(f"จบงาน {argv[0]} {jid_now[:8]} · ต่อเว็บทาง: {_ROUND.get('via', '-')} · ไฟ: {_power_word()}\n")
             for x, v in keep_env.items():
@@ -527,6 +533,8 @@ def _home_after(pa, platform: str) -> None:
     if platform in ("facebook", "instagram"):
         own.add("com.shopee.th")  # their jobs copy the product link in Shopee
     own.discard("")
+    if (getattr(pa, "_ACCT", {}) or {}).get("in_use"):
+        return  # the job found someone using the phone: nothing is pressed
     try:
         if str(B.currentPackage() or "") in own:
             _go_home("งาน " + platform)
