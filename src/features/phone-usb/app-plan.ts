@@ -48,7 +48,7 @@ export interface AppPlanItem { id: string; round: number; slot: number; accountI
   note?: string; /** One line per clip that did not count. */ log?: string[] }
 export interface AppPlan { id: string; serial: string; live: boolean; accounts: { id: string; name: string }[]; /** Who makes the clips; not set: the phone. */ makes?: "computer"; /** Besides TikTok: "shopee:name". */ socials: string[];
   rounds: number; gapHours: number; socialGapHours: number; dailyCap: number; startedAt: string; nextRoundAt: string; roundsStarted: number; stoppedAt?: string; finishedAt?: string;
-  /** The products the owner wants first, by product id. */ first?: string[]; /** Meta AI's clip limit in this phone, while it lasts. */ quota?: { until: string; said: boolean }; items: AppPlanItem[]; note?: string }
+  /** The products the owner wants first, by product id. */ first?: string[]; /** Practice with this one finished clip and nothing else: no clip is ordered, no product counts as used. */ testClip?: string; /** Meta AI's clip limit in this phone, while it lasts. */ quota?: { until: string; said: boolean }; items: AppPlanItem[]; note?: string }
 export interface AppPlanFile { plans: Record<string, AppPlan>; /** Products taken lately, so neither this plan nor the computer's picks them again. */ used: { id: string; title: string; at: string }[] }
 
 const planPath = (owner: string) => { if (!/^[0-9a-f-]{36}$/i.test(owner)) throw new Error("INVALID_OWNER"); return `owner/${owner}/phone-plans.json`; };
@@ -273,7 +273,7 @@ export async function tickAppPlan(admin: SupabaseClient, phone: Phone, now = new
         // The clip is made, and its check has no answer yet, or a first SAME: the same file is asked about again.
         const asked = all.find((j): j is PracticeCheckJob => j.id === item.check && "kind" in j && j.kind === "metaCheck");
         if (asked && (asked.status === "QUEUED" || (asked.status === "RUNNING" && t - Date.parse(asked.updated_at) < LOST_MS))) continue;
-        if ((item.checks ?? 0) >= MAX_CHECKS && item.pc && !once) {
+        if ((item.checks ?? 0) >= MAX_CHECKS && item.pc && !once && !plan.testClip) {
           await (await computerOf(tools)).ask(admin, phone.owner, item.pc.row, plan.id);
           Object.assign(item.pc, { stage: "CHECK", since: now.toISOString(), words: [] });
           await save(); continue;
@@ -341,7 +341,11 @@ export async function tickAppPlan(admin: SupabaseClient, phone: Phone, now = new
 
     // 5. One clip at a time on a phone: the next place that needs one.
     const next = !plan.makes && plan.items.some(i => i.state === "MAKING") ? undefined : plan.items.find(i => i.state === "MAKE" && Date.parse(i.again ?? "1970-01-01") <= t);
-    if (next) {
+    if (next && plan.testClip) {
+      const trial = next.products ? null : await (await import("./computer-clips")).trialClip(admin, phone.owner, plan.testClip);
+      if (!trial) { next.state = "STOPPED"; next.note = next.log?.at(-1) ?? "ไม่พบคลิปที่จะซ้อม"; }
+      else Object.assign(next, { product: trial.product, products: 1, clips: 1, state: "MAKING", again: undefined, pc: { row: trial.row, stage: "MAKE", since: now.toISOString(), words: [] } });
+    } else if (next) {
       let row: string | undefined;
       if (!next.product) {
         const used = [...file.used.filter(u => t - Date.parse(u.at) < USED_MS).map(u => u.id), ...plan.items.flatMap(i => i.product ? [i.product.id] : [])];
@@ -469,12 +473,13 @@ export async function clipArrived(admin: SupabaseClient, owner: string, clipId: 
   return true;
 }
 
-export type AppPlanInput = Pick<AppPlan, "makes" | "serial" | "accounts" | "socials" | "rounds" | "gapHours" | "socialGapHours" | "dailyCap" | "first">;
+export type AppPlanInput = Pick<AppPlan, "makes" | "serial" | "accounts" | "socials" | "rounds" | "gapHours" | "socialGapHours" | "dailyCap" | "first" | "testClip">;
 /** Practice or live is decided here, once, by the phone's switch at this moment. */
 export async function startAppPlan(admin: SupabaseClient, owner: string, input: AppPlanInput, now = new Date()) {
   const paired = (await (await import("./phone-auth")).pairedPhones(admin, owner))[input.serial];
   if (!paired) throw new Error("PHONE_NOT_PAIRED");
-  const plan: AppPlan = { ...input, id: crypto.randomUUID(), live: paired.live === true, startedAt: now.toISOString(), nextRoundAt: now.toISOString(), roundsStarted: 0, items: [] };
+  if (input.testClip && paired.live === true) throw new Error("PHONE_LIVE");
+  const plan: AppPlan = { ...input, id: crypto.randomUUID(), live: !input.testClip && paired.live === true, startedAt: now.toISOString(), nextRoundAt: now.toISOString(), roundsStarted: 0, items: [] };
   await oneAtATime(planPath(owner), async () => {
     const file = await readAppPlans(admin, owner);
     if (appPlanRunning(file.plans[input.serial])) throw new Error("PLAN_RUNNING");
@@ -483,6 +488,17 @@ export async function startAppPlan(admin: SupabaseClient, owner: string, input: 
   noPlan.delete(owner);
   await phoneChanged(owner, input.serial);
   return plan;
+}
+
+/** 31 Dec: the whole way of "คอมทำคลิป มือถือโพสต์" tried with one finished clip while the computer that made it is off: one
+ * place, practice only. Its file is on this PC already, or is fetched once from the clip store. */
+export async function startTrialPlan(admin: SupabaseClient, owner: string, input: { serial: string; clipId: string; account: string; socials: string[] }, now = new Date()) {
+  const phone = (await appPhones(admin, owner)).find(p => p.serial === input.serial), has = (platform: string, name: string) => ((phone?.accounts ?? {}) as Record<string, string[] | undefined>)[platform]?.includes(name);
+  if (!phone) throw new Error("PHONE_NOT_PAIRED");
+  if (!has("tiktok", input.account) || !input.socials.map(parseTarget).every(s => has(s.platform, s.account))) throw new Error("PHONE_ACCOUNT_UNKNOWN");
+  if (!await (await import("./computer-clips")).trialClip(admin, owner, input.clipId)) throw new Error("CLIP_NOT_IN_LIBRARY");
+  await (await import("./computer-clips")).fetchTrialFile(admin, owner, input.clipId);
+  return startAppPlan(admin, owner, { serial: input.serial, makes: "computer", accounts: [{ id: input.account, name: input.account }], socials: input.socials, rounds: 1, gapHours: 1, socialGapHours: 1, dailyCap: 10, testClip: input.clipId }, now);
 }
 
 /** Stops at once: nothing new is made or posted, and what waits on the phone is taken back. A post already started is held at

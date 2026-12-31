@@ -13,7 +13,7 @@ vi.mock("@/features/flow-farm/service", () => ({
 vi.mock("@/features/affiliate/rotation", () => ({ replaceFailedClip: async () => { throw new Error("computer's plan touched"); }, makeShopeeMakeup: async () => null, DUPLICATE_HOLD: "ระงับไว้: สินค้าซ้ำกับคลิปอื่น",
   HOLD_LOOK_CLIPS: ["bad00000"], tiktokRefused: async () => ["refused"], readRotation: async () => null }));
 import { fakeDb, type Row } from "@/test/fake-db";
-import { appPhones, clipArrived, clipsToSend, computerWorks, readAppPlans, startAppPlan, stopAppPlan, tickAppPlan, type AppPlan, type PlanTools } from "./app-plan";
+import { appPhones, clipArrived, clipsToSend, computerWorks, readAppPlans, startAppPlan, startTrialPlan, stopAppPlan, tickAppPlan, type AppPlan, type PlanTools } from "./app-plan";
 import { COMPUTER, type ComputerLook, type ComputerTools } from "./computer-clips";
 import { TIKTOK_SAFE_REV } from "./contracts";
 import { phoneAppCall, phoneAppState } from "./phone-app";
@@ -151,6 +151,32 @@ describe("one clip handed to the phone without a plan", () => {
     for (let i = 0; i < 2; i++) { await queuePracticeCheck(admin, who, id); await answer(id, "SAME"); }
     expect((await practiceList(admin, who)).find(j => j.id === id)).toMatchObject({ word: "SAME", before: ["SAME"], recheck: true, kept: false });
     await expect(queuePractice(admin, who, { clipJob: id, account: "rosie" })).rejects.toThrow(); await expect(postOnce(admin, who, { clipJob: id, account: "rosie" })).rejects.toThrow("CLIP_NOT_KEPT"); expect(rows).toEqual([]);
+  });
+});
+
+describe("the whole way with one named clip while the computer is off", () => {
+  const db = (over: Row = {}) => fakeDb({ phone_devices: [{ id: "d1", owner_id: owner, serial, model: "CPH1969", accounts: { tiktok: ["rosie"], shopee: ["shop"] }, connected: true, last_seen_at: new Date().toISOString() }], phone_post_jobs: rows,
+    flow_clips: [{ id: clip.clipId, owner_id: owner, video_sha256: sha256, video_bytes: clip.bytes, storage_path: null }], product_link_clips: [{ id: "row9", owner_id: owner, platform: "TIKTOK", status: "POSTED", final_clip_id: clip.clipId, title: "Lamp", external_id: "x", product_url: "u", script: { caption: "c", hashtags: ["#a"] }, ...over }],
+    tiktok_shop_products: [{ owner_id: owner, product_id: "x", image_url: "https://p16.ibyteimg.com/x.jpg" }] });
+  const go = () => startTrialPlan(admin, owner, { serial, clipId: clip.clipId, account: "rosie", socials: [] }, new Date(clock));
+  beforeEach(() => { look = { state: "READY", clip }; });
+  it("kept, checked twice, practice post; no clip ordered, no product used, no clip marked", async () => {
+    admin = db(); await expect(go()).rejects.toThrow("VIDEO_UNAVAILABLE"); await saveClipFile(clip, data);
+    expect((await go()).live).toBe(false); await tick(); await tick(); const [job] = await jobs(); expect(job.kind).toBe("keepClip"); await take(job); await answer(job.id, "SAME"); await answer(job.id, "SAME");
+    const [post] = await jobs(); expect(post).toMatchObject({ kind: "post", live: false }); await say(post.id, { status: "RUNNING" }); await say(post.id, { status: "DRY_RUN_OK" });
+    expect((await plan()).finishedAt).toBeTruthy(); expect(rows).toEqual([]); expect(made).toBe(0); expect((await readAppPlans(admin, owner)).used).toEqual([]);
+    expect((await admin.from("product_link_clips").select("script").eq("id", "row9").maybeSingle()).data).toEqual({ script: { caption: "c", hashtags: ["#a"] } });
+  });
+  it("DIFFERENT, or no answer at all, ends it", async () => {
+    for (const words of [["SAME", "DIFFERENT"], [null, null, null, null, null]]) {
+      files.delete(`owner/${owner}/phone-plans.json`); admin = Object.assign(admin, db()); await saveClipFile(clip, data); await go(); await tick(); await tick(); const [job] = await jobs(); await take(job);
+      for (const w of words) await answer(job.id, w); await tick(); await tick();
+      expect((await plan()).items[0]).toMatchObject({ state: "STOPPED", posts: [] }); expect((await plan()).finishedAt).toBeTruthy(); expect(made).toBe(0); expect(asked).toEqual([]); expect(await jobs()).toEqual([]);
+    }
+  });
+  it("not with the phone's live switch on, nor for an account it does not have", async () => {
+    admin = Object.assign(admin, db()); await saveClipFile(clip, data); await expect(startTrialPlan(admin, owner, { serial, clipId: clip.clipId, account: "other", socials: [] })).rejects.toThrow("PHONE_ACCOUNT_UNKNOWN");
+    await setPhoneAppLive(admin, owner, serial, true); await expect(go()).rejects.toThrow("PHONE_LIVE");
   });
 });
 

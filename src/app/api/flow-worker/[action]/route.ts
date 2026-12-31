@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 const KNOWN = new Set(["FLOW_ACCOUNT_UNAVAILABLE", "PRODUCT_IMAGE_UNAVAILABLE", "CLIP_NOT_GENERATING", "UPLOADED_VIDEO_MISSING", "INVALID_MP4",
   "CHECKSUM_MISMATCH", "NOT_PORTRAIT_9_16", "DUPLICATE_VIDEO", "CLIP_NOT_RECOVERABLE", "PRODUCT_CLIP_NOT_FOUND",
-  "PHONE_JOB_NOT_FOUND", "CLIP_NOT_IN_LIBRARY", "VIDEO_UNAVAILABLE"]);
+  "PHONE_JOB_NOT_FOUND", "CLIP_NOT_IN_LIBRARY", "VIDEO_UNAVAILABLE", "PHONE_NOT_PAIRED", "PHONE_LIVE", "PHONE_ACCOUNT_UNKNOWN", "PLAN_RUNNING"]);
 const cutDoneSchema = z.object({ jobId: z.uuid(), clipId: z.uuid(), ok: z.boolean(), error: z.string().max(300).optional(), sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   bytes: z.number().int().positive().max(500_000_000).optional(), durationSeconds: z.number().positive().max(600).optional(), width: z.number().int().positive().max(4096).optional(),
   height: z.number().int().positive().max(4096).optional(), localPath: z.string().max(500).optional() });
@@ -289,6 +289,17 @@ export async function POST(request: Request, context: { params: Promise<{ action
         if (input.quota) return reply({ quota: await practice.setPhoneQuota(admin, phone, input.quota) });
         if (input.check) return reply({ jobId: (await practice.queuePracticeCheck(admin, phone, input.check)).id });
         return input.clipId ? reply({ jobId: await practice.queueKeepTest(admin, phone, input.clipId) }) : reply({ error: "invalid_request" }, 400);
+      }
+      // 31 Dec: the whole plan "คอมทำคลิป มือถือโพสต์" with one finished clip, practice only; the PC's own token only.
+      case "phone-plan-test": {
+        if (request.headers.get("authorization")?.slice(7).trimStart().startsWith("vfw_")) return reply({ error: "forbidden" }, 403);
+        const input = z.object({ owner: z.uuid(), serial: z.string().max(80), start: z.object({ clipId: z.uuid(), account: z.string().min(1).max(80), socials: z.array(z.string().regex(/^(shopee|facebook|instagram|youtube):.{1,80}$/)).max(8).default([]) }).optional(), stop: z.literal(true).optional() }).parse(body);
+        const plans = await import("@/features/phone-usb/app-plan");
+        if (input.start) return reply({ planId: (await plans.startTrialPlan(admin, input.owner, { serial: input.serial, ...input.start })).id });
+        const plan = (await plans.readAppPlans(admin, input.owner)).plans[input.serial];
+        if (!plan?.testClip) return reply({ plan: null }); // the owner's own plans are not touched from here
+        if (input.stop) { await plans.stopAppPlan(admin, input.owner, input.serial); return reply({ ok: true }); }
+        return reply({ plan: { ...plan, items: plan.items.map(i => ({ ...i, product: i.product?.title })) } });
       }
       case "phone-dump": {
         const [{ phoneDumpSchema }, { savePhoneDump }] = await Promise.all([import("@/features/phone-usb/contracts"), import("@/features/phone-usb/service")]);

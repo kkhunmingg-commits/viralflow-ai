@@ -118,3 +118,29 @@ const drop: ComputerTools["drop"] = async (admin, owner, row) => {
   if (open) await changeMark(admin, owner, row, mark => ({ ...mark, error: "ยกเลิก: หยุดแผนในมือถือ" }));
 };
 export const COMPUTER: ComputerTools = { made, make, look, ask, drop };
+
+/** For a practice plan with one named clip (app-plan.ts testClip): read only, nothing is marked. Posted before is fine, it is never posted here. */
+export async function trialClip(admin: SupabaseClient, owner: string, clipId: string): Promise<{ row: string; product: AppPlanProduct } | null> {
+  const read = await admin.from("product_link_clips").select("id,external_id,title,product_url,caption:script->>caption,hashtags:script->hashtags,shopee:script->shopee,error:script->rotation->>error").eq("owner_id", owner).eq("platform", "TIKTOK").eq("final_clip_id", clipId).limit(1).maybeSingle();
+  if (read.error) throw new Error("product_clips_unavailable");
+  const r = read.data as { id: string; external_id: string | null; title: string; product_url: string | null; caption: string | null; hashtags: string[] | null; shopee: AppPlanProduct["shopee"] | null; error: string | null } | null;
+  if (!r?.external_id || !r.caption) return null;
+  const shop = await admin.from("tiktok_shop_products").select("image_url,category").eq("owner_id", owner).eq("product_id", r.external_id).limit(1).maybeSingle();
+  if (shop.error) throw new Error("product_clips_unavailable");
+  const p = shop.data as { image_url: string | null; category: string | null } | null;
+  if (!p?.image_url || !SHOP_PHOTO.test(p.image_url)) return null;
+  return { row: r.id, product: { id: r.external_id, title: r.title.slice(0, 300), url: r.product_url, photo: p.image_url, category: p.category, caption: r.caption, hashtags: r.hashtags ?? [], ...(r.shopee?.itemId && !r.error?.startsWith("Shopee Affiliate") ? { shopee: r.shopee } : {}) } };
+}
+/** The clip's own file, once, unless this PC has it. */
+export async function fetchTrialFile(admin: SupabaseClient, owner: string, clipId: string) {
+  const { hasClipFile, saveClipFile, MAX_CLIP_BYTES } = await import("./phone-files");
+  const read = await admin.from("flow_clips").select("video_sha256,video_bytes,storage_path").eq("owner_id", owner).eq("id", clipId).maybeSingle();
+  if (read.error) throw new Error("flow_clips_unavailable");
+  const f = read.data as { video_sha256: string | null; video_bytes: number | null; storage_path: string | null } | null, bytes = Number(f?.video_bytes ?? 0);
+  if (!f?.video_sha256 || !bytes || bytes > MAX_CLIP_BYTES) throw new Error("CLIP_NOT_IN_LIBRARY");
+  if (hasClipFile(clipId, bytes)) return;
+  if (!f.storage_path) throw new Error("VIDEO_UNAVAILABLE");
+  const file = await (await import("@/lib/storage-egress")).countedDownload(admin, "video-assets", f.storage_path);
+  if (file.error || !file.data) throw new Error("VIDEO_UNAVAILABLE");
+  await saveClipFile({ clipId, sha256: f.video_sha256, bytes }, new Uint8Array(await file.data.arrayBuffer()));
+}
