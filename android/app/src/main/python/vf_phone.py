@@ -457,6 +457,7 @@ class _Sub:
             B.setLive(""); B.setPlatform(""); B.setDeleting("")
             B.jobAwake(False)
             sys.stdout = out
+            _home_after(pa, _platform_of(pa, argv))
             out.write(f"จบงาน {argv[0]} {jid_now[:8]} · ต่อเว็บทาง: {_ROUND.get('via', '-')} · ไฟ: {_power_word()}\n")
             for x, v in keep_env.items():
                 if v is None:
@@ -510,9 +511,27 @@ def _front(serial: str = "") -> str:
     # phone since (no tap, typing or new page seen) and within 15 minutes, is not a person using it.
     own = conf().get("ownFront") or {}
     if pkg and own.get("pkg") == pkg and time.time() * 1000 - float(own.get("at") or 0) < 15 * 60_000 and not B.touchedSince(int(own.get("at") or 0)):
-        print(f"{pkg} อยู่หน้าจอจากงานก่อนของแอปเอง ไม่มีคนแตะต่อ: ไม่นับว่ามีคนใช้")
+        print(f"{pkg} อยู่หน้าจอจากงานก่อนของแอปเอง ไม่มีคนแตะต่อ: ไม่นับว่ามีคนใช้ กดกลับหน้าโฮมแล้วทำงานต่อ")
+        try:
+            B.key("home"); time.sleep(1.5)
+        except Exception:
+            pass
         return ""
     return pkg
+
+
+def _home_after(pa, platform: str) -> None:
+    """31 Dec: after a phone_agent job, its own app left in front (YouTube on its feed, ...) goes Home, so the next job
+    does not take it for a person using the phone. Another app in front is left alone."""
+    own = set(pa.TIKTOK_PACKAGES) if platform == "tiktok" else {(getattr(pa, "POST_APPS", {}) or {}).get(platform) or ""}
+    if platform in ("facebook", "instagram"):
+        own.add("com.shopee.th")  # their jobs copy the product link in Shopee
+    own.discard("")
+    try:
+        if str(B.currentPackage() or "") in own:
+            _go_home("งาน " + platform)
+    except Exception as e:
+        print(f"กลับหน้าโฮมไม่สำเร็จ: {str(e)[:120]}")
 
 
 def _go_home(what: str) -> None:
