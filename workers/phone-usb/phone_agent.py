@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 217
+AGENT_REV = 218
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -319,7 +319,13 @@ def guard_taps(d) -> None:
     """25 Dec (TECNO, first run): TikTok had left the screen, a tap meant for its Profile tab landed on the home screen
     and opened the camera. Before every tap, on any phone: if the app being used is no longer in front, bring it back
     and leave that tap out; the step then looks for its button again."""
-    start, click, used = d.app_start, d.click, {"pkg": ""}
+    # 31 Dec (the phone app runs every job in ONE process): a device already guarded keeps its own first methods, so a
+    # second call never wraps the first job's wrappers (whose checks know only the first job's app).
+    real_of = d.__dict__.setdefault("_vf_real", {})
+    for n in ("app_start", "click", "swipe", "swipe_ext", "press", "send_keys", "long_click", "double_click", "drag"):
+        if n not in real_of and getattr(d, n, None) is not None:
+            real_of[n] = getattr(d, n)
+    start, click, used = real_of["app_start"], real_of["click"], {"pkg": ""}
 
     def app_start(package_name, *args, **kw):
         """30 Dec (Instagram restarted for the Story stayed on the home screen: "no create button"): the app must be in
@@ -476,7 +482,7 @@ def guard_taps(d) -> None:
         print(f"PHONE_IN_USE {front}", flush=True)
         raise SystemExit("มีคนใช้มือถืออยู่ (แอปอื่นอยู่หน้าจอ) ไม่ได้พิมพ์หรือแตะอะไรต่อ งานกลับเข้าคิว")
 
-    real_swipe, real_press = d.swipe, d.press
+    real_swipe, real_press = real_of["swipe"], real_of["press"]
 
     def swipe_real(x1, y1, x2, y2, duration):
         return real_swipe(x1, y1, x2, y2, duration=duration)
@@ -485,7 +491,7 @@ def guard_taps(d) -> None:
         return real_press(key)
 
     def wrap(name):
-        real = getattr(d, name, None)
+        real = real_of.get(name)
         if real is None:
             return
         def inner(*a, **kw):
@@ -505,30 +511,36 @@ def guard_taps(d) -> None:
         wrap(name)
     try:  # a selector's own set_text / click / long_click go past d.click
         from uiautomator2 import UiObject
+        # 31 Dec (Facebook after Shopee in the phone app: "com.facebook.katana is in front, not com.shopee.th"): the class is
+        # patched once per process, so its methods look up the CURRENT job's checks here on every call.
+        def selector_check(obj, name):
+            """Before a selector's own click / long_click / set_text / send_keys: this job's checks."""
+            front_ok()
+            if name in ("click", "long_click"):
+                # 30 Dec 01:30: an element found by its words is never one that buys, orders or pays.
+                try:
+                    info = obj.info
+                    own = f"{info.get('text') or ''} {info.get('contentDescription') or ''}"
+                except Exception:
+                    info, own = {}, ""
+                if _BUY.search(own) and "EditText" not in str(info.get("className", "")):
+                    log(f"selector {name} left out: it reads '{own.strip()[:40]}'")
+                    raise BuyTapRefused(f"ไม่แตะปุ่มซื้อ/สั่งซื้อ/ชำระเงิน ({own.strip()[:40]}) ระบบไม่กดซื้อ สั่งซื้อ หรือชำระเงินเด็ดขาด")
+            if name in ("set_text", "send_keys"):
+                type_ok(False)
+                try:
+                    own = ((obj.info.get("text") or "") + " " + (obj.info.get("contentDescription") or "")).lower()
+                except Exception:
+                    own = ""
+                if len(own.strip()) <= 25 and any(c in own for c in CHAT_HINTS):
+                    leave_chat()
+        UiObject._vf_check = staticmethod(selector_check)
         for name in ("set_text", "clear_text", "send_keys", "long_click", "click"):
             real = getattr(UiObject, name, None)
             if real and not getattr(real, "_front", False):
                 def make(real, name=name):
                     def inner(self, *a, **kw):
-                        front_ok()
-                        if name in ("click", "long_click"):
-                            # 30 Dec 01:30: an element found by its words is never one that buys, orders or pays.
-                            try:
-                                info = self.info
-                                own = f"{info.get('text') or ''} {info.get('contentDescription') or ''}"
-                            except Exception:
-                                own = ""
-                            if _BUY.search(own) and "EditText" not in str(info.get("className", "") if own else ""):
-                                log(f"selector {name} left out: it reads '{own.strip()[:40]}'")
-                                raise BuyTapRefused(f"ไม่แตะปุ่มซื้อ/สั่งซื้อ/ชำระเงิน ({own.strip()[:40]}) ระบบไม่กดซื้อ สั่งซื้อ หรือชำระเงินเด็ดขาด")
-                        if name in ("set_text", "send_keys"):
-                            type_ok(False)
-                            try:
-                                own = ((self.info.get("text") or "") + " " + (self.info.get("contentDescription") or "")).lower()
-                            except Exception:
-                                own = ""
-                            if len(own.strip()) <= 25 and any(c in own for c in CHAT_HINTS):
-                                leave_chat()
+                        UiObject._vf_check(self, name)   # the check of the job that is running now
                         return real(self, *a, **kw)
                     inner._front = True
                     return inner
@@ -665,6 +677,13 @@ def account_for(platform: str) -> str:
 # the finished job back in the queue): once a job reaches its end point (the final button is next or pressed, or it is
 # backing out), no in-use check can stop it or put it back. cmd_web_run sees "JOB_END" and never queues it again.
 _JOB = {"end": False, "tapped": False}
+
+
+def reset_job_state() -> None:
+    """31 Dec: the phone app runs every job in one process: each job starts with no state from the job before it."""
+    _JOB.clear(); _JOB.update(end=False, tapped=False)
+    _ACCT.clear(); _ACCT.update(platform="", was="", was_all=[], want="", in_use=False, switched=False, toast="")
+    _SHOP_PAGE["on"] = False
 
 
 def post_tapped(platform: str) -> None:
@@ -4957,6 +4976,7 @@ def cmd_shopee_post(args: list[str]) -> None:
         words = screen_words(d); dump(d, f"shopee-{name}"); back_out(d); sys.exit(f"{msg}{words}")
 
     ensure_app_account(d, "shopee", account)
+    shopee_close_boxes(d)
     if not tap_any(d, ["Live & Video"], timeout=10, desc=False):
         d.app_start("com.shopee.th"); time.sleep(random.uniform(10, 14))  # 16 Dec: the first start sometimes stays on the home screen
         ok = tap_any(d, ["Live & Video"], timeout=10, desc=False)
@@ -6629,9 +6649,65 @@ def yt_clear_tv_sheet(d) -> bool:
     return True
 
 
+_SHOPEE_TABS = ("หน้าหลัก", "Home", "Live & Video", "การแจ้งเตือน", "Notifications", "ฉัน", "Me", "Mall", "ฟีด")
+
+
+def promo_close_x(xml: str, w: int, h: int):
+    """31 Dec 13:15 (Shopee practice 55f1f4c8): promotion boxes over the bottom tabs ("โค้ดส่วนลด 30%" with a red
+    "ซื้อเลย", a coins banner with "ดูเลย"). Their close X is an unlabelled, roughly square ImageView (60-140 px) centred
+    45-55 % across and below every text of its box: its centre, else None. A labelled button is never chosen."""
+    nodes = _tt_nodes(xml)
+    labelled = [n for n in nodes if n["text"] or n["desc"]]
+    for n in sorted(nodes, key=lambda n: n["box"][1]):
+        l, t, r, b = n["box"]
+        bw, bh = r - l, b - t
+        if n["text"] or n["desc"] or "ImageView" not in n["cls"]:
+            continue
+        if not (60 <= bw <= 140 and 60 <= bh <= 140 and 0.75 <= bw / bh <= 1.33):
+            continue
+        cx, cy = (l + r) / 2, (t + b) / 2
+        if not (0.45 * w <= cx <= 0.55 * w and 0.2 * h <= cy <= 0.92 * h):
+            continue
+        # the box's texts: labelled nodes just above it (within 45 % of the screen) over its middle; it lies below all
+        above = [m for m in labelled if m["box"][3] <= t + 4 and t - m["box"][3] < 0.45 * h
+                 and m["box"][0] < cx < m["box"][2] and m["box"][2] - m["box"][0] < w * 0.98]
+        inside = [m for m in labelled if m["box"][1] < cy < m["box"][3] and m["box"][0] < cx < m["box"][2]
+                  and (m["box"][2] - m["box"][0]) < 0.9 * w]
+        if above and not inside:
+            return (int(cx), int(cy))
+    return None
+
+
+def shopee_close_boxes(d) -> int:
+    """When none of Shopee's bottom tabs can be read, close the boxes over them by their X (up to 4), else Back once.
+    The number closed."""
+    closed = 0
+    for _ in range(5):
+        try:
+            xml = d.dump_hierarchy()
+        except Exception:
+            return closed
+        labels = {n["text"] for n in _tt_nodes(xml)} | {n["desc"] for n in _tt_nodes(xml)}
+        if any(t in labels for t in _SHOPEE_TABS) or closed >= 4:
+            return closed
+        w, h = d.window_size()
+        x = promo_close_x(xml, w, h)
+        if x is None:
+            if closed == 0:
+                log("Shopee: its tabs are covered and no box X can be read: Back once")
+                snap(d, "shopee-box-noX", picture=True)
+                d.press("back"); time.sleep(2)
+            return closed
+        log(f"Shopee: a promotion box covers the tabs: its X at {x} tapped")
+        d.click(*x); time.sleep(2); closed += 1
+    return closed
+
+
 def _acct_read(d, platform: str) -> list[str]:
     h = d.window_size()[1]
     for i in range(3):
+        if platform == "shopee":
+            shopee_close_boxes(d)
         try:
             names = account_names_from(platform, d.dump_hierarchy(), h)
         except Exception:
@@ -6657,6 +6733,8 @@ def _acct_profile(d, platform: str) -> None:
             tab = d(descriptionStartsWith=t)
             if tab.exists:
                 human_pause(); tab[0].click(); time.sleep(5); return
+    if platform == "shopee":
+        shopee_close_boxes(d)
     tap_exact(d, _ACCT_TAB[platform], timeout=8)
     time.sleep(4)
 
@@ -8186,6 +8264,7 @@ if __name__ == "__main__":
         i = sys.argv.index("--account"); ACCOUNT = sys.argv[i + 1].lstrip("@"); del sys.argv[i:i + 2]
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
         print(__doc__); sys.exit(1)
+    reset_job_state()
     try:
         COMMANDS[sys.argv[1]](sys.argv[2:])
     finally:

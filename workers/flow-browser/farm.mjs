@@ -233,7 +233,7 @@ const stamp = line => { const text = `${now()} ${line}`; console.log(text); void
 // with a touch of farm.mjs, e.g. EXTENSION_REV below).
 const VERSION_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs"];
 const WORKER_FILES = ["farm.mjs", "farm-core.mjs", "farm-driver.mjs", "core.mjs", "media.mjs", "extension.mjs", "phone_agent.py"];
-export const PHONE_AGENT_REV = 217; // 217: the folded affiliate panel is found by its ^ (เพิ่มขึ้น) and unfolded by that node, the add is the named เพิ่มในโชว์เคส button only, no fixed taps; before 216: after a stopped or skipped showcase step TikTok stays o…
+export const PHONE_AGENT_REV = 218; // 218: one-process app: selector checks follow the job running now, each job starts clean; Shopee promotion boxes over the tabs closed by their X. 217: 217: the folded affiliate panel is found by its ^ (เพิ่มขึ้น) and unfolded by that node, the add is the named เพิ่มในโชว์เคส button only, no fixed taps; before 216: after a stopped or skipped showcase step TikTok stays o…
 export const EXTENSION_REV = 55; // 29 Dec: extension 1.11.55 (pages open on the owner's PC while Vercel has paused the site)
 export function workerVersion(files) {
   const hash = createHash("sha256");
