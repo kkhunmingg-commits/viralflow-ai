@@ -70,10 +70,14 @@ class JobService : Service() {
     override fun onCreate() { super.onCreate(); me = this }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(1, note("ViralFlow Phone รอรับงานจากเว็บ"))
+        if (Build.VERSION.SDK_INT >= 34) startForeground(1, note("ViralFlow Phone รอรับงานจากเว็บ"), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        else startForeground(1, note("ViralFlow Phone รอรับงานจากเว็บ"))
         if (!running) { running = true; Thread(::loop, "vf-jobs").start() }
         return START_STICKY
     }
+
+    /** 31 Dec: a service type with a daily limit (Android 15+) is stopped cleanly; the next alarm starts it again. */
+    override fun onTimeout(startId: Int, fgsType: Int) { log(this, "Android ขอให้หยุดบริการเช็คงานชั่วคราว (หมดเวลาของประเภทบริการ) จะเริ่มใหม่รอบถัดไป"); stopSelf() }
 
     override fun onDestroy() { running = false; beat = 0L; if (me === this) me = null; poke(); super.onDestroy() }
 

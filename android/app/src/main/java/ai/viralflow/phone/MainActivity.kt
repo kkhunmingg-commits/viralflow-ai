@@ -273,6 +273,9 @@ class MainActivity : Activity() {
                 text = "⚠️ Meta AI โควต้าสร้างวิดีโอหมด ใช้ได้อีกครั้ง $q · งานทำคลิปรอในคิว (ตรวจซ้ำและโพสต์ยังทำต่อ) · รอบที่แล้วทำได้ ${getSharedPreferences("vf", MODE_PRIVATE).getInt("metaMadeLast", 0)} คลิป"
                 textSize = 15f; setTextColor(Color.rgb(200, 0, 0)) }) }
             add(TextView(this).apply { text = "คลิปที่ Meta AI ทำให้ตั้งแต่โควต้ารอบนี้เริ่ม: ${Bridge.metaMade()} คลิป" })
+            if (Build.VERSION.SDK_INT < 30) add(TextView(this).apply {
+                text = "⚠️ มือถือเครื่องนี้เป็น Android ${Build.VERSION.RELEASE}: แอปถ่ายภาพหน้าจอเองไม่ได้ (ต้อง Android 11 ขึ้นไป) บางขั้นที่ต้องดูจากภาพ เช่น อ่านค่าที่ตั้งใน YouTube จะทำไม่ได้ แนะนำใช้มือถือ Android 11 ขึ้นไป"
+                textSize = 15f; setTextColor(Color.rgb(200, 0, 0)) })
             if (JobService.overdue(this)) {
                 add(TextView(this).apply { text = "⚠️ เลยเวลาเช็คงานแล้ว ระบบเช็คงานอาจหยุดไป กดปุ่มด้านล่างเพื่อเริ่มใหม่"; textSize = 15f; setTextColor(Color.rgb(200, 0, 0)) })
                 add(big("▶ เริ่มเช็คงานอัตโนมัติใหม่") { JobService.beat = 0L; JobService.ensure(applicationContext, "กดเริ่มใหม่"); draw() })

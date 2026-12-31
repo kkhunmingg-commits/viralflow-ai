@@ -56,7 +56,7 @@ object Hit {
         if (!n.cls.endsWith("ImageView")) return "not an ImageView"
         if (!n.visible) return "not visible"
         val w = n.r - n.l; val h = n.b - n.t; val rootW = root.r - root.l
-        if (w <= 0 || h <= 0 || w > rootW / 6 || h > 200) return "size ${w}x$h"
+        if (w <= 0 || h <= 0 || w > rootW / 6 || h > rootW / 5) return "size ${w}x$h"  // 31 Dec: sizes against the screen, not pixels
         val cy = (n.t + n.b) / 2
         val at = path.indexOf(n)
         if (at < 0) return "its parents unknown"
@@ -65,7 +65,7 @@ object Hit {
         // on the way (the post button has none).
         val ups = (at - 1 downTo maxOf(0, at - 6)).map { path[it] }
         val rowAt = ups.indexOfFirst { a ->
-            a.kids().count { k -> val kh = k.b - k.t; kotlin.math.abs((k.t + k.b) / 2 - cy) < 40 && kh in 1..260 && (k.r - k.l) < rootW / 2 } >= 3
+            a.kids().count { k -> val kh = k.b - k.t; kotlin.math.abs((k.t + k.b) / 2 - cy) < rootW / 27 && kh in 1..rootW / 4 && (k.r - k.l) < rootW / 2 } >= 3
         }
         if (rowAt < 0) return "no tab row within 6 parents"
         if (ups.subList(0, rowAt).none { it.label.trim() in setOf("วิดีโอ", "Videos") }) return "no วิดีโอ parent"
