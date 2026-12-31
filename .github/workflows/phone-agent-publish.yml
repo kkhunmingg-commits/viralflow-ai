@@ -1,0 +1,55 @@
+# 31 Dec: the central update of the phone app's posting logic (phone_agent.py). Run only by hand, and only after Lucky's
+# yes: phones that have the update switched on take it at their next idle check. Nothing runs on a push.
+# The signing key lives only in the repository secret PHONE_AGENT_SIGNING_KEY (EC P-256 private key, PEM); its public
+# half is in AgentUpdate.KEYS in the app. Rollback: run again with an older ref and pin=true.
+name: Publish phone agent (central update)
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit on claude/pc-live to publish"
+        required: true
+      pin:
+        description: "true = also an older revision than the one inside the app (a rollback)"
+        default: "false"
+      minApp:
+        description: "Lowest app versionCode that may take it"
+        default: "98"
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Build and sign the manifest
+        env:
+          KEY: ${{ secrets.PHONE_AGENT_SIGNING_KEY }}
+          REF: ${{ inputs.ref }}
+          PIN: ${{ inputs.pin }}
+          MINAPP: ${{ inputs.minApp }}
+        run: |
+          test -n "$KEY" || { echo "no signing key"; exit 1; }
+          git fetch origin claude/pc-live
+          git show "$REF:workers/phone-usb/phone_agent.py" > phone_agent.py
+          python3 -c "import ast,sys; ast.parse(open('phone_agent.py',encoding='utf-8').read())"
+          REV=$(git show "$REF:workers/flow-browser/farm.mjs" | sed -n 's/^export const PHONE_AGENT_REV = \([0-9]*\).*/\1/p')
+          test -n "$REV"
+          SHA=$(sha256sum phone_agent.py | cut -d' ' -f1); BYTES=$(stat -c %s phone_agent.py)
+          python3 - <<PY
+          import json, time
+          json.dump({"rev": int("$REV"), "seq": int(time.time()), "file": "phone_agent.py", "sha256": "$SHA", "bytes": int("$BYTES"),
+                     "minApp": int("$MINAPP"), "pin": "$PIN" == "true", "ref": "$REF"}, open("manifest.json", "w"), separators=(",", ":"))
+          PY
+          printf '%s\n' "$KEY" > key.pem
+          openssl dgst -sha256 -sign key.pem -out sig.der manifest.json
+          rm -f key.pem
+          base64 -w0 sig.der > manifest.sig
+          cat manifest.json
+      - name: Publish to the phone-agent release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view phone-agent >/dev/null 2>&1 || gh release create phone-agent --prerelease --title "Phone agent (central update)" --notes "Signed posting logic for the phone app."
+          gh release upload phone-agent phone_agent.py manifest.json manifest.sig --clobber

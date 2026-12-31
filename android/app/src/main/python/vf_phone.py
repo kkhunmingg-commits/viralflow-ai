@@ -57,6 +57,88 @@ def adb(*args: str, check: bool = False) -> str:
     raise RuntimeError(f"ViralFlow Phone: ไม่ทำคำสั่ง adb '{' '.join(a)[:60]}' ในแอป")
 
 
+_UPD = {"key": "", "rev": ""}  # the central-update copy in use ("" = the bundled one)
+
+
+def _upd_dir() -> Path:
+    return Path(str(B.filesDir())) / "agent-update"
+
+
+def _switch_in() -> None:
+    """31 Dec (central update, off by default): a staged, verified copy becomes the active one only here, at the start of
+    a check round, when no job runs (the round holds the app's job lock); the copy it replaces is kept as the last good."""
+    global _pa
+    d = _upd_dir()
+    st, sj = d / "staged.py", d / "staged.json"
+    if not (st.is_file() and sj.is_file()):
+        return
+    try:
+        if (d / "active.py").is_file() and not B.agentBad(_key_of(d / "active.json")):
+            (d / "active.py").replace(d / "good.py"); (d / "active.json").replace(d / "good.json")
+        st.replace(d / "active.py"); sj.replace(d / "active.json")
+        _pa = None  # loaded again below, before any job
+        print("ใช้ตัวโพสต์ที่อัปเดตจากส่วนกลางตั้งแต่รอบนี้")
+    except Exception as e:
+        print(f"สลับตัวโพสต์ไม่สำเร็จ ({str(e)[:80]}) ใช้ตัวเดิม")
+
+
+def _key_of(manifest: Path) -> str:
+    try:
+        m = json.loads(manifest.read_text(encoding="utf-8"))
+        return f"{m.get('rev')}:{m.get('sha256')}"
+    except Exception:
+        return ""
+
+
+def _load_agent():
+    """The bundled phone_agent, or with the central update switched on the active copy, else the last good one. A copy
+    that fails to load is marked bad and the next one is tried; the bundled copy is always the last fallback."""
+    import importlib.util
+    _UPD.update(key="", rev="")
+    if B.agentUpdates():
+        d = _upd_dir()
+        for name in ("active", "good"):
+            f, mf = d / f"{name}.py", d / f"{name}.json"
+            key = _key_of(mf)
+            if not f.is_file() or not key or B.agentBad(key):
+                continue
+            try:
+                spec = importlib.util.spec_from_file_location("phone_agent", f)
+                mod = importlib.util.module_from_spec(spec)
+                sys.modules["phone_agent"] = mod
+                spec.loader.exec_module(mod)
+                _UPD.update(key=key, rev=key.split(":")[0])
+                print(f"ตัวโพสต์: rev {_UPD['rev']} จากส่วนกลาง ({name})")
+                return mod
+            except Exception as e:
+                sys.modules.pop("phone_agent", None)
+                B.agentMarkBad(key)
+                print(f"ตัวโพสต์ rev {key.split(':')[0]} โหลดไม่ได้ ({str(e)[:80]}) ไม่ใช้อีก กลับไปใช้ตัวก่อน")
+    m = sys.modules.get("phone_agent")
+    if m is not None and getattr(m, "__file__", "") and Path(m.__file__).parent != Path(__file__).parent:
+        sys.modules.pop("phone_agent", None)  # a central copy was loaded before: back to the bundled one
+    import phone_agent as pa
+    return pa
+
+
+def _job_health(text: str) -> None:
+    """2 jobs in a row ending with an unexpected error on a central copy: it is marked bad, and the next round loads the
+    last good copy (or the bundled one)."""
+    global _pa
+    if not _UPD["key"]:
+        return
+    c = conf()
+    if "unexpected error" in text or "Traceback (most recent call last)" in text:
+        c["agentErrors"] = int(c.get("agentErrors") or 0) + 1
+    else:
+        c["agentErrors"] = 0
+    if c["agentErrors"] >= 2:
+        B.agentMarkBad(_UPD["key"]); c["agentErrors"] = 0
+        print(f"ตัวโพสต์ rev {_UPD['rev']} ผิดพลาด 2 งานติดกัน: ไม่ใช้อีก รอบหน้ากลับไปใช้ตัวก่อน")
+        _pa = None
+    _save(c)
+
+
 def agent():
     """phone_agent, loaded once and pointed at the phone itself."""
     global _pa
@@ -66,7 +148,7 @@ def agent():
             _os.environ.setdefault("SSL_CERT_FILE", _c.where())
         except Exception:
             pass
-        import phone_agent as pa
+        pa = _load_agent()
         # 30 Dec: phone_agent keeps its files (post-ledger.json with the daily limits, devices.json with the account
         # names it read, logs) in out/ beside itself. Inside the app that folder is replaced on every update, so it is
         # moved to the app's own files, which survive restarts and updates. Files from an older build are copied once.
@@ -189,6 +271,8 @@ _OWN_JOB = {"phone-job", "phone-clip", "phone-hold", "phone-file"}  # 403 there 
 
 
 def _agent_rev() -> str:
+    if _UPD["rev"]:
+        return _UPD["rev"]  # the central copy in use, so the web's live gates see the real revision
     try:
         return (Path(__file__).parent / "agent_rev.txt").read_text().strip()
     except Exception:
@@ -471,6 +555,7 @@ class _Sub:
                 else:
                     os.environ[x] = v
         text = buf.getvalue()
+        _job_health(text)
         # 30 Dec: the final button covered by a notification. When the app gave that press up with nothing sent since
         # POST_TAPPED was printed, the post certainly did not go out: reported as not posted, never as "unconfirmed".
         at = _ROUND.get("acts_at_tap")
@@ -693,7 +778,9 @@ def jobs_once(say) -> int:
     queued (not claimed), for the PC or a later version. Returns how many jobs were taken."""
     out, err = sys.stdout, sys.stderr
     sys.stdout = sys.stderr = _Say(say)
+    _ROUND["busy"] = False
     try:
+        _switch_in()
         pa = agent(); _for_jobs(pa)
         _send_unreported()
         state = _web_call("phone-state")
@@ -703,6 +790,7 @@ def jobs_once(say) -> int:
             print("บอกเว็บว่ามีมือถือเครื่องนี้แล้ว: ใส่ชื่อบัญชีของเครื่องนี้ที่หน้าเว็บ /phones แล้วกดรับงานอีกครั้ง")
             return 0
         jobs = state.get("jobs") or []
+        _ROUND["busy"] = bool(jobs)
         _where("เช็คงาน")
         # 30 Dec: the computer is driving this phone over the cable (its PC_JOB signal): nothing is started, all jobs wait.
         if B.pcBusy():
@@ -818,6 +906,12 @@ def jobs_once(say) -> int:
     except Exception as e:
         print(f"รับงานไม่สำเร็จ: {e}"); return 0
     finally:
+        if not _ROUND.get("busy"):
+            try:  # 31 Dec: the central update is looked for only in a round with no job (off by default, every 6 h)
+                bundled = int((Path(__file__).parent / "agent_rev.txt").read_text().strip() or 0)
+                B.agentCheck(bundled, say)
+            except Exception:
+                pass
         _ROUND["screen_was_off"] = False
         _ROUND["phoneLive"] = False
         B.stayAwake(False)

@@ -193,6 +193,14 @@ object Bridge {
     @JvmStatic fun clipSheet(path: String): Array<String> = MetaClipTest(ctx) {}.clipSheet(File(path))
     /** 30 Dec (keepClip): the shop photo from its https link, as the check uses it. */
     @JvmStatic fun shopPhoto(url: String): String = MetaClipTest(ctx) {}.photoFrom(url).path
+    /** 31 Dec (central update, off by default): the switch, and marking a copy bad. */
+    @JvmStatic fun agentUpdates(): Boolean = AgentUpdate.enabled(ctx)
+    @JvmStatic fun agentCheck(bundledRev: Int, say: Agent.Say) {
+        val code = ctx.packageManager.getPackageInfo(ctx.packageName, 0).let { if (Build.VERSION.SDK_INT >= 28) it.longVersionCode.toInt() else @Suppress("DEPRECATION") it.versionCode }
+        AgentUpdate.check(ctx, code, bundledRev) { say.say(it) }
+    }
+    @JvmStatic fun agentMarkBad(key: String) = AgentUpdate.markBad(ctx, key)
+    @JvmStatic fun agentBad(key: String): Boolean = key in (ctx.getSharedPreferences("vf", Context.MODE_PRIVATE).getStringSet("agentBad", emptySet()) ?: emptySet())
     @JvmStatic fun productCheck(question: String, sheet: String, photo: String, say: Agent.Say): String =
         MetaClipTest(ctx) { say.say(it) }.productCheck(question, sheet, photo)
     @JvmStatic fun setPractice(on: Boolean) { Guard.practice = on }
