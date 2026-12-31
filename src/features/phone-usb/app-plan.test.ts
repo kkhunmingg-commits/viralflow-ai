@@ -145,6 +145,35 @@ describe("31 Dec: a plan the phone does by itself", () => {
     const [job] = (await state()).jobs; await say(job.id, { status: "RUNNING" }); await say(job.id, { status: "FAILED", note: "TikTok ไม่ให้ปักสินค้านี้" });
     expect((await state()).jobs).toMatchObject([{ kind: "metaClip" }]); expect(picked).toBe(2);
   });
+  const MISSING = "สินค้าที่ได้จากโชว์เคสไม่ตรงกับคลิป ไม่โพสต์ (ต้องการ 'Lamp' แต่เจอ 'JSNB'; สินค้านี้อาจไม่มีในโชว์เคสของบัญชีนี้)";
+  const end = async (body: object) => { const [job] = (await state()).jobs; await say(job.id, { status: "RUNNING" }); await say(job.id, body); return job; };
+  const OK = { status: "DRY_RUN_OK" }, two = { accounts: [{ id: "a", name: "rosie" }, { id: "b", name: "luna" }] };
+  it("not in the account's showcase, twice: another product for the account, and the good clip still goes to the other apps", async () => {
+    await start({ socials: ["shopee:shop"] }); const first = await make(SAME);
+    for (let i = 0; i < 2; i++) expect(await end({ status: "FAILED", note: MISSING })).toMatchObject({ platform: "tiktok", clip_id: first.id });
+    const second = await make(SAME); expect(picked).toBe(2); expect(second.id).not.toBe(first.id);
+    expect(await end(OK)).toMatchObject({ platform: "tiktok", account: "rosie", clip_id: second.id });
+    expect([(await end(OK)).clip_id, (await end(OK)).clip_id].sort()).toEqual([first.id, second.id].sort()); expect((await plan()).finishedAt).toBeTruthy(); expect(rows).toEqual([]);
+  });
+  it("three products at most for one account", async () => {
+    await start(); for (let n = 0; n < 3; n++) { await make(SAME); await end({ status: "FAILED", note: MISSING }); await end({ status: "FAILED", note: MISSING }); }
+    expect(picked).toBe(3); expect((await state()).jobs).toEqual([]); expect((await plan()).items).toHaveLength(3); expect((await plan()).finishedAt).toBeTruthy();
+  });
+  it("another stop before the button orders no other product", async () => {
+    await start(); await make(SAME); await end({ status: "FAILED", note: "หาปุ่มสร้าง (+) ไม่เจอ" }); await end({ status: "FAILED", note: "หาปุ่มสร้าง (+) ไม่เจอ" });
+    expect(picked).toBe(1); expect((await plan()).finishedAt).toBeTruthy();
+  });
+  it("every account's TikTok first, then the other apps, and no app twice within its hours", async () => {
+    await start({ ...two, socials: ["shopee:shop", "facebook:page"] }); const done: string[] = [];
+    for (let i = 0; i < 2; i++) { await make(SAME); const j = await end(OK); done.push(`${j.platform}:${j.account}`); }
+    for (let j; (j = (await state()).jobs[0]);) { done.push(j.platform!); await end(OK); }
+    expect(done.slice(0, 2)).toEqual(["tiktok:rosie", "tiktok:luna"]); expect(done.slice(2).sort()).toEqual(["facebook", "shopee", "shopee"]); expect((await plan()).finishedAt).toBeTruthy();
+  });
+  it("an account whose clip does not come holds the other apps up for 90 minutes at most", async () => {
+    await start({ ...two, socials: ["shopee:shop"] }); await make(SAME); await end(OK);
+    expect((await state()).jobs).toMatchObject([{ kind: "metaClip" }]); later(80); expect((await state()).jobs[0]?.kind).not.toBe("post");
+    later(11); expect((await state()).jobs).toMatchObject([{ kind: "post", platform: "shopee" }]);
+  });
   it("the next round's clip is made ahead and posted at its time", async () => {
     await start({ rounds: 2, gapHours: 2 }); await make(SAME);
     const [job] = (await state()).jobs; await say(job.id, { status: "RUNNING" }); await say(job.id, { status: "DRY_RUN_OK" });

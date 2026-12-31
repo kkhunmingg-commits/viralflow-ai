@@ -82,6 +82,29 @@ export function postsFor(plan: AppPlan, item: AppPlanItem, now: number): AppPlan
   return posts.sort((a, b) => ORDER.indexOf(a.platform) - ORDER.indexOf(b.platform));
 }
 
+/** Every account's TikTok post of a round goes before the other apps, but those wait for the rest no longer than this. */
+export const TIKTOK_FIRST_MS = 90 * MIN;
+function waitsForTiktok(plan: AppPlan, item: AppPlanItem, now: number) {
+  const own = item.posts.find(p => p.platform === "tiktok");
+  if (now - Date.parse(own?.doneAt ?? own?.at ?? item.due) > TIKTOK_FIRST_MS) return false;
+  // One that waits for a day (the phone's clip limit) holds nobody up.
+  return plan.items.some(i => i !== item && i.round === item.round && ((i.state === "MAKE" && Date.parse(i.again ?? "1970-01-01") <= now + 15 * MIN) || ["MAKING", "READY"].includes(i.state)
+    || (i.state === "POSTING" && i.posts.some(p => p.platform === "tiktok" && ["WAITING", "OPEN"].includes(p.status)))));
+}
+/** The next post of a clip whose time has come, if any may go now. The day's number and the hours apart are asked again here:
+ * the clips of the other accounts were sent since the list was made. */
+function nextPost(plan: AppPlan, item: AppPlanItem, now: number) {
+  for (;;) {
+    const post = item.posts.find(p => p.status === "WAITING");
+    if (!post || post.platform === "tiktok") return post;
+    if (waitsForTiktok(plan, item, now)) return "later";
+    if (post.tries) return post;
+    const still = postsFor(plan, item, now).find(p => p.platform === post.platform && p.account === post.account);
+    if (still?.status === "WAITING") return post;
+    if (still) Object.assign(post, still); else item.posts = item.posts.filter(p => p !== post);
+  }
+}
+
 type Phone = { owner: string; serial: string };
 export type PickProduct = (admin: SupabaseClient, owner: string, plan: AppPlan, item: AppPlanItem, used: string[], now: Date) => Promise<AppPlanProduct | null>;
 export type WriteClip = (admin: SupabaseClient, owner: string, item: AppPlanItem, product: AppPlanProduct, now: Date) => Promise<{ prompt: string; question: string }>;
@@ -222,6 +245,7 @@ export async function tickAppPlan(admin: SupabaseClient, phone: Phone, now = new
     const { checkQuestion } = await import("@/features/affiliate/meta-check"), mayBeOut = (await import("./service")).mayBeOut, { tiktokRefusedNote } = await import("./service");
 
     // 1. What the open posts came to.
+    const missing: AppPlanItem[] = [], { productMissingNote } = await import("@/features/affiliate/showcase-fit");
     const rows = await openPosts(admin, phone, plan, all.filter((j): j is PracticeJob => !("kind" in j)));
     for (const item of plan.items) for (const post of item.posts.filter(p => p.status === "OPEN")) {
       const row = rows.get(post.id!), age = t - Date.parse(row?.updated_at ?? post.at ?? now.toISOString());
@@ -238,7 +262,17 @@ export async function tickAppPlan(admin: SupabaseClient, phone: Phone, now = new
       else if (mayBeOut(row.note)) post.status = "UNSURE";
       else if (post.platform === "shopee" && row.note?.includes("ค้น Shopee ")) post.status = "SKIPPED";
       else if (row.status === "FAILED" && post.tries < 2 && !row.note?.includes(YT_DAILY_LIMIT) && !(post.platform === "tiktok" && tiktokRefusedNote(row.note))) post.status = "WAITING"; // stopped before the button: once more
-      else post.status = "FAILED";
+      else {
+        post.status = "FAILED";
+        if (post.platform === "tiktok" && row.status === "FAILED" && productMissingNote(row.note) && !plan.testClip) missing.push(item);
+      }
+    }
+    // Twice not found in this account's showcase (nothing is out): the account gets a place with another product. The clip itself is good and
+    // still goes to the other apps.
+    for (const item of missing) {
+      if (item.products >= MAX_PRODUCTS) { log(item, `ลองครบ ${MAX_PRODUCTS} สินค้าแล้ว TikTok บัญชีนี้ยังไม่ได้โพสต์`); continue; }
+      log(item, "ไม่พบสินค้านี้ในโชว์เคสของบัญชี: ทำคลิปสินค้าอื่นให้บัญชีนี้แทน");
+      plan.items.push({ id: crypto.randomUUID(), round: item.round, slot: item.slot, accountId: item.accountId, account: item.account, due: item.due, state: "MAKE", clips: 0, products: item.products, makeFails: 0, posts: [] });
     }
     for (const item of plan.items.filter(i => i.state === "POSTING")) {
       const tiktok = item.posts.find(p => p.platform === "tiktok");
@@ -312,7 +346,8 @@ export async function tickAppPlan(admin: SupabaseClient, phone: Phone, now = new
       const job = clips.get(item.job ?? "");
       if (item.state === "READY") { item.posts = postsFor(plan, item, t); item.state = "POSTING"; }
       if (item.posts.some(p => p.status === "OPEN")) continue;
-      const post = item.posts.find(p => p.status === "WAITING");
+      const post = nextPost(plan, item, t);
+      if (post === "later") continue;
       if (!post) { item.state = "DONE"; continue; }
       if (!job?.clip?.sha256 || !job.clip.bytes || !sameTwice(job.check)) { for (const p of item.posts) if (p.status === "WAITING") { p.status = "FAILED"; p.note = "คลิปนี้ใช้ไม่ได้แล้ว"; } item.state = "DONE"; continue; }
       // Held by a person since: another clip.
