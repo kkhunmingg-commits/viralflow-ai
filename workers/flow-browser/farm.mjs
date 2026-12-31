@@ -168,7 +168,11 @@ export function portalApi({ portal, token }, fetchImpl = fetch) {
     productLookups: async () => (await call("product-lookups").catch(() => ({ lookups: [] }))).lookups ?? [],
     productLookup: result => call("product-lookup", result),
     /** 9 Dec: finished product clips for the clip library on this computer; an older server answers 404: nothing to save. */
-    cutClaim: async () => (await call("cut-claim", {})).cut ?? null,
+    // 31 Dec: says which takes its shot cache already holds, so the site sends no link (and counts no download) for them.
+    cutClaim: async () => {
+      const have = (await readdir(dirs.shots).catch(() => [])).map(name => /^([0-9a-f-]{36})\.mp4$/i.exec(name)?.[1]).filter(Boolean).slice(0, 500);
+      return (await call("cut-claim", { have })).cut ?? null;
+    },
     cutDone: body => call("cut-done", body),
     library: async () => (await call("library").catch(() => ({ clips: [] }))).clips ?? [],
     /** 14 Dec: the same call, with the clips this computer should delete from its drive (posted / deleted on the web). */

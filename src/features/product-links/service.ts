@@ -1,4 +1,5 @@
 import "server-only";
+import { PIPELINE_WAIT_NOTE, spendPipelineEgress } from "@/features/flow-farm/egress-budget";
 import { countedDownload } from "@/lib/storage-egress";
 import { localClipUrl } from "@/features/affiliate/local-clip";
 import { createHash } from "node:crypto";
@@ -499,17 +500,31 @@ async function dropOldSheets(admin: SupabaseClient, owner: string) {
 }
 
 /** The computer takes one clip to cut: its takes (the computer keeps Flow's own copies; links for the others) and where the cut goes. */
-export async function claimPcCut(admin: SupabaseClient, owner: string, now = new Date()) {
+/**
+ * `have`: the takes already in the computer's shot cache (a worker from before 31 Dec sends nothing: every take counts
+ * as a download). A clip whose missing takes do not fit this cycle's cutting budget is skipped with a note (PIPELINE_WAIT_NOTE).
+ */
+export async function claimPcCut(admin: SupabaseClient, owner: string, now = new Date(), have?: readonly string[]) {
   const rows = check(await admin.from("product_link_clips").select(COLUMNS).eq("owner_id", owner).eq("status", "PRODUCING")
-    .not("script->pc->>readyAt", "is", null).is("script->pc->>claimedAt", null).is("script->pc->>failed", null).order("created_at", { ascending: true }).limit(1), "product_clips_unavailable") as ProductClipJob[];
-  const job = rows[0];
+    .not("script->pc->>readyAt", "is", null).is("script->pc->>claimedAt", null).is("script->pc->>failed", null).order("created_at", { ascending: true }).limit(5), "product_clips_unavailable") as ProductClipJob[];
+  const cached = new Set((have ?? []).map(id => id.toLowerCase()));
+  let job: ProductClipJob | undefined, shots: Array<{ id: string; storage_path: string | null; duration_seconds: number | null; video_bytes: number | null }> = [];
+  for (const candidate of rows) {
+    if (!candidate.script.pc) continue;
+    const found = check(await admin.from("flow_clips").select("id,storage_path,duration_seconds,video_bytes").eq("owner_id", owner).in("id", candidate.shot_clip_ids), "flow_clips_unavailable") as typeof shots;
+    const missing = found.filter(s => !cached.has(s.id.toLowerCase())).reduce((sum, s) => sum + Number(s.video_bytes || 5_000_000), 0);
+    if (!(await spendPipelineEgress(admin, missing, now))) {
+      if (candidate.error !== PIPELINE_WAIT_NOTE) await save(admin, owner, candidate.id, { error: PIPELINE_WAIT_NOTE });
+      continue;
+    }
+    job = candidate; shots = found; break;
+  }
   if (!job?.script.pc) return null;
   const claimed = check(await admin.from("product_link_clips").update({ status: "ASSEMBLING", assemble_attempts: job.assemble_attempts + 1, updated_at: now.toISOString(),
+    ...(job.error === PIPELINE_WAIT_NOTE ? { error: null } : {}),
     script: { ...job.script, pc: { ...job.script.pc, claimedAt: now.toISOString() } } }).eq("owner_id", owner).eq("id", job.id).eq("status", "PRODUCING")
     .eq("updated_at", job.updated_at).select("id"), "product_clips_unavailable") as unknown[] | null;
   if (!claimed?.length) return null;
-  const shots = check(await admin.from("flow_clips").select("id,storage_path,duration_seconds").eq("owner_id", owner).in("id", job.shot_clip_ids), "flow_clips_unavailable") as
-    Array<{ id: string; storage_path: string | null; duration_seconds: number | null }>;
   const byId = new Map(shots.map(s => [s.id, s]));
   const clipId = crypto.randomUUID(), path = clipStoragePath(owner, clipId);
   const upload = await admin.storage.from(BUCKET).createSignedUploadUrl(path, { upsert: true });
@@ -522,8 +537,9 @@ export async function claimPcCut(admin: SupabaseClient, owner: string, now = new
     const shot = byId.get(id);
     if (!shot?.storage_path) throw new Error("SHOT_VIDEO_MISSING");
     // The link is used only when the computer no longer has its own copy of the take (Meta AI takes, a reinstall).
-    const signed = await admin.storage.from(BUCKET).createSignedUrl(shot.storage_path, 3600);
-    out.push({ clipId: id, url: signed.data?.signedUrl ?? null, durationSeconds: Number(shot.duration_seconds ?? 8), trimStartSeconds: PC_CUT_SETTINGS.trimStart,
+    // 31 Dec: no link for a take the computer said it has (it cuts from its cache).
+    const signed = cached.has(id.toLowerCase()) ? null : await admin.storage.from(BUCKET).createSignedUrl(shot.storage_path, 3600);
+    out.push({ clipId: id, url: signed?.data?.signedUrl ?? null, durationSeconds: Number(shot.duration_seconds ?? 8), trimStartSeconds: PC_CUT_SETTINGS.trimStart,
       ...(i < job.shot_clip_ids.length - 1 && !/-v[12]$/.test(job.script.version) ? { maxSeconds: job.script.cutAt ?? (job.script.shotSeconds ?? 8) - (8 - PC_CUT_SETTINGS.cutAt) } : {}) });
   }
   return { jobId: job.id, clipId, uploadUrl: upload.data.signedUrl, ...(sheet?.data ? { sheetUrl: sheet.data.signedUrl } : {}), transitionSeconds: PC_CUT_SETTINGS.dissolve, shots: out, caption: job.script.caption,
@@ -559,6 +575,13 @@ export async function finishPcCut(admin: SupabaseClient, owner: string, input: {
 
 const SHOT_TRIM_START = PC_CUT_SETTINGS.trimStart, SHOT_CUT_AT = PC_CUT_SETTINGS.cutAt, SHOT_DISSOLVE = PC_CUT_SETTINGS.dissolve;
 async function assemble(admin: SupabaseClient, owner: string, job: ProductClipJob, shots: Array<{ id: string; storage_path: string | null; duration_seconds: number | null }>, now: Date) {
+  // 31 Dec: the server's cut downloads every take: it shares the cycle's cutting budget with the computer's cuts.
+  const sizes = check(await admin.from("flow_clips").select("id,video_bytes").eq("owner_id", owner).in("id", shots.map(s => s.id)), "flow_clips_unavailable") as Array<{ video_bytes: number | null }>;
+  if (!(await spendPipelineEgress(admin, sizes.reduce((sum, s) => sum + Number(s.video_bytes || 5_000_000), 0), now))) {
+    if (job.error !== PIPELINE_WAIT_NOTE) await save(admin, owner, job.id, { error: PIPELINE_WAIT_NOTE });
+    return;
+  }
+  if (job.error === PIPELINE_WAIT_NOTE) await save(admin, owner, job.id, { error: null });
   const claimed = check(await admin.from("product_link_clips").update({ status: "ASSEMBLING", assemble_attempts: job.assemble_attempts + 1, updated_at: now.toISOString() })
     .eq("owner_id", owner).eq("id", job.id).in("status", ["PRODUCING", "ASSEMBLING"]).select("id"), "product_clips_unavailable") as unknown[] | null;
   if (!claimed?.length) return;

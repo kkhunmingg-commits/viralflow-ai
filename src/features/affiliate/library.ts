@@ -40,6 +40,9 @@ export async function pendingLocalClips(admin: SupabaseClient, owner: string) {
   for (const row of rows ?? []) {
     const signed = await admin.storage.from(BUCKET).createSignedUrl(row.storage_path, 1800);
     if (signed.error || !signed.data) continue;
+    // 31 Dec: the computer downloads it once: counted in the cycle's video total (never refused, the copy must reach the computer).
+    const { spendVideoEgress } = await import("@/features/flow-farm/egress-budget");
+    await spendVideoEgress(admin, Number(row.video_bytes || 0), false).catch(() => true);
     const day = bangkokDay(row.ready_at ?? row.created_at);
     out.push({ clipId: row.id, url: signed.data.signedUrl, sha256: row.video_sha256, bytes: row.video_bytes,
       fileName: `${day} ${safeName(row.title)} ${row.id.slice(0, 8)}.mp4`, folder: day.slice(0, 7), caption: row.caption ?? "" });

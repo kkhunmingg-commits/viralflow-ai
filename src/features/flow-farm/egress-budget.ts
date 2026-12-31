@@ -30,3 +30,22 @@ export async function spendVideoEgress(admin: SupabaseClient, bytes: number | nu
   if (error) return true;
   return data !== false;
 }
+
+/**
+ * 31 Dec (27–28 Dec: 1.2 GB in two days): takes made in a Chrome on another computer never reach the cutting PC's
+ * shot cache, so cutting them downloads every take from Storage again (~5 MB each). Those downloads (by the PC or,
+ * as the fallback, by the server) share a cap of their own per billing cycle; past it the clip waits, with a note,
+ * for a computer that has the takes, or for the next cycle. To undo: set PIPELINE_BUDGET_ON = false (counting goes on).
+ */
+export const PIPELINE_BUDGET_ON = true;
+export const PIPELINE_EGRESS_CAP = 1_500_000_000;
+export const pipelinePeriod = (now = new Date()) => `pipeline-${billingPeriod(now)}`;
+export const PIPELINE_WAIT_NOTE = "รอตัดต่อ: ช็อตของคลิปนี้ไม่ได้อยู่ในคอมที่มีโปรแกรม ViralFlow และงบโหลดไฟล์จากคลาวด์ของรอบนี้เต็มแล้ว (กันไม่ให้เกินโควตาฟรีของ Supabase) · จะตัดต่อเองเมื่อเปิดโปรแกรม ViralFlow ในคอมที่ทำช็อตไว้ หรือเมื่อเริ่มรอบใหม่วันที่ 14";
+
+/** Reserves `bytes` of take downloads for cutting. False: the cycle's cutting budget is used up (the cut waits). */
+export async function spendPipelineEgress(admin: SupabaseClient, bytes: number, now = new Date()) {
+  if (bytes <= 0) return true;
+  const { data, error } = await admin.rpc("spend_video_egress", { p_period: pipelinePeriod(now), p_bytes: Math.round(bytes), p_cap: PIPELINE_BUDGET_ON ? PIPELINE_EGRESS_CAP : null });
+  if (error) return true;
+  return data !== false;
+}

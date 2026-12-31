@@ -206,7 +206,9 @@ export async function POST(request: Request, context: { params: Promise<{ action
         return reply({ clip: await claimClip(admin, owner, claimSchema.parse(body).flowAccountId) });
       case "cut-claim": {
         const { claimPcCut } = await import("@/features/product-links/service");
-        return reply({ cut: await claimPcCut(admin, owner) });
+        // 31 Dec: the worker lists the takes already in its shot cache (no download needed for those).
+        const have = Array.isArray((body as { have?: unknown })?.have) ? ((body as { have: unknown[] }).have).filter((v): v is string => typeof v === "string" && /^[0-9a-f-]{36}$/i.test(v)).slice(0, 500) : undefined;
+        return reply({ cut: await claimPcCut(admin, owner, new Date(), have) });
       }
       case "cut-done": {
         const input = cutDoneSchema.parse(body);
