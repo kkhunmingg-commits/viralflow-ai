@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 218
+AGENT_REV = 219
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -4094,21 +4094,40 @@ def cmd_tiktok_post(args: list[str]) -> None:
         sys.exit(f"{msg}{words}")
 
     # 1. "สร้าง" (+) in the bottom bar (calibrated on OPPO CPH1969, TikTok Thai UI, 2026-12-14)
+    # 31 Dec 13:52 (lunarissie, dump tiktok-camera): after the feed browsing the camera opened with the effects strip and
+    # a sound already on ("Lunaris - เสียงต้นฉบับ"), mode tabs 60 วินาที / 15 วินาที / รูปภาพ / ข้อความ and no "กล้อง". Only
+    # the bottom bar's "+" is pressed; a camera page with a sound or effects on is left by its X, and + pressed again
+    # (at most twice): that sound could be laid over our clip.
     _tiktok_clear_screen(d)
-    plus = d(description="สร้าง")
-    if not plus.exists:
-        plus = d(description="Create")
-    if not plus.exists:
-        fail("create", "หาปุ่มสร้าง (+) ไม่เจอ")
-    human_pause(); plus.click(); human_pause("long")
-    # 2. camera/mic permission prompts: allow only this time
-    for _ in range(3):
-        if not tap_any(d, ["เฉพาะครั้งนี้", "Only this time", "While using the app"], timeout=3, desc=False):
+    for attempt in range(3):
+        plus = bottom_create(_dump(d), w, h)
+        if plus is None:
+            fail("create", "หาปุ่มสร้าง (+) ไม่เจอ")
+        human_pause(); d.click(*plus); human_pause("long")
+        # 2. camera/mic permission prompts: allow only this time
+        for _ in range(3):
+            if not tap_any(d, ["เฉพาะครั้งนี้", "Only this time", "While using the app"], timeout=3, desc=False):
+                break
+            human_pause()
+        end_at = time.time() + 10
+        while time.time() < end_at and not camera_page(_dump(d)):
+            time.sleep(1)
+        xml = _dump(d)
+        if not camera_page(xml):
+            fail("camera", "ไม่เข้าหน้ากล้อง")
+        extra = camera_extras(xml)
+        if not extra:
             break
-        human_pause()
+        log(f"TikTok: the camera page opened with {extra}: left by its X, + pressed again ({attempt + 1})")
+        snap(d, "tt-camera-extra", picture=True)
+        if attempt == 2:
+            fail("camera", f"หน้ากล้อง TikTok เปิดมาพร้อม{extra} 3 ครั้ง จึงไม่โพสต์ (เสียงนั้นอาจทับคลิปของเรา)")
+        close = next((t for t in TT_CLOSE if d(description=t).exists), None)
+        if close:
+            d(description=close).click(); time.sleep(2)
+        if not tiktok_home(d, pkg, stay=True):
+            fail("camera", f"หน้ากล้อง TikTok มี{extra} และกลับหน้าฟีดไม่ได้ จึงไม่โพสต์")
     # 3. gallery thumbnail at the bottom-left of the camera screen
-    if not d(text="กล้อง").wait(timeout=10) and not d(text="Camera").exists:
-        fail("camera", "ไม่เข้าหน้ากล้อง")
     thumb = pick_clickable(d, lambda b: b[0] < w * 0.05 and b[1] > h * 0.8 and b[2] < w * 0.4, "FrameLayout")
     if thumb: d.click(*thumb)
     else: d.click(int(w * 0.11), int(h * 0.907))
@@ -4409,6 +4428,45 @@ def feed_shown(nodes: list[dict], discard=()) -> bool:
 
 
 TT_CLOSE = ("ปิด", "Close")
+_CAMERA_TABS = ("60 วินาที", "15 วินาที", "10 นาที", "3 นาที", "รูปภาพ", "ข้อความ", "60s", "15s", "Photo", "Text")
+
+
+def bottom_create(xml: str, w: int, h: int):
+    """31 Dec: TikTok's "+" ("สร้าง"/"Create") only when its centre is in the bottom bar (40-60 % across, below 88 %)."""
+    for n in _tt_nodes(xml):
+        if n["desc"] in ("สร้าง", "Create") or n["text"] in ("สร้าง", "Create"):
+            l, t, r, b = n["box"]
+            cx, cy = (l + r) / 2, (t + b) / 2
+            if 0.4 * w <= cx <= 0.6 * w and cy > 0.88 * h:
+                return (int(cx), int(cy))
+    return None
+
+
+def camera_page(xml: str) -> bool:
+    """TikTok's camera page: "กล้อง"/"Camera", or its mode tabs (id tab_item_text or two of their words), or พลิก + แฟลช."""
+    nodes = _tt_nodes(xml)
+    labels = {x for n in nodes for x in (n["text"], n["desc"]) if x}
+    if labels & {"กล้อง", "Camera"}:
+        return True
+    if any(n["rid"].endswith("tab_item_text") for n in nodes) or len(labels & set(_CAMERA_TABS)) >= 2:
+        return True
+    return bool(labels & {"พลิก", "Flip"}) and bool(labels & {"แฟลช", "Flash"})
+
+
+def camera_extras(xml: str) -> str:
+    """What the camera page already carries that must not reach our clip: a sound (its pill at the top reads "เสียง: …"
+    or "… - เสียงต้นฉบับ"), or the effects strip open. "" when neither ("เพิ่มเสียง" is the empty pill)."""
+    nodes = _tt_nodes(xml)
+    h = max([n["box"][3] for n in nodes] or [1])
+    for n in nodes:
+        for x in (n["text"], n["desc"]):
+            if not x or n["box"][3] > 0.25 * h:
+                continue
+            if re.match(r"\s*(เสียง|Sound)\s*[:：]", x) or re.search(r"เสียงต้นฉบับ|original sound", x, re.I):
+                return f"เสียงติดมา ({x[:40]})"
+    if any(re.search(r"effect.*(list|panel|recycler|tray)|(list|panel|tray)_?effect", n["rid"], re.I) for n in nodes):
+        return "แถบเอฟเฟกต์เปิดอยู่"
+    return ""
 
 
 def tiktok_home(d, pkg: str | None = None, stay: bool = False) -> bool:
