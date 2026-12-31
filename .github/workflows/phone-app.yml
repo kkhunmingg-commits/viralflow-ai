@@ -31,6 +31,15 @@ jobs:
           git show FETCH_HEAD:workers/flow-browser/farm.mjs | sed -n 's/^export const PHONE_AGENT_REV = \([0-9]*\).*/\1/p' > android/app/src/main/python/agent_rev.txt
           echo "phone_agent revision $(cat android/app/src/main/python/agent_rev.txt)"
           test -s android/app/src/main/python/agent_rev.txt
+          # 31 Dec: a revision not yet on claude/pc-live (android/agent-next) builds a separate test APK ("phone-test-next")
+          if [ -s android/agent-next/phone_agent.py ]; then
+            cp android/agent-next/phone_agent.py android/agent-next/config.json android/app/src/main/python/
+            cp android/agent-next/agent_rev.txt android/app/src/main/python/agent_rev.txt
+            echo "TAG=phone-test-next" >> "$GITHUB_ENV"
+            echo "phone_agent revision $(cat android/app/src/main/python/agent_rev.txt) (agent-next, not on claude/pc-live)"
+          else
+            echo "TAG=phone-test" >> "$GITHUB_ENV"
+          fi
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.9' }
       - name: Build test APK
@@ -45,7 +54,7 @@ jobs:
         if: github.ref == 'refs/heads/claude/phone-app'
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          gh release delete phone-test --yes --cleanup-tag || true
-          gh release create phone-test ViralFlowPhone-test.apk --prerelease --target "$GITHUB_SHA" \
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" ViralFlowPhone-test.apk --prerelease --target "$GITHUB_SHA" \
             --title "ViralFlow Phone (test build, posts nothing)" \
             --notes "Test build ${GITHUB_SHA::7}. Install on a 64-bit Android 7+ phone, allow ViralFlow Phone in Accessibility. It never presses Post, buy, share, follow or like."
