@@ -6,10 +6,12 @@ import { PageHeading } from "@/components/page-heading";
 import { createClient } from "@/lib/supabase/server";
 import { PHONE_PLATFORMS, phoneJobStatusLabels, phonePlatformLabels } from "@/features/phone-usb/contracts";
 import { listPhoneJobs, listPhones, phoneTargets } from "@/features/phone-usb/service";
-import { cancelPhoneJobAction, postOnceAction, recheckClipAction, practiceLookAction, practicePhoneAction, queuePhoneJobAction, removePhoneAction, removePracticeAction, savePhoneAction, setPhoneAppLiveAction } from "./actions";
+import { cancelPhoneJobAction, phoneUseAction, postOnceAction, recheckClipAction, practiceLookAction, practicePhoneAction, queuePhoneJobAction, removePhoneAction, removePracticeAction, savePhoneAction, setPhoneAppLiveAction } from "./actions";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { pairedPhones } from "@/features/phone-usb/phone-auth";
+import { readPhoneUses, type PhoneUses } from "@/features/phone-usb/phone-use";
 import { MAX_PRACTICE_WAITING, practiceList, sameTwice } from "@/features/phone-usb/phone-practice";
+import { PhoneUseCards } from "./phone-use-cards";
 import "../post/post.css";
 import "./phones.css";
 
@@ -42,11 +44,12 @@ export default async function PhonesPage({ searchParams }: { searchParams: Promi
   if (!data.user) redirect("/login?next=/phones");
   const owner = data.user.id;
   const { msg, app } = await searchParams;
-  const [phones, jobs, clips] = await Promise.all([
+  const [phones, jobs, clips, uses] = await Promise.all([
     listPhones(client, owner).catch(() => []),
     listPhoneJobs(client, owner).catch(() => []),
     client.from("flow_clips").select("id,title,caption,hashtags,ready_at").eq("owner_id", owner).in("status", ["READY", "SCHEDULED"])
       .order("ready_at", { ascending: false }).limit(40).then(result => (result.data ?? []) as { id: string; title: string; caption: string | null; hashtags: string[] | null; ready_at: string | null }[]),
+    readPhoneUses(createAdminClient(), owner).catch((): PhoneUses => ({})),
   ]);
   const anyPlugged = phones.some(phone => phone.connected && !phone.serial.startsWith("app-")), shown = [...phones].sort((a, b) => Number(b.connected) - Number(a.connected));
   const targets = phoneTargets(phones);
@@ -69,11 +72,12 @@ export default async function PhonesPage({ searchParams }: { searchParams: Promi
     <section className="manual-panel" aria-labelledby="phones-list-title">
       <p className="manual-eyebrow">ขั้นที่ 1 · มือถือของคุณ</p>
       <h2 id="phones-list-title">มือถือ ({phones.length})</h2>
+      <PhoneUseCards uses={uses} names={Object.fromEntries(phones.map(p => [p.serial, p.label || [p.brand, p.model].filter(Boolean).join(" ")]))} />
       {!anyPlugged && <RecheckButton className="manual-secondary" />}
       {/* 30 Dec: shown to everyone once the app is ready to hand out; until then only at /phones?app=1 */}
       {app === "1" && <PairPhone />}
       {phones.length === 0 ? <div className="manual-empty"><h3>ยังไม่เห็นมือถือ</h3>
-        <p>เปิด USB debugging ในมือถือ เสียบสายเข้าคอมที่ลงโปรแกรม ClipMaker แล้วกด “อนุญาต” บนมือถือ จากนั้นรอสักครู่แล้วรีเฟรชหน้านี้</p></div>
+        <p>เปิด USB debugging ในมือถือ เสียบสายเข้าคอมที่ลงโปรแกรม ClipMaker แล้วกด “อนุญาต” บนมือถือ จากนั้นรีเฟรชหน้านี้ แล้วกด “ใช้เครื่องนี้” 1 ครั้ง</p></div>
         : <div className="phones-grid">{shown.map(phone => <article key={phone.id} className="phones-card">
           <header><h3>{phone.label || [phone.brand, phone.model].filter(Boolean).join(" ") || phone.serial}</h3>
             <span className={phone.connected ? "phones-on" : "phones-off"}>{phone.connected ? phone.serial.startsWith("app-") ? "● ใช้แอปอยู่" : "● เสียบอยู่" : anyPlugged ? "เครื่องสำรอง (ไม่ได้เสียบ)" : "ไม่ได้เสียบ"}</span></header>
@@ -132,6 +136,7 @@ export default async function PhonesPage({ searchParams }: { searchParams: Promi
               <span className="phones-status">{PRACTICE_STATUS[job.status] ?? job.status}</span>
               {job.status === "QUEUED" && <form action={removePracticeAction}><input type="hidden" name="app" value="1" /><input type="hidden" name="id" value={phone.id} /><input type="hidden" name="jobId" value={job.id} /><button className="library-link" type="submit">เอาออก</button></form>}
             </li>)}</ul></div>}
+          {!phone.serial.startsWith("app-") && uses[phone.serial]?.use !== false && <form action={phoneUseAction}><input type="hidden" name="serial" value={phone.serial} /><button className="library-link" type="submit" name="use" value="0">ไม่ต้องยุ่งกับเครื่องนี้</button></form>}
           <form action={removePhoneAction}><input type="hidden" name="id" value={phone.id} /><button className="library-link danger" type="submit">เอาออกจากรายการ</button></form>
         </article>)}</div>}
     </section>

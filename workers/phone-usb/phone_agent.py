@@ -721,8 +721,25 @@ def left_alone(serial: str) -> bool:
         return True
 
 
+PHONES_USE_FILE = HERE / "phones-use.json"
+
+
+def may_use(serial: str) -> bool:
+    """31 Dec (Lucky: "ให้ถามก่อน"): a new phone gets no command until the owner presses "ใช้เครื่องนี้" on the web. The worker writes
+    the answers here before it starts this program (farm.mjs phonesUse), so only a phone answered yes is there for us.
+    Without the file (the phone app, or a run by hand on a computer without the worker) nothing changes."""
+    if left_alone(serial):
+        return False
+    if not PHONES_USE_FILE.exists():
+        return True
+    try:
+        return json.loads(PHONES_USE_FILE.read_text(encoding="utf-8-sig"))["use"].get(serial) is True
+    except Exception:
+        return False
+
+
 def list_serials() -> list[str]:
-    return [s for s in (l.split()[0] for l in adb("devices").splitlines()[1:] if l.strip().endswith("device")) if not left_alone(s)]
+    return [s for s in (l.split()[0] for l in adb("devices").splitlines()[1:] if l.strip().endswith("device")) if may_use(s)]
 
 
 def ledger_file() -> Path:

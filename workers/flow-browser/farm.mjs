@@ -147,6 +147,8 @@ export function portalApi({ portal, token }, fetchImpl = fetch) {
     accounts: async () => {
       const data = await call("accounts");
       // 14 Dec phone mode: the same one-minute check carries this owner's phone jobs; nothing extra is asked for.
+      // 31 Dec: which phones the owner lets their computers use, before any phone work starts.
+      if (data.phonesUse) await takePhoneAnswers(phoneDir(), token, data.phonesUse).catch(() => {});
       if (data.phone) handPhoneState({ portal, token }, data.phone);
       // 20 Dec: and whether a product clip waits for this computer to cut it.
       cutWaiting = data.cut === true;
@@ -179,6 +181,7 @@ export function portalApi({ portal, token }, fetchImpl = fetch) {
     libraryAll: async () => { const data = await call("library").catch(() => ({ clips: [], remove: [] })); return { clips: data.clips ?? [], remove: data.remove ?? [] }; },
     libraryRemoved: body => call("library-removed", body),
     phoneStatus: body => call("phone-status", body),
+    phoneUse: phones => call("phone-use", { phones }),
     phoneDump: body => call("phone-dump", body),
     librarySaved: body => call("library-saved", body),
     /** Live step for the web page. Never stops the work: an older server without the endpoint just ignores it. */
@@ -722,6 +725,7 @@ async function startPhoneAgent(settings, command, state) {
   if (process.env.FLOW_INSTALLED === "1" && !process.env.PHONE_AGENT_DIR && await access(python).then(() => true, () => false) && !(await placePhoneAgent(dir))) {
     setPhoneStatus({ note: "โปรแกรมมือถือในคอมอัปเดตไม่ได้ เปิดคอมใหม่แล้วรอ 10 นาที" }); return false;
   }
+  if (!(await phonesUse(dir, settings.token))) return false; // it says which phones may be used
   if (!(await access(join(dir, "phone_agent.py")).then(() => true, () => false)) || !(await access(python).then(() => true, () => false))) return false;
   await mkdir(join(dir, "out"), { recursive: true });
   if (state) await writeFile(join(dir, "out", "web-state.json"), JSON.stringify(state));
@@ -778,6 +782,58 @@ export async function leaveAlone(dir) {
   const text = await readFile(join(dir, "leave-alone.json"), "utf8").catch(error => error?.code === "ENOENT" ? "[]" : "");
   try { const list = JSON.parse(text.replace(/^\uFEFF/, "")); return Array.isArray(list) ? list.map(String) : null; } catch { return null; }
 }
+/**
+ * 31 Dec (Lucky: "ให้ถามก่อน"): a phone this computer has not worked with gets no command until the owner presses "ใช้เครื่องนี้" on
+ * the web. phones-use.json beside the phone program holds the web's answers for this account; phone_agent.py lists only the
+ * phones answered yes. The first time, phones already set up here count as yes, so nobody's posting stops. Another
+ * account's answers do not count. Null: it cannot be read or written, so no phone is touched.
+ */
+export const PHONE_NEVER = ["3eee07a4307584b4da99fb01"]; // the same as in phone-usb/phone-use.ts: only a press on the page changes it
+const phoneNever = serial => PHONE_NEVER.includes(createHash("sha256").update(serial).digest("hex").slice(0, 24));
+async function savePhonesUse(dir, token, use) {
+  const path = join(dir, "phones-use.json");
+  try { await writeFile(`${path}.new`, JSON.stringify({ key: phoneKey(token), use }), "utf8"); await rename(`${path}.new`, path); return use; } catch { return null; }
+}
+const phoneKey = token => createHash("sha256").update(String(token)).digest("hex").slice(0, 16);
+export async function phonesUse(dir, token) {
+  let text;
+  try { text = await readFile(join(dir, "phones-use.json"), "utf8"); }
+  catch (error) {
+    if (error?.code !== "ENOENT") return null;
+    let known = {};
+    try { known = JSON.parse(await readFile(join(dir, "out", "devices.json"), "utf8")); } catch { /* no phone yet */ }
+    return savePhonesUse(dir, token, Object.fromEntries(Object.entries(known ?? {}).filter(([serial, phone]) => Object.keys(phone?.apps ?? {}).length && !phoneNever(serial)).map(([serial]) => [serial, true])));
+  }
+  try { const kept = JSON.parse(text); if (kept.key === phoneKey(token) && kept.use && typeof kept.use === "object") return kept.use; } catch { /* asked again */ }
+  return savePhonesUse(dir, token, {});
+}
+/** The web's answers: saved, and a later yes takes the phone off this computer's own leave-alone.json. */
+export async function takePhoneAnswers(dir, token, phones) {
+  const use = await phonesUse(dir, token), alone = await leaveAlone(dir);
+  if (!use || !alone) return;
+  const next = { ...use };
+  for (const [serial, said] of Object.entries(phones ?? {})) if (typeof said?.use === "boolean") next[serial] = said.use;
+  if (JSON.stringify(next) !== JSON.stringify(use)) await savePhonesUse(dir, token, next);
+  const written = (await stat(join(dir, "leave-alone.json")).catch(() => null))?.mtimeMs ?? 0;
+  const left = alone.filter(serial => !(phones?.[serial]?.use === true && Date.parse(phones[serial].at) > written));
+  if (left.length < alone.length) await writeFile(join(dir, "leave-alone.json"), JSON.stringify(left), "utf8");
+}
+/** "adb devices -l" is answered by this computer's ADB alone: the serial, the state and the model name it already has. */
+export function pluggedPhones(out) {
+  return out.split(/\r?\n/).slice(1).map(line => line.trim()).filter(line => line && !line.startsWith("*")).map(line => {
+    const [serial, state = ""] = line.split(/\s+/); return { serial, state, model: (/\bmodel:(\S+)/.exec(line)?.[1] ?? "").replace(/_/g, " ").slice(0, 60) };
+  });
+}
+let phoneAsk = { told: "", at: 0, busy: false };
+/** Only when the phones on the cables changed (again after 5 minutes if the web could not be reached). A later press on the
+ *  page comes with the regular check, so nothing is asked over and over. */
+function askPhones(settings, dir, phones, use, alone) {
+  const seen = phones.filter(p => p.state === "device").slice(0, 10), list = seen.map(p => p.serial).sort().join("|"), now = Date.now();
+  if (!seen.length || list === phoneAsk.told || phoneAsk.busy || now - phoneAsk.at < 5 * 60_000 && phoneAsk.failed === list) return;
+  phoneAsk = { ...phoneAsk, at: now, busy: true, failed: "" };
+  portalApi(settings).phoneUse(seen.map(p => ({ serial: p.serial, ...(p.model ? { model: p.model } : {}), ...(use[p.serial] === true ? { used: true } : {}), ...(alone.includes(p.serial) ? { alone: true } : {}) })))
+    .then(async answer => { await takePhoneAnswers(dir, settings.token, answer.phones); phoneAsk.told = list; }).catch(() => { phoneAsk.failed = list; }).finally(() => { phoneAsk.busy = false; });
+}
 async function phoneWatch(settings) {
   const dir = phoneDir(), adbs = [join(dir, "platform-tools", "adb.exe"), join(process.env.LOCALAPPDATA ?? "", "Android", "Sdk", "platform-tools", "adb.exe")];
   let adb = "";
@@ -785,10 +841,15 @@ async function phoneWatch(settings) {
   if (!adb) return;
   const { execFile } = await import("node:child_process");
   const run = args => new Promise(done => execFile(adb, args, { windowsHide: true, timeout: 15_000 }, (error, stdout) => done(error ? null : String(stdout))));
-  const out = await run(["devices"]);
+  const out = await run(["devices", "-l"]);
   if (out == null) return;
-  const plugged = out.split(/\r?\n/).slice(1).map(line => line.trim()).filter(line => line && !line.startsWith("*"));
-  const alone = await leaveAlone(dir), lines = plugged.filter(line => alone && !alone.includes(line.split(/\s+/)[0])), others = plugged.length > lines.length;
+  const plugged = pluggedPhones(out), alone = await leaveAlone(dir), use = await phonesUse(dir, settings.token);
+  if (alone && use) askPhones(settings, dir, plugged, use, alone);
+  const mine = plugged.filter(p => alone && use && !alone.includes(p.serial) && use[p.serial] === true), others = plugged.length > mine.length;
+  const lines = mine.map(p => `${p.serial} ${p.state}`);
+  // The page can say why nothing happens: a phone waits for "ใช้เครื่องนี้", or is left alone.
+  const told = plugged.filter(p => !alone?.includes(p.serial)).slice(0, 10).map(p => ({ serial: p.serial.slice(0, 64), state: p.state !== "device" || use?.[p.serial] === true ? p.state.slice(0, 20) : use?.[p.serial] === false ? "skip" : "ask" }));
+  if (JSON.stringify(told) !== JSON.stringify(phoneStatus.phones)) { phoneSettings = settings; setPhoneStatus({ phones: told }); }
   const states = lines.map(line => line.split(/\s+/)[1] ?? "");
   const nowMs = Date.now();
   if (!phoneWatchStarted) {
@@ -850,7 +911,6 @@ async function phoneWatch(settings) {
   // Written to the web only when the list really changed (it was every 20 s while the web-sync could not start).
   if (now !== phoneLogged) { phoneLogged = now; phoneUsbNote(settings, now || "no phone"); }
   phoneSettings = settings;
-  setPhoneStatus({ phones: lines.slice(0, 10).map(line => { const [serial, state] = line.split(/\s+/); return { serial: serial.slice(0, 64), state: (state ?? "").slice(0, 20) }; }) });
   if (await phoneAgent(settings, "web-sync")) { if (phonesSeen !== null || now) stamp(`โหมดมือถือ: มือถือที่เสียบเปลี่ยน (${now || "ไม่มี"}) แจ้งเว็บแล้ว`); phonesSeen = now; }
 }
 /** 18 Dec: Windows switches idle USB ports off to save power ("USB selective suspend"), which drops a plugged-in phone,

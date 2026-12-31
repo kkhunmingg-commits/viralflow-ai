@@ -36,6 +36,14 @@ export async function savePhoneAction(formData: FormData) {
   done("บันทึกมือถือแล้ว คอมจะได้รายชื่อบัญชีใหม่ภายในไม่กี่นาที", formData);
 }
 
+/** 31 Dec: whether the owner's computers may work with a phone plugged into them (phone-usb/phone-use.ts). */
+export async function phoneUseAction(formData: FormData) {
+  const ownerId = await owner(), use = formData.get("use") === "1";
+  try { await (await import("@/features/phone-usb/phone-use")).setPhoneUse(createAdminClient(), ownerId, String(formData.get("serial") ?? ""), use); }
+  catch { done("บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง", formData); }
+  done(use ? "ให้ใช้เครื่องนี้แล้ว เสียบสายไว้ คอมจะเริ่มตั้งค่าให้เองภายใน 20 นาที" : "ตั้งเป็นไม่ต้องยุ่งแล้ว คอมจะเลิกแตะเครื่องนี้ภายใน 20 นาที ถ้าต้องการให้หยุดทันที ให้ถอดสาย", formData);
+}
+
 export async function removePhoneAction(formData: FormData) {
   const ownerId = await owner();
   try {

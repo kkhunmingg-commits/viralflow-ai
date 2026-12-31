@@ -92,6 +92,8 @@ export const phoneStatusSchema = z.object({
   note: z.string().max(200).default(""),
   phones: z.array(z.object({ serial: z.string().max(64), state: z.string().max(20) })).max(10).default([]),
 });
+/** The phones on a computer's cables, by serial and the model name ADB already has: nothing was sent to them for this (phone-use.ts). */
+export const phoneUseSchema = z.object({ phones: z.array(z.object({ serial: z.string().regex(/^[A-Za-z0-9._:-]{3,64}$/), model: z.string().max(60).nullish(), used: z.boolean().optional(), alone: z.boolean().optional() })).min(1).max(10) });
 export type PhoneStatus = z.infer<typeof phoneStatusSchema> & { at: string };
 
 export const phoneDevicesSchema = z.object({

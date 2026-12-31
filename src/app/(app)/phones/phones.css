@@ -15,3 +15,5 @@
 .phones-pair { display: grid; gap: 12px; justify-items: start; margin: 12px 0; }
 .phones-pair img { background: #fff; border-radius: 12px; }
 .phones-code { font-size: 1.4em; letter-spacing: .12em; }
+.phones-ask{display:grid;gap:8px;background:#141a26;border:1px solid #2b3549;border-radius:16px;padding:18px;margin:14px 0}
+.phones-ask h3,.phones-ask p{margin:0;overflow-wrap:anywhere}.phones-ask>div{display:flex;flex-wrap:wrap;gap:10px}

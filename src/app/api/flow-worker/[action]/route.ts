@@ -167,7 +167,9 @@ export async function GET(request: Request, context: { params: Promise<{ action:
     && await import("@/features/affiliate/posting-active").then(m => m.postingActive(admin, auth.owner)).catch(() => true);
   // 31 Dec: finished clips a phone's plan waits for: the computer that has the file sends it (POST plan-clip).
   const send = await import("@/features/phone-usb/app-plan").then(m => m.clipsToSend(admin, auth.owner)).catch(() => []);
-  const body = { accounts: flow, ...(phone ? { phone } : {}), ...(cut ? { cut: true } : {}), ...(lookups ? { lookups: true } : {}), ...(posting ? { posting: true } : {}), ...(send.length ? { send } : {}) };
+  // 31 Dec: the owner's answers on which phones may be used (remembered by the server: no database read).
+  const phonesUse = await import("@/features/phone-usb/phone-use").then(async m => m.answers(await m.readPhoneUses(admin, auth.owner))).catch(() => ({}));
+  const body = { accounts: flow, ...(phone ? { phone } : {}), ...(Object.keys(phonesUse).length ? { phonesUse } : {}), ...(cut ? { cut: true } : {}), ...(lookups ? { lookups: true } : {}), ...(posting ? { posting: true } : {}), ...(send.length ? { send } : {}) };
   // Queued phone posts are never served from the copy.
   if (accountsCache.size > 1000) accountsCache.clear();
   if (!phone?.jobs?.length) accountsCache.set(cacheKey, { body, until: Date.now() + 60_000 });
@@ -262,6 +264,11 @@ export async function POST(request: Request, context: { params: Promise<{ action
         const [{ phoneDevicesSchema }, { syncPhoneDevices }] = await Promise.all([import("@/features/phone-usb/contracts"), import("@/features/phone-usb/service")]);
         const devices = await syncPhoneDevices(admin, owner, phoneDevicesSchema.parse(body).devices);
         return reply({ devices: devices.map(device => ({ serial: device.serial, accounts: device.accounts })) });
+      }
+      // 31 Dec: may this computer use the phones on its cables? Asked when they change, not on every check (phone-use.ts).
+      case "phone-use": {
+        const [{ phoneUseSchema }, { askPhoneUse }] = await Promise.all([import("@/features/phone-usb/contracts"), import("@/features/phone-usb/phone-use")]);
+        return reply({ phones: await askPhoneUse(admin, owner, phoneUseSchema.parse(body).phones) });
       }
       case "phone-status": {
         const [{ phoneStatusSchema }, { savePhoneStatus }] = await Promise.all([import("@/features/phone-usb/contracts"), import("@/features/phone-usb/service")]);

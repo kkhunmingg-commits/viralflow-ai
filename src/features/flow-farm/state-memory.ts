@@ -14,7 +14,7 @@ import { createHash, randomUUID } from "node:crypto";
 const REMEMBERED = [/^tokens\/[^/]+\.json$/, /^owner\/[^/]+\/(worker-token|flow-logins|channel-girl|clip-stats|custom-presenters|product-presenters|photo-picks|shopee-precheck)\.json$/,
   /^owner\/[^/]+\/shopee-offers\/[^/]+\.json$/, /^owner\/[^/]+\/phone-practice\/[^/]+\.json$/,
   // A phone's own plan: every change goes through the PC's stamps, and the switch that lets it post is read fresh.
-  /^owner\/[^/]+\/phone-plans\.json$/];
+  /^owner\/[^/]+\/phone-plans\.json$/, /^owner\/[^/]+\/phone-use\.json$/];
 export const mayRemember = (path: string) => REMEMBERED.some(p => p.test(path));
 const MAX_AGE_MS = 3 * 60_000, MAX_FILES = 300;
 type Kept = { text: string; stamp: string; at: number };
