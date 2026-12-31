@@ -18,6 +18,24 @@ CAMERA_SOUND = "<hierarchy>" + n(box=(0, 0, W, H)) + n("Lunaris - เสีย�
     n(t, box=(100 + 200 * i, 2100, 280 + 200 * i, 2160), rid="com.ss.android.ugc.trill:id/tab_item_text")
     for i, t in enumerate(["60 วินาที", "15 วินาที", "รูปภาพ", "ข้อความ"])) + "</hierarchy>"
 CAMERA_CLEAN = CAMERA_SOUND.replace("Lunaris - เสียงต้นฉบับ", "เพิ่มเสียง")
+# 13:52:12 dump, as read by the phone thread
+DUMP = "<hierarchy>" + n(box=(0, 0, W, H)) + "".join([
+    n("ทุกเอฟเฟกต์", box=(390, 2064, 690, 2208), rid="com.ss.android.ugc.trill:id/ys_"),
+    n(desc="ปิด", box=(912, 2079, 1026, 2193), rid="com.ss.android.ugc.trill:id/ys5"),
+    n(desc="@2131823603", box=(375, 1662, 705, 1992), rid="com.ss.android.ugc.trill:id/vy1"),
+    n(desc="เสียง: เสียงต้นฉบับ - Lunaris โดย Lunaris", box=(247, 156, 721, 288), rid="com.ss.android.ugc.trill:id/gfb"),
+    n(desc="ปิด", box=(730, 192, 838, 252), rid="com.ss.android.ugc.trill:id/gf3"),
+    n(desc="@2131823691", box=(36, 156, 168, 288), rid="com.ss.android.ugc.trill:id/n6p"),
+]) + "".join(n(t, box=(100 + 200 * i, 2240, 280 + 200 * i, 2300), rid="com.ss.android.ugc.trill:id/tab_item_text")
+             for i, t in enumerate(["60 วินาที", "15 วินาที", "รูปภาพ", "ข้อความ"])) + "</hierarchy>"
+
+
+def test_the_1352_dump_is_left_by_the_page_x_only():
+    assert pa.camera_page(DUMP) and pa.camera_extras(DUMP).startswith("เสียงติดมา")
+    assert pa.camera_page_x(DUMP, W, H) == (102, 222)          # never (969, 2136) or (784, 222)
+    effects_only = DUMP.replace("เสียง: เสียงต้นฉบับ - Lunaris โดย Lunaris", "เพิ่มเสียง")
+    assert pa.camera_extras(effects_only) == "แถบเอฟเฟกต์เปิดอยู่"
+    assert pa.camera_page_x(FEED, W, H) is None
 FLIP = "<hierarchy>" + n(box=(0, 0, W, H)) + n("พลิก", box=(950, 200, 1050, 260)) + n("แฟลช", box=(950, 400, 1050, 460)) + "</hierarchy>"
 
 
@@ -42,6 +60,7 @@ def test_the_post_flow_uses_them():
     i = src.index("plus = bottom_create(_dump(d), w, h)")
     assert i < src.index("camera_extras(xml)", i) < src.index("tiktok_home(d, pkg, stay=True)", i) < src.index("# 3. gallery thumbnail", i)
     assert 'plus = d(description="สร้าง")' not in src
+    assert src.index("camera_page_x(xml, w, h)", i) < src.index("tiktok_home(d, pkg, stay=True)", i)
 
 
 if __name__ == "__main__":

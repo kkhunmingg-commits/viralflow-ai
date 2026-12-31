@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 219
+AGENT_REV = 220
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -4122,9 +4122,14 @@ def cmd_tiktok_post(args: list[str]) -> None:
         snap(d, "tt-camera-extra", picture=True)
         if attempt == 2:
             fail("camera", f"หน้ากล้อง TikTok เปิดมาพร้อม{extra} 3 ครั้ง จึงไม่โพสต์ (เสียงนั้นอาจทับคลิปของเรา)")
-        close = next((t for t in TT_CLOSE if d(description=t).exists), None)
-        if close:
-            d(description=close).click(); time.sleep(2)
+        # 31 Dec 13:52 dump: the page's own X is the top-left one (desc '@2131823691'); the two "ปิด" close the sound
+        # and the effects strip only and do not leave the page.
+        x = camera_page_x(xml, w, h)
+        if x:
+            d.click(*x)
+        else:
+            d.press("back")
+        time.sleep(2)
         if not tiktok_home(d, pkg, stay=True):
             fail("camera", f"หน้ากล้อง TikTok มี{extra} และกลับหน้าฟีดไม่ได้ จึงไม่โพสต์")
     # 3. gallery thumbnail at the bottom-left of the camera screen
@@ -4464,9 +4469,23 @@ def camera_extras(xml: str) -> str:
                 continue
             if re.match(r"\s*(เสียง|Sound)\s*[:：]", x) or re.search(r"เสียงต้นฉบับ|original sound", x, re.I):
                 return f"เสียงติดมา ({x[:40]})"
-    if any(re.search(r"effect.*(list|panel|recycler|tray)|(list|panel|tray)_?effect", n["rid"], re.I) for n in nodes):
+    if any(x.strip() in ("ทุกเอฟเฟกต์", "All effects") for n in nodes for x in (n["text"], n["desc"]) if x):
         return "แถบเอฟเฟกต์เปิดอยู่"
     return ""
+
+
+def camera_page_x(xml: str, w: int, h: int):
+    """The camera page's own X: the top-left square (centre < 18 % across, < 15 % down, 60-200 px), labelled "ปิด"/
+    "Close", unlabelled or with a bare resource number ('@2131823691'). Never the "ปิด" of the sound or effects."""
+    for n in _tt_nodes(xml):
+        l, t, r, b = n["box"]
+        cx, cy, bw, bh = (l + r) / 2, (t + b) / 2, r - l, b - t
+        if not (cx < 0.18 * w and cy < 0.15 * h and 60 <= bw <= 200 and 60 <= bh <= 200):
+            continue
+        label = (n["desc"] or n["text"]).strip()
+        if not label or label in TT_CLOSE or re.fullmatch(r"@\d+", label):
+            return (int(cx), int(cy))
+    return None
 
 
 def tiktok_home(d, pkg: str | None = None, stay: bool = False) -> bool:
