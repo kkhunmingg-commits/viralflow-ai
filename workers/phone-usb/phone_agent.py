@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 223
+AGENT_REV = 224
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -1059,6 +1059,62 @@ def pick_clickable(d, test, cls: str = ""):
         if test(b) and (best is None or (b[1], b[0]) < (best[1], best[0])):
             best = b
     return ((best[0] + best[2]) // 2, (best[1] + best[3]) // 2) if best else None
+
+
+def _centre(box) -> tuple[int, int]:
+    return (int((box[0] + box[2]) / 2), int((box[1] + box[3]) / 2))
+
+
+# 31 Dec (Lucky: every phone must work without teaching, 1,000 users): no tap by a saved place. Each one is a node found
+# on the screen, or placed relative to one; where neither can be read the job stops with its screen kept.
+def bottom_bar_last_tab(xml: str, w: int, h: int):
+    """TikTok's bottom bar, found by its "หน้าหลัก"/"Home" or "+" ("สร้าง"/"Create") tab: its right-most tab (Profile)."""
+    nodes = _tap_nodes(xml)
+    anchors = [n for n in nodes if n["label"] in ("หน้าหลัก", "Home", "สร้าง", "Create") and _centre(n["box"])[1] > 0.75 * h]
+    if not anchors:
+        return None
+    a = max(anchors, key=lambda n: n["box"][3])
+    ay, ah = _centre(a["box"])[1], a["box"][3] - a["box"][1]
+    row = [n for n in nodes if n["tap"] and abs(_centre(n["box"])[1] - ay) <= max(ah * 0.6, 0.025 * h)
+           and 0 < n["box"][2] - n["box"][0] < 0.4 * w and n["box"][2] <= w]
+    return _centre(max(row, key=lambda n: n["box"][2])["box"]) if row else None
+
+
+def bottom_left_tile(xml: str, w: int, h: int):
+    """A camera page's gallery tile: the left-most clickable, roughly square element in the lower quarter, at the left."""
+    tiles = []
+    for n in _tap_nodes(xml):
+        l, t, r, b = n["box"]
+        bw, bh = r - l, b - t
+        cx, cy = _centre(n["box"])
+        if n["tap"] and cx < 0.3 * w and cy > 0.75 * h and 0.05 * w <= bw <= 0.3 * w and bh > 0 and 0.5 <= bw / bh <= 2:
+            tiles.append(n)
+    return _centre(min(tiles, key=lambda n: (n["box"][0], -n["box"][1]))["box"]) if tiles else None
+
+
+def right_of_row(xml: str, box, w: int):
+    """The clickable element at the right end of the row of box (l, t, r, b): a send arrow beside its text box."""
+    l, t, r, b = box
+    cy = (t + b) / 2
+    hits = [n for n in _tap_nodes(xml) if n["tap"] and not n["edit"] and n["box"][0] >= r - 10
+            and n["box"][1] - 40 <= cy <= n["box"][3] + 40 and n["box"][2] - n["box"][0] < 0.3 * w]
+    return _centre(max(hits, key=lambda n: n["box"][2])["box"]) if hits else None
+
+
+def video_area_point(xml: str):
+    """A point on a playing video's picture (its upper third): the largest video/texture/surface view on screen."""
+    best = None
+    for m in re.finditer(r"<node ([^>]*)>", xml or ""):
+        a = dict(re.findall(r'([\w-]+)="([^"]*)"', m.group(1)))
+        bx = re.match(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", a.get("bounds", ""))
+        if not bx or not re.search(r"Texture|Surface|Video|Player", a.get("class", "") + " " + a.get("resource-id", ""), re.I):
+            continue
+        l, t, r, b = (int(v) for v in bx.groups())
+        if best is None or (r - l) * (b - t) > (best[2] - best[0]) * (best[3] - best[1]):
+            best = (l, t, r, b)
+    if not best or best[2] - best[0] < 100 or best[3] - best[1] < 100:
+        return None
+    return (int((best[0] + best[2]) / 2), int(best[1] + (best[3] - best[1]) * 0.3))
 
 
 def keyboard_top(xml: str) -> int | None:
@@ -3949,7 +4005,11 @@ def _tiktok_profile_tab(d) -> None:
                     human_pause(); d.click(x, y); log("tap Profile tab"); return
             except Exception:
                 pass
-    human_pause(); d.click(int(w * 0.9), int(h * 0.912)); log("tap Profile tab (by position)")
+    tab = bottom_bar_last_tab(d.dump_hierarchy(), w, h)
+    if tab is None:
+        snap(d, "tt-no-profile-tab", picture=True); dump(d, "tt-no-profile-tab")
+        sys.exit("หาแท็บโปรไฟล์ของ TikTok ไม่เจอ (อ่านแถบล่างไม่ได้) ไม่ได้แตะตามตำแหน่ง จึงหยุดไว้ก่อน")
+    human_pause(); d.click(*tab); log(f"tap Profile tab (the bottom bar's last tab at {tab})")
     time.sleep(1.5); _tiktok_stop_if_sign_in(d)
 
 
@@ -4259,9 +4319,11 @@ def cmd_tiktok_post(args: list[str]) -> None:
         if not tiktok_home(d, pkg, stay=True):
             fail("camera", f"หน้ากล้อง TikTok มี{extra} และกลับหน้าฟีดไม่ได้ จึงไม่โพสต์")
     # 3. gallery thumbnail at the bottom-left of the camera screen
-    thumb = pick_clickable(d, lambda b: b[0] < w * 0.05 and b[1] > h * 0.8 and b[2] < w * 0.4, "FrameLayout")
-    if thumb: d.click(*thumb)
-    else: d.click(int(w * 0.11), int(h * 0.907))
+    thumb = pick_clickable(d, lambda b: b[0] < w * 0.05 and b[1] > h * 0.8 and b[2] < w * 0.4, "FrameLayout") \
+        or bottom_left_tile(_dump(d), w, h)
+    if not thumb:
+        fail("gallery", "หารูปคลังภาพมุมล่างซ้ายของหน้ากล้องไม่เจอ ไม่ได้แตะตามตำแหน่ง")
+    d.click(*thumb)
     human_pause("long")
     # 4. Videos tab, then the newest video (the one just pushed) = first tile
     tap_any(d, ["วิดีโอ", "Videos"], timeout=8, desc=False); human_pause()
@@ -4408,8 +4470,9 @@ def cmd_tiktok_post(args: list[str]) -> None:
         for _ in range(6):
             d.press("back"); time.sleep(1.5)
             tap_any(d, ["ละทิ้ง", "ทิ้ง", "Discard"], timeout=1, desc=False)
-        if d(text="กล้อง").exists:
-            d.click(int(w * 0.093), int(h * 0.094))  # X on the camera screen
+        if camera_page(_dump(d)):
+            x = camera_page_x(_dump(d), w, h)
+            d.click(*x) if x else d.press("back")  # the camera page's own X, found by its place among the nodes
         d.press("home")
         tiktok_home(d, pkg)
         log("DRY RUN ok: reached the Post button with caption typed; nothing published.")
@@ -4606,7 +4669,7 @@ def camera_page_x(xml: str, w: int, h: int):
     for n in _tt_nodes(xml):
         l, t, r, b = n["box"]
         cx, cy, bw, bh = (l + r) / 2, (t + b) / 2, r - l, b - t
-        if not (cx < 0.18 * w and cy < 0.15 * h and 60 <= bw <= 200 and 60 <= bh <= 200):
+        if not (cx < 0.18 * w and cy < 0.15 * h and 0.05 * w <= bw <= 0.19 * w and 0.05 * w <= bh <= 0.19 * w):
             continue
         label = (n["desc"] or n["text"]).strip()
         if not label or label in TT_CLOSE or re.fullmatch(r"@\d+", label):
@@ -4648,15 +4711,20 @@ def tiktok_home(d, pkg: str | None = None, stay: bool = False) -> bool:
             return True
         hit = next((t for t in discard if d(text=t).exists), None)
         close = next((t for t in TT_CLOSE if d(description=t).exists), None)
-        camera = d(text="กล้อง").exists or d(text="Camera").exists
+        xml_now = _dump(d)
+        camera = camera_page(xml_now)
         if hit:
             leave_tap(d, lambda: d(text=hit).click())
         elif close:
             leave_tap(d, lambda: d(description=close).click()); log("TikTok: closed a page with its X")
         elif camera:
-            # the camera page's X (top left) carries no label: tapped by its place, as the practice way out does
+            # the camera page's X (top left) carries no label: the top-left square among its nodes (never a place)
             w, h = d.window_size()
-            leave_tap(d, lambda: d.click(int(w * 0.093), int(h * 0.094))); log("TikTok: closed the camera page with its X")
+            x = camera_page_x(xml_now, w, h)
+            if x:
+                leave_tap(d, lambda: d.click(*x)); log("TikTok: closed the camera page with its X")
+            else:
+                d.press("back")
         else:
             d.press("back")
         time.sleep(2)
@@ -4811,18 +4879,33 @@ def shopee_copy_link(d) -> str:
         if not prices:
             raise RuntimeError("no Shopee results")
         b = prices[0].info["bounds"]
-        d.click((b["left"] + b["right"]) // 2, max(int(h * 0.2), b["top"] - 250)); time.sleep(random.uniform(6, 8))
+        # 31 Dec: the result card that holds the price (its own clickable box), not a fixed distance above it
+        px, py = (b["left"] + b["right"]) // 2, (b["top"] + b["bottom"]) // 2
+        cards = [n for n in _tap_nodes(d.dump_hierarchy()) if n["tap"] and n["box"][0] <= px <= n["box"][2]
+                 and n["box"][1] <= py <= n["box"][3] and n["box"][3] - n["box"][1] > 2 * (b["bottom"] - b["top"])]
+        if cards:
+            card = min(cards, key=lambda n: (n["box"][2] - n["box"][0]) * (n["box"][3] - n["box"][1]))["box"]
+            d.click((card[0] + card[2]) // 2, card[1] + (py - card[1]) // 2)
+        else:
+            d.click(px, py)  # the price itself opens its product
+        time.sleep(random.uniform(6, 8))
         snap(d, "sl-2-product", picture=True)
         if d(className="android.widget.SeekBar").exists:
             # 16 Dec (seen): the first result is often a Shopee video; its product strip opens the product page
-            d.click(int(w * 0.45), int(h * 0.80)); time.sleep(random.uniform(6, 8))
+            strip = [p for p in d(textStartsWith="฿") if p.info["bounds"]["top"] > h * 0.55]
+            if not strip:
+                snap(d, "sl-2b-nostrip", picture=True)
+                raise RuntimeError("Shopee video: its product strip (price) cannot be read")
+            b2 = strip[0].info["bounds"]
+            d.click((b2["left"] + b2["right"]) // 2, (b2["top"] + b2["bottom"]) // 2); time.sleep(random.uniform(6, 8))
             snap(d, "sl-2b-product", picture=True)
         if not tap_exact(d, ["แชร์", "Share"], timeout=4):
             for sel in (d(descriptionContains="แชร์"), d(descriptionContains="share"), d(resourceIdMatches=".*share.*")):
                 if sel.exists:
                     sel[0].click(); break
             else:
-                d.click(int(w * 0.86), int(h * 0.085))  # share arrow, top right of the product page
+                snap(d, "sl-3-noshare", picture=True)
+                raise RuntimeError("Shopee: the product page's share button cannot be read")
         time.sleep(3); snap(d, "sl-3-share", picture=True)
         if tap_any(d, ["คัดลอกลิงก์", "Copy link", "คัดลอก"], timeout=6):
             time.sleep(2)
@@ -5131,10 +5214,11 @@ def shopee_open_gallery(d, w, h, clock=None) -> bool:
     when it can be read, and again, up to three more times, while it is still on the screen."""
     clock = clock or time.time
     icon = _shopee_create_icon(d)
-    if icon is not None:
-        icon.click(); log("Shopee: tap create (+)")
-    else:
-        d.click(int(w * 0.926), int(h * 0.077))  # create (+) icon, top-right
+    if icon is None:
+        snap(d, "sh-no-create", picture=True); dump(d, "sh-no-create")
+        log("Shopee: the create (+) button cannot be read: no tap by its place")
+        return False
+    icon.click(); log("Shopee: tap create (+)")
     human_pause("long")
     end, again, last = clock() + 30, 0, clock()
     while clock() < end:
@@ -5197,8 +5281,11 @@ def cmd_shopee_post(args: list[str]) -> None:
     tap_any(d, ["วิดีโอ"], timeout=8, desc=False); human_pause()
     tab = d(text="วิดีโอ")
     top = tab.info["bounds"]["bottom"] if tab.exists else int(h * 0.17)
-    tile = pick_clickable(d, lambda b: b[1] >= top - 5 and b[0] < w * 0.05, "RelativeLayout")
-    d.click(*(tile or (int(w * 0.12), int(h * 0.23)))); human_pause()
+    tile = pick_clickable(d, lambda b: b[1] >= top - 5 and b[0] < w * 0.05, "RelativeLayout") \
+        or pick_clickable(d, lambda b: b[1] >= top - 5 and b[0] < w * 0.05 and 0.15 * w <= b[2] - b[0] <= 0.5 * w)
+    if not tile:
+        fail("gallery-tile", "หาคลิปแรกในคลังภาพของ Shopee ไม่เจอ ไม่ได้แตะตามตำแหน่ง")
+    d.click(*tile); human_pause()
     tap_any(d, ["ตกลง"], timeout=3, desc=False)  # upload-quality tip
     if not tap_any(d, ["ถัดไป (1)", "ถัดไป"], timeout=10, desc=False):
         fail("pick", "เลือกวิดีโอไม่ได้")
@@ -5730,7 +5817,11 @@ def cmd_shopee_delete(_: list[str]) -> None:
         if price is None:
             # 28 Dec (2d734cd9 on Clover leaf: the panel was closed and the video paused, no strip showed): play the video
             # (a tap on its upper part) and unfold the caption panel again, with a screen of each, then read once more.
-            d.click(int(w * 0.5), int(h * 0.3)); time.sleep(3)
+            play = video_area_point(d.dump_hierarchy())
+            if play:
+                d.click(*play); time.sleep(3)
+            else:
+                log("Shopee: the video's picture cannot be read: no play tap")
             snap(d, "sc-0-play", picture=True)
             for n in _nodes(d.dump_hierarchy()):
                 if "ดูเพิ่มเติม" in n["text"]:
@@ -5740,7 +5831,10 @@ def cmd_shopee_delete(_: list[str]) -> None:
             nodes = _nodes(d.dump_hierarchy())
             price = next((n for n in nodes if n["text"].startswith("฿") and n["box"][1] < h * 0.45), None)
             if price is None:  # the tap may have paused a playing video: once more
-                d.click(int(w * 0.5), int(h * 0.3)); time.sleep(3); snap(d, "sc-0-play2", picture=True)
+                play = video_area_point(d.dump_hierarchy())
+                if play:
+                    d.click(*play); time.sleep(3)
+                snap(d, "sc-0-play2", picture=True)
                 nodes = _nodes(d.dump_hierarchy())
                 price = next((n for n in nodes if n["text"].startswith("฿") and n["box"][1] < h * 0.45), None)
         basket = [n for n in nodes if price and n["text"] and n is not price and abs(n["box"][3] - price["box"][1]) <= 16
@@ -6867,7 +6961,7 @@ def promo_close_x(xml: str, w: int, h: int):
         bw, bh = r - l, b - t
         if n["text"] or n["desc"] or "ImageView" not in n["cls"]:
             continue
-        if not (60 <= bw <= 140 and 60 <= bh <= 140 and 0.75 <= bw / bh <= 1.33):
+        if not (0.055 * w <= bw <= 0.13 * w and 0.055 * w <= bh <= 0.13 * w and 0.75 <= bw / bh <= 1.33):  # 60-140 px at 1080
             continue
         cx, cy = (l + r) / 2, (t + b) / 2
         if not (0.45 * w <= cx <= 0.55 * w and 0.2 * h <= cy <= 0.92 * h):
@@ -7382,8 +7476,8 @@ def ig_story_link(d, live: bool) -> bool:
         if sticker is not None:
             sticker[0].click()
         else:
-            ws, hs = d.window_size(); log("IG story: sticker button not read, tapping its place")
-            d.click(int(ws * 0.905), int(hs * 0.105))
+            dump(d, "igs-no-sticker")
+            raise RuntimeError("the Story's sticker button cannot be read (no tap by its place)")
         time.sleep(3)
         w0, h0 = d.window_size()
         snap(d, "igs-3-stickers", picture=True)
@@ -7672,7 +7766,8 @@ def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
         if sel.exists:
             sel[0].click(); opened = True; break
     if not opened:
-        d.click(int(w * 0.906), int(h * 0.519))  # the comments icon on the right-hand column
+        dump(d, "ytc-no-comments"); log("YouTube comment: the comments button cannot be read: no tap by its place")
+        d.press("back"); return False
     time.sleep(4); snap(d, "ytc-5-comments", picture=True)
     pin_only = bool(job_product().get("pinOnly")) and live  # 17 Dec: our comment is already there, only pin it
     if not pin_only and not tap_any(d, ["เพิ่มความคิดเห็น...", "เพิ่มความคิดเห็น", "Add a comment...", "Add a comment"], timeout=6):
@@ -7680,7 +7775,8 @@ def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
         if box.exists:
             box.click()
         else:
-            d.click(int(w * 0.45), int(h * 0.935))  # the "add a comment" bar at the bottom of the sheet
+            dump(d, "ytc-no-bar"); log("YouTube comment: the add-a-comment bar cannot be read: no tap by its place")
+            d.press("back"); d.press("back"); return False
     if not pin_only:
         time.sleep(3)
         box = d(className="android.widget.EditText")
@@ -7697,7 +7793,15 @@ def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
         if sel.exists:
             sel[0].click(); sent = True; break
     if not sent:  # 17 Dec (seen): the red send arrow sits at the right end of the comment bar, above the keyboard
-        d.click(int(w * 0.913), int(h * 0.49))
+        xml = d.dump_hierarchy()
+        boxes = edit_boxes(xml, "")
+        arrow = right_of_row(xml, boxes[0]["box"], w) if boxes else None
+        if arrow is None:
+            dump(d, "ytc-no-send"); log("YouTube comment: the send arrow cannot be read: nothing sent, left")
+            for _ in range(3):
+                d.press("back"); time.sleep(1)
+            return False
+        d.click(*arrow)
     time.sleep(6); snap(d, "ytc-7-sent", picture=True)
     # 17 Dec (seen): pinning needs the channel's "advanced features" (a one-time identity check by the owner);
     # until Lucky turns that on, leave the comment unpinned (it is the first comment anyway).
@@ -7710,11 +7814,13 @@ def yt_pin_comment(d, live: bool, expect: str = "") -> bool:
         menu = d(descriptionContains="Action menu")
     if menu.exists:
         menu[0].click()
-    else:  # 17 Dec (seen): the reader cannot see the sheet; our new comment is the first one, its ⋮ at the right
-        d.click(int(w * 0.937), int(h * 0.387))
+    else:  # 17 Dec: the reader could not see the sheet; no tap by its place: the comment stays unpinned
+        dump(d, "ytc-no-menu"); log("YouTube: the comment's menu cannot be read: left unpinned")
+        d.press("back"); d.press("back"); return True
     time.sleep(2.5); snap(d, "ytc-8-menu", picture=True)
     if not tap_any(d, ["ปักหมุด", "Pin"], timeout=5, desc=False, _again=False):
-        d.click(int(w * 0.47), int(h * 0.451))  # 17 Dec (seen): "ปักหมุด" is the first item of the menu
+        dump(d, "ytc-no-pin"); log("YouTube: the menu's Pin cannot be read: left unpinned")
+        d.press("back"); d.press("back"); d.press("back"); return True
     time.sleep(2.5); snap(d, "ytc-8b-confirm", picture=True)
     tap_any(d, ["ปักหมุด", "Pin"], timeout=5, desc=False, _again=False)  # the confirm dialog, when readable
     time.sleep(3); snap(d, "ytc-9-pinned", picture=True); log("YouTube: Shopee comment pin tapped")

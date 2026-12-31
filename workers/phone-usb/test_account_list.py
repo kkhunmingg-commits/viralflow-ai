@@ -24,6 +24,12 @@ class Phone:
     def window_size(self):
         return (1080, 2400)
 
+    def dump_hierarchy(self):
+        # 31 Dec: the bottom bar is read (Home ... Profile, unlabelled to the reader here); its last tab is Profile
+        tabs = "".join(f'<node text="{t}" content-desc="" class="android.widget.FrameLayout" clickable="true" '
+                       f'bounds="[{216 * i},2260][{216 * (i + 1)},2400]" />' for i, t in enumerate(["หน้าหลัก", "", "", "", ""]))
+        return f"<hierarchy>{tabs}</hierarchy>"
+
     def press(self, key):
         self.keys.append(key)
         if key == "back":
@@ -83,6 +89,13 @@ def test_welcome_back_page_is_sign_in_not_the_list():
     assert phone.taps == [] and phone.keys == ["back", "home"]
 
 
+def test_profile_tab_is_the_bottom_bars_last_tab():
+    phone = Phone()
+    assert not stops(lambda: pa._tiktok_profile_tab(phone)) and phone.taps[-1] == (972, 2330)
+    xml = Phone().dump_hierarchy().replace("หน้าหลัก", "")
+    assert pa.bottom_bar_last_tab(xml, 1080, 2400) is None          # no bar read: no tap by place, the job stops
+
+
 def test_ticked_row():
     class Row:
         def __init__(self, info):
@@ -91,5 +104,5 @@ def test_ticked_row():
 
 
 if __name__ == "__main__":
-    test_list_closed_before_profile_tab(); test_list_that_stays_open_stops_without_a_tap(); test_sign_in_page_stops(); test_welcome_back_page_is_sign_in_not_the_list(); test_ticked_row()
+    test_list_closed_before_profile_tab(); test_list_that_stays_open_stops_without_a_tap(); test_sign_in_page_stops(); test_welcome_back_page_is_sign_in_not_the_list(); test_profile_tab_is_the_bottom_bars_last_tab(); test_ticked_row()
     print("account list ok")

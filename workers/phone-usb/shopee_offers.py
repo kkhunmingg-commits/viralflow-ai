@@ -227,8 +227,12 @@ def open_add_products(d) -> None:
     pa.tap_any(d, ["วิดีโอ"], timeout=8, desc=False); pa.human_pause()
     tab = d(text="วิดีโอ")
     top = tab.info["bounds"]["bottom"] if tab.exists else int(h * 0.17)
-    tile = pa.pick_clickable(d, lambda b: b[1] >= top - 5 and b[0] < w * 0.05, "RelativeLayout")
-    d.click(*(tile or (int(w * 0.12), int(h * 0.23)))); pa.human_pause()
+    tile = pa.pick_clickable(d, lambda b: b[1] >= top - 5 and b[0] < w * 0.05, "RelativeLayout") \
+        or pa.pick_clickable(d, lambda b: b[1] >= top - 5 and b[0] < w * 0.05 and 0.15 * w <= b[2] - b[0] <= 0.5 * w)
+    if not tile:  # 31 Dec: no tap by a saved place
+        pa.snap(d, "so-no-tile", picture=True); pa.log("Shopee offers: the gallery's first clip cannot be read")
+        raise SystemExit(2)
+    d.click(*tile); pa.human_pause()
     pa.tap_any(d, ["ตกลง"], timeout=3, desc=False)
     if not pa.tap_any(d, ["ถัดไป (1)", "ถัดไป"], timeout=10, desc=False):
         raise SystemExit(2)

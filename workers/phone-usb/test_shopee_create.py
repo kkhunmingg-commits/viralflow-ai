@@ -60,8 +60,9 @@ def test_create_tapped_again():
     assert ok and phone.icon_taps == 4  # three more times at most
     ok, phone = run(4)
     assert not ok and phone.icon_taps == 4
+    pa.snap = pa.dump = lambda *a, **k: None
     ok, phone = run(0, readable=False)
-    assert ok and phone.spot_taps == 1  # not readable: the usual spot, as before
+    assert not ok and phone.spot_taps == 0  # 31 Dec (any phone): not readable: no tap by its place, the job stops
 
 
 class CaptionPage:
