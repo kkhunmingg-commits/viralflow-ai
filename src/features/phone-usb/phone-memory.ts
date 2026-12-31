@@ -3,7 +3,8 @@ import "server-only";
 /**
  * 30 Dec (Supabase free log allowance: every call to it writes log lines): the owner's PC answers a phone app's empty check
  * from its own memory. Two copies of the server run there: the website (127.0.0.1:3998), where jobs are queued and phones
- * taken off, and the posting copy (3999), which the phones ask. A change on the website drops the phone's memory in both.
+ * taken off, and the posting copy (3999). A phone away from home asks 3999, one at home 3998 (31 Dec: a plan started on 3999
+ * waited because 3998 still remembered "nothing"), so a change on either drops the phone's memory in both.
  * Kept on globalThis: pages and routes may load their own copy of a module.
  */
 /** One real post the owner sent to one phone (phone-live.ts postOnce): that job alone, for a few hours, whatever the switch says. */
@@ -33,13 +34,19 @@ export function forgetPhone(owner: string, serial: string) {
 export async function phoneChanged(owner: string, serial: string, fetchImpl: typeof fetch = fetch) {
   forgetPhone(owner, serial);
   const token = (process.env.FLOW_WORKER_TOKEN ?? "").replace(/^\uFEFF/, "").trim();
-  if (process.env.VF_POSTING_ONLY !== "0" || token.length < 32) return;
+  const copy = process.env.VF_POSTING_ONLY;
+  if ((copy !== "0" && copy !== "1") || token.length < 32) return;
+  const told = tellOther(copy === "0" ? 3999 : 3998, token, owner, serial, fetchImpl);
+  // The posting copy never waits for the website: posts go on while that one is swapped or down.
+  if (copy === "0") await told;
+}
+async function tellOther(port: number, token: string, owner: string, serial: string, fetchImpl: typeof fetch) {
   for (let attempt = 0; attempt < 3; attempt++) {
     // Swapping in a new version takes about a second; the new copy starts with an empty memory anyway.
     if (attempt) await new Promise(done => setTimeout(done, 1500));
-    const response = await fetchImpl("http://127.0.0.1:3999/api/flow-worker/phone-changed", { method: "POST", cache: "no-store", signal: AbortSignal.timeout(5000),
+    const response = await fetchImpl(`http://127.0.0.1:${port}/api/flow-worker/phone-changed`, { method: "POST", cache: "no-store", signal: AbortSignal.timeout(5000),
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ owner, serial }) }).catch(() => null);
     if (response?.ok) return;
   }
-  console.error("[phone] the posting copy was not told about a change; it asks again by itself within 2 hours");
+  console.error("[phone] the other copy was not told about a change; it asks again by itself within 2 hours");
 }

@@ -25,6 +25,7 @@ export function planTrouble(plan: AppPlan, phone: AppPhone | undefined, now: num
   if (!phone) return ["มือถือเครื่องนี้ถูกถอดออกแล้ว แผนไปต่อไม่ได้"];
   const seen = phone.seenAt ? Date.parse(phone.seenAt) : 0;
   if (now - seen > SILENT_MS) out.push(`มือถือเงียบไปตั้งแต่ ${seen ? `${bangkokTime(phone.seenAt!)} น.` : "ก่อนเริ่มแผน"} แผนจึงหยุดรอ: เปิดแอป ViralFlow ในมือถือ ต่อเน็ต และชาร์จไว้ (แบตต่ำกว่า 20% และไม่ได้ชาร์จ แอปจะไม่เริ่มงาน)`);
+  else if (!plan.roundsStarted && now - Date.parse(plan.startedAt) > 15 * 60_000) out.push("แผนยังไม่เริ่มเกิน 15 นาทีแล้ว เพราะมือถือยังไม่ได้มาถามงานของแผนนี้: เปิดแอป ViralFlow ในมือถือค้างไว้");
   if (plan.live && !phone.live) out.push("สวิตช์โพสต์จริงของมือถือปิดอยู่ แผนนี้จึงยังไม่โพสต์ เปิดได้ที่หน้ามือถือ");
   const late = plan.items.flatMap(i => i.posts).filter(p => p.status === "OPEN" && now - Date.parse(p.at!) > SLOW_MS);
   if (late.length) out.push(`${late.length} โพสต์ส่งให้มือถือเกิน 30 นาทีแล้วยังไม่มีผล (${late.map(p => phonePlatformLabels[p.platform]).join(", ")})${plan.live ? " · โพสต์จริงพัก 00:00–06:00 น." : ""}`);

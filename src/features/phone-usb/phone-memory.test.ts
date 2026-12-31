@@ -52,9 +52,13 @@ describe("30 Dec: the PC answers an empty phone check from memory", () => {
     expect(phoneMemory.quiet.has(phoneKey(owner, serial))).toBe(false);
     expect(changesOf(phoneKey(owner, serial))).toBeGreaterThan(0);
   });
-  it("the website copy tells the posting copy; no other server does, and elsewhere or for real posts the memory stays short", async () => {
+  it("each copy on the PC tells the other; no other server does, and elsewhere or for real posts the memory stays short", async () => {
     vi.stubEnv("FLOW_WORKER_TOKEN", "t".repeat(40));
     const sent = vi.fn(async () => new Response("{}"));
+    await phoneChanged(owner, serial, sent as never);
+    expect(sent).toHaveBeenCalledWith("http://127.0.0.1:3998/api/flow-worker/phone-changed", expect.objectContaining({ body: JSON.stringify({ owner, serial }) }));
+    await phoneChanged(owner, serial, (() => new Promise(() => {})) as never); // the website does not answer: not waited for
+    vi.stubEnv("VF_POSTING_ONLY", undefined); sent.mockClear();
     await phoneChanged(owner, serial, sent as never);
     expect(sent).not.toHaveBeenCalled();
     vi.stubEnv("VF_POSTING_ONLY", "0");
