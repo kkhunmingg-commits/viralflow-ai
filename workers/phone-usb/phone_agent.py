@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 216
+AGENT_REV = 217
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -1694,14 +1694,56 @@ _PANEL = ("เพิ่มในโชว์เคส", "เพิ่มลง�
           "คอมมิชชั่น", "ค่าคอม", "ต่อชิ้น", "อยู่ในโชว์เคส", "Add to showcase", "Commission", "Earn")
 
 
-def affiliate_panel(d) -> bool:
-    """The product page shows the affiliate panel (folded or not): its words are on screen."""
+def _dump(d) -> str:
     try:
-        xml = d.dump_hierarchy()
+        return d.dump_hierarchy()
     except Exception:
+        return ""
+
+
+def panel_handle(xml: str, w: int, h: int):
+    """31 Dec 13:04: the folded panel's "^" ("เพิ่มขึ้น", 40-60 % across, 70-85 % down) with "ปิด" on its row at the
+    right: the centre to tap, else None."""
+    nodes = _tap_nodes(xml)
+    centre = lambda n: ((n["box"][0] + n["box"][2]) / 2, (n["box"][1] + n["box"][3]) / 2)
+    for n in nodes:
+        if n["label"] != "เพิ่มขึ้น":
+            continue
+        x, y = centre(n)
+        if not (0.4 * w <= x <= 0.6 * w and 0.7 * h <= y <= 0.85 * h):
+            continue
+        if any(m["label"] == "ปิด" and abs(centre(m)[1] - y) < 0.03 * h and centre(m)[0] > 0.8 * w for m in nodes):
+            return (int(x), int(y))
+    return None
+
+
+def panel_unfolded(xml: str) -> bool:
+    """The panel is open: its "ลดลง" (v) shows, or its named add button."""
+    labels = [n["label"] for n in _tap_nodes(xml)]
+    return any(l == "ลดลง" or "เพิ่มในโชว์เคส" in l for l in labels)
+
+
+def showcase_add_button(xml: str):
+    """The panel's own add button, by its name only ("เพิ่มในโชว์เคส", the wide one): (label, centre, already added),
+    or None. "เพิ่ม,button" of other sellers' products is never it."""
+    hits = [n for n in _tap_nodes(xml) if "เพิ่มในโชว์เคส" in n["label"] or "เพิ่มลงในโชว์เคส" in n["label"] or "เพิ่มลงโชว์เคส" in n["label"]]
+    if not hits:
+        return None
+    n = max(hits, key=lambda n: n["box"][2] - n["box"][0])
+    l, t, r, b = n["box"]
+    return n["label"], (int((l + r) / 2), int((t + b) / 2)), ("แล้ว" in n["label"] or "disabled" in n["label"].lower())
+
+
+def affiliate_panel(d) -> bool:
+    """The product page shows the affiliate panel: its words are on screen, or (folded, 31 Dec 13:04: no words) its "^"."""
+    xml = _dump(d)
+    if not xml:
         return False
     words = " ".join(n["label"] for n in _tap_nodes(xml))
-    return any(p in words for p in _PANEL)
+    if any(p in words for p in _PANEL):
+        return True
+    w, h = d.window_size()
+    return panel_handle(xml, w, h) is not None
 
 
 class ShowcaseNoMatch(Exception):
@@ -1883,27 +1925,50 @@ def tiktok_add_to_showcase(d, pkg: str, product: dict) -> None:
             # 23 Dec 21:41 (picture): the ^ handle sits at 46 % across, 77 % down; drag the panel up from it too.
             # 30 Dec 01:30 (lunarissie, Madame Fin): on an account TikTok shows the buyer's page to (no affiliate panel, the
             # red "ซื้อเลย" at the bottom) nothing is unfolded or tapped by place: the step stops with the reason.
+            # 31 Dec 13:04 (lunarissie, read by hand): the folded panel has no words; only its "^" ("เพิ่มขึ้น", mid-screen,
+            # beside "ปิด") is readable. It is unfolded by tapping that node, never by place, then the add is done by the
+            # named "เพิ่มในโชว์เคส" button only (never the place 0.5w, 0.893h: with the panel folded that is "ซื้อเลย").
             if not affiliate_panel(d):
                 snap(d, "tt-sc-no-panel", picture=True)
                 raise ShowcaseNoPanel(f"บัญชีนี้เปิด '{title[:50]}' เป็นหน้าผู้ซื้อ ไม่มีแผงนายหน้า (เพิ่มในโชว์เคส) "
                                       "ไม่ได้เพิ่มเข้าโชว์เคส ไม่ได้แตะอะไรบนหน้านั้น")
-            d.click(w * 0.465, h * 0.768); time.sleep(random.uniform(2, 3))
-            d.swipe(w * 0.3, h * 0.80, w * 0.3, h * 0.35, duration=0.4); time.sleep(random.uniform(2, 3))
+            if not panel_unfolded(_dump(d)):
+                handle = panel_handle(_dump(d), w, h)
+                if handle is None:
+                    snap(d, "tt-sc-no-handle", picture=True)
+                    raise ShowcaseNoPanel(f"หน้าสินค้า '{title[:50]}' มีแผงนายหน้าแต่หาปุ่มกางแผง (^) ไม่เจอ ไม่ได้แตะอะไร")
+                human_pause(); d.click(*handle); log(f"TikTok: unfolded the affiliate panel by its ^ at {handle}")
+                end_at = time.time() + 8
+                while time.time() < end_at and not panel_unfolded(_dump(d)):
+                    time.sleep(1)
+                if not panel_unfolded(_dump(d)):
+                    snap(d, "tt-sc-not-unfolded", picture=True)
+                    raise ShowcaseNoPanel(f"กดกางแผงนายหน้าของ '{title[:50]}' แล้วแผงไม่กางออก ไม่ได้เพิ่มเข้าโชว์เคส")
             snap(d, "tt-sc-0c-panel", picture=True)
-            # 23 Dec 22:42 (picture): the unfolded "ข้อมูลโปรโมชั่น" panel has a basket icon at its top right
-            # (≈85 % across, 17.5 % down). A green tick on it means the product is in this account's showcase.
-            if _showcase_ticked(d):
-                log("TikTok: the clip's product is already in this account's showcase (green tick)")
+            add = showcase_add_button(_dump(d))
+            if add is None:
+                seen = [n["label"] for n in _tap_nodes(_dump(d)) if n["label"]][:12]
+                log(f"TikTok: no named add-to-showcase button; read: {seen}")
+                raise ShowcaseNoPanel(f"แผงนายหน้าของ '{title[:50]}' ไม่มีปุ่ม 'เพิ่มในโชว์เคส' ให้อ่าน ไม่ได้แตะอะไร")
+            label, at, done = add
+            log(f"TikTok: add-to-showcase button reads '{label[:60]}'")
+            if done:
+                log("TikTok: the clip's product is already in this account's showcase (its button says so)")
             else:
-                # 23:55 (picture): the add button is the wide red "เพิ่มในโชว์เคส" bar at the bottom of the panel
-                # (it reads "สร้างตอนนี้เลย" once added). The basket icon at the top right opens the share sheet.
-                human_pause(); d.click(w * 0.5, h * 0.893); time.sleep(random.uniform(3, 5))
+                human_pause(); d.click(*at); time.sleep(random.uniform(3, 5))
+                refused_now = refusal_shown(d, wait=6)
+                if refused_now:
+                    snap(d, "tt-sc-refused-box", picture=True)
+                    d.app_start(pkg, stop=True); time.sleep(random.uniform(6, 9))
+                    _tiktok_clear_screen(d)
+                    raise TikTokUnavailable(refused_now)
                 if d(textContains="ส่งไปยัง").exists or d(descriptionContains="ส่งไปยัง").exists:
                     d.press("back"); time.sleep(1.5)
                 showcase_confirm(d)
                 time.sleep(2)
                 snap(d, "tt-sc-0d-tapped", picture=True)
-                log("TikTok: showcase basket tapped; " + ("now ticked" if _showcase_ticked(d) else "no tick seen"))
+                after = showcase_add_button(_dump(d))
+                log("TikTok: add-to-showcase pressed; " + (f"now reads '{after[0][:40]}'" if after else "its button is gone"))
             break
         if any(d(textContains=t).exists or d(descriptionContains=t).exists for t in pdp):
             # the page of the product's own id; when its name can be read it must be the clip's product too

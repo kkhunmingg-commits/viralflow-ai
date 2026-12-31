@@ -100,7 +100,8 @@ def test_no_affiliate_panel_stops_the_showcase_step():
     assert pa.affiliate_panel(Phone(PANEL_PAGE))
     src = open(pa.__file__, encoding="utf8").read()
     i = src.index("if not affiliate_panel(d):")
-    assert i < src.index("d.click(w * 0.465, h * 0.768)") < src.index("d.click(w * 0.5, h * 0.893)")
+    assert i < src.index("d.click(*handle)", i) < src.index("d.click(*at)", i)
+    assert "d.click(w * 0.5, h * 0.893)" not in src and "d.click(w * 0.465, h * 0.768)" not in src   # no fixed taps (217)
     # stopped or skipped: TikTok goes back to its feed before "+" is looked for
     j = src.index("except (ShowcaseNoPanel, BuyTapRefused) as e:")
     assert "tiktok_home(d, pkg, stay=True)" in src[j:j + 400] and src.index('fail("create", "หาปุ่มสร้าง (+) ไม่เจอ")') > j
@@ -138,6 +139,28 @@ def test_the_confirm_step_never_presses_a_grid_add():
     two = "<hierarchy>" + node("ตกลง", box=(0, 100, 200, 200), tap=True) + node("ตกลง", box=(0, 300, 200, 400), tap=True) + "</hierarchy>"
     assert not pa.showcase_confirm(Phone(two))
     assert 'tap_exact(d, ["เพิ่ม", "ยืนยัน"' not in open(pa.__file__, encoding="utf8").read()
+
+
+# 31 Dec 13:04 (lunarissie, 1080x2340, read by hand): the folded panel and the unfolded one.
+FOLDED = "<hierarchy>" + node(box=(0, 0, W, H)) + node("", "เพิ่มขึ้น", box=(510, 1830, 570, 1890), cls="android.widget.ImageView") \
+    + node("", "ปิด", box=(996, 1830, 1068, 1902), tap=True) + node("ซื้อเลย ฿1,770", box=(560, 2040, 1060, 2180), tap=True) + "</node></hierarchy>"
+UNFOLDED = "<hierarchy>" + node(box=(0, 0, W, H)) + node("", "ลดลง", box=(510, 264, 570, 324)) \
+    + node("", "เพิ่ม,button", box=(800, 900, 1000, 960), tap=True) + node("", "เพิ่ม,button", box=(800, 1300, 1000, 1360), tap=True) \
+    + node("", " disabled,เพิ่มในโชว์เคสแล้ว", box=(48, 2016, 1032, 2160), tap=True) + "</node></hierarchy>"
+
+
+def test_folded_panel_is_found_by_its_handle_and_the_add_is_by_name():
+    assert pa.panel_handle(FOLDED, W, H) == (540, 1860) and not pa.panel_unfolded(FOLDED)
+    assert pa.affiliate_panel(Phone(FOLDED)) and not pa.affiliate_panel(Phone(BUYER_PAGE))
+    assert pa.showcase_add_button(FOLDED) is None
+    assert pa.panel_unfolded(UNFOLDED)
+    label, at, done = pa.showcase_add_button(UNFOLDED)
+    assert done and at == (540, 2088) and "เพิ่มในโชว์เคสแล้ว" in label          # already added: no tap
+    fresh = UNFOLDED.replace(" disabled,เพิ่มในโชว์เคสแล้ว", "เพิ่มในโชว์เคส")
+    label, at, done = pa.showcase_add_button(fresh)
+    assert not done and at == (540, 2088)                                       # never another seller's "เพิ่ม"
+    # the handle's centre is readable, so the guard lets that tap through, unlike the old place above the panel
+    assert pa.readable_at(FOLDED, 540, 1860) and pa.buy_at(FOLDED, 540, 1860) == ""
 
 
 if __name__ == "__main__":

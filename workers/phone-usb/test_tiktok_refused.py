@@ -37,7 +37,10 @@ def test_box_read_before_any_other_tap():
     src = pathlib.Path(__file__).with_name("phone_agent.py").read_text(encoding="utf-8")
     body = src[src.index("def tiktok_add_to_showcase("):src.index("def refusal_shown(")]
     tap = body.index('hit[0].click()')
-    assert tap < body.index("refusal_shown(d, wait=6)") < body.index('showcase_confirm(d)', tap)
+    assert tap < body.index("refusal_shown(d, wait=6)", tap) < body.index('showcase_confirm(d)', tap)
+    # 31 Dec (217): the named add button's press is read for the refusal box before anything else is tapped too
+    add = body.index("d.click(*at)")
+    assert add < body.index("refusal_shown(d, wait=6)", add) < body.index('showcase_confirm(d)', add)
 
 
 SHOP = ('<node text="Mall Lunio หมอนหนุน" bounds="[0,700][1080,800]" />'

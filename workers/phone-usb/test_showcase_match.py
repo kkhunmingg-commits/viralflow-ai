@@ -38,7 +38,7 @@ class Sel:
 class Phone:
     def __init__(self, sheet, pdp):
         # 30 Dec 01:30: an account that may sell it has the affiliate panel on the product page (rev 214 stops without it).
-        panel = '<node text="ข้อมูลโปรโมชั่น" class="android.widget.TextView" package="com.ss.android.ugc.trill" content-desc="" bounds="[40,1500][600,1560]" />'
+        panel = '<node text="" class="android.widget.Button" package="com.ss.android.ugc.trill" content-desc=" disabled,เพิ่มในโชว์เคสแล้ว" bounds="[48,2016][1032,2160]" />'
         self.screen, self.sheet, self.pdp, self.clicks = "none", sheet, pdp + panel, []
     def window_size(self): return (1080, 2340)
     def xml(self): return {"sheet": SEARCH + self.sheet, "pdp": self.pdp}.get(self.screen, "")
@@ -192,7 +192,7 @@ H12 = "HAN RIVER หม้อทอดไร้น้ำมัน 12L หม้�
 
 def pdp_page(name, price):
     row = '<node text="{}" resource-id="" class="android.widget.TextView" package="com.ss.android.ugc.trill" content-desc="" bounds="[{},{}][{},{}]" />'
-    return row.format(price, 40, 1300, 400, 1360) + row.format(name, 40, 1400, 1040, 1460) + row.format("ข้อมูลโปรโมชั่น", 40, 1500, 600, 1560)
+    return row.format(price, 40, 1300, 400, 1360) + row.format(name, 40, 1400, 1040, 1460) + row.format(" disabled,เพิ่มในโชว์เคสแล้ว", 48, 2016, 1032, 2160)
 
 
 class Pages(Phone):
