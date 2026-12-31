@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 215
+AGENT_REV = 216
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -3986,11 +3986,15 @@ def cmd_tiktok_post(args: list[str]) -> None:
         except (ShowcaseNoPanel, BuyTapRefused) as e:
             # 30 Dec 01:30: the step stops with its reason; TikTok goes back to its feed before "+" is looked for.
             print(f"SHOWCASE_STOPPED: {e}", flush=True); log(f"TikTok showcase step stopped: {e}")
-            _SHOP_PAGE["on"] = False; tiktok_home(d, pkg)
+            _SHOP_PAGE["on"] = False
+            if not tiktok_home(d, pkg, stay=True):
+                sys.exit(f"{e} · เปิด TikTok กลับไปหน้าฟีดไม่ได้ จึงไม่โพสต์ต่อ")
         except Exception as e:
             # 30 Dec 01:30 (the job then failed on "หาปุ่มสร้าง (+) ไม่เจอ", still on the product page): back to the feed.
             log(f"TikTok showcase add skipped: {e}")
-            _SHOP_PAGE["on"] = False; tiktok_home(d, pkg)
+            _SHOP_PAGE["on"] = False
+            if not tiktok_home(d, pkg, stay=True):
+                sys.exit(f"ขั้นเพิ่มสินค้าเข้าโชว์เคสไม่สำเร็จ ({str(e)[:80]}) และเปิด TikTok กลับไปหน้าฟีดไม่ได้ จึงไม่โพสต์ต่อ")
         finally:
             _SHOP_PAGE["on"] = False
     # browse a little first, like a person
@@ -4323,10 +4327,12 @@ def feed_shown(nodes: list[dict], discard=()) -> bool:
 TT_CLOSE = ("ปิด", "Close")
 
 
-def tiktok_home(d, pkg: str | None = None) -> bool:
+def tiktok_home(d, pkg: str | None = None, stay: bool = False) -> bool:
     """30 Dec 15:45 (c801815d): the way out ended with "the editor did not close after 7 Backs" and TikTok later reopened
     on its camera page. TikTok is started afresh and any camera or editor page is closed (a discard word, else its X,
-    else Back; never a draft) until its feed shows, then Home. Nothing is pressed while someone uses the phone."""
+    else Back; never a draft) until its feed shows, then Home. Nothing is pressed while someone uses the phone.
+    31 Dec 13:01 (4888243a: after a stopped showcase step the post went on from the launcher and found no "+"): `stay`
+    leaves TikTok on its feed, in front, for a post that carries on."""
     pkg = pkg or TIKTOK_PACKAGES[0]
     discard = ("ทิ้งโพสต์", "ละทิ้งโพสต์", "ทิ้ง", "ละทิ้ง", "Discard", "ไม่บันทึก")
     if _ACCT["in_use"]:
@@ -4349,7 +4355,10 @@ def tiktok_home(d, pkg: str | None = None) -> bool:
         except Exception:
             nodes = []
         if feed_shown(nodes, discard):
-            log("TikTok: back on its feed"); d.press("home"); return True
+            log("TikTok: back on its feed")
+            if not stay:
+                d.press("home")
+            return True
         hit = next((t for t in discard if d(text=t).exists), None)
         close = next((t for t in TT_CLOSE if d(description=t).exists), None)
         camera = d(text="กล้อง").exists or d(text="Camera").exists

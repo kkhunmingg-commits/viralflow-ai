@@ -103,9 +103,27 @@ def test_no_affiliate_panel_stops_the_showcase_step():
     assert i < src.index("d.click(w * 0.465, h * 0.768)") < src.index("d.click(w * 0.5, h * 0.893)")
     # stopped or skipped: TikTok goes back to its feed before "+" is looked for
     j = src.index("except (ShowcaseNoPanel, BuyTapRefused) as e:")
-    assert "tiktok_home(d, pkg)" in src[j:j + 400] and src.index('fail("create", "หาปุ่มสร้าง (+) ไม่เจอ")') > j
+    assert "tiktok_home(d, pkg, stay=True)" in src[j:j + 400] and src.index('fail("create", "หาปุ่มสร้าง (+) ไม่เจอ")') > j
     k = src.index('log(f"TikTok showcase add skipped: {e}")')
-    assert "tiktok_home(d, pkg)" in src[k:k + 200]
+    assert "tiktok_home(d, pkg, stay=True)" in src[k:k + 300]
+
+
+def test_after_a_stopped_showcase_step_tiktok_stays_in_front():
+    """31 Dec 13:01 (4888243a): tiktok_home pressed Home, the post went on from the launcher and found no "+"."""
+    class T(Phone):
+        def __init__(self):
+            super().__init__("<hierarchy></hierarchy>"); self.keys = []
+        def press(self, key): self.keys.append(key)
+        def app_current(self): return {"package": "com.oppo.launcher" if "home" in self.keys else PKG}
+    real = (pa.feed_shown, pa.dismiss_tiktok_box, pa._ACCT["in_use"])
+    pa.feed_shown, pa.dismiss_tiktok_box, pa._ACCT["in_use"] = (lambda n, d: True), (lambda d: None), False
+    try:
+        d = T()
+        assert pa.tiktok_home(d, PKG, stay=True) and "home" not in d.keys and d.app_current()["package"] == PKG
+        d = T()
+        assert pa.tiktok_home(d, PKG) and d.keys[-1] == "home"   # the way out of a job still ends on Home
+    finally:
+        pa.feed_shown, pa.dismiss_tiktok_box, pa._ACCT["in_use"] = real
 
 
 def test_the_confirm_step_never_presses_a_grid_add():
