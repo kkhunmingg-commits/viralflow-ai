@@ -44,6 +44,8 @@ def test_create_now_means_already_in_the_showcase():
     assert pa.panel_unfolded(xml)
     label, at, done = pa.showcase_add_button(xml)
     assert done and label == "สร้างตอนนี้เลย"
+    label, at, done = pa.showcase_add_button(xml.replace("สร้างตอนนี้เลย", "สำรวจสินค้าสำหรับคุณ →"))
+    assert done and label.startswith("สำรวจสินค้าสำหรับคุณ")      # never pressed: other products
 
 
 if __name__ == "__main__":

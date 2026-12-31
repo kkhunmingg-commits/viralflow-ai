@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 222
+AGENT_REV = 223
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -1822,7 +1822,7 @@ def tiktok_close_shop_promo(d) -> bool:
 def panel_unfolded(xml: str) -> bool:
     """The panel is open: its "ลดลง" (v) shows, or its named add button."""
     labels = [n["label"] for n in _tap_nodes(xml)]
-    return any(l == "ลดลง" or "เพิ่มในโชว์เคส" in l or "สร้างตอนนี้เลย" in l for l in labels)
+    return any(l == "ลดลง" or "เพิ่มในโชว์เคส" in l or "สร้างตอนนี้เลย" in l or "สำรวจสินค้าสำหรับคุณ" in l for l in labels)
 
 
 def showcase_add_button(xml: str):
@@ -1831,7 +1831,8 @@ def showcase_add_button(xml: str):
     hits = [n for n in _tap_nodes(xml) if "เพิ่มในโชว์เคส" in n["label"] or "เพิ่มลงในโชว์เคส" in n["label"] or "เพิ่มลงโชว์เคส" in n["label"]]
     if not hits:
         # 23 Dec note, seen again 31 Dec (lunarissie): once the product is in the showcase the bar reads "สร้างตอนนี้เลย"
-        made = [n for n in _tap_nodes(xml) if "สร้างตอนนี้เลย" in n["label"] or "Create now" in n["label"]]
+        # 31 Dec (rosierachel._, right after the add): "สำรวจสินค้าสำหรับคุณ →" (leads to other products: never pressed)
+        made = [n for n in _tap_nodes(xml) if any(t in n["label"] for t in ("สร้างตอนนี้เลย", "Create now", "สำรวจสินค้าสำหรับคุณ"))]
         if made:
             n = made[0]; l, t, r, b = n["box"]
             return n["label"], (int((l + r) / 2), int((t + b) / 2)), True
