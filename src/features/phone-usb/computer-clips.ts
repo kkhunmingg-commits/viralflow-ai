@@ -119,8 +119,13 @@ const drop: ComputerTools["drop"] = async (admin, owner, row) => {
 };
 export const COMPUTER: ComputerTools = { made, make, look, ask, drop };
 
-/** For a practice plan with one named clip (app-plan.ts testClip): read only, nothing is marked. Posted before is fine, it is never posted here. */
-export async function trialClip(admin: SupabaseClient, owner: string, clipId: string): Promise<{ row: string; product: AppPlanProduct } | null> {
+/** For a practice plan with one named clip (app-plan.ts testClip): read only, nothing is marked. Posted before is fine, it is never posted here.
+ * Its file must be on this PC already, (fetchTrialFile), so it may be of another account that makes clips here. */
+export async function trialClip(admin: SupabaseClient, clipId: string): Promise<{ owner: string; row: string; product: AppPlanProduct } | null> {
+  const kept = await admin.from("flow_clips").select("owner_id,video_bytes").eq("id", clipId).maybeSingle();
+  if (kept.error) throw new Error("flow_clips_unavailable");
+  const file = kept.data as { owner_id: string; video_bytes: number | null } | null, owner = file?.owner_id ?? "";
+  if (!file?.video_bytes || !(await import("./phone-files")).hasClipFile(clipId, Number(file.video_bytes))) return null;
   const read = await admin.from("product_link_clips").select("id,external_id,title,product_url,caption:script->>caption,hashtags:script->hashtags,shopee:script->shopee,error:script->rotation->>error").eq("owner_id", owner).eq("platform", "TIKTOK").eq("final_clip_id", clipId).limit(1).maybeSingle();
   if (read.error) throw new Error("product_clips_unavailable");
   const r = read.data as { id: string; external_id: string | null; title: string; product_url: string | null; caption: string | null; hashtags: string[] | null; shopee: AppPlanProduct["shopee"] | null; error: string | null } | null;
@@ -129,12 +134,12 @@ export async function trialClip(admin: SupabaseClient, owner: string, clipId: st
   if (shop.error) throw new Error("product_clips_unavailable");
   const p = shop.data as { image_url: string | null; category: string | null } | null;
   if (!p?.image_url || !SHOP_PHOTO.test(p.image_url)) return null;
-  return { row: r.id, product: { id: r.external_id, title: r.title.slice(0, 300), url: r.product_url, photo: p.image_url, category: p.category, caption: r.caption, hashtags: r.hashtags ?? [], ...(r.shopee?.itemId && !r.error?.startsWith("Shopee Affiliate") ? { shopee: r.shopee } : {}) } };
+  return { owner, row: r.id, product: { id: r.external_id, title: r.title.slice(0, 300), url: r.product_url, photo: p.image_url, category: p.category, caption: r.caption, hashtags: r.hashtags ?? [], ...(r.shopee?.itemId && !r.error?.startsWith("Shopee Affiliate") ? { shopee: r.shopee } : {}) } };
 }
-/** The clip's own file, once, unless this PC has it. */
-export async function fetchTrialFile(admin: SupabaseClient, owner: string, clipId: string) {
+/** The clip's own file, unless this PC has it: one download from the clip store, once. */
+export async function fetchTrialFile(admin: SupabaseClient, clipId: string) {
   const { hasClipFile, saveClipFile, MAX_CLIP_BYTES } = await import("./phone-files");
-  const read = await admin.from("flow_clips").select("video_sha256,video_bytes,storage_path").eq("owner_id", owner).eq("id", clipId).maybeSingle();
+  const read = await admin.from("flow_clips").select("video_sha256,video_bytes,storage_path").eq("id", clipId).maybeSingle();
   if (read.error) throw new Error("flow_clips_unavailable");
   const f = read.data as { video_sha256: string | null; video_bytes: number | null; storage_path: string | null } | null, bytes = Number(f?.video_bytes ?? 0);
   if (!f?.video_sha256 || !bytes || bytes > MAX_CLIP_BYTES) throw new Error("CLIP_NOT_IN_LIBRARY");

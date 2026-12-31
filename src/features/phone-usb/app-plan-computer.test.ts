@@ -155,11 +155,12 @@ describe("one clip handed to the phone without a plan", () => {
 });
 
 describe("the whole way with one named clip while the computer is off", () => {
+  const maker = "00000000-0000-4000-8000-000000000009";
   const db = (over: Row = {}) => fakeDb({ phone_devices: [{ id: "d1", owner_id: owner, serial, model: "CPH1969", accounts: { tiktok: ["rosie"], shopee: ["shop"] }, connected: true, last_seen_at: new Date().toISOString() }], phone_post_jobs: rows,
-    flow_clips: [{ id: clip.clipId, owner_id: owner, video_sha256: sha256, video_bytes: clip.bytes, storage_path: null }], product_link_clips: [{ id: "row9", owner_id: owner, platform: "TIKTOK", status: "POSTED", final_clip_id: clip.clipId, title: "Lamp", external_id: "x", product_url: "u", script: { caption: "c", hashtags: ["#a"] }, ...over }],
-    tiktok_shop_products: [{ owner_id: owner, product_id: "x", image_url: "https://p16.ibyteimg.com/x.jpg" }] });
-  const go = () => startTrialPlan(admin, owner, { serial, clipId: clip.clipId, account: "rosie", socials: [] }, new Date(clock));
-  beforeEach(() => { look = { state: "READY", clip }; });
+    flow_clips: [{ id: clip.clipId, owner_id: maker, video_sha256: sha256, video_bytes: clip.bytes, storage_path: null }], product_link_clips: [{ id: "row9", owner_id: maker, platform: "TIKTOK", status: "POSTED", final_clip_id: clip.clipId, title: "Lamp", external_id: "x", product_url: "u", script: { caption: "c", hashtags: ["#a"] }, ...over }],
+    tiktok_shop_products: [{ owner_id: maker, product_id: "x", image_url: "https://p16.ibyteimg.com/x.jpg" }] });
+  const go = () => startTrialPlan(admin, owner, { serial, clipId: clip.clipId, accounts: ["rosie"], socials: [] }, new Date(clock));
+  beforeEach(() => { look = { state: "READY", clip }; Object.assign(COMPUTER, { ...computer, look: real.look }); });
   it("kept, checked twice, practice post; no clip ordered, no product used, no clip marked", async () => {
     admin = db(); await expect(go()).rejects.toThrow("VIDEO_UNAVAILABLE"); await saveClipFile(clip, data);
     expect((await go()).live).toBe(false); await tick(); await tick(); const [job] = await jobs(); expect(job.kind).toBe("keepClip"); await take(job); await answer(job.id, "SAME"); await answer(job.id, "SAME");
@@ -175,7 +176,7 @@ describe("the whole way with one named clip while the computer is off", () => {
     }
   });
   it("not with the phone's live switch on, nor for an account it does not have", async () => {
-    admin = Object.assign(admin, db()); await saveClipFile(clip, data); await expect(startTrialPlan(admin, owner, { serial, clipId: clip.clipId, account: "other", socials: [] })).rejects.toThrow("PHONE_ACCOUNT_UNKNOWN");
+    admin = Object.assign(admin, db()); await saveClipFile(clip, data); await expect(startTrialPlan(admin, owner, { serial, clipId: clip.clipId, accounts: ["other"], socials: [] })).rejects.toThrow("PHONE_ACCOUNT_UNKNOWN");
     await setPhoneAppLive(admin, owner, serial, true); await expect(go()).rejects.toThrow("PHONE_LIVE");
   });
 });

@@ -44,7 +44,7 @@ export interface AppPlanPost { platform: PhonePlatform; account: string; status:
 export interface AppPlanItem { id: string; round: number; slot: number; accountId: string; account: string; due: string; state: "MAKE" | "MAKING" | "READY" | "POSTING" | "DONE" | "STOPPED";
   product?: AppPlanProduct; /** The clip job on the phone, waiting, running or kept. */ job?: string; jobAt?: string; again?: string;
   /** Clips of this product, and products of this place, so far. */ clips: number; products: number; makeFails: number; /** Checks of this clip asked again because no answer came. */ checks?: number; /** The one waiting or running now. */ check?: string; posts: AppPlanPost[];
-  /** Made by the computer: its row (product_link_clips), where it stands since when, the words its Chrome answered (CHECK), and the file. */ pc?: { row: string; stage: "MAKE" | "SEND" | "CHECK"; since: string; words: string[]; clip?: { clipId: string; sha256: string; bytes: number } };
+  /** Made by the computer: its row (product_link_clips), where it stands since when, the words its Chrome answered (CHECK), and the file. */ pc?: { row: string; /** Another account's clip: only in a practice with one named clip (testClip). */ owner?: string; stage: "MAKE" | "SEND" | "CHECK"; since: string; words: string[]; clip?: { clipId: string; sha256: string; bytes: number } };
   note?: string; /** One line per clip that did not count. */ log?: string[] }
 export interface AppPlan { id: string; serial: string; live: boolean; accounts: { id: string; name: string }[]; /** Who makes the clips; not set: the phone. */ makes?: "computer"; /** Besides TikTok: "shopee:name". */ socials: string[];
   rounds: number; gapHours: number; socialGapHours: number; dailyCap: number; startedAt: string; nextRoundAt: string; roundsStarted: number; stoppedAt?: string; finishedAt?: string;
@@ -147,7 +147,7 @@ const hasFile = async (tools: PlanTools, clip: { clipId: string; bytes: number }
 /** A clip the computer makes, up to the moment its file is on the PC and the phone can fetch it. Returns the job to put in line. */
 async function computerClip(admin: SupabaseClient, owner: string, plan: AppPlan, item: AppPlanItem, tools: PlanTools, now: Date): Promise<PracticeClipJob | null> {
   const pc = item.pc!, computer = await computerOf(tools), t = now.getTime(), at = now.toISOString();
-  const seen = await computer.look(admin, owner, pc.row);
+  const seen = await computer.look(admin, pc.owner ?? owner, pc.row);
   if (seen.state === "FAILED") {
     if (++item.makeFails >= MAX_MAKE_FAILS) { log(item, seen.why); item.state = "STOPPED"; item.note = `ทำคลิปไม่สำเร็จ ${MAX_MAKE_FAILS} ครั้ง: ${seen.why}`.slice(0, 200); }
     else notThisClip(item, seen.why, t);
@@ -164,7 +164,7 @@ async function computerClip(admin: SupabaseClient, owner: string, plan: AppPlan,
 }
 /** The phone has the clip but its Meta AI gave no answer: the computer's Chrome is asked, twice as well. True: it passed. */
 async function computerCheck(admin: SupabaseClient, owner: string, plan: AppPlan, item: AppPlanItem, tools: PlanTools, now: Date) {
-  const pc = item.pc!, computer = await computerOf(tools), seen = await computer.look(admin, owner, pc.row), t = now.getTime();
+  const pc = item.pc!, computer = await computerOf(tools), seen = await computer.look(admin, pc.owner ?? owner, pc.row), t = now.getTime();
   if (seen.state === "FAILED") notThisClip(item, seen.why, t);
   else if (seen.state === "READY" && seen.word && seen.clip.sha256 === pc.clip?.sha256) {
     pc.words.push(seen.word);
@@ -317,7 +317,7 @@ export async function tickAppPlan(admin: SupabaseClient, phone: Phone, now = new
       if (!job?.clip?.sha256 || !job.clip.bytes || !sameTwice(job.check)) { for (const p of item.posts) if (p.status === "WAITING") { p.status = "FAILED"; p.note = "คลิปนี้ใช้ไม่ได้แล้ว"; } item.state = "DONE"; continue; }
       // Held by a person since: another clip.
       if (item.pc && item.posts.every(p => p.status === "WAITING")) {
-        const seen = await (await computerOf(tools)).look(admin, phone.owner, item.pc.row);
+        const seen = await (await computerOf(tools)).look(admin, item.pc.owner ?? phone.owner, item.pc.row);
         if (seen.state === "FAILED") { notThisClip(item, seen.why, t); continue; }
       }
       const id = planPostId(job.id, post.platform, post.account, post.tries + 1), at = now.toISOString();
@@ -342,9 +342,9 @@ export async function tickAppPlan(admin: SupabaseClient, phone: Phone, now = new
     // 5. One clip at a time on a phone: the next place that needs one.
     const next = !plan.makes && plan.items.some(i => i.state === "MAKING") ? undefined : plan.items.find(i => i.state === "MAKE" && Date.parse(i.again ?? "1970-01-01") <= t);
     if (next && plan.testClip) {
-      const trial = next.products ? null : await (await import("./computer-clips")).trialClip(admin, phone.owner, plan.testClip);
+      const trial = next.products ? null : await (await import("./computer-clips")).trialClip(admin, plan.testClip);
       if (!trial) { next.state = "STOPPED"; next.note = next.log?.at(-1) ?? "ไม่พบคลิปที่จะซ้อม"; }
-      else Object.assign(next, { product: trial.product, products: 1, clips: 1, state: "MAKING", again: undefined, pc: { row: trial.row, stage: "MAKE", since: now.toISOString(), words: [] } });
+      else Object.assign(next, { product: trial.product, products: 1, clips: 1, state: "MAKING", again: undefined, pc: { row: trial.row, owner: trial.owner, stage: "MAKE", since: now.toISOString(), words: [] } });
     } else if (next) {
       let row: string | undefined;
       if (!next.product) {
@@ -490,15 +490,16 @@ export async function startAppPlan(admin: SupabaseClient, owner: string, input: 
   return plan;
 }
 
-/** 31 Dec: the whole way of "คอมทำคลิป มือถือโพสต์" tried with one finished clip while the computer that made it is off: one
- * place, practice only. Its file is on this PC already, or is fetched once from the clip store. */
-export async function startTrialPlan(admin: SupabaseClient, owner: string, input: { serial: string; clipId: string; account: string; socials: string[] }, now = new Date()) {
+/** 31 Dec: the whole way of "คอมทำคลิป มือถือโพสต์" tried with one finished clip while the computer that made it is off:
+ * one round, practice only. Its file is on this PC, or is fetched there once. */
+export async function startTrialPlan(admin: SupabaseClient, owner: string, input: { serial: string; clipId: string; accounts: string[]; socials: string[] }, now = new Date()) {
   const phone = (await appPhones(admin, owner)).find(p => p.serial === input.serial), has = (platform: string, name: string) => ((phone?.accounts ?? {}) as Record<string, string[] | undefined>)[platform]?.includes(name);
   if (!phone) throw new Error("PHONE_NOT_PAIRED");
-  if (!has("tiktok", input.account) || !input.socials.map(parseTarget).every(s => has(s.platform, s.account))) throw new Error("PHONE_ACCOUNT_UNKNOWN");
-  if (!await (await import("./computer-clips")).trialClip(admin, owner, input.clipId)) throw new Error("CLIP_NOT_IN_LIBRARY");
-  await (await import("./computer-clips")).fetchTrialFile(admin, owner, input.clipId);
-  return startAppPlan(admin, owner, { serial: input.serial, makes: "computer", accounts: [{ id: input.account, name: input.account }], socials: input.socials, rounds: 1, gapHours: 1, socialGapHours: 1, dailyCap: 10, testClip: input.clipId }, now);
+  if (!input.accounts.length || !input.accounts.every(name => has("tiktok", name)) || !input.socials.map(parseTarget).every(s => has(s.platform, s.account))) throw new Error("PHONE_ACCOUNT_UNKNOWN");
+  if (appPlanRunning((await readAppPlans(admin, owner)).plans[input.serial])) throw new Error("PLAN_RUNNING");
+  await (await import("./computer-clips")).fetchTrialFile(admin, input.clipId);
+  if (!await (await import("./computer-clips")).trialClip(admin, input.clipId)) throw new Error("CLIP_NOT_IN_LIBRARY");
+  return startAppPlan(admin, owner, { serial: input.serial, makes: "computer", accounts: input.accounts.map(name => ({ id: name, name })), socials: input.socials, rounds: 1, gapHours: 1, socialGapHours: 1, dailyCap: 10, testClip: input.clipId }, now);
 }
 
 /** Stops at once: nothing new is made or posted, and what waits on the phone is taken back. A post already started is held at

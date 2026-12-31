@@ -293,7 +293,7 @@ export async function POST(request: Request, context: { params: Promise<{ action
       // 31 Dec: the whole plan "คอมทำคลิป มือถือโพสต์" with one finished clip, practice only; the PC's own token only.
       case "phone-plan-test": {
         if (request.headers.get("authorization")?.slice(7).trimStart().startsWith("vfw_")) return reply({ error: "forbidden" }, 403);
-        const input = z.object({ owner: z.uuid(), serial: z.string().max(80), start: z.object({ clipId: z.uuid(), account: z.string().min(1).max(80), socials: z.array(z.string().regex(/^(shopee|facebook|instagram|youtube):.{1,80}$/)).max(8).default([]) }).optional(), stop: z.literal(true).optional() }).parse(body);
+        const input = z.object({ owner: z.uuid(), serial: z.string().max(80), start: z.object({ clipId: z.uuid(), accounts: z.array(z.string().min(1).max(80)).min(1).max(2), socials: z.array(z.string().regex(/^(shopee|facebook|instagram|youtube):.{1,80}$/)).max(8).default([]) }).optional(), stop: z.literal(true).optional() }).parse(body);
         const plans = await import("@/features/phone-usb/app-plan");
         if (input.start) return reply({ planId: (await plans.startTrialPlan(admin, input.owner, { serial: input.serial, ...input.start })).id });
         const plan = (await plans.readAppPlans(admin, input.owner)).plans[input.serial];
