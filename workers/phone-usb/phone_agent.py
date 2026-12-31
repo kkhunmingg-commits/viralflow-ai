@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 220
+AGENT_REV = 221
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -176,7 +176,34 @@ def connect():
     d.implicitly_wait(8)
     clear_phone_screen(d)
     guard_taps(d)
+    _LAST_DEVICE["d"] = d
     return d
+
+
+_LAST_DEVICE: dict = {}
+_POST_COMMANDS = ("tiktok-post", "fb-post", "shopee-post", "ig-post", "yt-post", "post-as", "tiktok-check", "tiktok-delete",
+                  "shopee-delete", "web-run")
+
+
+def end_on_home() -> None:
+    """31 Dec 14:47 (YouTube post b5902787): YouTube stayed open on its home feed, and the next job waited every minute on
+    "มีคนใช้มือถืออยู่ (แอป com.google.android.youtube)". Every job ends on the home screen once its editor is closed,
+    a stop included: Home only, nothing else, and only when one of our own posting apps is in front (never when someone
+    is using the phone)."""
+    d = _LAST_DEVICE.get("d")
+    if d is None or _ACCT["in_use"]:
+        return
+    try:
+        front = d.app_current().get("package", "")
+    except Exception:
+        return
+    ours = {p for p in POST_APPS.values() if p} | set(TIKTOK_PACKAGES)
+    if front in ours:
+        try:
+            d.press("home")
+            log(f"job end: {front} left on the home screen")
+        except BaseException:
+            pass
 
 
 def is_home_screen(package: str) -> bool:
@@ -1739,7 +1766,7 @@ def panel_handle(xml: str, w: int, h: int):
 def panel_unfolded(xml: str) -> bool:
     """The panel is open: its "ลดลง" (v) shows, or its named add button."""
     labels = [n["label"] for n in _tap_nodes(xml)]
-    return any(l == "ลดลง" or "เพิ่มในโชว์เคส" in l for l in labels)
+    return any(l == "ลดลง" or "เพิ่มในโชว์เคส" in l or "สร้างตอนนี้เลย" in l for l in labels)
 
 
 def showcase_add_button(xml: str):
@@ -1747,6 +1774,11 @@ def showcase_add_button(xml: str):
     or None. "เพิ่ม,button" of other sellers' products is never it."""
     hits = [n for n in _tap_nodes(xml) if "เพิ่มในโชว์เคส" in n["label"] or "เพิ่มลงในโชว์เคส" in n["label"] or "เพิ่มลงโชว์เคส" in n["label"]]
     if not hits:
+        # 23 Dec note, seen again 31 Dec (lunarissie): once the product is in the showcase the bar reads "สร้างตอนนี้เลย"
+        made = [n for n in _tap_nodes(xml) if "สร้างตอนนี้เลย" in n["label"] or "Create now" in n["label"]]
+        if made:
+            n = made[0]; l, t, r, b = n["box"]
+            return n["label"], (int((l + r) / 2), int((t + b) / 2)), True
         return None
     n = max(hits, key=lambda n: n["box"][2] - n["box"][0])
     l, t, r, b = n["box"]
@@ -7458,6 +7490,7 @@ def cmd_yt_post(args: list[str]) -> None:
         if not yt_leave(d):
             sys.exit("ซ้อมถึงปุ่มอัปโหลด Shorts แล้ว แต่ปิดหน้าแก้ไขไม่ได้ (คลิปยังค้างในแอป ไม่ได้อัปโหลด)")
         log("YOUTUBE DRY RUN ok: reached the Upload Shorts button with the title typed; discarded.")
+        d.press("home")
         return
     why = clear_to_tap(d, post)
     if why:
@@ -7480,6 +7513,7 @@ def cmd_yt_post(args: list[str]) -> None:
         yt_pin_comment(d, True, caption.split(" #")[0].strip())
     except Exception as e:
         log(f"YouTube comment failed: {e}")
+    d.press("home")
 
 
 YT_PIN = False  # 17 Dec: see yt_pin_comment
@@ -8346,3 +8380,5 @@ if __name__ == "__main__":
         COMMANDS[sys.argv[1]](sys.argv[2:])
     finally:
         put_account_back()
+        if sys.argv[1] in _POST_COMMANDS:
+            end_on_home()
