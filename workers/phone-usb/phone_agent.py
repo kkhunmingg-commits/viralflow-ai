@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The revision of this file. The worker (farm.mjs) reports this number to the web, read from the copy that really runs;
 # raise it together with PHONE_AGENT_REV there (a test compares the two).
-AGENT_REV = 221
+AGENT_REV = 222
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -324,7 +324,35 @@ def buy_at(xml: str, x: float, y: float) -> str:
     inside = [n for n in _tap_nodes(xml) if l <= n["box"][0] and t <= n["box"][1] and n["box"][2] <= r and n["box"][3] <= b]
     words = " ".join(n["label"] for n in [hit] + inside + nodes if n["label"] and not n["edit"] and (n is hit or n in inside or area(n) <= area(hit)))
     m = _BUY.search(words)
+    if not m and pickoo_shown(xml):
+        m = _PICKOO_GO.search(words)  # 31 Dec: Shopee's Pickoo sheet offers an account: its "ดำเนินการต่อ" is never pressed
     return words[max(0, m.start() - 10): m.end() + 20].strip() if m else ""
+
+
+_PICKOO_GO = re.compile(r"ดำเนินการต่อ|\bContinue\b|สร้างบัญชี|Create account|สมัคร|Sign up", re.I)
+
+
+def pickoo_shown(xml: str) -> bool:
+    """31 Dec: Shopee's new "Pickoo" AI tab (second in its bottom bar) and its sheet that offers a Pickoo account."""
+    return bool(re.search(r"pickoo", xml or "", re.I)) and any(
+        re.search(r"pickoo", n["label"], re.I) and n["box"][1] < 0.85 * max([m["box"][3] for m in _tap_nodes(xml)] or [1])
+        for n in _tap_nodes(xml))
+
+
+def shopee_leave_pickoo(d) -> bool:
+    """The Pickoo sheet is left with Back (up to 2), never its buttons. True when one was open."""
+    seen = False
+    for _ in range(2):
+        try:
+            xml = d.dump_hierarchy()
+        except Exception:
+            return seen
+        if not pickoo_shown(xml):
+            return seen
+        seen = True
+        log("Shopee: the Pickoo sheet is open: Back, nothing in it pressed")
+        d.press("back"); time.sleep(2)
+    return seen
 
 
 def checkout_shown(xml: str) -> str:
@@ -550,6 +578,14 @@ def guard_taps(d) -> None:
                     own = f"{info.get('text') or ''} {info.get('contentDescription') or ''}"
                 except Exception:
                     info, own = {}, ""
+                if _PICKOO_GO.search(own) and "EditText" not in str(info.get("className", "")):
+                    try:
+                        pick = pickoo_shown(d.dump_hierarchy())
+                    except Exception:
+                        pick = False
+                    if pick:
+                        log(f"selector {name} left out: '{own.strip()[:40]}' on the Pickoo sheet")
+                        raise BuyTapRefused(f"ไม่แตะ '{own.strip()[:30]}' บนหน้า Pickoo ของ Shopee (ไม่สร้างบัญชีใดๆ)")
                 if _BUY.search(own) and "EditText" not in str(info.get("className", "")):
                     log(f"selector {name} left out: it reads '{own.strip()[:40]}'")
                     raise BuyTapRefused(f"ไม่แตะปุ่มซื้อ/สั่งซื้อ/ชำระเงิน ({own.strip()[:40]}) ระบบไม่กดซื้อ สั่งซื้อ หรือชำระเงินเด็ดขาด")
@@ -1748,19 +1784,39 @@ def _dump(d) -> str:
 
 
 def panel_handle(xml: str, w: int, h: int):
-    """31 Dec 13:04: the folded panel's "^" ("เพิ่มขึ้น", 40-60 % across, 70-85 % down) with "ปิด" on its row at the
-    right: the centre to tap, else None."""
+    """31 Dec 13:04 / 15:36: the folded panel's "^" ("เพิ่มขึ้น", 40-60 % across, 70-85 % down) on a product page (its
+    "ซื้อเลย" is on screen): the centre to tap, else None. (rosierachel._ has no "ปิด" on that row, lunarissie has.)"""
     nodes = _tap_nodes(xml)
-    centre = lambda n: ((n["box"][0] + n["box"][2]) / 2, (n["box"][1] + n["box"][3]) / 2)
+    if not any(re.search(r"ซื้อเลย|Buy now", m["label"]) for m in nodes):
+        return None
     for n in nodes:
-        if n["label"] != "เพิ่มขึ้น":
+        if n["label"] not in ("เพิ่มขึ้น", "Expand", "Show more"):
             continue
-        x, y = centre(n)
-        if not (0.4 * w <= x <= 0.6 * w and 0.7 * h <= y <= 0.85 * h):
-            continue
-        if any(m["label"] == "ปิด" and abs(centre(m)[1] - y) < 0.03 * h and centre(m)[0] > 0.8 * w for m in nodes):
+        x, y = (n["box"][0] + n["box"][2]) / 2, (n["box"][1] + n["box"][3]) / 2
+        if 0.4 * w <= x <= 0.6 * w and 0.7 * h <= y <= 0.85 * h:
             return (int(x), int(y))
     return None
+
+
+def tiktok_close_shop_promo(d) -> bool:
+    """31 Dec 15:36 (rosierachel._): TikTok Shop opened under a full-screen promotion ("ปีแห่งการช้อปปิ้งของคุณ" /
+    "เริ่มเลย") with an unlabelled round X below it. Closed by that X (up to 2), never "เริ่มเลย"; no X: Back once."""
+    closed = False
+    for _ in range(2):
+        xml = _dump(d)
+        labels = " ".join(n["label"] for n in _tap_nodes(xml))
+        if not re.search(r"ปีแห่งการช้อปปิ้ง|เริ่มเลย", labels):
+            return closed
+        w, h = d.window_size()
+        x = promo_close_x(xml, w, h)
+        snap(d, "tt-shop-promo", picture=True)
+        if x is None:
+            log("TikTok Shop: a promotion covers the page and its X cannot be read: Back once")
+            d.press("back"); time.sleep(2)
+            return True
+        log(f"TikTok Shop: a promotion covers the page: its X at {x} tapped (never เริ่มเลย)")
+        d.click(*x); time.sleep(2); closed = True
+    return closed
 
 
 def panel_unfolded(xml: str) -> bool:
@@ -1930,6 +1986,7 @@ def tiktok_add_to_showcase(d, pkg: str, product: dict) -> None:
         adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", link, "-p", pkg)
         time.sleep(random.uniform(8, 11))
         _dismiss_tiktok_prompts(d, pages=False)
+        tiktok_close_shop_promo(d)
         snap(d, f"tt-sc-0-page{i}", picture=True)
         if d(description="แผ่นล่าง").exists or d(text="ค้นหา").exists or d(description="ค้นหา").exists:
             dump(d, "tiktok-sc-search")   # kept on the phone, to read the result cards later
@@ -1981,12 +2038,14 @@ def tiktok_add_to_showcase(d, pkg: str, product: dict) -> None:
             # named "เพิ่มในโชว์เคส" button only (never the place 0.5w, 0.893h: with the panel folded that is "ซื้อเลย").
             if not affiliate_panel(d):
                 snap(d, "tt-sc-no-panel", picture=True)
+                dump(d, "tt-sc-no-panel")  # 31 Dec (rosierachel._): the page's read too, kept with its picture
                 raise ShowcaseNoPanel(f"บัญชีนี้เปิด '{title[:50]}' เป็นหน้าผู้ซื้อ ไม่มีแผงนายหน้า (เพิ่มในโชว์เคส) "
                                       "ไม่ได้เพิ่มเข้าโชว์เคส ไม่ได้แตะอะไรบนหน้านั้น")
             if not panel_unfolded(_dump(d)):
                 handle = panel_handle(_dump(d), w, h)
                 if handle is None:
                     snap(d, "tt-sc-no-handle", picture=True)
+                    dump(d, "tt-sc-no-handle")
                     raise ShowcaseNoPanel(f"หน้าสินค้า '{title[:50]}' มีแผงนายหน้าแต่หาปุ่มกางแผง (^) ไม่เจอ ไม่ได้แตะอะไร")
                 human_pause(); d.click(*handle); log(f"TikTok: unfolded the affiliate panel by its ^ at {handle}")
                 end_at = time.time() + 8
@@ -1994,6 +2053,7 @@ def tiktok_add_to_showcase(d, pkg: str, product: dict) -> None:
                     time.sleep(1)
                 if not panel_unfolded(_dump(d)):
                     snap(d, "tt-sc-not-unfolded", picture=True)
+                    dump(d, "tt-sc-not-unfolded")
                     raise ShowcaseNoPanel(f"กดกางแผงนายหน้าของ '{title[:50]}' แล้วแผงไม่กางออก ไม่ได้เพิ่มเข้าโชว์เคส")
             snap(d, "tt-sc-0c-panel", picture=True)
             add = showcase_add_button(_dump(d))
@@ -5086,6 +5146,7 @@ def cmd_shopee_post(args: list[str]) -> None:
 
     ensure_app_account(d, "shopee", account)
     shopee_close_boxes(d)
+    shopee_leave_pickoo(d)
     if not tap_any(d, ["Live & Video"], timeout=10, desc=False):
         d.app_start("com.shopee.th"); time.sleep(random.uniform(10, 14))  # 16 Dec: the first start sometimes stays on the home screen
         ok = tap_any(d, ["Live & Video"], timeout=10, desc=False)
@@ -6796,6 +6857,8 @@ def shopee_close_boxes(d) -> int:
             xml = d.dump_hierarchy()
         except Exception:
             return closed
+        if pickoo_shown(xml) and shopee_leave_pickoo(d):
+            continue
         labels = {n["text"] for n in _tt_nodes(xml)} | {n["desc"] for n in _tt_nodes(xml)}
         if any(t in labels for t in _SHOPEE_TABS) or closed >= 4:
             return closed

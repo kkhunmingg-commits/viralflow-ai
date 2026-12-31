@@ -66,6 +66,22 @@ def test_called_before_the_account_is_read_and_before_live_and_video():
     assert post.index("shopee_close_boxes(d)") < post.index('tap_any(d, ["Live & Video"]')
 
 
+# 31 Dec: Shopee's "Pickoo" AI tab, second in the bottom bar; its sheet offers a Pickoo account with "ดำเนินการต่อ".
+PICKOO_TAB = TABS.replace("</hierarchy>", n("Pickoo", box=(216, 2200, 432, 2340)) + "</hierarchy>")
+PICKOO_SHEET = PICKOO_TAB.replace("</hierarchy>", n("สร้างบัญชี Pickoo", box=(100, 1300, 980, 1380), cls="android.widget.TextView")
+                                  + n("ดำเนินการต่อ", box=(100, 1900, 980, 2020), cls="android.widget.Button", tap=True) + "</hierarchy>")
+
+
+def test_pickoo_sheet_is_left_by_back_and_its_button_never_pressed():
+    assert not pa.pickoo_shown(PICKOO_TAB) and pa.pickoo_shown(PICKOO_SHEET)
+    assert "ดำเนินการต่อ" in pa.buy_at(PICKOO_SHEET, 540, 1960)        # the tap guard refuses it
+    assert pa.buy_at(PICKOO_TAB, 540, 1960) == ""
+    d = Phone([PICKOO_SHEET, PICKOO_TAB])
+    assert pa.shopee_leave_pickoo(d) and d.keys == ["back"] and not d.taps
+    d = Phone([PICKOO_SHEET, PICKOO_TAB])
+    assert pa.shopee_close_boxes(d) == 0 and d.keys == ["back"] and not d.taps
+
+
 if __name__ == "__main__":
     for k, fn in list(globals().items()):
         if k.startswith("test_"):

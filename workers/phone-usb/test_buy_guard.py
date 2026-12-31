@@ -163,6 +163,33 @@ def test_folded_panel_is_found_by_its_handle_and_the_add_is_by_name():
     assert pa.readable_at(FOLDED, 540, 1860) and pa.buy_at(FOLDED, 540, 1860) == ""
 
 
+# 31 Dec 15:36 (rosierachel._, PUMA page, read by hand): no "ปิด" on the ^'s row; the add button not yet pressed.
+ROSIE = "<hierarchy>" + node(box=(0, 0, W, H)) + node("", "เพิ่มขึ้น", box=(510, 1770, 570, 1830), cls="android.widget.ImageView") \
+    + node("ร้านค้า", box=(40, 2051, 200, 2116), tap=True) + node("แชท", box=(220, 2051, 380, 2116), tap=True) \
+    + node("ซื้อเลย", box=(712, 2051, 854, 2116), tap=True) + "</node></hierarchy>"
+ROSIE_OPEN = "<hierarchy>" + node(box=(0, 0, W, H)) + node("", "ลดลง", box=(510, 264, 570, 324)) \
+    + node("", " เพิ่มในโชว์เคส", box=(48, 2016, 1032, 2160), cls="android.view.ViewGroup") + "</node></hierarchy>"
+PROMO = "<hierarchy>" + node(box=(0, 0, W, H)) + node("ปีแห่งการช้อปปิ้งของคุณ", box=(140, 700, 940, 800)) \
+    + node("เริ่มเลย", box=(340, 1500, 740, 1600), tap=True) \
+    + node("", "", box=(490, 1700, 590, 1800), tap=True, cls="android.widget.ImageView") + "</node></hierarchy>"
+
+
+def test_rosierachel_folded_panel_and_fresh_add_button():
+    assert pa.panel_handle(ROSIE, W, H) == (540, 1800) and pa.affiliate_panel(Phone(ROSIE))
+    assert pa.panel_handle(ROSIE.replace("ซื้อเลย", "ดูร้าน"), W, H) is None     # not a product page
+    label, at, done = pa.showcase_add_button(ROSIE_OPEN)
+    assert not done and at == (540, 2088) and pa.buy_at(ROSIE_OPEN, *at) == ""
+    assert pa.readable_at(ROSIE_OPEN, *at)                                      # the guard lets that tap through
+
+
+def test_shop_promotion_closed_by_its_x_never_start():
+    class P(Phone):
+        def click(self, x, y, **kw):
+            self.taps.append((x, y)); self.xml = BUYER_PAGE
+    d = P(PROMO)
+    assert pa.tiktok_close_shop_promo(d) and d.taps == [(540, 1750)]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
