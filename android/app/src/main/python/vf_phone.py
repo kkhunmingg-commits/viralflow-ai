@@ -436,6 +436,8 @@ class _Sub:
         B.setDeleting("real" if dk == "real" and "--live" in argv and _ROUND.get("phoneLive") else "look" if dk else "")
         B.setLive(live_platform)
         B.setPlatform(_platform_of(pa, argv))
+        if hasattr(pa, "reset_job_state"):  # 31 Dec (agent 218): no state from the job before (the app runs all in one process)
+            pa.reset_job_state()
         try:
             pa.COMMANDS[argv[0]](argv[1:])
         except SystemExit as e:
