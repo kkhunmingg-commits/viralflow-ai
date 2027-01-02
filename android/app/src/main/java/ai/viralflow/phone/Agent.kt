@@ -33,6 +33,10 @@ object Agent {
 
     fun unpair(ctx: Context) { py(ctx).callAttr("unpair") }
 
+    /** 2 Jan: this phone's own plan (PlanActivity). */
+    fun planGet(ctx: Context): org.json.JSONObject = org.json.JSONObject(py(ctx).callAttr("plan_get").toString())
+    fun planDo(ctx: Context, body: org.json.JSONObject): org.json.JSONObject = org.json.JSONObject(py(ctx).callAttr("plan_do", body.toString()).toString())
+
     /** The app's log for the web (phone-dump), so a cable-free run can be read without adb. */
     fun sendLog(ctx: Context) {
         val f = java.io.File(ctx.filesDir, "app-log.txt")

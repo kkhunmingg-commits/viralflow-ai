@@ -449,6 +449,21 @@ def unpair() -> None:
     c = conf(); c.pop("token", None); _save(c)
 
 
+def plan_get() -> str:
+    """2 Jan (no PC): the phone's own plan for the plan screen, read only while that screen is open."""
+    return json.dumps(_web_call("phone-plan"))
+
+
+def plan_do(body_json: str) -> str:
+    """Start or stop this phone's own plan. Never sends a live flag: the server makes it practice unless the phone's
+    own switch (phoneLive) allows more."""
+    body = json.loads(body_json)
+    body.pop("live", None)
+    if body.get("do") not in ("start", "stop"):
+        raise ValueError("do must be start or stop")
+    return json.dumps(_web_call("phone-plan", body))
+
+
 def _web_call(action: str, body: dict | None = None) -> dict:
     c = conf()
     if not c.get("token"):

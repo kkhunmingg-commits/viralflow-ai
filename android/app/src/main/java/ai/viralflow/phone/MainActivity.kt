@@ -282,6 +282,7 @@ class MainActivity : Activity() {
                 add(big("▶ เริ่มเช็คงานอัตโนมัติใหม่") { JobService.beat = 0L; JobService.ensure(applicationContext, "กดเริ่มใหม่"); draw() })
             }
             add(big(if (auto) "ปิดเช็คงานอัตโนมัติ" else "▶ เปิดเช็คงานอัตโนมัติ") { JobService.setEnabled(this, !auto); draw() })
+            add(big("📋 แผนโพสต์ของมือถือเครื่องนี้ (เริ่ม/หยุด)") { startActivity(Intent(this, PlanActivity::class.java)) })
             add(big("▶ รับงานจากเว็บ 1 รอบ") { runTest { synchronized(Agent.lock) { Agent.jobsOnce(this, ::say) } } })
             val ip = try { org.json.JSONObject(java.io.File(filesDir, "server.json").readText()).optString("homeIp") } catch (e: Exception) { "" }
             homeIp.setText(ip.ifEmpty { "192.168.1.33" })
