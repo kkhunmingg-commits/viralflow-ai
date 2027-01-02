@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
 import { z } from "zod";
+import { phoneApp } from "@/features/phone-usb/phone-route";
 import { after } from "next/server";
 import { secondaryPaused, tickDue, TICK_MS } from "@/lib/tick-throttle";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 const KNOWN = new Set(["FLOW_ACCOUNT_UNAVAILABLE", "PRODUCT_IMAGE_UNAVAILABLE", "CLIP_NOT_GENERATING", "UPLOADED_VIDEO_MISSING", "INVALID_MP4",
   "CHECKSUM_MISMATCH", "NOT_PORTRAIT_9_16", "DUPLICATE_VIDEO", "CLIP_NOT_RECOVERABLE", "PRODUCT_CLIP_NOT_FOUND",
-  "PHONE_JOB_NOT_FOUND", "CLIP_NOT_IN_LIBRARY", "VIDEO_UNAVAILABLE", "PHONE_NOT_PAIRED", "PHONE_LIVE", "PHONE_ACCOUNT_UNKNOWN", "PLAN_RUNNING"]);
+  "PHONE_JOB_NOT_FOUND", "CLIP_NOT_IN_LIBRARY", "VIDEO_UNAVAILABLE", "PHONE_NOT_PAIRED", "PHONE_LIVE", "PHONE_ACCOUNT_UNKNOWN", "PLAN_RUNNING", "PLAN_LIVE_CHANGED"]);
 const cutDoneSchema = z.object({ jobId: z.uuid(), clipId: z.uuid(), ok: z.boolean(), error: z.string().max(300).optional(), sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   bytes: z.number().int().positive().max(500_000_000).optional(), durationSeconds: z.number().positive().max(600).optional(), width: z.number().int().positive().max(4096).optional(),
   height: z.number().int().positive().max(4096).optional(), localPath: z.string().max(500).optional() });
@@ -33,54 +33,9 @@ function postingHost(owner: string) {
 }
 let bundleCache: { body: { version: string } & Record<string, unknown>; until: number } | null = null;
 
-/**
- * 30 Dec: ViralFlow Phone, the app that posts from the phone itself. phone-pair trades a code from /phones for the phone's own
- * token; with that token only the calls in phone-app.ts work. null: a computer is calling, go on as before.
- */
-async function phoneApp(request: Request, action: string) {
-  const pairing = request.method === "POST" && action === "phone-pair";
-  if (!pairing && !(request.headers.get("authorization") ?? "").startsWith("Bearer vfp_")) return null;
-  try {
-    const { authorizePhone, pairPhone, phonePairSchema } = await import("@/features/phone-usb/phone-auth");
-    if (pairing) {
-      const { enforceRateLimit } = await import("@/lib/security/rate-limit");
-      const from = createHash("sha256").update((request.headers.get("x-forwarded-for") ?? "").split(",")[0].trim()).digest("hex");
-      await enforceRateLimit({ scope: "phone-pair", keyHash: from, limit: 10, windowSeconds: 60 });
-      const input = phonePairSchema.parse(await request.json().catch(() => null)), admin = createAdminClient();
-      const paired = await pairPhone(admin, input);
-      if (!paired) return reply({ error: "code_not_valid" }, 404);
-      // On the /phones list at once, where the owner fills in its accounts or takes it off again.
-      const { syncPhoneDevices } = await import("@/features/phone-usb/service");
-      await syncPhoneDevices(admin, paired.owner, [{ serial: input.serial, model: input.model ?? null, connected: true }], new Date(), input.serial);
-      const { siteOrigin } = await import("@/lib/site-origin");
-      // The app shows which account it was paired with. Only a caller that held a working code gets here.
-      const account = (await admin.auth.admin.getUserById(paired.owner).catch(() => null))?.data.user?.email ?? null;
-      return reply({ token: paired.token, account, addresses: [...new Set([postingHost(paired.owner), siteOrigin(request)].filter(address => address.startsWith("https:")))] });
-    }
-    const phone = await authorizePhone(request, createAdminClient);
-    if (!phone) return reply({ error: "unauthorized" }, 401);
-    // 31 Dec: a clip a computer made for this phone's plan, from the PC's own disk (phone-files.ts).
-    if (request.method === "GET" && action === "phone-file") {
-      const jobId = z.uuid().parse(new URL(request.url).searchParams.get("jobId"));
-      const file = await (await import("@/features/phone-usb/phone-practice")).keepClipFile(createAdminClient(), phone, jobId);
-      return file ? new Response(new Uint8Array(file), { headers: { ...headers, "Content-Type": "video/mp4", "Content-Length": String(file.byteLength) } }) : reply({ error: "not_found" }, 404);
-    }
-    const { phoneAppCall, phoneAppState } = await import("@/features/phone-usb/phone-app");
-    const answer = request.method === "GET"
-      ? action === "phone-state" ? await phoneAppState(createAdminClient(), phone, Number(request.headers.get("x-phone-agent")) || 0, Date.now(), /\bmetaCheck\b/.test(request.headers.get("x-phone-kinds") ?? ""), /\bkeepClip\b/.test(request.headers.get("x-phone-kinds") ?? "")) : { body: { error: "forbidden" }, status: 403 }
-      : await phoneAppCall(createAdminClient(), phone, action, await request.json().catch(() => ({})));
-    return reply(answer.body, answer.status);
-  } catch (error) {
-    if (error && typeof error === "object" && "issues" in error) return reply({ error: "invalid_request" }, 400);
-    if (error instanceof Error && error.name === "RequestSecurityError") return reply({ error: "too_many" }, 429);
-    const code = error instanceof Error ? error.message : "";
-    return KNOWN.has(code) ? reply({ error: code }, 409) : reply({ error: "server_error" }, 500);
-  }
-}
-
 /** Endpoints for each owner's local Flow worker (workers/flow-browser/farm.mjs). The token decides whose queue it serves. */
 export async function GET(request: Request, context: { params: Promise<{ action: string }> }) {
-  const viaPhone = await phoneApp(request, (await context.params).action);
+  const viaPhone = await phoneApp(request, (await context.params).action, { headers, known: KNOWN, home: postingHost });
   if (viaPhone) return viaPhone;
   const auth = await authorizeFlowWorker(request);
   if (!auth.ok) return reply({ error: "unauthorized" }, auth.status);
@@ -177,7 +132,7 @@ export async function GET(request: Request, context: { params: Promise<{ action:
 }
 
 export async function POST(request: Request, context: { params: Promise<{ action: string }> }) {
-  const viaPhone = await phoneApp(request, (await context.params).action);
+  const viaPhone = await phoneApp(request, (await context.params).action, { headers, known: KNOWN, home: postingHost });
   if (viaPhone) return viaPhone;
   const auth = await authorizeFlowWorker(request);
   if (!auth.ok) return reply({ error: "unauthorized" }, auth.status);

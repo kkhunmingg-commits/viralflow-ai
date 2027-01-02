@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import type { PhoneAccounts } from "./contracts";
 import { oneAtATime } from "@/lib/pc-lock";
-import { changesOf, forgetPhone, phoneChanged, phoneKey, phoneMemory, tokenKeepMs, type OnePost } from "./phone-memory";
+import { changesOf, phoneChanged, phoneKey, phoneMemory, tokenKeepMs, type OnePost } from "./phone-memory";
 import { claimStateFile, readStateFile, removeStateFile, saveStateFile } from "@/features/flow-farm/service";
 
 /**
@@ -29,6 +29,9 @@ const codePath = (code: string, used = false) => `phone-pair/${hashOf(code)}${us
 const tokenPath = (hash: string) => `phone-tokens/${hash}.json`;
 const listPath = (owner: string) => { if (!OWNER.test(owner)) throw new Error("INVALID_OWNER"); return `owner/${owner}/phone-tokens.json`; };
 const cache = phoneMemory.tokens;
+
+/** The phone token of a request, as it is stored. */
+export const phoneHash = (request: Request) => { const token = /^Bearer (vfp_.*)$/.exec(request.headers.get("authorization") ?? "")?.[1]?.trim(); return token && TOKEN.test(token) ? hashOf(token) : null; };
 
 export const pairedPhones = async (admin: SupabaseClient, owner: string) => await readStateFile<Record<string, PairedPhone>>(admin, listPath(owner)) ?? {};
 
@@ -88,7 +91,7 @@ export async function pairPhone(admin: SupabaseClient, input: z.infer<typeof pho
   const token = `vfp_${randomBytes(32).toString("base64url")}`, hash = hashOf(token), before = phones[input.serial]?.hash;
   await saveStateFile(admin, tokenPath(hash), { owner: entry.owner, serial: input.serial }, "phone_token_not_saved");
   await changeList(admin, entry.owner, list => ({ ...list, [input.serial]: { hash, model: input.model ?? null, pairedAt: new Date(now).toISOString() } }));
-  forgetPhone(entry.owner, input.serial);
+  await phoneChanged(entry.owner, input.serial);
   if (before) { cache.delete(before); await removeStateFile(admin, tokenPath(before)).catch(() => {}); }
   return { owner: entry.owner, token };
 }

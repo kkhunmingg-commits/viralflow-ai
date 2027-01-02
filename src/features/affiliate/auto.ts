@@ -103,7 +103,7 @@ export async function affiliateRanking(admin: SupabaseClient, owner: string, now
   return (await affiliateBoard(admin, owner, now, only)).ranking;
 }
 
-export const needsClip = (p: RankedProduct) => !p.clipStatus || RETRY_STATUSES.has(p.clipStatus);
+export const needsClip = (p: Pick<RankedProduct, "clipStatus">) => !p.clipStatus || RETRY_STATUSES.has(p.clipStatus);
 
 /** Queues clips for the best-ranked products without one, from rank 1 down. */
 export async function startAffiliateRun(admin: SupabaseClient, owner: string,

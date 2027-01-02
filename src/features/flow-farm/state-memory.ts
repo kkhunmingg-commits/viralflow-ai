@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
+import { sharedFile, sharedState } from "@/lib/shared-state";
 
 /**
  * 30 Dec (Supabase free log allowance): the small state files were most of the server's storage calls, read again on every
@@ -15,7 +16,7 @@ const REMEMBERED = [/^tokens\/[^/]+\.json$/, /^owner\/[^/]+\/(worker-token|flow-
   /^owner\/[^/]+\/shopee-offers\/[^/]+\.json$/, /^owner\/[^/]+\/phone-practice\/[^/]+\.json$/,
   // A phone's own plan: every change goes through the PC's stamps, and the switch that lets it post is read fresh.
   /^owner\/[^/]+\/phone-plans\.json$/, /^owner\/[^/]+\/phone-use\.json$/];
-export const mayRemember = (path: string) => REMEMBERED.some(p => p.test(path));
+export const mayRemember = (path: string) => !(sharedState() && sharedFile(path)) && REMEMBERED.some(p => p.test(path));
 const MAX_AGE_MS = 3 * 60_000, MAX_FILES = 300;
 type Kept = { text: string; stamp: string; at: number };
 const store = globalThis as typeof globalThis & { __vfState?: Map<string, Kept> };

@@ -2,6 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { oneAtATime } from "@/lib/pc-lock";
+import { sharedState } from "@/lib/shared-state";
 import { readStateFile, saveStateFile } from "@/features/flow-farm/service";
 import { YT_DAILY_LIMIT, type PhoneAccounts, type PhoneJobProduct, type PhonePlatform } from "./contracts";
 import { endPlanJobs, passInComputer, phoneQuota, planPractice, practiceJobs, putPlanJob, sameTwice, CHECK_AGAIN, type PracticeCheckJob, type PracticeClipJob, type PracticeJob } from "./phone-practice";
@@ -138,15 +139,39 @@ export async function heldLately(admin: SupabaseClient, owner: string, now: Date
     .filter(row => row.external_id && !(row.why ?? row.error ?? "").includes("สินค้าซ้ำกับคลิปอื่น") && !(row.error ?? "").includes(same)).map(row => row.external_id!));
 }
 
+/**
+ * 2 Jan 2027 (Supabase free egress): on the phone server every pick would read the whole showcase again (about 1 MB), so its best
+ * 30 are kept for half a day. What was posted or taken since is left out below, also another listing of the same line.
+ */
+const SHORT_KEEP_MS = 12 * HOUR, SHORT_AGAIN_MS = 3 * HOUR, SHORT_ENOUGH = 5;
+type Ranked = Pick<import("@/features/affiliate/auto").RankedProduct, "clipStatus"> & { product: Pick<import("@/features/affiliate/auto").RankedProduct["product"], "product_id" | "title" | "category" | "image_url" | "product_url"> };
+export async function rankedForPhone(admin: SupabaseClient, owner: string, now: Date): Promise<Ranked[]> {
+  const { affiliateRanking } = await import("@/features/affiliate/auto");
+  if (!sharedState()) return affiliateRanking(admin, owner, now);
+  const path = planPath(owner).replace("phone-plans", "phone-shortlist"), kept = await readStateFile<{ at: string; list: Ranked[] }>(admin, path), age = now.getTime() - Date.parse(kept?.at ?? "1970-01-01");
+  if (kept && age < SHORT_KEEP_MS) {
+    const [{ lineIndex }, { restKey }, posted] = await Promise.all([import("@/features/affiliate/product-line"), import("@/features/affiliate/auto"),
+      admin.from("product_link_clips").select("external_id,title").eq("owner_id", owner).gte("updated_at", kept.at).limit(200)]);
+    if (posted.error) throw new Error("product_clips_unavailable");
+    const since = [...(await appPlanProducts(admin, owner, now.getTime())).filter(u => u.at >= kept.at), ...((posted.data ?? []) as { external_id: string | null; title: string | null }[]).map(r => ({ id: r.external_id, title: r.title }))];
+    const ids = new Set(since.map(u => u.id)), names = new Set(since.map(u => restKey(u.title)).filter(Boolean)), lines = lineIndex(since.map(u => ({ title: u.title, value: "x" })));
+    const left = kept.list.filter(p => !ids.has(p.product.product_id) && !names.has(restKey(p.product.title)) && !lines(p.product.title).length);
+    if (left.length >= SHORT_ENOUGH || age < SHORT_AGAIN_MS) return left;
+  }
+  const list = (await affiliateRanking(admin, owner, now)).map(({ clipStatus, product: p }): Ranked => ({ clipStatus, product: { product_id: p.product_id, title: p.title, category: p.category, image_url: p.image_url, product_url: p.product_url } }));
+  await saveStateFile(admin, path, { at: now.toISOString(), list }, "phone_shortlist_not_saved").catch(() => {});
+  return list;
+}
+
 /** The next best product, by the same rules as the computer's plan; tries down the list until one can be made. */
 const pickProduct: PickProduct = async (admin, owner, plan, item, used, now) => {
-  const [{ affiliateRanking, needsClip }, { preferSafeShapes }, { furnitureNeedsSize }, { salesClaimName }, { captionKindClash }, rotation, shopeePlan, { modelNameClash, itemRefused }] = await Promise.all([
+  const [{ needsClip }, { preferSafeShapes }, { furnitureNeedsSize }, { salesClaimName }, { captionKindClash }, rotation, shopeePlan, { modelNameClash, itemRefused }] = await Promise.all([
     import("@/features/affiliate/auto"), import("@/features/affiliate/shape-risk"), import("@/features/product-links/service"), import("@/features/product-links/script"), import("./caption-check"),
     import("@/features/affiliate/rotation"), import("@/features/affiliate/shopee-precheck-plan"), import("@/features/product-links/shopee-match")]);
   const refused = new Set([...used, ...PAUSED_PRODUCTS, ...await rotation.tiktokRefused(admin, owner, now)]), held = await heldLately(admin, owner, now);
   const wantsShopee = plan.socials.some(s => s.startsWith("shopee:"));
   const precheck = wantsShopee ? await (await import("@/features/affiliate/shopee-precheck")).readPrecheck(admin, owner).catch(() => null) : null;
-  const free = (await affiliateRanking(admin, owner, now)).filter(p => needsClip(p) && !refused.has(p.product.product_id) && SHOP_PHOTO.test(p.product.image_url ?? "") && !furnitureNeedsSize(p.product.title, p.product.category));
+  const free = (await rankedForPhone(admin, owner, now)).filter(p => needsClip(p) && !refused.has(p.product.product_id) && SHOP_PHOTO.test(p.product.image_url ?? "") && !furnitureNeedsSize(p.product.title, p.product.category));
   const asked = (plan.first ?? []).flatMap(id => free.filter(p => p.product.product_id === id));
   for (const { product: p } of [...asked, ...shopeePlan.preferOnShopee(preferSafeShapes(free.filter(p => !held.has(p.product.product_id))), precheck, now.getTime()).filter(p => !asked.includes(p))].slice(0, 12)) {
     try {
@@ -523,6 +548,23 @@ export async function startAppPlan(admin: SupabaseClient, owner: string, input: 
   noPlan.delete(owner);
   await phoneChanged(owner, input.serial);
   return plan;
+}
+
+/** The owner's choices (account ids, "platform:name") as this phone can do them, started. Used by the website and by the phone itself (own-plan.ts). */
+export async function startChosenPlan(admin: SupabaseClient, owner: string, input: Omit<AppPlanInput, "accounts" | "testClip"> & { accounts: string[] }, now = new Date()) {
+  const { handle } = await import("@/features/affiliate/rotation-plan"), phone = (await appPhones(admin, owner)).find(p => p.serial === input.serial);
+  if (!phone) throw new Error("PHONE_NOT_PAIRED");
+  const accounts = (await planAccounts(admin, owner, phone, handle)).filter(a => input.accounts.includes(a.id));
+  if (!accounts.length) throw new Error("PHONE_ACCOUNT_UNKNOWN");
+  const socials = input.socials.filter(s => { const { platform, account } = parseTarget(s); return (phone.accounts as Record<string, string[] | undefined>)[platform]?.includes(account); });
+  return startAppPlan(admin, owner, { ...input, accounts, socials }, now);
+}
+/** The owner's TikTok accounts that are on this phone, by the name the phone itself knows. */
+export async function planAccounts(admin: SupabaseClient, owner: string, phone: AppPhone, handle: (name: string) => string) {
+  const read = await admin.from("tiktok_accounts").select("id,username,display_name").eq("owner_id", owner).is("hidden_at", null).limit(50);
+  return ((read.data ?? []) as { id: string; username: string | null; display_name: string | null }[]).flatMap(row => {
+    const name = (phone.accounts.tiktok ?? []).find(n => [row.username, row.display_name].some(x => x && handle(x) === handle(n))); return name ? [{ id: row.id, name }] : [];
+  });
 }
 
 /** 31 Dec: the whole way of "คอมทำคลิป มือถือโพสต์" tried with one finished clip while the computer that made it is off:

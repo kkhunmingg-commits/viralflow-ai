@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { phoneDevicesSchema, phoneDumpSchema, phoneJobRefSchema, phoneJobUpdateSchema, type PhoneAccounts, type PhoneJobProduct } from "./contracts";
-import { changesOf, phoneChanged, phoneKey, phoneMemory, quietKeepMs, type OnePost } from "./phone-memory";
+import { changesOf, gateKeepMs, phoneChanged, phoneKey, phoneMemory, quietKeepMs, restGate, type Gate, type OnePost } from "./phone-memory";
 import { APP_BACK_NOTE, isPost, mayPostNow, onceJob, onPhone } from "./phone-live";
 import { appPlanRunning, planPost, readAppPlans, tickAppPlan } from "./app-plan";
 import { computerHasPhone } from "./phone-shared";
@@ -47,7 +47,7 @@ async function realJobs(admin: SupabaseClient, phone: Phone, accounts: PhoneAcco
  * GET phone-state: this phone's waiting jobs. An empty answer is kept (phone-memory.ts), so an empty check costs no Supabase
  * call but one every 20 minutes that notes when the phone last called.
  */
-export async function phoneAppState(admin: SupabaseClient, phone: Phone, agentRev: number, now = Date.now(), canCheck = false, canKeep = false): Promise<Answer> {
+export async function phoneAppState(admin: SupabaseClient, phone: Phone, agentRev: number, now = Date.now(), canCheck = false, canKeep = false, gate?: Gate | null): Promise<Answer> {
   const key = phoneKey(phone.owner, phone.serial);
   const note = async () => { seen.set(key, now); await admin.from("phone_devices").update({ connected: true, last_seen_at: new Date(now).toISOString() }).eq("owner_id", phone.owner).eq("serial", phone.serial); };
   if ((quiet.get(key) ?? 0) > now) {
@@ -57,7 +57,11 @@ export async function phoneAppState(admin: SupabaseClient, phone: Phone, agentRe
   const changes = changesOf(key);
   // A plan this phone does by itself moves on here (app-plan.ts); its own time to look again ends the quiet memory.
   let planAt = Infinity;
-  const settle = (jobs: unknown[]) => {
+  const settle = async (jobs: unknown[]) => {
+    if (gate !== undefined) { // several servers: kept in the database, never here
+      if (gate && !jobs.length) await restGate(admin, gate, phone, Math.min(now + gateKeepMs(phone.live), planAt));
+      return;
+    }
     if (quiet.size > 2000) { quiet.clear(); seen.clear(); }
     if (jobs.length) quiet.delete(key); else if (changesOf(key) === changes) quiet.set(key, Math.min(now + quietKeepMs(phone.live), planAt));
   };
@@ -76,12 +80,12 @@ export async function phoneAppState(admin: SupabaseClient, phone: Phone, agentRe
     const jobs = await practiceState(admin, phone, now, canCheck, canKeep);
     // A computer works on this phone over the cable: the practice job waits, asked again next time (nothing remembered).
     if (jobs.length && await computerHasPhone(admin, phone, now)) return { body: { practiceOnly: true, phoneLive: false, accounts: device.accounts, jobs: [] } };
-    settle(jobs);
+    await settle(jobs);
     return { body: { practiceOnly: true, phoneLive: false, accounts: device.accounts, jobs } };
   }
   const planned = await planPost(admin, phone, agentRev), real = planned.length ? planned : await realJobs(admin, phone, device.accounts, agentRev, now), jobs = real.length ? real : await practiceState(admin, phone, now, canCheck, canKeep);
   if (jobs.length && await computerHasPhone(admin, phone, now)) return { body: { phoneLive: true, accounts: device.accounts, jobs: [] } };
-  settle(jobs);
+  await settle(jobs);
   return { body: { phoneLive: true, accounts: device.accounts, jobs } };
 }
 
