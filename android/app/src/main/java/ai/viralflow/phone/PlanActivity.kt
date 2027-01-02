@@ -65,37 +65,46 @@ class PlanActivity : Activity() {
         clear()
         title("แผนโพสต์ของมือถือเครื่องนี้")
         val plan = data.optJSONObject("plan")
-        val running = plan != null && plan.optString("stoppedAt").isEmpty() && plan.optString("finishedAt").isEmpty()
+        val running = plan != null && plan.optBoolean("running", plan.str("stoppedAt").isEmpty() && plan.str("finishedAt").isEmpty())
         if (plan != null) {
             line((if (running) "🟢 กำลังทำ" else "⚪ จบแล้ว") + (if (plan.optBoolean("live")) " · โพสต์จริง" else " · ซ้อม (ไม่โพสต์จริง)") +
                 " · รอบ ${plan.optInt("roundsStarted")}/${plan.optInt("rounds")}" +
-                (if (running && plan.optString("nextRoundAt").isNotEmpty()) " · รอบต่อไป ${hm(plan.optString("nextRoundAt"))}" else ""))
+                (if (running && plan.str("nextRoundAt").isNotEmpty()) " · รอบต่อไป ${hm(plan.str("nextRoundAt"))}" else ""))
             plan.optJSONObject("counts")?.let { c ->
                 val names = mapOf("MAKE" to "รอทำคลิป", "MAKING" to "กำลังทำคลิป", "READY" to "คลิปพร้อม", "POSTING" to "กำลังโพสต์", "DONE" to "เสร็จ", "STOPPED" to "หยุด")
                 line(names.mapNotNull { (k, v) -> c.optInt(k).takeIf { it > 0 }?.let { "$v $it" } }.joinToString(" · ").ifEmpty { "ยังไม่มีคลิป" })
             }
             plan.optJSONArray("posts")?.let { ps -> for (i in 0 until ps.length()) ps.optJSONObject(i)?.let { p ->
-                line("• ${p.optString("platform")} ${p.optString("account")}: ${p.optString("status")}" + p.optString("note").let { if (it.isEmpty()) "" else " ($it)" }, size = 14f)
+                line("• ${p.str("platform")} ${p.str("account")}: ${p.str("status")}" + p.str("note").let { if (it.isEmpty()) "" else " ($it)" }, size = 14f)
             } }
-            if (plan.optString("note").isNotEmpty()) line(plan.optString("note"), size = 14f)
-            if (running) button("⏹ หยุดแผนนี้") { act(JSONObject().put("do", "stop").put("id", plan.optString("id"))) }
+            if (plan.str("quotaUntil").isNotEmpty()) line("Meta AI โควต้าทำคลิปหมด ทำต่อได้ ${plan.str("quotaUntil").take(10)}", size = 14f, red = true)
+            plan.optJSONArray("places")?.let { ps -> for (i in 0 until ps.length()) ps.optJSONObject(i)?.let { p ->
+                line("◦ ${p.str("account")}: ${p.str("product").take(40)} · ${p.str("state")}" + p.str("note").let { if (it.isEmpty()) "" else " ($it)" }, size = 14f)
+            } }
+            if (plan.str("note").isNotEmpty()) line(plan.str("note"), size = 14f)
+            if (running) button("⏹ หยุดแผนนี้") { act(JSONObject().put("do", "stop").put("id", plan.str("id"))) }
         } else line("ยังไม่มีแผน")
         if (running) return
         val ch = data.optJSONObject("choices") ?: JSONObject()
         title("เริ่มแผนใหม่")
-        if (!ch.optBoolean("live")) line("แผนที่เริ่มจากมือถือเป็นการซ้อม: ทำคลิป ตรวจสินค้า แล้วหยุดที่ปุ่มโพสต์ ไม่โพสต์จริง", size = 14f)
+        val live = ch.optBoolean("live")
+        if (live) line("⚠️ แผนนี้จะโพสต์จริง (สวิตช์โพสต์จริงของมือถือเครื่องนี้เปิดอยู่)", bold = true, red = true)
+        else line("แผนนี้เป็นการซ้อม: ทำคลิป ตรวจสินค้า แล้วหยุดที่ปุ่มโพสต์ ไม่โพสต์จริง", size = 14f)
         line("บัญชี TikTok", bold = true)
-        val accounts = checks(ch.optJSONArray("accounts")) { it.optString("name") to it.optString("id") }
+        val accounts = checks(ch.optJSONArray("accounts")) { it.str("name") to it.str("id") }
         line("โพสต์ต่อที่", bold = true)
-        val socials = checks(ch.optJSONArray("socials")) { it.optString("name", it.optString("id")) to it.optString("id") }
+        val socials = checks(ch.optJSONArray("socials")) { it.optString("name", it.str("id")) to it.str("id") }
         val d = ch.optJSONObject("defaults") ?: JSONObject()
         val rounds = number("จำนวนรอบ", d.optInt("rounds", 1))
-        val gap = number("ห่างกันกี่ชั่วโมง", d.optInt("gapHours", 3))
+        val gap = number("TikTok ห่างกันกี่ชั่วโมง", d.optInt("gapHours", 2))
+        val socialGap = number("แอปอื่นห่างกันกี่ชั่วโมง", d.optInt("socialGapHours", 3))
+        val cap = number("โพสต์มากสุดต่อวัน", d.optInt("dailyCap", 10))
         button("▶ เริ่มแผน") {
             val a = accounts.filter { it.first.isChecked }.map { it.second }
             if (a.isEmpty()) { line("เลือกบัญชีอย่างน้อย 1 บัญชี", red = true); return@button }
-            act(JSONObject().put("do", "start").put("accounts", JSONArray(a)).put("socials", JSONArray(socials.filter { it.first.isChecked }.map { it.second }))
-                .put("rounds", rounds.text.toString().toIntOrNull() ?: 1).put("gapHours", gap.text.toString().toIntOrNull() ?: 3))
+            act(JSONObject().put("do", "start").put("live", live).put("socialGapHours", socialGap.text.toString().toIntOrNull() ?: 3)
+                .put("dailyCap", cap.text.toString().toIntOrNull() ?: 10).put("accounts", JSONArray(a)).put("socials", JSONArray(socials.filter { it.first.isChecked }.map { it.second }))
+                .put("rounds", rounds.text.toString().toIntOrNull() ?: 1).put("gapHours", gap.text.toString().toIntOrNull() ?: 2))
         }
     }
 
@@ -128,3 +137,6 @@ class PlanActivity : Activity() {
     private fun button(t: String, f: () -> Unit) = add(Button(this).apply { text = t; textSize = 17f; minHeight = (56 * dp).toInt(); setOnClickListener { f() } })
     private fun add(v: android.view.View) = col.addView(v, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = (4 * dp).toInt() })
 }
+
+/** A text field, "" when missing or JSON null (org.json gives "null" for null). */
+private fun JSONObject.str(key: String): String = if (isNull(key)) "" else optString(key)

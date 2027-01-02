@@ -374,7 +374,9 @@ def _send(base: str, path: str, method: str, data: bytes | None, headers: dict, 
             return {}
         raw = r.read()
         if r.status >= 400:
-            raise urllib.error.HTTPError(base + path, r.status, r.reason, r.headers, None)
+            err = urllib.error.HTTPError(base + path, r.status, r.reason, r.headers, None)
+            err.body = raw[:2000]  # 2 Jan: the server's word (e.g. PLAN_LIVE_CHANGED), for the plan screen
+            raise err
         return json.loads(raw.decode() or "{}")
     finally:
         conn.close()
@@ -455,13 +457,22 @@ def plan_get() -> str:
 
 
 def plan_do(body_json: str) -> str:
-    """Start or stop this phone's own plan. Never sends a live flag: the server makes it practice unless the phone's
-    own switch (phoneLive) allows more."""
+    """Start or stop this phone's own plan. A start carries live exactly as the screen read it from the server
+    (choices.live) and showed it; the server refuses it (409 PLAN_LIVE_CHANGED) when the switch changed since."""
     body = json.loads(body_json)
-    body.pop("live", None)
     if body.get("do") not in ("start", "stop"):
         raise ValueError("do must be start or stop")
-    return json.dumps(_web_call("phone-plan", body))
+    if body["do"] == "start" and not isinstance(body.get("live"), bool):
+        raise ValueError("live must be the switch the screen showed")
+    try:
+        return json.dumps(_web_call("phone-plan", body))
+    except urllib.error.HTTPError as e:
+        said = (getattr(e, "body", b"") or b"").decode("utf-8", "replace")
+        if e.code == 409 and "PLAN_LIVE_CHANGED" in said:
+            raise RuntimeError("สวิตช์โพสต์จริงของมือถือเครื่องนี้เพิ่งเปลี่ยน ดูหน้านี้อีกครั้งว่าแผนจะโพสต์จริงหรือซ้อม แล้วค่อยกดใหม่")
+        if e.code == 409:
+            raise RuntimeError("ระบบกำลังบันทึกแผนอยู่ รอสักครู่แล้วดูแผนก่อนกดใหม่")
+        raise
 
 
 def _web_call(action: str, body: dict | None = None) -> dict:
