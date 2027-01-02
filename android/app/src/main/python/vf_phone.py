@@ -239,7 +239,8 @@ from pathlib import Path
 
 _TRY_NEXT = {401, 402, 403, 429}
 # 30 Dec: only ViralFlow's own addresses, never one a link or a page names (the app also refuses plain http except localhost).
-OURS = {"https://viralflow-ai-ivory.vercel.app", "https://luck.tail831301.ts.net", "http://localhost:3000", "http://127.0.0.1:3000"}
+CLOUD = "https://nbtshqmtspgzrfzkqjxx.supabase.co/functions/v1/phone"  # 2 Jan: the phone calls without PC Luck (Supabase Edge Function)
+OURS = {CLOUD, "https://viralflow-ai-ivory.vercel.app", "https://luck.tail831301.ts.net", "http://localhost:3000", "http://127.0.0.1:3000"}
 
 
 def _ours(a: str) -> bool:
@@ -382,6 +383,8 @@ def _send(base: str, path: str, method: str, data: bytes | None, headers: dict, 
 def _call(addresses: list[str], action: str, body: dict | None, token: str = "", to=None) -> dict:
     """One call, trying each address in order. 401, 402, 403, 429, 5xx and no answer mean try the next one."""
     last = None
+    if token and CLOUD not in addresses:
+        addresses = [CLOUD, *addresses]  # 2 Jan: asked first, the same token (kept in the database); not there yet: 404, next
     if conf().get("homeIp") and HOME_NAME not in addresses:
         addresses = [*addresses, HOME_NAME]  # the cable address refuses at once when unplugged; then home Wi-Fi
     for base in addresses:
@@ -396,9 +399,10 @@ def _call(addresses: list[str], action: str, body: dict | None, token: str = "",
         except urllib.error.HTTPError as e:
             last = e
             # 2 Jan: 404 = that address has no phone calls yet (the PC's copy has them, the website may not): the next one
-            # is tried, except for a job of this phone, where 404 means the job is gone.
+            # is tried, except for a job of this phone, where 404 means the job is gone (the cloud address: always the next one,
+            # since 404 there may mean the function is not deployed yet).
             own = action.split("?")[0] in _OWN_JOB
-            if (e.code not in _TRY_NEXT and e.code < 500 and not (e.code == 404 and not own)) or (e.code == 403 and own):
+            if (e.code not in _TRY_NEXT and e.code < 500 and not (e.code == 404 and (not own or base == CLOUD))) or (e.code == 403 and own):
                 raise
         except Exception as e:
             last = e

@@ -21,7 +21,7 @@ object Agent {
     private fun py(ctx: Context) = run { if (!Python.isStarted()) Python.start(AndroidPlatform(ctx.applicationContext)); Python.getInstance().getModule("vf_phone") }
 
     /** ViralFlow's own addresses: the site, PC Luck's address, and the cable address (test builds). */
-    private val OURS = setOf("https://viralflow-ai-ivory.vercel.app", "https://luck.tail831301.ts.net", "http://localhost:3000", "http://127.0.0.1:3000")
+    private val OURS = setOf("https://nbtshqmtspgzrfzkqjxx.supabase.co/functions/v1/phone", "https://viralflow-ai-ivory.vercel.app", "https://luck.tail831301.ts.net", "http://localhost:3000", "http://127.0.0.1:3000")
     fun ours(address: String) = address.trimEnd('/') in OURS
 
     fun paired(ctx: Context): Boolean = py(ctx).callAttr("paired").toBoolean()
