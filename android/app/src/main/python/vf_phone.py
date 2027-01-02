@@ -395,7 +395,10 @@ def _call(addresses: list[str], action: str, body: dict | None, token: str = "",
             return res
         except urllib.error.HTTPError as e:
             last = e
-            if (e.code not in _TRY_NEXT and e.code < 500) or (e.code == 403 and action.split("?")[0] in _OWN_JOB):
+            # 2 Jan: 404 = that address has no phone calls yet (the PC's copy has them, the website may not): the next one
+            # is tried, except for a job of this phone, where 404 means the job is gone.
+            own = action.split("?")[0] in _OWN_JOB
+            if (e.code not in _TRY_NEXT and e.code < 500 and not (e.code == 404 and not own)) or (e.code == 403 and own):
                 raise
         except Exception as e:
             last = e
