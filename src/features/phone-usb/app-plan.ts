@@ -170,7 +170,9 @@ const pickProduct: PickProduct = async (admin, owner, plan, item, used, now) => 
     import("@/features/affiliate/rotation"), import("@/features/affiliate/shopee-precheck-plan"), import("@/features/product-links/shopee-match")]);
   const refused = new Set([...used, ...PAUSED_PRODUCTS, ...await rotation.tiktokRefused(admin, owner, now)]), held = await heldLately(admin, owner, now);
   const wantsShopee = plan.socials.some(s => s.startsWith("shopee:"));
-  const precheck = wantsShopee ? await (await import("@/features/affiliate/shopee-precheck")).readPrecheck(admin, owner).catch(() => null) : null;
+  const checked = wantsShopee ? await (await import("@/features/affiliate/shopee-precheck")).readPrecheck(admin, owner).catch(() => null) : null;
+  // 2 Jan: a practice never posts, so it may use a Shopee match older than its 3 days (only the computer's Chrome renews them).
+  const precheck = checked && !plan.live ? { ...checked, items: Object.fromEntries(Object.entries(checked.items).map(([id, item]) => [id, item.ok && !shopeePlan.precheckFresh(item, now.getTime()) ? { ...item, at: now.toISOString() } : item])) } : checked;
   const free = (await rankedForPhone(admin, owner, now)).filter(p => needsClip(p) && !refused.has(p.product.product_id) && SHOP_PHOTO.test(p.product.image_url ?? "") && !furnitureNeedsSize(p.product.title, p.product.category));
   const asked = (plan.first ?? []).flatMap(id => free.filter(p => p.product.product_id === id));
   for (const { product: p } of [...asked, ...shopeePlan.preferOnShopee(preferSafeShapes(free.filter(p => !held.has(p.product.product_id))), precheck, now.getTime()).filter(p => !asked.includes(p))].slice(0, 12)) {
